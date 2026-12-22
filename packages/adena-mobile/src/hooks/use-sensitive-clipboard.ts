@@ -48,12 +48,12 @@ const wipeClipboard = (): boolean => {
 };
 
 // Stops the native expiry from firing later; a missing or failing module never blocks the wipe.
-export const cancelNativeExpiry = (): void => {
+const cancelNativeExpiry = (): void => {
   try {
     NativeAdenaSecureClipboard?.cancelExpiry();
   }
   catch {
-    // The native expiry then still fires, and may clear a later copy it cannot read.
+    // The native expiry only clears a clip that still matches the secret.
   }
 };
 
@@ -139,7 +139,7 @@ export const useSensitiveClipboard = (ttlMs = SENSITIVE_CLIPBOARD_TTL_MS): Sensi
     cancelNativeExpiry();
   }, []);
 
-  // An unverified wipe keeps a retry: the native expiry clears it at the deadline, the JS copy on the next `active`.
+  // An unverified wipe keeps a retry: the native expiry rechecks on focus, the JS copy on the next `active`.
   const settle = useCallback((copied: CopiedSecret, outcome: WipeOutcome): void => {
     if (copiedRef.current !== copied) {
       return;

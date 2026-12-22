@@ -24,27 +24,8 @@ internal object SecureClipboardExpiry {
   private const val KEY_BOOT_COUNT = "boot_count"
   private const val ACTION_CLEAR = "com.adena.clipboard.action.CLEAR_EXPIRED"
 
-  private const val DEFERRED_ALARM_MS = 60_000L
-
-  enum class Outcome {
-    // No copy is pending, or its deadline has not passed.
-    NOTHING_DUE,
-    // The clip cannot be read now; the marker and the alarm stay for a later check.
-    DEFERRED,
-    DONE,
-    // Clearing failed; the marker stays for a later check.
-    FAILED,
-  }
-
   // The marker, its alarm and the clearing change together: the main and module threads both get here.
   private val lock = Any()
-
-  /** True between a React activity's resume and pause. */
-  @Volatile var appResumed = false
-
-  /** Delay for an in-process timer, or null when no copy is pending or its deadline already passed. */
-  fun pendingDelayMs(context: Context): Long? =
-      synchronized(lock) { if (isExpired(context)) null else remainingMs(context) }
 
   /** Records the deadline of a new copy, replacing any earlier one, and arms the expiry alarm. */
   fun arm(context: Context, value: String, delayMs: Long): Unit = synchronized(lock) {
@@ -57,7 +38,10 @@ internal object SecureClipboardExpiry {
         .putLong(KEY_WALL_DEADLINE, System.currentTimeMillis() + delayMs)
         .putInt(KEY_BOOT_COUNT, bootCount(context))
         .commit()
-    setAlarm(context, elapsedDeadline)
+    // Inexact allow-while-idle needs no exact-alarm permission; it may fire somewhat late.
+    runCatching {
+      alarmManager(context)?.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, elapsedDeadline, clearIntent(context))
+    }
   }
 
   /** Milliseconds until the recorded deadline, or null when no copy is pending. */
@@ -68,39 +52,27 @@ internal object SecureClipboardExpiry {
   }
 
   /**
-   * Once the deadline passed, clears the clip unless it can be read and holds something else. Android 10+ hides it
-   * from apps without window focus but still lets them clear it. [mayClearUnreadable]: clear it even then, which may
-   * remove a later copy; otherwise the check is deferred. [focused]: the caller's window has focus.
+   * Once the deadline passed, clears the clip only if it still holds the copied secret. Returns false while the
+   * clip cannot be inspected: Android 10+ hides it (and its description) from apps without window focus, so the
+   * marker stays and the next focused check decides. [focused]: the caller's window has focus.
    */
-  fun clearIfExpired(context: Context, focused: Boolean, mayClearUnreadable: Boolean): Outcome = synchronized(lock) {
-    val hash = prefs(context).getString(KEY_HASH, null) ?: return Outcome.NOTHING_DUE
-    if (!isExpired(context)) return Outcome.NOTHING_DUE
+  fun clearIfExpired(context: Context, focused: Boolean): Boolean = synchronized(lock) {
+    val prefs = prefs(context)
+    val hash = prefs.getString(KEY_HASH, null) ?: return false
+    if (!isExpired(context)) return false
 
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     if (clipboard != null) {
-      val read = runCatching { clipboard.primaryClip }
-      val clip = read.getOrNull()
+      val clip = runCatching { clipboard.primaryClip }.getOrNull()
       // A null clip is only known to be empty where reading is allowed.
-      val readable = read.isSuccess && (clip != null || focused || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
-      if (!readable && !mayClearUnreadable) return Outcome.DEFERRED
+      if (clip == null && !focused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return false
       val current = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-      if (shouldClear(readable, current, hash) && runCatching { clear(clipboard) }.isFailure) return Outcome.FAILED
+      // A failed clear keeps the marker for a later check.
+      if (current != null && sha256(current) == hash && runCatching { clear(clipboard) }.isFailure) return false
     }
     forget(context)
-    Outcome.DONE
+    true
   }
-
-  /** The deadline alarm, the only check that runs without the app's process or screen. */
-  fun onAlarm(context: Context): Unit = synchronized(lock) {
-    // In front but without focus, the focus check compares; the alarm comes back in case the app leaves first.
-    if (clearIfExpired(context, focused = false, mayClearUnreadable = !appResumed) == Outcome.DEFERRED) {
-      setAlarm(context, SystemClock.elapsedRealtime() + DEFERRED_ALARM_MS)
-    }
-  }
-
-  /** [current]: the text of a [readable] clip; [hash]: SHA-256 of the copied secret. */
-  fun shouldClear(readable: Boolean, current: String?, hash: String): Boolean =
-      !readable || (current != null && sha256(current) == hash)
 
   /** Drops the marker and the alarm without touching the clipboard. */
   fun cancel(context: Context): Unit = synchronized(lock) { forget(context) }
@@ -113,13 +85,6 @@ internal object SecureClipboardExpiry {
     return rebooted ||
         SystemClock.elapsedRealtime() >= prefs.getLong(KEY_ELAPSED_DEADLINE, 0L) ||
         System.currentTimeMillis() >= prefs.getLong(KEY_WALL_DEADLINE, 0L)
-  }
-
-  // Inexact allow-while-idle needs no exact-alarm permission; it may fire somewhat late.
-  private fun setAlarm(context: Context, elapsedDeadline: Long) {
-    runCatching {
-      alarmManager(context)?.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, elapsedDeadline, clearIntent(context))
-    }
   }
 
   private fun forget(context: Context) {
@@ -156,7 +121,7 @@ internal object SecureClipboardExpiry {
   private fun prefs(context: Context) =
       context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-  fun sha256(value: String): String =
+  private fun sha256(value: String): String =
       MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
           .joinToString("") { "%02x".format(it) }
 }

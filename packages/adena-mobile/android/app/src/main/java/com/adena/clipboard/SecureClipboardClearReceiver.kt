@@ -7,6 +7,6 @@ import android.content.Intent
 /** Fired by the expiry alarm, also when the app process was killed after the copy. Runs without window focus. */
 class SecureClipboardClearReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    SecureClipboardExpiry.onAlarm(context)
+    SecureClipboardExpiry.clearIfExpired(context, focused = false)
   }
 }

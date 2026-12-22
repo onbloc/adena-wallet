@@ -1,6 +1,5 @@
 package com.adena.clipboard
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,6 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.adena.MainActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,26 +21,19 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Runs on a device or emulator. The test process has no focused window unless it opens the probe activity. */
+/** Runs on a device or emulator. The test process has no focused window unless it opens the app. */
 @RunWith(AndroidJUnit4::class)
 class SecureClipboardExpiryTest {
 
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val context: Context = instrumentation.targetContext
   private val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-  private val hash = SecureClipboardExpiry.sha256(SECRET)
 
   @Before
-  fun inBackground() {
-    assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-    SecureClipboardExpiry.appResumed = false
-  }
+  fun requiresHiddenClipboard() = assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
 
   @After
-  fun cancel() {
-    SecureClipboardExpiry.appResumed = false
-    SecureClipboardExpiry.cancel(context)
-  }
+  fun cancel() = SecureClipboardExpiry.cancel(context)
 
   private fun put(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText("", text))
 
@@ -53,8 +46,8 @@ class SecureClipboardExpiryTest {
   }
 
   private fun <T> focused(block: () -> T): T {
-    val intent = Intent(context, ClipboardProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val activity: Activity = instrumentation.startActivitySync(intent)
+    val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val activity = instrumentation.startActivitySync(intent)
     try {
       waitUntil { activity.hasWindowFocus() }
       var result: Result<T>? = null
@@ -78,25 +71,12 @@ class SecureClipboardExpiryTest {
   }
 
   @Test
-  fun expiryInTheBackgroundEmptiesAClipItCannotRead() {
-    put(SECRET)
-    assertEquals(SECRET, clipText())
-    armExpired()
-
-    SecureClipboardExpiry.clearIfExpired(context, focused = false, mayClearUnreadable = true)
-
-    assertNotEquals(SECRET, clipText())
-    assertNull(SecureClipboardExpiry.remainingMs(context))
-  }
-
-  @Test
-  fun aCheckWithoutFocusOnResumeLeavesTheClipForLater() {
+  fun theAlarmLeavesAClipItCannotRead() {
     put("an address")
     armExpired()
 
-    val outcome = SecureClipboardExpiry.clearIfExpired(context, focused = false, mayClearUnreadable = false)
+    SecureClipboardClearReceiver().onReceive(context, Intent())
 
-    assertEquals(SecureClipboardExpiry.Outcome.DEFERRED, outcome)
     assertNotNull(SecureClipboardExpiry.remainingMs(context))
     assertEquals("an address", clipText())
   }
@@ -106,7 +86,7 @@ class SecureClipboardExpiryTest {
     put("an address")
     armExpired()
 
-    focused { SecureClipboardExpiry.clearIfExpired(context, focused = true, mayClearUnreadable = false) }
+    focused { SecureClipboardExpiry.clearIfExpired(context, focused = true) }
 
     assertEquals("an address", clipText())
     assertNull(SecureClipboardExpiry.remainingMs(context))
@@ -117,58 +97,18 @@ class SecureClipboardExpiryTest {
     put(SECRET)
     armExpired()
 
-    focused { SecureClipboardExpiry.clearIfExpired(context, focused = true, mayClearUnreadable = false) }
+    focused { SecureClipboardExpiry.clearIfExpired(context, focused = true) }
 
     assertNotEquals(SECRET, clipText())
     assertNull(SecureClipboardExpiry.remainingMs(context))
   }
 
   @Test
-  fun theAlarmClearsWhileTheAppIsInTheBackground() {
-    put(SECRET)
-    armExpired()
-
-    SecureClipboardClearReceiver().onReceive(context, Intent())
-
-    assertNotEquals(SECRET, clipText())
-    assertNull(SecureClipboardExpiry.remainingMs(context))
-  }
-
-  @Test
-  fun theAlarmWaitsWhileTheResumedAppCannotRead() {
-    put("an address")
-    armExpired()
-    SecureClipboardExpiry.appResumed = true
-
-    SecureClipboardClearReceiver().onReceive(context, Intent())
-
-    assertNotNull(SecureClipboardExpiry.remainingMs(context))
-    assertEquals("an address", clipText())
-  }
-
-  @Test
-  fun noTimerIsStartedForAnExpiredCopy() {
-    armExpired()
-
-    assertNull(SecureClipboardExpiry.pendingDelayMs(context))
-  }
-
-  @Test
-  fun aPendingCopyKeepsItsTimer() {
+  fun aPendingCopyIsNotCleared() {
     SecureClipboardExpiry.arm(context, SECRET, 60_000)
 
-    assertNotNull(SecureClipboardExpiry.pendingDelayMs(context))
-    val outcome = SecureClipboardExpiry.clearIfExpired(context, focused = false, mayClearUnreadable = true)
-    assertEquals(SecureClipboardExpiry.Outcome.NOTHING_DUE, outcome)
+    assertFalse(SecureClipboardExpiry.clearIfExpired(context, focused = false))
     assertNotNull(SecureClipboardExpiry.remainingMs(context))
-  }
-
-  @Test
-  fun aReadableClipIsClearedOnlyWhileItHoldsTheSecret() {
-    assertTrue(SecureClipboardExpiry.shouldClear(readable = false, current = null, hash = hash))
-    assertTrue(SecureClipboardExpiry.shouldClear(readable = true, current = SECRET, hash = hash))
-    assertFalse(SecureClipboardExpiry.shouldClear(readable = true, current = "an address", hash = hash))
-    assertFalse(SecureClipboardExpiry.shouldClear(readable = true, current = null, hash = hash))
   }
 
   private companion object {

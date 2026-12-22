@@ -19,17 +19,16 @@ class AdenaSecureClipboardModule(reactContext: ReactApplicationContext) :
     NativeAdenaSecureClipboardSpec(reactContext), LifecycleEventListener {
 
   private val handler = Handler(Looper.getMainLooper())
-  // The timer outlives the screen: only with the app gone from the front may it clear a clip it cannot read.
-  private val clearTask = Runnable { clearIfExpired(mayClearUnreadable = !SecureClipboardExpiry.appResumed) }
-  // Runs a deferred check: with focus the clip is readable, so another copy is kept.
+  private val clearTask = Runnable { clearIfExpired() }
+  // The clip is readable only with window focus, which arrives after onHostResume.
   private val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus -> if (hasFocus) clearIfExpired() }
   private var focusView: View? = null
 
   init {
-    // Eagerly created at app start: enforces a deadline missed while the process was dead. Before focus the
-    // clip cannot be read, so it is left to the focus listener; an expired copy gets no timer.
-    clearIfExpired()
-    SecureClipboardExpiry.pendingDelayMs(reactContext)?.let { handler.postDelayed(clearTask, it) }
+    // Eagerly created at app start: enforces a deadline missed while the process was dead.
+    if (!clearIfExpired()) {
+      SecureClipboardExpiry.remainingMs(reactContext)?.let { handler.postDelayed(clearTask, it) }
+    }
     reactContext.addLifecycleEventListener(this)
   }
 
@@ -54,35 +53,26 @@ class AdenaSecureClipboardModule(reactContext: ReactApplicationContext) :
   }
 
   override fun onHostResume() {
-    SecureClipboardExpiry.appResumed = true
     clearIfExpired()
     watchFocus(reactApplicationContext.currentActivity?.window?.decorView)
   }
 
-  override fun onHostPause() = leaveFront()
+  override fun onHostPause() = watchFocus(null)
 
-  override fun onHostDestroy() = leaveFront()
-
-  private fun leaveFront() {
-    SecureClipboardExpiry.appResumed = false
-    watchFocus(null)
-  }
+  override fun onHostDestroy() = watchFocus(null)
 
   override fun invalidate() {
-    SecureClipboardExpiry.appResumed = false
     reactApplicationContext.removeLifecycleEventListener(this)
     handler.removeCallbacks(clearTask)
     handler.post { watchFocus(null) }
     super.invalidate()
   }
 
-  private fun clearIfExpired(mayClearUnreadable: Boolean = false) {
-    SecureClipboardExpiry.clearIfExpired(
-        reactApplicationContext,
-        focused = reactApplicationContext.currentActivity?.hasWindowFocus() == true,
-        mayClearUnreadable = mayClearUnreadable,
-    )
-  }
+  private fun clearIfExpired(): Boolean =
+      SecureClipboardExpiry.clearIfExpired(
+          reactApplicationContext,
+          focused = reactApplicationContext.currentActivity?.hasWindowFocus() == true,
+      )
 
   // Main thread only (lifecycle callbacks).
   private fun watchFocus(view: View?) {
