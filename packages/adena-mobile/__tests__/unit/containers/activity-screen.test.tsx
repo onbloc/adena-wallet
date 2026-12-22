@@ -125,7 +125,7 @@ describe('ActivityScreen', () => {
     expect(screen.getByRole('button', { name: /^Swap/ })).toBeTruthy();
   });
 
-  it('keeps retrying the next page across a background poll that fails too, until the poll succeeds', async () => {
+  it('keeps retrying the next page across a background poll that fails or succeeds without loading it', async () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
 
     try {
@@ -185,17 +185,24 @@ describe('ActivityScreen', () => {
       expect(getActivities).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), { kind: 'all' }, 'c1');
       expect(screen.getByText('Couldn’t load more activity.')).toBeTruthy();
 
-      // The next poll succeeds: the footer clears and Load more comes back.
+      // The next poll succeeds too, but it only re-fetches the first page: the footer and the
+      // hidden Load more stay, because the next page itself never loaded.
       pollOk = true;
       await act(async () => {
         await jest.advanceTimersByTimeAsync(15_000);
       });
-      await waitFor(() => expect(screen.queryByText('Couldn’t load more activity.')).toBeNull());
-      expect(await screen.findByRole('button', { name: 'Load more' })).toBeTruthy();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(100);
+      });
+      expect(screen.getByText('Couldn’t load more activity.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
 
+      // Only retrying the next page itself clears it.
       nextPageOk = true;
-      await fireEvent.press(screen.getByRole('button', { name: 'Load more' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+
       expect(await screen.findByRole('button', { name: /^Stake/ })).toBeTruthy();
+      expect(screen.queryByText('Couldn’t load more activity.')).toBeNull();
     }
     finally {
       jest.useRealTimers();

@@ -199,20 +199,52 @@ describe('useActivityList', () => {
     expect(polled.refetch).not.toHaveBeenCalled();
   });
 
-  it('forgets a failed next page once the 15s poll succeeds', async () => {
-    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true }));
+  it('keeps remembering a failed next page after an unrelated 15s poll succeeds', async () => {
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true, hasNextPage: true }));
     const { result, rerender } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
 
     await waitFor(() => expect(result.current.listProps.loadMoreFailed).toBe(true));
 
-    const succeeded = query({ data: { pages: [{ items: [] }] } });
+    // The poll only re-fetched the page already cached; the failed next page never loaded.
+    const polled = query({ data: { pages: [{ items: [] }] }, hasNextPage: true });
 
-    (useActivitiesQuery as jest.Mock).mockReturnValue(succeeded);
+    (useActivitiesQuery as jest.Mock).mockReturnValue(polled);
+    await rerender(undefined);
+
+    expect(result.current.listProps).toMatchObject({ error: undefined, loadMoreFailed: true });
+    result.current.listProps.onRetry();
+    expect(polled.fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(polled.refetch).not.toHaveBeenCalled();
+  });
+
+  it('forgets a failed next page once the failed page actually loads', async () => {
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true, hasNextPage: true }));
+    const { result, rerender } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    await waitFor(() => expect(result.current.listProps.loadMoreFailed).toBe(true));
+
+    const loaded = query({ data: { pages: [{ items: [] }, { items: [] }] }, hasNextPage: true });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(loaded);
     await rerender(undefined);
 
     expect(result.current.listProps).toMatchObject({ error: undefined, loadMoreFailed: false });
     result.current.listProps.onRetry();
-    expect(succeeded.refetch).toHaveBeenCalledTimes(1);
+    expect(loaded.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a failed next page when a refresh shows there is no next page', async () => {
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true, hasNextPage: true }));
+    const { result, rerender } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    await waitFor(() => expect(result.current.listProps.loadMoreFailed).toBe(true));
+
+    const noMore = query({ data: { pages: [{ items: [] }] }, hasNextPage: false });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(noMore);
+    await rerender(undefined);
+
+    expect(result.current.listProps).toMatchObject({ error: undefined, loadMoreFailed: false, hasMore: false });
   });
 
   it('forgets a failed next page when the account/network/filter scope changes', async () => {

@@ -50,7 +50,7 @@ export const AccountProfileScreen = ({ navigation, route }: NativeStackScreenPro
   })));
 
   const activityQuery = useAddressActivitiesQuery(network, address, tab === 'activity');
-  const activityRetry = useActivityRetry(activityQuery, `${network.id}:${address}`);
+  const activityRetry = useActivityRetry({ ...activityQuery, pagesLoaded: activityQuery.data?.pages.length ?? 0 }, `${network.id}:${address}`);
   const activities = useMemo(() => activityQuery.data?.pages.flatMap(page => page.items) ?? [], [activityQuery.data]);
   const knownTokens = useMemo(() => [...heldTokens, ...wallet.allTokens], [heldTokens, wallet.allTokens]);
   const activity: ActivityListProps = {

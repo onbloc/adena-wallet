@@ -31,7 +31,7 @@ export const useActivityList = (filter: ActivityFilter, tokens: Token[], onOpen:
   const { activityService } = useContainer();
   const { account, network } = useWalletSnapshot();
   const query = useActivitiesQuery(account, network, filter);
-  const retry = useActivityRetry(query, `${network.id}:${account?.id ?? ''}:${filterKey(filter)}`);
+  const retry = useActivityRetry({ ...query, pagesLoaded: query.data?.pages.length ?? 0 }, `${network.id}:${account?.id ?? ''}:${filterKey(filter)}`);
   const listed = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
   // Swap and wrap rows the list reports without amounts read them once from the transaction detail.
   const missing = useMemo(() => listed.filter(item => isExchangeActivity(item.type) && !item.swap && item.status === ActivityStatus.SUCCESS).slice(0, MAX_DETAIL_LOOKUPS), [listed]);

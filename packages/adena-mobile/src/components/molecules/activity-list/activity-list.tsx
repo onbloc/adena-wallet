@@ -44,7 +44,8 @@ export const ActivityList = ({ sections, loading, error, loaded, loadMoreFailed,
     return <InlineAlert tone='error' title='Unable to load activity' description={error} />;
   }
 
-  const footer = error && (
+  // A remembered next-page failure keeps the footer after a background refetch clears `error`.
+  const footer = (error || loadMoreFailed) && (
     <View style={styles.footer}>
       <InlineAlert tone='error' title={loadMoreFailed ? 'Couldn’t load more activity.' : 'Couldn’t refresh activity.'} />
       <Button label='Retry' tone='secondary' size='compact' loading={retrying} loadingLabel='Retrying…' onPress={onRetry} />
@@ -94,7 +95,7 @@ export const ActivityList = ({ sections, loading, error, loaded, loadMoreFailed,
       </View>
       {footer}
       {/* Retry stands in for Load more after a failed page. */}
-      {hasMore && !(error && loadMoreFailed) && <Button label='Load more' tone='secondary' size='compact' loading={loadingMore} loadingLabel='Loading…' onPress={onLoadMore} />}
+      {hasMore && !loadMoreFailed && <Button label='Load more' tone='secondary' size='compact' loading={loadingMore} loadingLabel='Loading…' onPress={onLoadMore} />}
     </View>
   );
 };

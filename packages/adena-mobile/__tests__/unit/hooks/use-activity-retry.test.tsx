@@ -6,6 +6,8 @@ const query = (overrides: Partial<RetryableActivityQuery> = {}): RetryableActivi
   isFetchNextPageError: false,
   error: null,
   isFetching: false,
+  hasNextPage: true,
+  pagesLoaded: 1,
   fetchNextPage: jest.fn(),
   refetch: jest.fn(),
   ...overrides,
@@ -30,14 +32,38 @@ describe('useActivityRetry', () => {
     expect(q.refetch).not.toHaveBeenCalled();
   });
 
-  it('clears a failed next page once any fetch succeeds', async () => {
-    let q = query({ isFetchNextPageError: true, error: new Error('offline') });
+  it('keeps remembering a failed next page after an unrelated refetch succeeds without loading it', async () => {
+    let q = query({ isFetchNextPageError: true, error: new Error('offline'), pagesLoaded: 1, hasNextPage: true });
     const { result, rerender } = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, 'scope'), { initialProps: { query: q } });
 
     expect(result.current.loadMoreFailed).toBe(true);
 
-    // The next poll succeeds.
-    q = query({ error: null });
+    // The 15s poll only re-fetches pages already cached; the failed next page never loaded.
+    q = query({ error: null, pagesLoaded: 1, hasNextPage: true });
+    await rerender({ query: q });
+    expect(result.current.loadMoreFailed).toBe(true);
+    result.current.onRetry();
+    expect(q.fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears a failed next page once the failed page actually loads (the page count grows)', async () => {
+    let q = query({ isFetchNextPageError: true, error: new Error('offline'), pagesLoaded: 1, hasNextPage: true });
+    const { result, rerender } = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, 'scope'), { initialProps: { query: q } });
+
+    expect(result.current.loadMoreFailed).toBe(true);
+
+    q = query({ error: null, pagesLoaded: 2, hasNextPage: true });
+    await rerender({ query: q });
+    expect(result.current.loadMoreFailed).toBe(false);
+  });
+
+  it('clears a failed next page when a refresh shows there is no next page', async () => {
+    let q = query({ isFetchNextPageError: true, error: new Error('offline'), pagesLoaded: 1, hasNextPage: true });
+    const { result, rerender } = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, 'scope'), { initialProps: { query: q } });
+
+    expect(result.current.loadMoreFailed).toBe(true);
+
+    q = query({ error: null, pagesLoaded: 1, hasNextPage: false });
     await rerender({ query: q });
     expect(result.current.loadMoreFailed).toBe(false);
   });
