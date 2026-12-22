@@ -37,6 +37,9 @@ import { ACCOUNT, createTestQueryClient, createWrapper, NETWORK } from '../../..
 import { createMockNavigation } from '../../../helpers/render-screen';
 import { createSettlementFeed } from '../../../helpers/stack-navigation';
 
+// The first render compiles the screen's modules, which is slow on CI without a transform cache.
+jest.setTimeout(20_000);
+
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };

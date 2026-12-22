@@ -56,8 +56,9 @@ const setup = async ({ maxEntries, relaunch }: { maxEntries?: number; relaunch?:
   // Only the connected site holds the session; a request with another callback carries none.
   const parse = (overrides: Partial<DappRequestPayload>) => {
     const payload: DappRequestPayload = { version: 2, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides };
+    const isConnectedSite = payload.callback !== undefined && new URL(payload.callback).origin === ORIGIN;
 
-    return service.parseRequestUrl(buildDappRequestUrl(payload, payload.callback?.startsWith(ORIGIN) ? session : undefined));
+    return service.parseRequestUrl(buildDappRequestUrl(payload, isConnectedSite ? session : undefined));
   };
   const call = { type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } };
   const txRequest = (overrides: Partial<DappRequestPayload> = {}) => parse({
