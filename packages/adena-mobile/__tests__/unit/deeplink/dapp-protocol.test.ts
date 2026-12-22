@@ -279,23 +279,23 @@ describe('parseDappRequestUrl', () => {
   it.todo('malformed percent-encoding in the query should throw INVALID_REQUEST (currently a raw URIError from decodeURIComponent)');
 });
 
+describe('a callback with a fragment', () => {
+  it.each(['https://dapp.example.com/cb#state', 'https://dapp.example.com/cb#', 'myapp://cb?a=1#response=x'])('is refused: %s', (callback) => {
+    expect(() => parseDappRequestUrl(buildDappRequestUrl({ version: 2, id: 'req-1', method: 'connect', callback, dapp: { name: 'Example' } }))).toThrow('callback must not contain a fragment');
+  });
+});
+
 describe('buildCallbackUrl', () => {
   const response = { requestId: 'r', status: DappResponseStatus.SUCCESS, data: { address: 'g1' } };
 
   const decodeResponse = (url: string): unknown =>
-    JSON.parse(decodeBase64Url(decodeURIComponent(/response=([^#&]+)/.exec(url)?.[1] ?? '')));
+    JSON.parse(decodeBase64Url(decodeURIComponent(/#response=([^&]+)/.exec(url)?.[1] ?? '')));
 
-  it('appends the response with ? or &', () => {
-    expect(buildCallbackUrl('https://x/cb', response)).toMatch(/^https:\/\/x\/cb\?response=[\w-]+$/);
-    expect(buildCallbackUrl('https://x/cb?a=1', response)).toMatch(/^https:\/\/x\/cb\?a=1&response=/);
-    expect(decodeResponse(buildCallbackUrl('https://x/cb', response))).toEqual(response);
-  });
-
-  it('keeps the fragment after the query', () => {
-    const url = buildCallbackUrl('myapp://cb#state', response);
-
-    expect(url).toMatch(/^myapp:\/\/cb\?response=[\w-]+#state$/);
-    expect(buildCallbackUrl('myapp://cb#', response)).toMatch(/#$/);
+  it('puts the response in the fragment and leaves the query untouched', () => {
+    expect(buildCallbackUrl('https://x/cb', response)).toMatch(/^https:\/\/x\/cb#response=[\w-]+$/);
+    expect(buildCallbackUrl('https://x/cb?a=1&response=theirs', response)).toMatch(/^https:\/\/x\/cb\?a=1&response=theirs#response=[\w-]+$/);
+    expect(buildCallbackUrl('myapp://cb', response)).toMatch(/^myapp:\/\/cb#response=[\w-]+$/);
+    expect(decodeResponse(buildCallbackUrl('https://x/cb?a=1', response))).toEqual(response);
   });
 });
 

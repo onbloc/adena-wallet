@@ -103,8 +103,10 @@ describe('relay callbacks', () => {
   });
 
   it('ignores other links and malformed topics', () => {
-    expect(parseRelayCallbackUrl('https://app.example/cb?response=x')).toBeNull();
-    expect(parseRelayCallbackUrl(`${relayCallbackUrl('abc')}?response=x`)).toBeNull();
+    expect(parseRelayCallbackUrl('https://app.example/cb#response=x')).toBeNull();
+    expect(parseRelayCallbackUrl(`${relayCallbackUrl('abc')}#response=x`)).toBeNull();
+    // Only the fragment carries an answer.
+    expect(parseRelayCallbackUrl(`${relayCallbackUrl(topic)}?response=eyJ9`)).toBeNull();
     expect(parseRelayCallbackUrl(relayCallbackUrl(topic))).toBeNull();
   });
 });

@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import { AppError, isAppError } from '../../../src/core/errors';
 import { deliversPinnedOnly } from '../../../src/deeplink/answer-target';
 import { decodeBase64Url, encodeBase64Url } from '../../../src/deeplink/base64url';
-import { buildDappRequestUrl, DappRequestPayload, getQueryParam } from '../../../src/deeplink/dapp-protocol';
+import { buildDappRequestUrl, DappRequestPayload, getFragmentParam, getQueryParam } from '../../../src/deeplink/dapp-protocol';
 import { computeRequestMac, verifyRequestMac } from '../../../src/deeplink/request-mac';
 import { DappMethod, DappSignArbitraryRequest, DappTransactionRequest } from '../../../src/domain/dapp';
 import { StorageKey } from '../../../src/migration/storage-keys';
@@ -431,7 +431,7 @@ describe('DappService deep link sessions', () => {
     // Stands in for a pairing that is waiting for this approval.
     jest.spyOn(container.relayService, 'assertActive').mockImplementation(() => undefined);
     const answer = service.approveConnect(pairing, service.resolveContext(plain))!;
-    const response = JSON.parse(decodeBase64Url(getQueryParam(answer, 'response')!));
+    const response = JSON.parse(decodeBase64Url(getFragmentParam(answer, 'response')!));
 
     expect(response.status).toBe('success');
     expect(response.data).not.toHaveProperty('session');

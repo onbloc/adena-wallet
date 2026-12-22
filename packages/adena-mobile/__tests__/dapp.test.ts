@@ -18,7 +18,7 @@ const basePayload = (overrides: Partial<DappRequestPayload> = {}): DappRequestPa
 });
 
 const readResponse = (callbackUrl: string | null) => {
-  const encoded = decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '');
+  const encoded = decodeURIComponent(new URLSearchParams(new URL(callbackUrl ?? '').hash.slice(1)).get('response') ?? '');
 
   return JSON.parse(decodeBase64Url(encoded));
 };
@@ -128,7 +128,7 @@ describe('DappService', () => {
     const request = container.dappService.parseRequestUrl(buildDappRequestUrl(basePayload()));
     const callback = container.dappService.approveConnect(request, container.dappService.resolveContext(request));
 
-    expect(callback?.startsWith('https://dapp.example.com/adena/callback?session=abc&response=')).toBe(true);
+    expect(callback?.startsWith('https://dapp.example.com/adena/callback?session=abc#response=')).toBe(true);
     expect(readResponse(callback)).toMatchObject({ requestId: 'req-1', status: 'success', data: { address, chainId: 'gnoland-1' } });
     expect(container.connectedAppService.getConnectedApps()).toHaveLength(1);
   });

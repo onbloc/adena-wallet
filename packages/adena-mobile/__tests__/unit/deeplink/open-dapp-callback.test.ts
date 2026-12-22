@@ -6,7 +6,7 @@ import NativeAdenaInjectSheet from '../../../src/native/NativeAdenaInjectSheet';
 jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({ __esModule: true, default: { openBrowsable: jest.fn(async () => true) } }));
 
 const native = NativeAdenaInjectSheet as unknown as { openBrowsable: jest.Mock };
-const CALLBACK = 'https://dapp.example.com/cb?response=x';
+const CALLBACK = 'https://dapp.example.com/cb#response=x';
 
 describe('openDappCallback', () => {
   const os = Platform.OS;
@@ -19,7 +19,7 @@ describe('openDappCallback', () => {
   it('sends relay answers through the relay handler instead of opening them', async () => {
     const openURL = jest.spyOn(Linking, 'openURL');
     const handler = jest.fn(async () => undefined);
-    const relayUrl = `adena://relay/${'a'.repeat(64)}?response=x`;
+    const relayUrl = `adena://relay/${'a'.repeat(64)}#response=x`;
 
     Platform.OS = 'android';
     setRelayCallbackHandler(handler);

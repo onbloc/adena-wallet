@@ -1,5 +1,5 @@
 import { decodeBase64Url, encodeBytesBase64Url } from '../../src/deeplink/base64url';
-import { buildDappRequestUrl, getQueryParam } from '../../src/deeplink/dapp-protocol';
+import { buildDappRequestUrl, getFragmentParam } from '../../src/deeplink/dapp-protocol';
 import { StorageDeepLinkSessionRepository } from '../../src/repositories/deep-link-session.repository';
 import { DappService } from '../../src/services/dapp.service';
 import { KeyValueStore } from '../../src/storage/key-value-store';
@@ -11,7 +11,7 @@ export interface TestSession {
 
 let connects = 0;
 
-export const readAnswer = (callbackUrl: string | null) => JSON.parse(decodeBase64Url(getQueryParam(callbackUrl ?? '', 'response') ?? ''));
+export const readAnswer = (callbackUrl: string | null) => JSON.parse(decodeBase64Url(getFragmentParam(callbackUrl ?? '', 'response') ?? ''));
 
 // Connects the way a dApp does and returns the session from the answer.
 export const connectSession = (service: DappService, callback: string, callerPackage?: string): TestSession => {

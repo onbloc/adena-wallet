@@ -36,7 +36,7 @@ const ORIGIN = 'https://dapp.example.com';
 const pageProps = (): DappRequestPageProps => jest.mocked(DappRequestPage).mock.calls.at(-1)![0];
 const client = (): QueryClient => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
 
-const readResponse = (callbackUrl: string) => JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl).searchParams.get('response') ?? '')));
+const readResponse = (callbackUrl: string) => JSON.parse(decodeBase64Url(decodeURIComponent(new URLSearchParams(new URL(callbackUrl).hash.slice(1)).get('response') ?? '')));
 
 let linked: { env: TestEnv; session: TestSession } | undefined;
 
@@ -407,7 +407,7 @@ describe('DappRequestScreen', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
 
       await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
-      expect(openURL.mock.calls[0][0]).toMatch(/^exampleapp:\/\/cb\?response=/);
+      expect(openURL.mock.calls[0][0]).toMatch(/^exampleapp:\/\/cb#response=/);
       expect(readResponse(openURL.mock.calls[0][0]).data.signedTx).toEqual(expect.any(String));
       expect(sign).toHaveBeenCalledTimes(1);
     });
@@ -428,7 +428,7 @@ describe('DappRequestScreen', () => {
         expect(screen.getByText(WARNING)).toBeTruthy();
         await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
         await waitFor(() => expect(openBrowsable).toHaveBeenCalledTimes(1));
-        expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
+        expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true);
         expect(openURL).not.toHaveBeenCalled();
       }
       finally {
@@ -682,7 +682,7 @@ describe('DappRequestScreen', () => {
     });
     await waitFor(() => expect(approveTransaction).toHaveBeenCalledTimes(1));
     expect(openURL).not.toHaveBeenCalled();
-    await act(async () => settle(`${ORIGIN}/cb?response=ok`));
+    await act(async () => settle(`${ORIGIN}/cb#response=ok`));
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(approveTransaction).toHaveBeenCalledTimes(1);
   });

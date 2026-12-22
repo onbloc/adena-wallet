@@ -75,7 +75,7 @@ describe('useRelay', () => {
 
   it('sends relay answers and reports when the app cannot be reached', async () => {
     await render();
-    const url = `${REQUEST.callbackUrl}?response=x`;
+    const url = `${REQUEST.callbackUrl}#response=x`;
 
     await act(() => openDappCallback(url));
     expect(relayService.handleCallback).toHaveBeenCalledWith(url);
@@ -117,7 +117,7 @@ describe('useRelay', () => {
     const { unmount } = await render();
 
     await act(async () => unmount());
-    await act(() => openDappCallback(`${REQUEST.callbackUrl}?response=x`));
+    await act(() => openDappCallback(`${REQUEST.callbackUrl}#response=x`));
 
     expect(relayService.stop).toHaveBeenCalled();
     expect(relayService.setRequestHandler).toHaveBeenLastCalledWith(null);

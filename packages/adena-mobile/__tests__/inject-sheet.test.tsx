@@ -87,7 +87,7 @@ describe('Android overlay inject sheet', () => {
 
     await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
     expect(native.complete.mock.calls[0][0]).toBe('sheet-1');
-    expect(native.complete.mock.calls[0][1]).toMatch(/^exampleapp:\/\/adena\?response=/);
+    expect(native.complete.mock.calls[0][1]).toMatch(/^exampleapp:\/\/adena#response=/);
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(env.container.keyringSession.isUnlocked()).toBe(false);
   });
@@ -116,7 +116,7 @@ describe('Android overlay inject sheet', () => {
     expect(await screen.findByText('A previous transaction is not confirmed yet.')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
 
-    const response = new URL(native.complete.mock.calls[0][1]).searchParams.get('response') ?? '';
+    const response = new URLSearchParams(new URL(native.complete.mock.calls[0][1]).hash.slice(1)).get('response') ?? '';
 
     expect(JSON.parse(decodeBase64Url(response))).toMatchObject({ status: 'failure', error: { code: 'PREVIOUS_TRANSACTION_PENDING' } });
   });
@@ -124,7 +124,7 @@ describe('Android overlay inject sheet', () => {
   describe('sign-transaction on Android', () => {
     const os = Platform.OS;
     const WARNING = 'Unprotected return link';
-    const responseOf = (callbackUrl: string) => JSON.parse(decodeBase64Url(new URL(callbackUrl).searchParams.get('response') ?? ''));
+    const responseOf = (callbackUrl: string) => JSON.parse(decodeBase64Url(new URLSearchParams(new URL(callbackUrl).hash.slice(1)).get('response') ?? ''));
 
     beforeEach(() => {
       Platform.OS = 'android';
@@ -172,7 +172,7 @@ describe('Android overlay inject sheet', () => {
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena\?response=/), true);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena#response=/), true);
       expect(responseOf(native.complete.mock.calls[0][1]).data.signedTx).toEqual(expect.any(String));
       expect(sign).toHaveBeenCalledTimes(1);
     });
@@ -205,7 +205,7 @@ describe('Android overlay inject sheet', () => {
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true);
     });
 
     it('warns about a sign-arbitrary answer and completes it pinned, so native opens it only in the browser', async () => {
@@ -228,7 +228,7 @@ describe('Android overlay inject sheet', () => {
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true);
       expect(responseOf(native.complete.mock.calls[0][1]).data.signature).toEqual(expect.anything());
     });
 
@@ -312,7 +312,7 @@ describe('Android overlay inject sheet', () => {
       expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
       await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
 
-      const response = new URL(native.complete.mock.calls[0][1]).searchParams.get('response') ?? '';
+      const response = new URLSearchParams(new URL(native.complete.mock.calls[0][1]).hash.slice(1)).get('response') ?? '';
 
       expect(JSON.parse(decodeBase64Url(response))).toMatchObject({ status: 'failure', error: { code: 'INVALID_REQUEST' } });
     });
@@ -336,7 +336,7 @@ describe('Android overlay inject sheet', () => {
     await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
     await renderSheet(env.container, request({}));
     await fireEvent.press(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena\?response=/), false);
+    expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena#response=/), false);
   });
 
   it('answers a reopened request with a duplicate error instead of prompting again', async () => {
@@ -349,7 +349,7 @@ describe('Android overlay inject sheet', () => {
     expect(await screen.findByText('Request already handled')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(native.complete).toHaveBeenCalledTimes(2);
-    expect(native.complete.mock.calls[1][1]).toMatch(/^exampleapp:\/\/adena\?response=/);
+    expect(native.complete.mock.calls[1][1]).toMatch(/^exampleapp:\/\/adena#response=/);
   });
 
   it('connects only after the wallet password is entered', async () => {

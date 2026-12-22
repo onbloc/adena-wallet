@@ -29,7 +29,7 @@ const payload = (overrides: Partial<DappRequestPayload> = {}): DappRequestPayloa
 });
 
 const readResponse = (callbackUrl: string | null) =>
-  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '')));
+  JSON.parse(decodeBase64Url(decodeURIComponent(new URLSearchParams(new URL(callbackUrl ?? '').hash.slice(1)).get('response') ?? '')));
 
 const codeOf = async (run: () => unknown) => {
   const error = await catchError(run);
@@ -964,7 +964,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
       const answer = await service.approveTransaction(request, context, { draft });
 
-      expect(answer?.startsWith(`${APP_CALLBACK}?response=`)).toBe(true);
+      expect(answer?.startsWith(`${APP_CALLBACK}#response=`)).toBe(true);
       expect(readResponse(answer).data.signedTx).toEqual(expect.any(String));
     });
 

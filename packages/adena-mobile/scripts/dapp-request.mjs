@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { URLSearchParams } from 'node:url';
 
 // Builds adena:// deep link requests for manual testing, and decodes callback responses.
 //
@@ -44,7 +45,7 @@ const fromBase64Url = text => Buffer.from(text.replace(/-/g, '+').replace(/_/g, 
 
 if (command === 'decode') {
   const url = args[1] ?? fail('Usage: decode <callback url>');
-  const response = new URL(url).searchParams.get('response') ?? fail('No response parameter in the URL');
+  const response = new URLSearchParams(new URL(url).hash.slice(1)).get('response') ?? fail('No response in the URL fragment');
 
   const answer = JSON.parse(fromBase64Url(response));
 

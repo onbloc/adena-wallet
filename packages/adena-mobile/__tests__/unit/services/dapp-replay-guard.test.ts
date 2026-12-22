@@ -17,7 +17,7 @@ const DAY = 24 * HOUR;
 const START = 1_800_000_000_000;
 
 const readResponse = (callbackUrl: string | null) =>
-  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '')));
+  JSON.parse(decodeBase64Url(decodeURIComponent(new URLSearchParams(new URL(callbackUrl ?? '').hash.slice(1)).get('response') ?? '')));
 
 // A wallet whose wall clock the test moves; parsing (Date.now) and the services read the same clock.
 const setup = async ({ maxEntries, relaunch }: { maxEntries?: number; relaunch?: { secureStore: never; keyValueStore: MemoryKeyValueStore } } = {}) => {

@@ -8,7 +8,10 @@ import { computeRequestMac } from './request-mac';
  * Deep link protocol v2
  *
  * Request:  adena://request?payload=<base64url(JSON RequestPayload)>&session=<id>&mac=<base64url>
- * Response: <callback>?response=<base64url(JSON DappResponse)>
+ * Response: <callback>#response=<base64url(JSON DappResponse)>
+ *
+ * The answer is in the fragment, so the callback's query is left as it was and a callback must not have a fragment
+ * of its own. A server that verifies sign-arbitrary should put a one-time nonce in data.
  *
  * connect takes no session or mac. Its success answer carries data.session = { id, key } (16 and 32 random bytes,
  * base64url). Every other request names that session and sends mac = base64url(HMAC-SHA256(key bytes, the payload
@@ -105,14 +108,12 @@ export const getCallbackOrigin = (callbackUrl: string): string => {
   return `${scheme}:`;
 };
 
-export const getQueryParam = (url: string, name: string): string | null => {
-  const query = url.split('#')[0].split('?')[1];
-
-  if (!query) {
+const findParam = (params: string | undefined, name: string): string | null => {
+  if (!params) {
     return null;
   }
 
-  for (const pair of query.split('&')) {
+  for (const pair of params.split('&')) {
     const [key, ...rest] = pair.split('=');
 
     if (decodeURIComponent(key) === name) {
@@ -122,6 +123,10 @@ export const getQueryParam = (url: string, name: string): string | null => {
 
   return null;
 };
+
+export const getQueryParam = (url: string, name: string): string | null => findParam(url.split('#')[0].split('?')[1], name);
+
+export const getFragmentParam = (url: string, name: string): string | null => findParam(url.split('#')[1], name);
 
 // Exact scheme and host: `adena://requests…` or `adena://request.evil` are not request links.
 export const isAdenaLink = (url: string, host: string): boolean => {
@@ -177,6 +182,10 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
 
   const callbackUrl = knownOrigin ? undefined : optionalString(payload.callback, 'callback', 2048) || undefined;
   const dappUrl = optionalString(payload.dapp?.url, 'dapp.url', 512);
+
+  if (callbackUrl?.includes('#')) {
+    invalid('callback must not contain a fragment');
+  }
 
   if (!knownOrigin && !callbackUrl && payload.method !== DappMethod.SIGN_AND_BROADCAST) {
     invalid('callback is required');
@@ -251,13 +260,9 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
   };
 };
 
-export const buildCallbackUrl = (callbackUrl: string, response: DappResponse): string => {
-  const [withoutHash, hash] = callbackUrl.split('#');
-  const separator = withoutHash.includes('?') ? '&' : '?';
-  const encoded = encodeURIComponent(encodeBase64Url(JSON.stringify(response)));
-
-  return `${withoutHash}${separator}response=${encoded}${hash !== undefined ? `#${hash}` : ''}`;
-};
+// In the fragment, which is not sent to a server or written to its logs. Parsing refuses a callback that has one already.
+export const buildCallbackUrl = (callbackUrl: string, response: DappResponse): string =>
+  `${callbackUrl}#response=${encodeURIComponent(encodeBase64Url(JSON.stringify(response)))}`;
 
 // Test and SDK helper: builds a request link from a payload, signed when a connect session is given.
 export const buildDappRequestUrl = (payload: RequestPayload, session?: { id: string; key: string }): string => {

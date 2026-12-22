@@ -3,7 +3,7 @@ import { fromBase64 } from '@cosmjs/encoding';
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode } from '../core/errors';
 import { decodeBase64Url } from '../deeplink/base64url';
-import { getCallbackOrigin, getQueryParam, isAdenaLink } from '../deeplink/dapp-protocol';
+import { getCallbackOrigin, getFragmentParam, getQueryParam, isAdenaLink } from '../deeplink/dapp-protocol';
 import { DappMetadata, DappResponse } from '../domain/dapp';
 import { isUsableRelayPublicKey, RELAY_KEY_BYTES, relayTopicOf } from './relay-crypto';
 
@@ -173,7 +173,7 @@ export const relayCallbackTopic = (url: string): string | null => {
 // Reads back an answer built by buildCallbackUrl on a relayCallbackUrl.
 export const parseRelayCallbackUrl = (url: string): { topic: string; response: DappResponse } | null => {
   const topic = relayCallbackTopic(url);
-  const encoded = topic ? getQueryParam(url, 'response') : null;
+  const encoded = topic ? getFragmentParam(url, 'response') : null;
 
   if (!topic || !encoded) {
     return null;

@@ -14,7 +14,7 @@ import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers
 const ORIGIN = 'https://dapp.example.com';
 
 const readResponse = (callbackUrl: string | null) =>
-  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '')));
+  JSON.parse(decodeBase64Url(decodeURIComponent(new URLSearchParams(new URL(callbackUrl ?? '').hash.slice(1)).get('response') ?? '')));
 
 const codeOf = async (run: () => unknown) => {
   const error = await catchError(run);
