@@ -7,4 +7,6 @@ export const APP_CONFIG = {
   dappRequestMaxBytes: 64 * 1024,
   // How long an answered dApp request is remembered at least; a transaction request cannot outlive it.
   dappRequestTtlMs: 24 * 60 * 60 * 1000,
+  // How long reviewed dApp content must be on screen before it can be approved.
+  dappApproveDelayMs: 1000,
 } as const;

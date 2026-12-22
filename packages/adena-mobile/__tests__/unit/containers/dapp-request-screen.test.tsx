@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Linking, Platform } from 'react-native';
 
 import { DappRequestPage, DappRequestPageProps } from '../../../src/components/pages';
+import { APP_CONFIG } from '../../../src/config/app';
 import { DappRequestScreen } from '../../../src/containers/main/dapp-request-screen';
 import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/core/errors';
 import { LedgerError, LedgerErrorKind } from '../../../src/crypto/ledger/ledger-errors';
@@ -946,5 +947,35 @@ describe('DappRequestScreen after a rejection on the Ledger', () => {
     expect(useDappRequestStore.getState().active).not.toBeNull();
     expect(navigation.goBack).not.toHaveBeenCalled();
     expect(openURL).not.toHaveBeenCalled();
+  });
+});
+
+describe('DappRequestScreen approval delay', () => {
+  const config = APP_CONFIG as { dappApproveDelayMs: number };
+
+  beforeEach(() => resetStores());
+
+  afterEach(() => {
+    config.dappApproveDelayMs = 0;
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('cannot connect during the first second', async () => {
+    const { env } = await setupWallet();
+
+    activate();
+    jest.useFakeTimers();
+    config.dappApproveDelayMs = 1000;
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+    expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
   });
 });

@@ -345,8 +345,11 @@ describe('useDappRequestFlow', () => {
     const insufficient = new AppError(AppErrorCode.INSUFFICIENT_BALANCE, 'Insufficient GNOT for the network fee and storage deposit');
 
     beforeEach(() => {
+      const listeners: ((state: AppStateStatus) => void)[] = [];
+
+      appStateListener = state => listeners.forEach(listener => listener(state));
       jest.spyOn(AppState, 'addEventListener').mockImplementation((_, listener) => {
-        appStateListener = listener as (state: AppStateStatus) => void;
+        listeners.push(listener as (state: AppStateStatus) => void);
         return { remove: jest.fn() } as unknown as ReturnType<typeof AppState.addEventListener>;
       });
     });

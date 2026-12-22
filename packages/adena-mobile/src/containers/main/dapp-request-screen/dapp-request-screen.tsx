@@ -124,7 +124,7 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
 
     setInFlight(true);
     // Wrapped so a request without a callback (null URL) still counts as approved.
-    const outcome = await (request.method === DappMethod.CONNECT ? flow.approve() : withTransactionAuth(flow.approve))
+    const outcome = await flow.approve(request.method === DappMethod.CONNECT ? undefined : withTransactionAuth)
       .then(callbackUrl => ({ approved: { callbackUrl } }), (error: unknown) => ({ approved: null, error }));
     const { approved } = outcome;
 

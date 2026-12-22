@@ -1,13 +1,15 @@
-import { APP_CONFIG } from '../../../src/config/app';
+// The shipped values, not the ones the suites run with.
+const { APP_CONFIG: shipped } = jest.requireActual<typeof import('../../../src/config/app')>('../../../src/config/app');
 
 describe('APP_CONFIG', () => {
   it('holds the expected app constants', () => {
-    expect(APP_CONFIG).toEqual({
+    expect(shipped).toEqual({
       deepLinkScheme: 'adena',
       autoLockMs: 300_000,
       mnemonicStrength: 256,
       dappRequestMaxBytes: 65_536,
       dappRequestTtlMs: 86_400_000,
+      dappApproveDelayMs: 1_000,
     });
   });
 });
