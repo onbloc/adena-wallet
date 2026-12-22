@@ -1,3 +1,4 @@
+import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
 import { TransactionFee } from './transaction';
 
@@ -59,16 +60,40 @@ export const storageDepositOf = (estimate: StorageDepositEstimate): string | nul
 
 export const DEFAULT_FEE_SELECTION: FeeSelection = { tier: FeeTier.AVERAGE, adjustment: 1 };
 
+export const INVALID_GAS_MULTIPLIER_MESSAGE = 'Enter a multiplier greater than 0';
+
+const isMultiplier = (value: number): boolean => Number.isFinite(value) && value > 0;
+
+// The typed custom multiplier, or null when it is not a positive number. Comma-decimal locales type "1,5".
+export const parseGasMultiplier = (text: string): number | null => {
+  const normalized = text.trim().replace(',', '.');
+  const value = /^(\d+(\.\d*)?|\.\d+)$/.test(normalized) ? Number(normalized) : NaN;
+
+  return isMultiplier(value) ? value : null;
+};
+
 export interface ComputedFee extends TransactionFee {
   // True when the budget is below the simulated usage and the tx would run out of gas.
   tooLow: boolean;
 }
 
+export const OVERSIZED_GAS_MULTIPLIER_MESSAGE = 'Multiplier is too large';
+
+// tm2 carries gas_wanted and coin amounts as int64.
+const MAX_INT64 = '9223372036854775807';
+
+export const fitsTransaction = ({ gasWanted, gasFee }: TransactionFee): boolean =>
+  [gasWanted, parseCoin(gasFee)?.amount].every(value => value !== undefined && new BigNumber(value).isLessThanOrEqualTo(MAX_INT64));
+
 export const computeFee = (estimate: FeeEstimate, selection: FeeSelection): ComputedFee => {
   const { policy } = estimate;
   const tierRate = selection.tier === FeeTier.CUSTOM ? 1 : policy.tierRates[selection.tier];
-  const adjustment = Number.isFinite(selection.adjustment) && selection.adjustment > 0 ? selection.adjustment : 1;
-  const rate = tierRate * adjustment;
+
+  if (!isMultiplier(selection.adjustment)) {
+    throw new Error(INVALID_GAS_MULTIPLIER_MESSAGE);
+  }
+
+  const rate = tierRate * selection.adjustment;
   const baseGas = new BigNumber(estimate.gasUsed).multipliedBy(policy.gasMargin);
   const budget = policy.rateTarget === FeeRateTarget.GAS
     ? baseGas.multipliedBy(rate).integerValue(BigNumber.ROUND_DOWN)

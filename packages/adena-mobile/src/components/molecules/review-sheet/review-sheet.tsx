@@ -55,7 +55,7 @@ export const ReviewSheet = ({ visible, title, rows, fee, totals, error, confirmL
         {totals}
         {error && <InlineAlert tone='error' title='Transaction failed' description={error} />}
       </ScrollView>
-      <Button label={confirmLabel} loadingLabel='Broadcasting…' loading={confirming} disabled={fee.tooLow} onPress={onConfirm} testID='review-confirm' />
+      <Button label={confirmLabel} loadingLabel='Broadcasting…' loading={confirming} disabled={fee.tooLow || Boolean(fee.customError)} onPress={onConfirm} testID='review-confirm' />
     </BottomSheet>
   );
 };

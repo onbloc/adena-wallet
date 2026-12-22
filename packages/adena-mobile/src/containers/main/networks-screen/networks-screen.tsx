@@ -6,6 +6,7 @@ import { useContainer } from '../../../di/container-provider';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
+import { isBlockedRpcUrl } from '../../../utils/rpc-url';
 
 export const NetworksScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Networks'>): ReactElement => {
   const { networkService } = useContainer();
@@ -30,10 +31,11 @@ export const NetworksScreen = ({ navigation }: NativeStackScreenProps<MainStackP
       networks={networks.map(network => ({
         id: network.id,
         name: network.networkName,
-        detail: `${network.chainName} · ${network.chainId}`,
+        detail: isBlockedRpcUrl(network.rpcUrl) ? 'RPC URL must use https. Tap to remove.' : `${network.chainName} · ${network.chainId}`,
         selected: network.id === current.id,
         isCustom: network.isCustom,
         isTestnet: !network.isMainnet,
+        blocked: isBlockedRpcUrl(network.rpcUrl),
       }))}
       onSelect={handleSelect}
       onRemove={handleRemove}

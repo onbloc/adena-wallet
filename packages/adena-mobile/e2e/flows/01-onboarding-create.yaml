@@ -101,16 +101,16 @@ tags: [onboarding, smoke]
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: password-submit
-- assertVisible: Password must be 8~256 characters
+- assertVisible: Password must be 12~256 characters
 - tapOn:
     id: password-input
 - eraseText: 40
-- inputText: password1
+- inputText: password1234
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: password-confirm
 - eraseText: 40
-- inputText: password1
+- inputText: password1234
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: password-submit

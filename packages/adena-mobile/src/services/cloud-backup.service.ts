@@ -686,7 +686,8 @@ export class CloudBackupService {
 
   private snapshot(walletPassword: string, backupId: string, revision: number): Promise<{ content: BackupContent; fingerprint: string; addressLabel?: string }> {
     return this.accountService.runExclusive(async () => {
-      const vault = await this.vaultService.open(walletPassword);
+      // A lock may have landed since the request: the backup goes on, but must not cache a key behind it.
+      const vault = await this.vaultService.open(walletPassword, { refreshOnly: true });
 
       // The list can trail the committed HD layout after a failed list write; the rows must match what a rebuild gives.
       await this.walletService.followRecordedHdIndexes(vault.keyrings);

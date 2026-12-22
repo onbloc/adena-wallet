@@ -33,11 +33,11 @@ describe('CreatePasswordPage', () => {
   });
 
   it('shows validation messages without a biometric switch', async () => {
-    const page = props({ passwordError: 'Use at least 8 characters', confirmError: 'Passwords do not match' });
+    const page = props({ passwordError: 'Use at least 12 characters', confirmError: 'Passwords do not match' });
 
     await renderPage(<CreatePasswordPage {...page} />);
 
-    expect(screen.getByText('Use at least 8 characters')).toBeTruthy();
+    expect(screen.getByText('Use at least 12 characters')).toBeTruthy();
     expect(screen.getByText('Passwords do not match')).toBeTruthy();
     expect(screen.queryByRole('switch')).toBeNull();
   });
