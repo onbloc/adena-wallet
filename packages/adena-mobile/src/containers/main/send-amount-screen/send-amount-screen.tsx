@@ -38,8 +38,6 @@ interface PreparedTransfer {
   account: Account;
   network: Network;
   token: Token;
-  // The token is neither the native coin nor in the curated list.
-  uncurated: boolean;
   toAddress: string;
   amount: string;
   memo: string;
@@ -165,8 +163,6 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       }
 
       const input = { account, network, token, toAddress, amount: baseAmount, memo };
-      // Read from the wallet's list: the chain's copy of the token does not carry the curated flag.
-      const uncurated = !token.isNative && !wallet.allTokens.some(item => item.id === token.id && item.networkId === network.id && item.listed);
       const { draft, token: verified } = await transactionService.prepareTransfer(input);
       const estimate = await transactionService.estimateFee(draft, account, network);
       // Only a shortfall rules a tier out; any other failure keeps the default, and Confirm checks the funds again.
@@ -175,7 +171,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         .then(() => true, error => !isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)));
 
       // The review names the token as the chain does; the amount was entered with the same decimals.
-      return { ...input, token: verified, uncurated, draft, estimate, feeTier, replacement: transactionService.verifyReplacement(replacement, account, network) };
+      return { ...input, token: verified, draft, estimate, feeTier, replacement: transactionService.verifyReplacement(replacement, account, network) };
     },
   });
 
@@ -275,7 +271,9 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       return undefined;
     }
 
-    const { token: sent, amount: sentAmount, network: sentNetwork, toAddress: recipient, uncurated } = prepared;
+    const { token: sent, amount: sentAmount, network: sentNetwork, toAddress: recipient } = prepared;
+    // Follows the current list, not the one at Review time; the chain's copy of the token has no curated flag.
+    const uncurated = !sent.isNative && !wallet.allTokens.some(item => item.id === sent.id && item.networkId === sentNetwork.id && item.listed);
     const fee = totalFee(feeSelection.fee.gasFee, prepared.estimate.storageDeposit);
 
     return {
@@ -283,6 +281,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       amountParts: { value: formatTokenAmount(sentAmount, sent.decimals), symbol: sent.symbol },
       amountFiatLabel: fiatOf(sentAmount, sent),
       networkLabel: activityNetworkLabel(sentNetwork),
+      customChainId: sentNetwork.isCustom ? sentNetwork.chainId : undefined,
       tokenPath: uncurated ? tokenIdentityOf(sent) : undefined,
       recipientName: recipientNameOf(recipient, sentNetwork),
       recipientAddress: recipient,
@@ -292,7 +291,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       storageDepositUnknown: prepared.estimate.storageDepositUnknown,
       fee: feeSelection.selectorProps,
     };
-  }, [feeSelection.fee, feeSelection.selectorProps, prepared, recipientNameOf, fiatOf, feeLabelOf]);
+  }, [feeSelection.fee, feeSelection.selectorProps, prepared, recipientNameOf, fiatOf, feeLabelOf, wallet.allTokens]);
 
   const reviewing = prepared !== null;
 

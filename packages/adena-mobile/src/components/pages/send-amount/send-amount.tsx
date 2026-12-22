@@ -30,6 +30,8 @@ export interface TransferReview {
   amountFiatLabel?: string;
   // Network the transfer is broadcast on.
   networkLabel: string;
+  // Set for a user-added network, whose name may copy a built-in one.
+  customChainId?: string;
   // Full key of a token outside the curated list; absent for curated tokens and the native coin.
   tokenPath?: string;
   recipientName?: string;
@@ -315,9 +317,16 @@ const SendReview = ({ review, confirming, error, onConfirm, onBack }: SendReview
             <Text variant='row' numberOfLines={1} style={styles.reviewRowText}>{review.fromName}</Text>
           </View>
         )}
-        <View accessible accessibilityLabel={`Network, ${review.networkLabel}`} style={[styles.reviewRow, styles.reviewRowBreakable]}>
+        <View
+          accessible
+          accessibilityLabel={['Network', review.networkLabel, ...(review.customChainId ? ['Custom', `chain ID ${review.customChainId}`] : [])].join(', ')}
+          style={[styles.reviewRow, styles.reviewRowBreakable]}
+        >
           <Text variant='meta' color='secondary'>Network</Text>
-          <Text variant='row' align='right' style={styles.reviewRowNetwork}>{review.networkLabel}</Text>
+          <View style={styles.reviewRowNetwork}>
+            <Text variant='row' align='right'>{review.networkLabel}</Text>
+            {review.customChainId && <Text variant='meta' color='secondary' align='right'>{`Custom · ${review.customChainId}`}</Text>}
+          </View>
         </View>
         {review.tokenPath && (
           <View accessible accessibilityLabel={`Token path, ${review.tokenPath}, Unverified`} style={[styles.reviewRow, styles.reviewRowBreakable]}>
