@@ -3,9 +3,10 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React, { ComponentType, ReactElement } from 'react';
-import { AppState, AppStateStatus, Text } from 'react-native';
+import { Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { ScreenshotWarningHost } from '../../../src/app/screenshot-warning-host';
 import { SHEET_EXIT_MS, SHEET_ROUTE, SheetScreen } from '../../../src/components/molecules';
 import { RecoveryPhraseScreen } from '../../../src/containers/main/recovery-phrase-screen';
 import { BackupPhraseScreen } from '../../../src/containers/onboarding/backup-phrase-screen';
@@ -44,6 +45,7 @@ const renderStack = async (env: TestEnv): Promise<void> => {
               <Stack.Screen name={SHEET_ROUTE} component={SheetScreen as ComponentType} />
             </Stack.Navigator>
           </NavigationContainer>
+          <ScreenshotWarningHost />
         </QueryClientProvider>
       </ContainerProvider>
     </SafeAreaProvider>,
@@ -100,15 +102,15 @@ describe('screenshot warning across the navigation stack', () => {
     jest.restoreAllMocks();
   });
 
-  it('warns once, for the screen in front, when the phrase screen below also shows the words', async () => {
+  it('warns once when both stacked screens show the words, and not again after going back', async () => {
     await onboardingToFinishSheet();
 
     await takeScreenshot();
-    await press('verify-finish-back');
-    await wait();
     expect(warnings()).toBe(1);
 
     await acknowledge();
+    await press('verify-finish-back');
+    await wait();
     await act(async () => navigationRef.goBack());
     await wait();
 
@@ -116,30 +118,20 @@ describe('screenshot warning across the navigation stack', () => {
     expect(warnings()).toBe(0);
   });
 
-  it('moves on from the onboarding verification only after the warning is acknowledged', async () => {
+  it('keeps the warning while the onboarding verification moves on', async () => {
     await onboardingToFinishSheet();
     await takeScreenshot();
 
     await confirmFinishSheet();
-    expect(warnings()).toBe(1);
-    expect(routeNames()).toEqual(['Main', 'BackupPhrase', 'VerifyPhrase']);
-
-    await acknowledge();
-    await wait();
 
     expect(routeNames()).toEqual(['Main', 'BackupPhrase', 'VerifyPhrase', AFTER_WALLET_SETUP]);
+    expect(warnings()).toBe(1);
+
+    await acknowledge();
+    expect(warnings()).toBe(0);
   });
 
-  it.each([
-    ['', false],
-    [', also after the app was left to delete the image', true],
-  ])('returns from the backup verification only after the warning is acknowledged%s', async (_name, leavesApp) => {
-    const listeners: ((state: AppStateStatus) => void)[] = [];
-
-    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
-      listeners.push(handler as (state: AppStateStatus) => void);
-      return { remove: jest.fn() } as never;
-    });
+  it('keeps the warning after the backup verification returns to the main screen', async () => {
     const { env, account } = await setupWallet();
 
     env.container.backupReminder.require(account.keyringId);
@@ -156,18 +148,9 @@ describe('screenshot warning across the navigation stack', () => {
     await takeScreenshot();
 
     await confirmFinishSheet();
-    expect(warnings()).toBe(1);
-    expect(routeNames()).toEqual(['Main', 'RecoveryPhrase']);
-
-    if (leavesApp) {
-      await act(async () => listeners.forEach(listener => listener('background')));
-      await act(async () => listeners.forEach(listener => listener('active')));
-    }
-
-    await acknowledge();
-    await wait();
 
     expect(routeNames()).toEqual(['Main']);
     expect(env.container.backupReminder.getKeyringId()).toBeNull();
+    expect(warnings()).toBe(1);
   });
 });

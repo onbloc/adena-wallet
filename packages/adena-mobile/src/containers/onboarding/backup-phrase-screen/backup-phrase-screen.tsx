@@ -13,7 +13,8 @@ export const BackupPhraseScreen = ({ navigation, route }: NativeStackScreenProps
   const [revealed, setRevealed] = useState(false);
   const { hidden, reveal } = useHideWhenInactive();
   const clipboard = useSensitiveClipboard();
-  const { warning: screenshotWarning } = useScreenshotWarning(navigation, route.key, revealed && !hidden && Boolean(mnemonic));
+
+  useScreenshotWarning(navigation, route.key, revealed && !hidden && Boolean(mnemonic));
 
   const handleReveal = (): void => {
     setRevealed(true);
@@ -35,17 +36,14 @@ export const BackupPhraseScreen = ({ navigation, route }: NativeStackScreenProps
   const handleContinue = (): void => navigation.navigate('VerifyPhrase');
 
   return (
-    <>
-      <BackupPhrasePage
-        words={mnemonic?.split(' ') ?? []}
-        masked={!revealed || hidden}
-        onReveal={handleReveal}
-        onCopy={handleCopy}
-        canContinue={revealed}
-        onContinue={handleContinue}
-        onBack={navigation.goBack}
-      />
-      {screenshotWarning}
-    </>
+    <BackupPhrasePage
+      words={mnemonic?.split(' ') ?? []}
+      masked={!revealed || hidden}
+      onReveal={handleReveal}
+      onCopy={handleCopy}
+      canContinue={revealed}
+      onContinue={handleContinue}
+      onBack={navigation.goBack}
+    />
   );
 };

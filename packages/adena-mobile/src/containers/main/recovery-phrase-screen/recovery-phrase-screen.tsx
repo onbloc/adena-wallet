@@ -32,7 +32,8 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
   const clipboard = useSensitiveClipboard();
   const { clear: clearClipboard } = clipboard;
   const quiz = usePhraseQuiz(words ?? NO_WORDS);
-  const { warning: screenshotWarning, afterWarning } = useScreenshotWarning(navigation, route.key, words !== undefined);
+
+  useScreenshotWarning(navigation, route.key, words !== undefined);
 
   useEffect(() => {
     verifyingRef.current = verifying;
@@ -130,44 +131,37 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
     if (finishRef.current) {
       backupReminder.clear(keyringId);
       bumpRevision();
-      // Only leaving waits for a screenshot warning: the backup counts even if the app is left meanwhile.
-      afterWarning(() => navigation.popTo('Main'));
+      navigation.popTo('Main');
     }
   };
 
   if (verifying && words) {
     return (
-      <>
-        <VerifyPhrasePage
-          slots={quiz.slots}
-          chips={quiz.chips}
-          onPickChip={quiz.pick}
-          onClearSlot={quiz.clear}
-          incorrect={quiz.complete && !quiz.correct}
-          canContinue={quiz.correct}
-          onContinue={handleOpenFinish}
-          onBack={() => setVerifying(false)}
-          finishSheet={{ visible: finishVisible, onBack: () => setFinishVisible(false), onContinue: handleFinish, onDismissed: handleFinishDismissed }}
-        />
-        {screenshotWarning}
-      </>
+      <VerifyPhrasePage
+        slots={quiz.slots}
+        chips={quiz.chips}
+        onPickChip={quiz.pick}
+        onClearSlot={quiz.clear}
+        incorrect={quiz.complete && !quiz.correct}
+        canContinue={quiz.correct}
+        onContinue={handleOpenFinish}
+        onBack={() => setVerifying(false)}
+        finishSheet={{ visible: finishVisible, onBack: () => setFinishVisible(false), onContinue: handleFinish, onDismissed: handleFinishDismissed }}
+      />
     );
   }
 
   return (
-    <>
-      <RecoveryPhrasePage
-        words={words}
-        onOpenPasswordSheet={backupFlow ? reveal.open : (): void => setPrivacyVisible(true)}
-        passwordSheet={reveal.sheetProps}
-        onCopy={handleCopy}
-        onBack={navigation.goBack}
-        privacySheet={backupFlow
-          ? undefined
-          : { visible: privacyVisible, onClose: () => setPrivacyVisible(false), onView: handleView }}
-        onContinue={backupFlow ? (): void => setVerifying(true) : undefined}
-      />
-      {screenshotWarning}
-    </>
+    <RecoveryPhrasePage
+      words={words}
+      onOpenPasswordSheet={backupFlow ? reveal.open : (): void => setPrivacyVisible(true)}
+      passwordSheet={reveal.sheetProps}
+      onCopy={handleCopy}
+      onBack={navigation.goBack}
+      privacySheet={backupFlow
+        ? undefined
+        : { visible: privacyVisible, onClose: () => setPrivacyVisible(false), onView: handleView }}
+      onContinue={backupFlow ? (): void => setVerifying(true) : undefined}
+    />
   );
 };

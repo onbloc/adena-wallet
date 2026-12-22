@@ -28,7 +28,8 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
   const [submitting, setSubmitting] = useState(false);
   const { hidden, reveal } = useHideWhenInactive();
   const submittingRef = useRef(false);
-  const { warning: screenshotWarning, afterWarning } = useScreenshotWarning(navigation, route.key, !hidden && secret.trim() !== '');
+
+  useScreenshotWarning(navigation, route.key, !hidden && secret.trim() !== '');
 
   const submit = async (): Promise<void> => {
     if (!secret.trim() || submittingRef.current) {
@@ -48,12 +49,11 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
 
       bumpRevision();
       showToast(`${account.name} imported`, 'success');
-      // Leaving would take a pending screenshot warning with it.
-      afterWarning(() => whenOnTop(() => {
+      whenOnTop(() => {
         accountService.selectAccount(account.id);
         bumpRevision();
         navigation.popToTop();
-      }));
+      });
     }
     catch (submitError) {
       setError(toErrorMessage(submitError));
@@ -85,24 +85,21 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
     : mode === SecretImportMode.MNEMONIC ? 'Import recovery phrase' : 'Import private key';
 
   return (
-    <>
-      <ImportWalletPage
-        title={title}
-        mode={mode}
-        onChangeMode={fixedMode === undefined ? handleChangeMode : undefined}
-        secret={secret}
-        onChangeSecret={handleChangeSecret}
-        hidden={hidden}
-        onReveal={reveal}
-        accountName={accountName}
-        onChangeAccountName={setAccountName}
-        error={error}
-        submitting={submitting}
-        submitLabel='Import'
-        onSubmit={submit}
-        onBack={navigation.goBack}
-      />
-      {screenshotWarning}
-    </>
+    <ImportWalletPage
+      title={title}
+      mode={mode}
+      onChangeMode={fixedMode === undefined ? handleChangeMode : undefined}
+      secret={secret}
+      onChangeSecret={handleChangeSecret}
+      hidden={hidden}
+      onReveal={reveal}
+      accountName={accountName}
+      onChangeAccountName={setAccountName}
+      error={error}
+      submitting={submitting}
+      submitLabel='Import'
+      onSubmit={submit}
+      onBack={navigation.goBack}
+    />
   );
 };

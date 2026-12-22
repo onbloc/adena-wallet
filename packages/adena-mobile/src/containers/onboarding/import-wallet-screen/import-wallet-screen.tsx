@@ -19,7 +19,8 @@ export const ImportWalletScreen = ({ navigation, route }: NativeStackScreenProps
   const [error, setError] = useState<string>();
   const { hidden, reveal } = useHideWhenInactive();
   const showToast = useToastStore(state => state.show);
-  const { warning: screenshotWarning } = useScreenshotWarning(navigation, route.key, !hidden && phrase.trim() !== '');
+
+  useScreenshotWarning(navigation, route.key, !hidden && phrase.trim() !== '');
 
   const handleChangePhrase = (value: string): void => {
     setPhrase(value);
@@ -55,19 +56,16 @@ export const ImportWalletScreen = ({ navigation, route }: NativeStackScreenProps
   };
 
   return (
-    <>
-      <ImportPhrasePage
-        phrase={phrase}
-        onChangePhrase={handleChangePhrase}
-        onPaste={handlePaste}
-        hidden={hidden}
-        onReveal={reveal}
-        error={error}
-        onOpenHelp={handleOpenHelp}
-        onSubmit={handleSubmit}
-        onBack={navigation.goBack}
-      />
-      {screenshotWarning}
-    </>
+    <ImportPhrasePage
+      phrase={phrase}
+      onChangePhrase={handleChangePhrase}
+      onPaste={handlePaste}
+      hidden={hidden}
+      onReveal={reveal}
+      error={error}
+      onOpenHelp={handleOpenHelp}
+      onSubmit={handleSubmit}
+      onBack={navigation.goBack}
+    />
   );
 };

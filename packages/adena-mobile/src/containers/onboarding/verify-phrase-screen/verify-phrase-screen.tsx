@@ -16,7 +16,8 @@ export const VerifyPhraseScreen = ({ navigation, route }: NativeStackScreenProps
   const quiz = usePhraseQuiz(phrase);
   const [finishVisible, setFinishVisible] = useState(false);
   const finishRef = useRef(false);
-  const { warning: screenshotWarning, afterWarning } = useScreenshotWarning(navigation, route.key, phrase.length > 0);
+
+  useScreenshotWarning(navigation, route.key, phrase.length > 0);
 
   const handleOpenFinish = (): void => {
     if (quiz.correct) {
@@ -35,24 +36,21 @@ export const VerifyPhraseScreen = ({ navigation, route }: NativeStackScreenProps
     if (finishRef.current) {
       finishRef.current = false;
       setPhraseSaved(true);
-      afterWarning(() => navigation.navigate(AFTER_WALLET_SETUP));
+      navigation.navigate(AFTER_WALLET_SETUP);
     }
   };
 
   return (
-    <>
-      <VerifyPhrasePage
-        slots={quiz.slots}
-        chips={quiz.chips}
-        onPickChip={quiz.pick}
-        onClearSlot={quiz.clear}
-        incorrect={quiz.complete && !quiz.correct}
-        canContinue={quiz.correct}
-        onContinue={handleOpenFinish}
-        onBack={navigation.goBack}
-        finishSheet={{ visible: finishVisible, onBack: () => setFinishVisible(false), onContinue: handleFinish, onDismissed: handleFinishDismissed }}
-      />
-      {screenshotWarning}
-    </>
+    <VerifyPhrasePage
+      slots={quiz.slots}
+      chips={quiz.chips}
+      onPickChip={quiz.pick}
+      onClearSlot={quiz.clear}
+      incorrect={quiz.complete && !quiz.correct}
+      canContinue={quiz.correct}
+      onContinue={handleOpenFinish}
+      onBack={navigation.goBack}
+      finishSheet={{ visible: finishVisible, onBack: () => setFinishVisible(false), onContinue: handleFinish, onDismissed: handleFinishDismissed }}
+    />
   );
 };

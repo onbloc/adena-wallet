@@ -54,7 +54,7 @@ export const RestoreBackupScreen = ({ navigation, route }: NativeStackScreenProp
         : { kind: 'loading' };
 
   // The phrase field exists only when no backup was found.
-  const { warning: screenshotWarning } = useScreenshotWarning(navigation, route.key, state.kind === 'empty' && !hidden && phrase.trim() !== '');
+  useScreenshotWarning(navigation, route.key, state.kind === 'empty' && !hidden && phrase.trim() !== '');
 
   const handleSelect = (id: string): void => {
     const backup = backups?.find(item => item.fileName === id);
@@ -76,26 +76,23 @@ export const RestoreBackupScreen = ({ navigation, route }: NativeStackScreenProp
   };
 
   return (
-    <>
-      <RestoreBackupPage
-        providerName={cloudProviderName(provider)}
-        state={state}
-        onSelect={handleSelect}
-        onRetry={() => backupsQuery.refetch()}
-        onBack={navigation.goBack}
-        phraseEntry={{
-          phrase,
-          onChangePhrase: (value) => {
-            setPhrase(value);
-            setPhraseError(undefined);
-          },
-          error: phraseError,
-          hidden,
-          onReveal: reveal,
-          onSubmit: handleSubmitPhrase,
-        }}
-      />
-      {screenshotWarning}
-    </>
+    <RestoreBackupPage
+      providerName={cloudProviderName(provider)}
+      state={state}
+      onSelect={handleSelect}
+      onRetry={() => backupsQuery.refetch()}
+      onBack={navigation.goBack}
+      phraseEntry={{
+        phrase,
+        onChangePhrase: (value) => {
+          setPhrase(value);
+          setPhraseError(undefined);
+        },
+        error: phraseError,
+        hidden,
+        onReveal: reveal,
+        onSubmit: handleSubmitPhrase,
+      }}
+    />
   );
 };
