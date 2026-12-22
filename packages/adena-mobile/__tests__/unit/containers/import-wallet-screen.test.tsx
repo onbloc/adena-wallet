@@ -7,7 +7,11 @@ import { renderScreen, resetStores } from '../../helpers/render-screen';
 import { TEST_MNEMONIC } from '../../helpers/test-container';
 
 describe('ImportWalletScreen', () => {
-  beforeEach(resetStores);
+  beforeEach(() => {
+    resetStores();
+    jest.mocked(Clipboard.getString).mockReset().mockResolvedValue('');
+    jest.mocked(Clipboard.setString).mockReset();
+  });
 
   it('rejects an invalid phrase and clears the error on edit', async () => {
     const { navigation } = await renderScreen(ImportWalletScreen);
@@ -56,6 +60,52 @@ describe('ImportWalletScreen', () => {
 
     await waitFor(() => expect(screen.getByDisplayValue(TEST_MNEMONIC)).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+  });
+
+  it.each([
+    ['as copied', TEST_MNEMONIC],
+    ['with line breaks and capitals', `\n${TEST_MNEMONIC.toUpperCase().replace(/ /g, '\n')}  `],
+  ])('clears the clipboard after pasting a phrase %s', async (_label, copied) => {
+    jest.mocked(Clipboard.getString).mockResolvedValue(copied);
+    await renderScreen(ImportWalletScreen);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Paste' }));
+
+    await waitFor(() => expect(Clipboard.setString).toHaveBeenCalledWith(''));
+  });
+
+  it('leaves a clipboard that changed after the paste', async () => {
+    jest.mocked(Clipboard.getString).mockResolvedValueOnce(TEST_MNEMONIC).mockResolvedValueOnce('something else');
+    await renderScreen(ImportWalletScreen);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Paste' }));
+
+    await waitFor(() => expect(Clipboard.getString).toHaveBeenCalledTimes(2));
+    expect(Clipboard.setString).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue(TEST_MNEMONIC)).toBeTruthy();
+  });
+
+  it('leaves the clipboard when the pasted text is not a recovery phrase', async () => {
+    jest.mocked(Clipboard.getString).mockResolvedValue('not a real phrase');
+    await renderScreen(ImportWalletScreen);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Paste' }));
+
+    await waitFor(() => expect(screen.getByDisplayValue('not a real phrase')).toBeTruthy());
+    expect(Clipboard.setString).not.toHaveBeenCalled();
+  });
+
+  it('keeps the pasted phrase when the clipboard cannot be cleared', async () => {
+    jest.mocked(Clipboard.getString).mockResolvedValue(TEST_MNEMONIC);
+    jest.mocked(Clipboard.setString).mockImplementationOnce(() => {
+      throw new Error('unavailable');
+    });
+    await renderScreen(ImportWalletScreen);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Paste' }));
+
+    await waitFor(() => expect(Clipboard.setString).toHaveBeenCalled());
+    expect(screen.getByDisplayValue(TEST_MNEMONIC)).toBeTruthy();
   });
 
   it('ignores an empty clipboard', async () => {

@@ -7,6 +7,7 @@ import { ImportPhrasePage } from '../../../components/pages';
 import { ADENA_LINKS } from '../../../config/endpoints';
 import { isValidMnemonic, normalizeMnemonic } from '../../../crypto/mnemonic';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
+import { wipeIfStillCopied } from '../../../hooks/use-sensitive-clipboard';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 import { useToastStore } from '../../../stores/toast.store';
@@ -29,6 +30,11 @@ export const ImportWalletScreen = ({ navigation }: NativeStackScreenProps<Onboar
     if (text.trim()) {
       reveal();
       handleChangePhrase(text.trim().split(/\s+/).join(' '));
+
+      if (isValidMnemonic(text)) {
+        // Compared as read, so spacing and capitals do not keep it on the clipboard.
+        await wipeIfStillCopied(text);
+      }
     }
   };
 

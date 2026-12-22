@@ -60,7 +60,7 @@ const cancelNativeExpiry = (): void => {
 // `unknown`: the clip could not be read (Android 10+ without input focus reads ''), so ownership is open.
 type WipeOutcome = 'wiped' | 'replaced' | 'unknown';
 
-const wipeIfStillCopied = async (value: string): Promise<WipeOutcome> => {
+export const wipeIfStillCopied = async (value: string): Promise<WipeOutcome> => {
   try {
     const current = await Clipboard.getString();
 
