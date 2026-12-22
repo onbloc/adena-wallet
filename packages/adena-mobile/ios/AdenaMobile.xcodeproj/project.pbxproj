@@ -23,6 +23,7 @@
 		C2E3F405162738495A6B7C01 /* AdenaQrImageScanner.mm in Sources */ = {isa = PBXBuildFile; fileRef = C2E3F405162738495A6B7C02 /* AdenaQrImageScanner.mm */; };
 		C2E3F405162738495A6B7C03 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C2E3F405162738495A6B7C04 /* Vision.framework */; };
 		D3F405162738495A6B7C8D01 /* AdenaLaunchNotification.mm in Sources */ = {isa = PBXBuildFile; fileRef = D3F405162738495A6B7C8D02 /* AdenaLaunchNotification.mm */; };
+		E4F5061728394A5B6C7D8E01 /* AdenaMonotonicClock.mm in Sources */ = {isa = PBXBuildFile; fileRef = E4F5061728394A5B6C7D8E02 /* AdenaMonotonicClock.mm */; };
 		E5B26D17A257A9AE12CE8A37 /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5181AA330E86C988E6E73B72 /* Inter-Regular.ttf */; };
 		ECA4983C50E9B365C922C917 /* Inter-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6C4A1DB47C2AE8F4B6C903CA /* Inter-SemiBold.ttf */; };
 		FC6ED7A59697E83834435615 /* Pods_AdenaMobile.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 774E251E300764F1DCD89B6F /* Pods_AdenaMobile.framework */; };
@@ -53,6 +54,7 @@
 		C2E3F405162738495A6B7C02 /* AdenaQrImageScanner.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AdenaQrImageScanner.mm; path = AdenaMobile/AdenaQrImageScanner.mm; sourceTree = "<group>"; };
 		C2E3F405162738495A6B7C04 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		D3F405162738495A6B7C8D02 /* AdenaLaunchNotification.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AdenaLaunchNotification.mm; path = AdenaMobile/AdenaLaunchNotification.mm; sourceTree = "<group>"; };
+		E4F5061728394A5B6C7D8E02 /* AdenaMonotonicClock.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AdenaMonotonicClock.mm; path = AdenaMobile/AdenaMonotonicClock.mm; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -84,6 +86,7 @@
 				B1D2E3F405162738495A6C05 /* AdenaStrictHttpRequest.h */,
 				B1D2E3F405162738495A6C04 /* AdenaStrictHttpRequest.m */,
 				D3F405162738495A6B7C8D02 /* AdenaLaunchNotification.mm */,
+				E4F5061728394A5B6C7D8E02 /* AdenaMonotonicClock.mm */,
 				A0C1D2E3F4051627384950A5 /* AdenaMobile.entitlements */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
@@ -155,6 +158,7 @@
 				13B07F871A680F5B00A75B9A /* Sources */,
 				13B07F8C1A680F5B00A75B9A /* Frameworks */,
 				13B07F8E1A680F5B00A75B9A /* Resources */,
+				A7C3E1F2B4D6089A1C2E3F40 /* Allow local networking in Debug builds */,
 				F1A5E0C2D3B4A59687706101 /* Copy Firebase config if present */,
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
 				00EEFC60759A1932668264C0 /* [CP] Embed Pods Frameworks */,
@@ -294,6 +298,23 @@
 			shellPath = /bin/bash;
 			shellScript = "set -euo pipefail\n\napp_frameworks_dir=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}\"\nmkdir -p \"${app_frameworks_dir}\"\n\nembed_frameworks_from() {\n  local source_dir=\"$1\"\n  [ -d \"${source_dir}\" ] || return 0\n\n  find \"${source_dir}\" -maxdepth 1 -type d -name \"*.framework\" -print0 | while IFS= read -r -d '' framework; do\n    framework_name=\"$(basename \"${framework}\")\"\n    destination=\"${app_frameworks_dir}/${framework_name}\"\n\n    if [ -e \"${destination}\" ]; then\n      continue\n    fi\n\n    # Xcode's Archive action writes EVERY SKIP_INSTALL=YES product into\n    # ${OBJROOT}/UninstalledProducts/${PLATFORM_NAME} -- not just Swift\n    # Package products. With CocoaPods + `use_frameworks!` (required for\n    # SPM mode), that folder also contains every pod's .framework,\n    # including STATIC ones (Expo modules, the Pods_<target> umbrella,\n    # ...). Embedding a static framework into the app bundle makes App\n    # Store validation fail with \"Invalid bundle structure ... binary\n    # file is not permitted\". Only ever embed real dynamic libraries.\n    #\n    # Internal binary name matches the .framework folder name minus the\n    # extension for every CocoaPods/SPM-built framework (all this script\n    # handles).\n    binary_name=\"${framework_name%.framework}\"\n    # Deliberate tradeoff: match `file -b` prose for \"dynamically linked\"\n    # rather than inspecting Mach-O magic bytes. Locale-independent in\n    # practice on Apple's `file`, but still a CLI string match.\n    file_description=\"\"\n    if [ -f \"${framework}/${binary_name}\" ]; then\n      file_description=\"$(file -b \"${framework}/${binary_name}\")\"\n    fi\n    # Do not use `file ... | grep -q` here. Under this script's\n    # `set -o pipefail`, `grep -q` exits after the first matching line of\n    # a multi-line universal-binary description, `file` receives SIGPIPE,\n    # and the otherwise-successful pipeline becomes false.\n    if [[ \"${file_description}\" != *\"dynamically linked\"* ]]; then\n      echo \"Skipping ${framework_name}: binary missing or not dynamically linked\"\n      continue\n    fi\n\n    echo \"Embedding Firebase SPM framework ${framework_name} (from ${source_dir})\"\n    rsync -av --delete \\\n      --filter \"- Headers\" \\\n      --filter \"- PrivateHeaders\" \\\n      --filter \"- Modules\" \\\n      \"${framework}\" \\\n      \"${app_frameworks_dir}\"\n\n    if [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ] && [ \"${CODE_SIGNING_REQUIRED:-}\" != \"NO\" ] && [ \"${CODE_SIGNING_ALLOWED:-}\" != \"NO\" ]; then\n      /usr/bin/codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY}\" ${OTHER_CODE_SIGN_FLAGS:-} --preserve-metadata=identifier,entitlements \"${destination}\"\n    fi\n  done\n}\n\n# Regular (simulator/device) builds put every Swift Package product for\n# the whole scheme's dependency graph into one shared folder.\nembed_frameworks_from \"${BUILT_PRODUCTS_DIR}/PackageFrameworks\"\n\n# Xcode's Archive action (ONLY_ACTIVE_ARCH=NO, DEPLOYMENT_POSTPROCESSING=YES)\n# never populates PackageFrameworks. It stages build products under\n# ${OBJROOT}/UninstalledProducts/${PLATFORM_NAME} instead -- and that\n# folder is NOT SPM-only: Archive writes every SKIP_INSTALL=YES product\n# there, which under CocoaPods + use_frameworks! (required for SPM mode)\n# includes every pod .framework (dynamic Firebase SPM products and static\n# pods alike). Without this fallback, Archive embeds zero Firebase SPM\n# frameworks and the app crashes at launch (missing-library dyld). The\n# filter inside embed_frameworks_from keeps only dynamically linked\n# binaries so static CocoaPods frameworks are not copied into the app\n# bundle (App Store \"Invalid bundle structure\").\nembed_frameworks_from \"${OBJROOT}/UninstalledProducts/${PLATFORM_NAME}\"\n";
 		};
+		A7C3E1F2B4D6089A1C2E3F40 /* Allow local networking in Debug builds */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Allow local networking in Debug builds";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nplist=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\nkey=\":NSAppTransportSecurity:NSAllowsLocalNetworking\"\ntest -f \"$plist\"\n# Local nodes are reached over http in Debug only; other builds must not carry the key.\n/usr/libexec/PlistBuddy -c \"Delete $key\" \"$plist\" 2>/dev/null || true\nif [ \"$CONFIGURATION\" = \"Debug\" ]; then\n  /usr/libexec/PlistBuddy -c \"Add $key bool true\" \"$plist\"\nelif /usr/libexec/PlistBuddy -c \"Print $key\" \"$plist\" >/dev/null 2>&1; then\n  echo \"error: NSAllowsLocalNetworking is allowed only in Debug builds\"\n  exit 1\nfi\n";
+			showEnvVarsInLog = 0;
+		};
 		C38B50BA6285516D6DCD4F65 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -384,6 +405,7 @@
 				B1D2E3F405162738495A6C01 /* AdenaStrictHttp.mm in Sources */,
 				B1D2E3F405162738495A6C03 /* AdenaStrictHttpRequest.m in Sources */,
 				D3F405162738495A6B7C8D01 /* AdenaLaunchNotification.mm in Sources */,
+				E4F5061728394A5B6C7D8E01 /* AdenaMonotonicClock.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

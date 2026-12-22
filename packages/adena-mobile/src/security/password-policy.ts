@@ -1,11 +1,10 @@
 import zxcvbn from 'zxcvbn';
 
-// Mirrors the extension (common/utils/password-utils.ts, validation-password.ts):
-// zxcvbn score 2+ is required, 3+ reads as strong. Length bounds match its 8~256 rule.
-export const PASSWORD_MIN_LENGTH = 8;
+// Shared by the wallet and backup passwords: copied data can be guessed offline.
+// Applies to new passwords only, never to unlocking.
+export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 256;
-const MIN_VALID_SCORE = 2;
-const STRONG_SCORE = 3;
+const MIN_VALID_SCORE = 3;
 
 export const PasswordStrength = {
   WEAK: 'weak',
@@ -34,23 +33,8 @@ export const PASSWORD_ISSUE_MESSAGE: Record<PasswordIssue, string> = {
   EQUAL_CHANGE_PASSWORD: 'You can’t use your current password',
 };
 
-export interface PasswordEvaluation {
-  score: number;
-  strength: PasswordStrength;
-  valid: boolean;
-}
-
-export const evaluatePassword = (password: string): PasswordEvaluation => {
-  const { score } = zxcvbn(password);
-  const strength = score >= STRONG_SCORE
-    ? PasswordStrength.STRONG
-    : score >= MIN_VALID_SCORE ? PasswordStrength.MEDIUM : PasswordStrength.WEAK;
-
-  return { score, strength, valid: score >= MIN_VALID_SCORE };
-};
-
-// First rule a new password breaks, or null when it may be used.
-export const findPasswordIssue = (password: string, options: { confirm?: string; current?: string } = {}): PasswordIssue | null => {
+// The first part of the shared rule a password breaks.
+const findRuleIssue = (password: string): PasswordIssue | null => {
   if (!password) {
     return PasswordIssue.EMPTY;
   }
@@ -59,8 +43,36 @@ export const findPasswordIssue = (password: string, options: { confirm?: string;
     return PasswordIssue.WRONG_LENGTH;
   }
 
-  if (!evaluatePassword(password).valid) {
-    return PasswordIssue.TOO_SIMPLE;
+  return zxcvbn(password).score < MIN_VALID_SCORE ? PasswordIssue.TOO_SIMPLE : null;
+};
+
+// `strong` is above the minimum score. A rejected password is never labeled anything but weak.
+const rate = (password: string): { score: number; valid: boolean; strong: boolean } => {
+  const { score } = zxcvbn(password);
+  const valid = password.length >= PASSWORD_MIN_LENGTH && password.length <= PASSWORD_MAX_LENGTH && score >= MIN_VALID_SCORE;
+
+  return { score, valid, strong: valid && score > MIN_VALID_SCORE };
+};
+
+export interface PasswordEvaluation {
+  score: number;
+  strength: PasswordStrength;
+  valid: boolean;
+}
+
+export const evaluatePassword = (password: string): PasswordEvaluation => {
+  const { score, valid, strong } = rate(password);
+  const strength = !valid ? PasswordStrength.WEAK : strong ? PasswordStrength.STRONG : PasswordStrength.MEDIUM;
+
+  return { score, strength, valid };
+};
+
+// First rule a new password breaks, or null when it may be used.
+export const findPasswordIssue = (password: string, options: { confirm?: string; current?: string } = {}): PasswordIssue | null => {
+  const issue = findRuleIssue(password);
+
+  if (issue) {
+    return issue;
   }
 
   if (options.current !== undefined && password === options.current) {
@@ -73,11 +85,6 @@ export const findPasswordIssue = (password: string, options: { confirm?: string;
 
   return null;
 };
-
-// A backup file can be guessed offline without any attempt limit, so its password must be stronger
-// than the wallet password: 12+ characters and a zxcvbn score of 3+ ("safely unguessable").
-export const BACKUP_PASSWORD_MIN_LENGTH = 12;
-export const BACKUP_PASSWORD_MIN_SCORE = 3;
 
 export const BackupPasswordStrength = {
   WEAK: 'weak',
@@ -95,32 +102,22 @@ export interface BackupPasswordEvaluation {
 
 export const BACKUP_PASSWORD_ISSUE_MESSAGE: Record<PasswordIssue, string> = {
   ...PASSWORD_ISSUE_MESSAGE,
-  WRONG_PASSWORD_LENGTH: `Backup password must be ${BACKUP_PASSWORD_MIN_LENGTH}~${PASSWORD_MAX_LENGTH} characters`,
+  WRONG_PASSWORD_LENGTH: `Backup password must be ${PASSWORD_MIN_LENGTH}~${PASSWORD_MAX_LENGTH} characters`,
   PASSWORD_TOO_SIMPLE: 'Backup password is too easy to guess. Add more unrelated words or characters.',
 };
 
-// "weak" is exactly what the policy rejects, so the label never contradicts the submit result.
 export const evaluateBackupPassword = (password: string): BackupPasswordEvaluation => {
-  const { score } = zxcvbn(password);
-  const valid = password.length >= BACKUP_PASSWORD_MIN_LENGTH && password.length <= PASSWORD_MAX_LENGTH && score >= BACKUP_PASSWORD_MIN_SCORE;
-  const strength = !valid
-    ? BackupPasswordStrength.WEAK
-    : score > BACKUP_PASSWORD_MIN_SCORE ? BackupPasswordStrength.STRONG : BackupPasswordStrength.GOOD;
+  const { score, valid, strong } = rate(password);
+  const strength = !valid ? BackupPasswordStrength.WEAK : strong ? BackupPasswordStrength.STRONG : BackupPasswordStrength.GOOD;
 
   return { score, strength, valid };
 };
 
 export const findBackupPasswordIssue = (password: string, options: { confirm?: string } = {}): PasswordIssue | null => {
-  if (!password) {
-    return PasswordIssue.EMPTY;
-  }
+  const issue = findRuleIssue(password);
 
-  if (password.length < BACKUP_PASSWORD_MIN_LENGTH || password.length > PASSWORD_MAX_LENGTH) {
-    return PasswordIssue.WRONG_LENGTH;
-  }
-
-  if (zxcvbn(password).score < BACKUP_PASSWORD_MIN_SCORE) {
-    return PasswordIssue.TOO_SIMPLE;
+  if (issue) {
+    return issue;
   }
 
   if (options.confirm !== undefined && password !== options.confirm) {

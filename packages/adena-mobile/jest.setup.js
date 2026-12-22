@@ -13,6 +13,11 @@ globalThis.TextEncoder = globalThis.TextEncoder || TextEncoder;
 globalThis.TextDecoder = globalThis.TextDecoder || TextDecoder;
 
 jest.mock('react-native-keychain', () => ({}));
+// Follows Date.now so fake timers drive it; tests spy on it to move the two clocks apart.
+jest.mock('./src/native/NativeAdenaMonotonicClock', () => ({
+  __esModule: true,
+  default: { elapsedRealtimeMs: () => Date.now(), bootId: () => 'jest-boot' },
+}));
 jest.mock('@react-native-clipboard/clipboard', () => ({ setString: jest.fn(), getString: jest.fn(async () => '') }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 jest.mock('react-native-haptic-feedback', () => ({ trigger: jest.fn() }));

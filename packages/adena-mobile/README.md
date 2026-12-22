@@ -41,6 +41,10 @@ pnpm android
 After pulling changes that add native modules, reinstall pods / rebuild the native app; a JS bundle that
 imports a native module missing from the installed binary fails at startup.
 
+Custom networks may use `http://` RPC URLs (localhost or a private address) in debug builds only, so
+local nodes work. Release builds require `https://`; iOS also gets `NSAllowsLocalNetworking` only in
+Debug, added by an Xcode build phase rather than `Info.plist`.
+
 | Script | Purpose |
 | --- | --- |
 | `typecheck` | `tsc --noEmit` |
@@ -92,7 +96,7 @@ E2E_PLATFORM=ios pnpm e2e                 # force a platform when both are conne
 
 Settings → *iCloud backup* (iOS) / *Google Drive backup* (Android) saves an encrypted copy of every keyring (recovery phrases, private keys, account names and indices) to the user's own cloud. The welcome screen offers *Restore from iCloud / Google Drive*.
 
-* **Encryption**: the vault cipher (scrypt + XChaCha20-Poly1305) with a separate *backup password* and a costlier scrypt (`N = 2^17`, `src/security/backup-codec.ts`). The file faces unlimited offline guessing, so the backup password has its own, stricter policy (12+ characters, zxcvbn score 3+), must differ from the wallet password, and is never stored (its fields opt out of iCloud Keychain / Google Password Manager autofill). Only the backup id, date and revision are readable without it; all three are checked against the encrypted copy. KDF parameters read from a file are capped at `N = 2^18` (256 MiB), and the envelope (salt, nonce, ciphertext) and the account layout (indices below 2^31, at most 100 keyrings / 1000 accounts, names up to 256 characters) are validated before any key is derived or any vault is written; a damaged file is never counted as a wrong password.
+* **Encryption**: the vault cipher (scrypt + XChaCha20-Poly1305) with a separate *backup password* and a costlier scrypt (`N = 2^17`, `src/security/backup-codec.ts`). The file faces unlimited offline guessing, so the backup password follows the same rule as a new wallet password (12+ characters, zxcvbn score 3+), must differ from the wallet password, and is never stored (its fields opt out of iCloud Keychain / Google Password Manager autofill). Only the backup id, date and revision are readable without it; all three are checked against the encrypted copy. KDF parameters read from a file are capped at `N = 2^18` (256 MiB), and the envelope (salt, nonce, ciphertext) and the account layout (indices below 2^31, at most 100 keyrings / 1000 accounts, names up to 256 characters) are validated before any key is derived or any vault is written; a damaged file is never counted as a wrong password.
 * **Storage**: `CloudBackupStore` (`src/repositories/cloud-backup/`) over the `AdenaCloudBackup` TurboModule (`src/native/NativeAdenaCloudBackup.ts`), one file per wallet: `adena-backup-<id>.json`.
   * iOS: `ios/AdenaMobile/AdenaCloudBackupStore.swift` + `AdenaCloudBackup.mm`, the app's iCloud container `Documents` folder. Info.plist declares no `NSUbiquitousContainers`, so iCloud Drive does not show the folder.
   * Android: `android/app/src/main/java/com/adena/cloudbackup/`, the Drive `appDataFolder` (hidden from the user's Drive) via Drive REST v3. The OAuth access token comes from the Google Identity Services Authorization API and never leaves native code.

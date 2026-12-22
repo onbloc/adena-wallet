@@ -6,9 +6,12 @@ import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/co
 import { buildDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
 import { ContainerProvider } from '../../../src/di/container-provider';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
-import { NOT_INCLUDED_MESSAGE, PENDING_POLL_INTERVAL_MS, usePendingBroadcast } from '../../../src/hooks/use-pending-broadcast';
+import { Network } from '../../../src/domain/network';
+import { BroadcastResult } from '../../../src/domain/transaction';
+import { NOT_INCLUDED_MESSAGE, PENDING_POLL_ATTEMPTS, PENDING_POLL_INTERVAL_MS, usePendingBroadcast } from '../../../src/hooks/use-pending-broadcast';
 import { queryKeys } from '../../../src/queries/query-keys';
 import { getNativeTokenFor } from '../../../src/resources';
+import { PendingReconciliation } from '../../../src/services/transaction.service';
 import { usePendingBroadcastStore } from '../../../src/stores/pending-broadcast.store';
 import { useToastStore } from '../../../src/stores/toast.store';
 import { connectSession } from '../../helpers/dapp-session';
@@ -69,8 +72,10 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
     const draft = await env.container.transactionService.createTransferDraft({ account, network, token: getNativeTokenFor(network), toAddress: address, amount: '1' });
     const priced = { ...draft, fee: { gasWanted: '100000', gasFee: '100ugnot' } };
     let reject: ((error: Error) => void) | undefined;
-    const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockImplementationOnce(() => new Promise((_resolve, fail) => {
+    let accept: ((result: BroadcastResult) => void) | undefined;
+    const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockImplementationOnce(() => new Promise((resolve, fail) => {
       reject = fail;
+      accept = resolve;
     }));
     const sent = catchError(() => env.container.transactionService.signAndBroadcast(priced, account, network, { replacePending: target, onSigned: hash => claim(hash, account, network) }));
 
@@ -82,6 +87,14 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
 
     return {
       hash: record.hashes[0],
+      succeed: async () => {
+        const accepted: BroadcastResult = { hash: record.hashes[0], height: '0', committed: false };
+
+        accept?.(accepted);
+        await sent;
+        broadcast.mockRestore();
+        return accepted;
+      },
       fail: async (): Promise<TransactionPendingError> => {
         reject?.(new Error('socket hang up'));
         const error = await sent;
@@ -119,7 +132,7 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
 
   const records = () => env.container.pendingBroadcastRepository.list(account.id, network.chainId);
 
-  return { ...env, account, network, address, show, screenHook, sendUnknown, sendHeld, dappApprove, settledToasts, invalidated, poll, records };
+  return { ...env, account, network, address, show, wrapper, screenHook, sendUnknown, sendHeld, dappApprove, settledToasts, invalidated, poll, records };
 };
 
 describe('usePendingBroadcast when another caller settles the watched tx', () => {
@@ -638,5 +651,228 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
     expect(second.onSettled).toHaveBeenCalledWith('committed');
     expect(env.settledToasts()).toEqual([]);
     expect(env.records()).toEqual([]);
+  });
+});
+
+describe('usePendingBroadcast when the network changes to another one on the same chain', () => {
+  beforeEach(() => {
+    usePendingBroadcastStore.setState({ entries: {} });
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  // A send is pending and the screen first watches it through a node that never answers.
+  const setupDeadNode = async () => {
+    const env = await setup();
+    const error = await env.sendUnknown();
+    const dead: Network = { ...env.network, id: 'custom:dead', rpcUrl: 'http://192.168.0.2', isCustom: true };
+    const service = env.container.transactionService;
+    const reconcile = service.reconcilePending.bind(service);
+    // Answers for the dead node, in call order; a test may hold one back.
+    const held: ((result: PendingReconciliation) => void)[] = [];
+    let hold = false;
+    const spy = jest.spyOn(service, 'reconcilePending').mockImplementation((account, network) => {
+      if (network.id !== dead.id) {
+        return reconcile(account, network);
+      }
+
+      return hold ? new Promise(resolve => held.push(resolve)) : Promise.resolve({ status: 'pending', settled: [] });
+    });
+    const hook = await renderHook(({ network }: { network: Network }) => usePendingBroadcast(env.account, network, jest.fn()), { wrapper: env.wrapper, initialProps: { network: dead } });
+    const commit = (): void => {
+      env.gno.state.transactions[error.hash] = 'committed';
+      env.gno.state.sequence = '4';
+    };
+
+    return {
+      ...env,
+      ...hook,
+      dead,
+      spy,
+      held,
+      commit,
+      holdNext: () => {
+        hold = true;
+      },
+    };
+  };
+
+  it.each([
+    ['while it is still checking', 1],
+    ['after it gave up', PENDING_POLL_ATTEMPTS],
+  ])('checks the pending send on the new network %s', async (_label, attempts) => {
+    const env = await setupDeadNode();
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS);
+      });
+    }
+
+    env.commit();
+    expect(env.result.current.canSend).toBe(false);
+    await act(async () => {
+      env.rerender({ network: env.network });
+    });
+    await env.poll();
+
+    expect(env.spy).toHaveBeenLastCalledWith(env.account, env.network);
+    expect(env.settledToasts()).toEqual([['Your previous transaction was confirmed.', 'success']]);
+    expect(env.result.current.canSend).toBe(true);
+  });
+
+  it.each<PendingReconciliation>([
+    { status: 'none', settled: [] },
+    { status: 'replaceable', target: { hashes: ['STALE'], sequence: '1' } as never, settled: [] },
+  ])('ignores a late $status result from the previous network', async (late) => {
+    const env = await setupDeadNode();
+
+    env.holdNext();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS);
+    });
+    expect(env.held).toHaveLength(1);
+    await act(async () => {
+      env.rerender({ network: env.network });
+    });
+    await act(async () => {
+      env.held[0](late);
+    });
+
+    expect(env.result.current.canSend).toBe(false);
+    expect(env.result.current.replacement).toBeUndefined();
+    expect(Object.values(usePendingBroadcastStore.getState().entries)).toMatchObject([{ phase: 'checking', network: { id: env.network.id } }]);
+
+    env.commit();
+    await env.poll();
+    expect(env.settledToasts()).toEqual([['Your previous transaction was confirmed.', 'success']]);
+    expect(env.result.current.canSend).toBe(true);
+    expect(env.held).toHaveLength(1);
+  });
+});
+
+describe('usePendingBroadcast when a broadcast returns after the network changed', () => {
+  beforeEach(() => {
+    usePendingBroadcastStore.setState({ entries: {} });
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  // The app's selected network is the default one; the send was prepared on another on the same chain.
+  const setupSwitch = async () => {
+    const env = await setup();
+    const old: Network = { ...env.network, id: 'custom:old', rpcUrl: 'https://old.example', isCustom: true };
+    const service = env.container.transactionService;
+    const reconcile = service.reconcilePending.bind(service);
+    const spy = jest.spyOn(service, 'reconcilePending').mockImplementation((account, network) =>
+      (network.id === old.id ? Promise.resolve({ status: 'pending', settled: [] }) : reconcile(account, network)));
+    const mount = async (network: Network) => renderHook((props: { network: Network }) => usePendingBroadcast(env.account, props.network, jest.fn()), { wrapper: env.wrapper, initialProps: { network } });
+    const entries = () => Object.values(usePendingBroadcastStore.getState().entries);
+    const usedIds = () => [...new Set(spy.mock.calls.map(([, network]) => network.id))];
+
+    return { ...env, old, spy, mount, entries, usedIds };
+  };
+
+  type Env = Awaited<ReturnType<typeof setupSwitch>>;
+  type Hook = Awaited<ReturnType<Env['mount']>>;
+  type Held = Awaited<ReturnType<Env['sendHeld']>>;
+
+  it.each([
+    ['times out', async (hook: Hook, held: Held, env: Env) => {
+      const error = await held.fail();
+
+      await act(async () => {
+        hook.result.current.track(error, env.account, env.old);
+      });
+    }],
+    ['is accepted', async (hook: Hook, held: Held, env: Env) => {
+      const result = await held.succeed();
+
+      await act(async () => {
+        hook.result.current.trackSubmitted(result, env.account, env.old);
+      });
+    }],
+  ])('keeps polling the new network when the original broadcast %s', async (_label, land) => {
+    const env = await setupSwitch();
+    const hook = await env.mount(env.old);
+    const held = await env.sendHeld((hash, account) => hook.result.current.claim(hash, account, env.old));
+
+    await act(async () => {
+      hook.rerender({ network: env.network });
+    });
+    await land(hook, held, env);
+    await env.poll();
+
+    expect(env.usedIds()).toEqual([env.network.id]);
+    env.gno.state.transactions[held.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.poll();
+    expect(hook.result.current.canSend).toBe(true);
+  });
+
+  it('uses the selected network when the switch happened before anything was journaled', async () => {
+    const env = await setupSwitch();
+    const hook = await env.mount(env.old);
+
+    await act(async () => {
+      hook.rerender({ network: env.network });
+    });
+    expect(env.entries()).toEqual([]);
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      hook.result.current.track(error, env.account, env.old);
+    });
+    await env.poll();
+
+    expect(env.usedIds()).toEqual([env.network.id]);
+  });
+
+  it('does not move the entry of a newer screen back when a closed screen gets its result', async () => {
+    const env = await setupSwitch();
+    const closed = await env.mount(env.old);
+    const late = closed.result.current;
+    const held = await env.sendHeld((hash, account) => late.claim(hash, account, env.old));
+
+    await act(async () => {
+      closed.unmount();
+    });
+    const current = await env.mount(env.network);
+    const error = await held.fail();
+
+    await act(async () => {
+      late.track(error, env.account, env.old);
+    });
+    await env.poll();
+
+    expect(env.entries()).toMatchObject([{ network: { id: env.network.id } }]);
+    expect(env.usedIds()).toEqual([env.network.id]);
+    env.gno.state.transactions[held.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.poll();
+    expect(env.records()).toEqual([]);
+    expect(current.result.current.canSend).toBe(true);
+  });
+
+  it('keeps the sent network when the selected one is on another chain', async () => {
+    const env = await setupSwitch();
+    const hook = await env.mount(env.old);
+    const error = await env.sendUnknown();
+
+    env.container.networkService.selectNetwork('onyx-1');
+    await act(async () => {
+      hook.result.current.track(error, env.account, env.old);
+    });
+    await env.poll();
+
+    expect(env.usedIds()).toEqual([env.old.id]);
   });
 });

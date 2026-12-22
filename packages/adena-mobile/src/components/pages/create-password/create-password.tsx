@@ -76,7 +76,7 @@ export const CreatePasswordPage = ({
         label='Password'
         value={password}
         onChangeText={onChangePassword}
-        placeholder='At least 8 characters'
+        placeholder='At least 12 characters'
         secure
         autoFocus
         returnKeyType='next'

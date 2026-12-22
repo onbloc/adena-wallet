@@ -19,8 +19,8 @@ export const Filled: Story = { args: { value: 'correct horse battery' } };
 
 export const Secure: Story = { args: { value: 'correct horse battery', secure: true } };
 
-export const WithHelper: Story = { args: { helper: 'At least 8 characters.' } };
+export const WithHelper: Story = { args: { helper: 'At least 12 characters.' } };
 
-export const WithError: Story = { args: { value: 'short', error: 'Use at least 8 characters.' } };
+export const WithError: Story = { args: { value: 'short', error: 'Use at least 12 characters.' } };
 
 export const Disabled: Story = { args: { value: 'g1jg8m...fvsqf5', disabled: true } };

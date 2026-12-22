@@ -64,6 +64,15 @@ describe('ReviewSheet', () => {
     expect(sheet.onConfirm).not.toHaveBeenCalled();
   });
 
+  it('blocks confirm while the custom multiplier is invalid', async () => {
+    const base = props();
+    const sheet = props({ fee: { ...base.fee, customError: 'Enter a multiplier greater than 0' } });
+
+    await renderSheet(sheet);
+    await fireEvent.press(screen.getByTestId('review-confirm', hidden));
+    expect(sheet.onConfirm).not.toHaveBeenCalled();
+  });
+
   it('shows the broadcasting state and is not dismissible', async () => {
     await renderSheet(props({ confirming: true }));
     expect(screen.getByText('Broadcasting…', hidden)).toBeTruthy();

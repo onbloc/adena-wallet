@@ -23,11 +23,11 @@ describe('CreatePasswordScreen', () => {
     const { navigation } = await renderScreen(CreatePasswordScreen);
 
     await fill('short', 'short');
-    expect(screen.getByText('Password must be 8~256 characters')).toBeTruthy();
+    expect(screen.getByText('Password must be 12~256 characters')).toBeTruthy();
     await fireEvent.changeText(screen.getByLabelText('Password'), TEST_PASSWORD);
-    expect(screen.queryByText('Password must be 8~256 characters')).toBeNull();
+    expect(screen.queryByText('Password must be 12~256 characters')).toBeNull();
 
-    await fill('12345678', '12345678');
+    await fill('123456789012', '123456789012');
     expect(screen.getByText('Password is too simple.')).toBeTruthy();
 
     await fill(TEST_PASSWORD, 'something else');
@@ -44,8 +44,8 @@ describe('CreatePasswordScreen', () => {
     await renderScreen(CreatePasswordScreen);
 
     await fireEvent.changeText(screen.getByLabelText('Password'), 'short');
-    expect(screen.getByTestId('password-hint')).toHaveTextContent('Password must be 8~256 characters');
-    await fireEvent.changeText(screen.getByLabelText('Password'), '12345678');
+    expect(screen.getByTestId('password-hint')).toHaveTextContent('Password must be 12~256 characters');
+    await fireEvent.changeText(screen.getByLabelText('Password'), '123456789012');
     expect(screen.getByTestId('password-hint')).toHaveTextContent('Password is too simple.');
     await fireEvent.changeText(screen.getByLabelText('Password'), TEST_PASSWORD);
     expect(screen.queryByTestId('password-hint')).toBeNull();

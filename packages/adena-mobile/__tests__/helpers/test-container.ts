@@ -1,4 +1,5 @@
 import { createContainer } from '../../src/di/container';
+import { MonotonicClock } from '../../src/infrastructure/clock/monotonic-clock';
 import { LedgerTransportFactory } from '../../src/infrastructure/ledger/ledger-transport';
 import { BiometricCredentialRepository } from '../../src/repositories/biometric-credential.repository';
 import { createCosmosModule } from '../../src/repositories/chain/cosmos/cosmos-module';
@@ -33,6 +34,7 @@ export const createTestBackupCodec = (): BackupCodec =>
 // otherwise each container gets its own, as a separate process would.
 export const createTestContainer = (options: {
   now?: () => number;
+  clock?: MonotonicClock;
   cloudBackup?: MemoryCloudBackupStoreOptions;
   cloudBackupStoreOverride?: CloudBackupStore;
   relaunch?: { secureStore: MemorySecureStore; keyValueStore: MemoryKeyValueStore };
@@ -53,6 +55,7 @@ export const createTestContainer = (options: {
     http,
     vaultCipher: new ScryptXChaChaVaultCipher({ N: 2 ** 10, r: 8, p: 1 }),
     now: options.now,
+    clock: options.clock,
     walletMutations: options.sameRuntime ? undefined : new SerialQueue(),
     pendingSettlements: options.sameRuntime ? undefined : new PendingSettlementFeed(),
     cloudBackupStore: options.cloudBackupStoreOverride ?? cloudBackupStore,

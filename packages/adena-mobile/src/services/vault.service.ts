@@ -17,6 +17,12 @@ export interface HdIndexUpdate {
   remove?: number;
 }
 
+interface OpenOptions {
+  resave?: boolean;
+  // Replace a cached session key, but do not cache one where there is none.
+  refreshOnly?: boolean;
+}
+
 // Owns the encrypted vault: encryption, content migrations and password changes.
 // Every read-modify-write runs on one queue, so overlapping updates cannot drop each other's keyrings.
 export class VaultService {
@@ -66,10 +72,10 @@ export class VaultService {
 
   // Every typed password goes through the shared attempt limit. The key is cached only if no lock comes after this call.
   // May re-save the vault in the current format, so callers hold the cross-root wallet lock (unlock, backup snapshot).
-  open(password: string): Promise<VaultContent> {
+  open(password: string, { refreshOnly = false } = {}): Promise<VaultContent> {
     const generation = this.sessionGeneration;
 
-    return this.queue.run(() => this.openChecked(password, generation));
+    return this.queue.run(() => this.openChecked(password, generation, { refreshOnly }));
   }
 
   // For a password released by biometrics: not throttled, and success clears earlier failures.
@@ -80,14 +86,14 @@ export class VaultService {
 
   // Checks only: never writes, so it is safe outside the wallet lock.
   async verifyEscrowedPassword(password: string): Promise<void> {
-    await this.openEscrowed(password, { resave: false });
+    await this.openEscrowed(password, { resave: false, refreshOnly: true });
   }
 
   // Checks only: never writes, so it is safe outside the wallet lock.
   async verifyPassword(password: string): Promise<void> {
     const generation = this.sessionGeneration;
 
-    await this.queue.run(() => this.openChecked(password, generation, { resave: false }));
+    await this.queue.run(() => this.openChecked(password, generation, { resave: false, refreshOnly: true }));
   }
 
   // Resolves with the revision of the vault the password was checked against and the reset generation read before the
@@ -97,7 +103,7 @@ export class VaultService {
     const generation = this.sessionGeneration;
 
     return this.queue.run(async () => {
-      await this.openChecked(password, generation, { resave: false });
+      await this.openChecked(password, generation, { resave: false, refreshOnly: true });
 
       if (resetGeneration !== this.resets) {
         throw new AppError(AppErrorCode.WALLET_LOCKED, 'The wallet is being reset');
@@ -121,12 +127,13 @@ export class VaultService {
     });
   }
 
+  // A lock may land while the removal is on its way here, so it never creates a session key.
   removeKeyring(keyringId: string, password: string): Promise<VaultContent> {
     return this.queue.run(async () => {
       const generation = this.sessionGeneration;
-      const content = await this.openChecked(password, generation, { resave: false });
+      const content = await this.openChecked(password, generation, { resave: false, refreshOnly: true });
 
-      return this.save({ ...content, keyrings: content.keyrings.filter(keyring => keyring.id !== keyringId) }, password, generation);
+      return this.save({ ...content, keyrings: content.keyrings.filter(keyring => keyring.id !== keyringId) }, password, generation, true);
     });
   }
 
@@ -140,12 +147,14 @@ export class VaultService {
       return Promise.reject(new AppError(AppErrorCode.WEAK_PASSWORD, PASSWORD_ISSUE_MESSAGE[issue]));
     }
 
+    // Read before queueing, so a lock while waiting keeps the new key from being cached.
+    const generation = this.sessionGeneration;
+
     return this.queue.run(async () => {
-      const generation = this.sessionGeneration;
-      const content = await this.openChecked(currentPassword, generation, { resave: false });
+      const content = await this.openChecked(currentPassword, generation, { resave: false, refreshOnly: true });
 
       await beforeSave?.();
-      await this.save(content, nextPassword, generation);
+      await this.save(content, nextPassword, generation, true);
     });
   }
 
@@ -269,7 +278,7 @@ export class VaultService {
     }
   }
 
-  private openEscrowed(password: string, options: { resave: boolean }): Promise<VaultContent> {
+  private openEscrowed(password: string, options: OpenOptions): Promise<VaultContent> {
     const generation = this.sessionGeneration;
 
     return this.queue.run(async () => {
@@ -280,14 +289,14 @@ export class VaultService {
     });
   }
 
-  private openChecked(password: string, generation: number, options?: { resave: boolean }): Promise<VaultContent> {
+  private openChecked(password: string, generation: number, options?: OpenOptions): Promise<VaultContent> {
     return this.attemptLimiter.run(() => this.decrypt(password, generation, options));
   }
 
   // Decrypts and migrates. Re-encrypting with current settings only changes the stored format,
   // so a failed re-save does not block the unlock; it is retried on the next one. Only callers under the wallet
   // lock re-save: checks skip it, and callers about to write store the migrated content themselves.
-  private async decrypt(password: string, generation: number, { resave = true } = {}): Promise<VaultContent> {
+  private async decrypt(password: string, generation: number, { resave = true, refreshOnly = false }: OpenOptions = {}): Promise<VaultContent> {
     const record = await this.vaultRepository.read();
 
     if (!record) {
@@ -296,7 +305,7 @@ export class VaultService {
 
     const { plaintext, key } = await this.cipher.decryptKeyed(record.payload, password);
 
-    this.rememberKey(key, generation);
+    this.rememberKey(key, generation, refreshOnly);
     const migrated = migrateData<VaultContent>(JSON.parse(plaintext), record.contentVersion, VAULT_MIGRATIONS);
     const missingSeed = !migrated.data.keyrings.every(hasCachedSeed);
 
@@ -307,7 +316,7 @@ export class VaultService {
     const seeded = await withCachedSeeds(migrated.data);
 
     try {
-      await this.write(seeded, password, generation);
+      await this.write(seeded, password, generation, refreshOnly);
     }
     catch {
       // Keep the readable copy as it is.
@@ -316,15 +325,15 @@ export class VaultService {
     return seeded;
   }
 
-  private async save(content: VaultContent, password: string, generation: number): Promise<VaultContent> {
+  private async save(content: VaultContent, password: string, generation: number, refreshOnly = false): Promise<VaultContent> {
     const seeded = await withCachedSeeds(content);
 
-    await this.write(seeded, password, generation);
+    await this.write(seeded, password, generation, refreshOnly);
     return seeded;
   }
 
   // A write re-salts the vault, so the session key follows it once the write landed.
-  private async write(content: VaultContent, password: string, generation: number): Promise<void> {
+  private async write(content: VaultContent, password: string, generation: number, refreshOnly = false): Promise<void> {
     const { payload, key } = await this.cipher.encryptKeyed(JSON.stringify(content), password);
 
     this.writes += 1;
@@ -334,7 +343,7 @@ export class VaultService {
     }
     catch (error) {
       // Earlier candidates stay: their writes may have landed while this one did not.
-      if (error instanceof VaultWriteUnconfirmedError && this.sessionGeneration === generation) {
+      if (error instanceof VaultWriteUnconfirmedError && this.sessionGeneration === generation && !(refreshOnly && !this.sessionKey)) {
         this.pendingKeys.push(key);
       }
       else {
@@ -344,7 +353,7 @@ export class VaultService {
       throw error;
     }
 
-    this.rememberKey(key, generation);
+    this.rememberKey(key, generation, refreshOnly);
   }
 
   // The cached key whose salt matches the stored vault; settles which one an unconfirmed write left.
@@ -363,8 +372,9 @@ export class VaultService {
   }
 
   // A key derived across a lock is dropped, so no session key outlives the session it was made for.
-  private rememberKey(key: VaultKey, generation: number): void {
-    if (this.sessionGeneration !== generation) {
+  // `refreshOnly` is for work that may start after a lock (checks, backups, changes): it never creates one.
+  private rememberKey(key: VaultKey, generation: number, refreshOnly = false): void {
+    if (this.sessionGeneration !== generation || (refreshOnly && !this.sessionKey)) {
       wipeVaultKey(key);
       return;
     }

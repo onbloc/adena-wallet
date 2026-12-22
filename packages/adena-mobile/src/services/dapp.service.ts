@@ -33,6 +33,7 @@ import { isValidAddress } from '../utils/address';
 import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
 import { randomBytes } from '../utils/id';
+import { isBlockedRpcUrl } from '../utils/rpc-url';
 import { AccountService } from './account.service';
 import { ConnectedAppService } from './connected-app.service';
 import { NetworkService } from './network.service';
@@ -503,11 +504,11 @@ export class DappService {
     this.processedRequests.set(key, record?.digest ? { ...settled, digest: record.digest } : settled);
   }
 
-  // The selected network when it serves that chain, so the user's RPC choice stands.
+  // The selected network when it serves that chain, so the user's RPC choice stands; a blocked one gives way to a usable one.
   private networkFor(chainId: string): Network | undefined {
     const current = this.networkService.getCurrentNetwork();
 
-    return current.chainId === chainId ? current : this.networkService.findByChainId(chainId);
+    return current.chainId === chainId && !isBlockedRpcUrl(current.rpcUrl) ? current : this.networkService.findByChainId(chainId);
   }
 
   resolveContext(request: DappRequest): DappRequestContext {
@@ -526,6 +527,11 @@ export class DappService {
 
     if (!network) {
       throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'The requested network is not configured in Adena');
+    }
+
+    // Refused before review, as a network problem: the request itself is fine.
+    if (isBlockedRpcUrl(network.rpcUrl)) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'The selected network can\'t be used. Choose another network in Adena.');
     }
 
     const account = this.accountService.getCurrentAccount();

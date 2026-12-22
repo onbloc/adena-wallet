@@ -38,7 +38,7 @@ export const Errors: Story = {
     newPassword: 'short',
     confirmPassword: 'other',
     currentError: 'Incorrect password.',
-    newError: 'Password must be 8~256 characters',
+    newError: 'Password must be 12~256 characters',
     confirmError: 'Passwords do not match',
   },
 };

@@ -38,14 +38,69 @@ describe('useFeeSelection', () => {
     expect(result.current.selectorProps.tooLow).toBe(true);
   });
 
-  it('treats an invalid custom multiplier as 1', async () => {
+  it.each(['abc', '0', '-1', '', '1,5,0'])('has no fee and reports an error for the custom multiplier %p', async (value) => {
     const { result } = await renderHook(() => useFeeSelection(estimate, network));
 
     await act(async () => {
       result.current.selectorProps.onSelect(FeeTier.CUSTOM);
-      result.current.selectorProps.onChangeCustomAdjustment('abc');
+      result.current.selectorProps.onChangeCustomAdjustment(value);
     });
-    expect(result.current.fee?.gasWanted).toBe('1000000');
-    expect(result.current.fee?.tooLow).toBe(false);
+    expect(result.current.fee).toBeNull();
+    expect(result.current.selectorProps.customError).toBe('Enter a multiplier greater than 0');
+    expect(result.current.selectorProps.options[3].feeLabel).toBe('—');
+
+    // The draft only matters while Custom is selected.
+    await act(async () => result.current.selectorProps.onSelect(FeeTier.AVERAGE));
+    expect(result.current.selectorProps.customError).toBeUndefined();
+    expect(result.current.fee?.gasWanted).toBe('1100000');
+  });
+
+  it('reads a comma as the decimal separator', async () => {
+    const { result } = await renderHook(() => useFeeSelection(estimate, network));
+
+    await act(async () => {
+      result.current.selectorProps.onSelect(FeeTier.CUSTOM);
+      result.current.selectorProps.onChangeCustomAdjustment('1,5');
+    });
+    expect(result.current.fee?.gasWanted).toBe('1500000');
+    expect(result.current.selectorProps.customError).toBeUndefined();
+  });
+
+  const custom = async (value: string, of: FeeEstimate) => {
+    const { result } = await renderHook(() => useFeeSelection(of, network));
+
+    await act(async () => {
+      result.current.selectorProps.onSelect(FeeTier.CUSTOM);
+      result.current.selectorProps.onChangeCustomAdjustment(value);
+    });
+
+    return result.current;
+  };
+
+  it.each([
+    ['gas budget', '10000000000000000', estimate],
+    ['gas fee', '1000000000000', { ...estimate, gasPrice: '1000' }],
+  ])('rejects a multiplier whose %s does not fit a transaction', async (_label, value, of) => {
+    const { fee, selectorProps } = await custom(value, of);
+
+    expect(fee).toBeNull();
+    expect(selectorProps.customError).toBe('Multiplier is too large');
+    expect(selectorProps.options[3].feeLabel).toBe('—');
+  });
+
+  it('accepts the largest budget a transaction can carry', async () => {
+    const { fee, selectorProps } = await custom('9223372036854775807', { ...estimate, gasUsed: '1', gasPrice: '1' });
+
+    // The typed value is a double, so it rounds up past the limit.
+    expect(fee).toBeNull();
+    expect(selectorProps.customError).toBe('Multiplier is too large');
+    expect((await custom('9000000000000000000', { ...estimate, gasUsed: '1', gasPrice: '1' })).fee?.gasWanted).toBe('9000000000000000000');
+  });
+
+  it('keeps a large multiplier that the block gas limit caps', async () => {
+    const { fee, selectorProps } = await custom('10000000000000000', { ...estimate, maxGasWanted: '3000000000' });
+
+    expect(fee?.gasWanted).toBe('3000000000');
+    expect(selectorProps.customError).toBeUndefined();
   });
 });

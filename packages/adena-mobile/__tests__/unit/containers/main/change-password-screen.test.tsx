@@ -327,7 +327,7 @@ describe('ChangePasswordScreen', () => {
   });
 
   it.each([
-    ['a weak password', '12345678', 'Password is too simple.'],
+    ['a weak password', '123456789012', 'Password is too simple.'],
     ['the current password', TEST_PASSWORD, 'You can’t use your current password'],
   ])('rejects %s without calling the service', async (_name, next, message) => {
     await setup();

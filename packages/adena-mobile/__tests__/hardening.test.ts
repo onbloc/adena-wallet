@@ -24,8 +24,8 @@ describe('password attempt limit', () => {
   });
 
   it('blocks every password check while waiting, even the correct password', async () => {
-    let now = 1_000_000;
-    const { container } = createTestContainer({ now: () => now });
+    let elapsed = 1_000_000;
+    const { container } = createTestContainer({ clock: { elapsedMs: () => elapsed, bootId: () => 'boot' } });
 
     await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
     container.walletService.lock();
@@ -42,14 +42,14 @@ describe('password attempt limit', () => {
 
     expect(isAppError(reveal, 'PASSWORD_ATTEMPTS_EXCEEDED') || isAppError(reveal, 'BIOMETRICS_UNAVAILABLE')).toBe(true);
 
-    now += delayAfter(FREE_PASSWORD_ATTEMPTS + 1);
+    elapsed += delayAfter(FREE_PASSWORD_ATTEMPTS + 1);
     await container.walletService.unlock(TEST_PASSWORD);
     expect(await container.walletService.getStatus()).toBe('unlocked');
   });
 
-  it('never waits longer than the policy delay after the clock moves back', async () => {
-    let now = 10_000_000_000;
-    const { container, secureStore } = createTestContainer({ now: () => now });
+  it('never waits longer than the policy delay after the clock goes back', async () => {
+    let elapsed = 10_000_000_000;
+    const { container, secureStore } = createTestContainer({ clock: { elapsedMs: () => elapsed, bootId: () => 'boot' } });
 
     await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
     container.walletService.lock();
@@ -60,9 +60,9 @@ describe('password attempt limit', () => {
 
     expect(await secureStore.getItem(SecureKey.PASSWORD_ATTEMPTS)).toBeDefined();
 
-    now -= 365 * 24 * 60 * 60 * 1000;
+    elapsed -= 365 * 24 * 60 * 60 * 1000;
     expect(isAppError(await failUnlock(() => container.walletService.unlock(TEST_PASSWORD)), 'PASSWORD_ATTEMPTS_EXCEEDED')).toBe(true);
-    now += delayAfter(FREE_PASSWORD_ATTEMPTS + 1);
+    elapsed += delayAfter(FREE_PASSWORD_ATTEMPTS + 1);
     await container.walletService.unlock(TEST_PASSWORD);
   });
 
