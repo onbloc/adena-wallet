@@ -25,7 +25,7 @@ type Story = StoryObj<typeof meta>;
 export const Empty: Story = {};
 
 export const Errors: Story = {
-  args: { password: 'short', confirmPassword: 'other', passwordError: 'Use at least 8 characters.', confirmError: 'Passwords do not match.' },
+  args: { password: 'short', confirmPassword: 'other', passwordError: 'Use at least 12 characters.', confirmError: 'Passwords do not match.' },
 };
 
 export const MediumStrength: Story = { args: { password: 'adena2026', strength: { label: 'Medium', color: 'warning' } } };

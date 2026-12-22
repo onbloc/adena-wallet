@@ -82,7 +82,7 @@ describe('VaultService', () => {
     }
 
     expect(await codeOf(() => service.verifyPassword(TEST_PASSWORD))).toBe('PASSWORD_ATTEMPTS_EXCEEDED');
-    expect(await codeOf(() => service.changePassword(TEST_PASSWORD, 'next password'))).toBe('PASSWORD_ATTEMPTS_EXCEEDED');
+    expect(await codeOf(() => service.changePassword(TEST_PASSWORD, 'quiet meadow trumpet 7'))).toBe('PASSWORD_ATTEMPTS_EXCEEDED');
     clock.now += 30_000;
     await expect(service.verifyPassword(TEST_PASSWORD)).resolves.toBeUndefined();
   });
@@ -175,10 +175,10 @@ describe('VaultService', () => {
     const { service } = setup();
 
     await service.create([HD], TEST_PASSWORD);
-    expect(await codeOf(() => service.changePassword('wrong password', 'next password'))).toBe('INVALID_PASSWORD');
-    await service.changePassword(TEST_PASSWORD, 'next password');
+    expect(await codeOf(() => service.changePassword('wrong password', 'quiet meadow trumpet 7'))).toBe('INVALID_PASSWORD');
+    await service.changePassword(TEST_PASSWORD, 'quiet meadow trumpet 7');
     expect(await codeOf(() => service.open(TEST_PASSWORD))).toBe('INVALID_PASSWORD');
-    await expect(service.open('next password')).resolves.toBeDefined();
+    await expect(service.open('quiet meadow trumpet 7')).resolves.toBeDefined();
   });
 
   it('destroys the vault', async () => {

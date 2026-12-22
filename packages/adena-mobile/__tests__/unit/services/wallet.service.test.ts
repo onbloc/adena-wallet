@@ -58,12 +58,12 @@ describe('WalletService', () => {
     expect(container.walletService.generateMnemonic()).not.toBe(mnemonic);
   });
 
-  it('applies the extension password rules: 8~256 characters and a zxcvbn score of 2+', () => {
+  it('applies the password rules: 12~256 characters and a zxcvbn score of 3+', () => {
     const { container } = createTestContainer();
 
-    expect(() => container.walletService.validatePassword('Ab3$xyz')).toThrow('8~256 characters');
-    expect(() => container.walletService.validatePassword('12345678')).toThrow('too simple');
-    expect(() => container.walletService.validatePassword('password')).toThrow('too simple');
+    expect(() => container.walletService.validatePassword('Ab3$xyz')).toThrow('12~256 characters');
+    expect(() => container.walletService.validatePassword('123456789012')).toThrow('too simple');
+    expect(() => container.walletService.validatePassword('password1234')).toThrow('too simple');
     expect(() => container.walletService.validatePassword(TEST_PASSWORD)).not.toThrow();
   });
 
@@ -551,7 +551,7 @@ describe('WalletService', () => {
       const { wallet } = await setup();
 
       expect(await codeOf(() => wallet.changePassword('wrong password', NEXT_PASSWORD))).toBe('INVALID_PASSWORD');
-      expect(await codeOf(() => wallet.changePassword(TEST_PASSWORD, '12345678'))).toBe('WEAK_PASSWORD');
+      expect(await codeOf(() => wallet.changePassword(TEST_PASSWORD, '123456789012'))).toBe('WEAK_PASSWORD');
       expect(await codeOf(() => wallet.changePassword(TEST_PASSWORD, TEST_PASSWORD))).toBe('WEAK_PASSWORD');
       wallet.lock();
       await expect(wallet.unlock(TEST_PASSWORD)).resolves.toBeUndefined();
@@ -1121,5 +1121,37 @@ describe('WalletService.restoreWallet', () => {
     expect(await relaunched.container.walletService.getStatus()).toBe('locked');
     await relaunched.container.walletService.unlock(TEST_PASSWORD);
     expect(relaunched.container.accountService.getKeyAccounts()).toHaveLength(1);
+  });
+});
+
+describe('a wallet password set under the earlier rule', () => {
+  const OLD_PASSWORD = 'kf8#Qz!a';
+
+  const createOldWallet = async () => {
+    const { container } = createTestContainer();
+    const wallet = container.walletService;
+
+    jest.spyOn(wallet, 'validatePassword').mockImplementationOnce(() => undefined);
+    await wallet.createWallet({ mnemonic: TEST_MNEMONIC, password: OLD_PASSWORD });
+    wallet.lock();
+    return wallet;
+  };
+
+  it('still unlocks the wallet', async () => {
+    const wallet = await createOldWallet();
+
+    await wallet.unlock(OLD_PASSWORD);
+    expect(await wallet.getStatus()).toBe('unlocked');
+  });
+
+  it('can be changed to a password that meets the current rule, but not to another short one', async () => {
+    const wallet = await createOldWallet();
+
+    await wallet.unlock(OLD_PASSWORD);
+    await expect(wallet.changePassword(OLD_PASSWORD, 'tR7#kq9!Lm2')).rejects.toMatchObject({ code: 'WEAK_PASSWORD' });
+    await wallet.changePassword(OLD_PASSWORD, TEST_PASSWORD);
+    wallet.lock();
+    await wallet.unlock(TEST_PASSWORD);
+    expect(await wallet.getStatus()).toBe('unlocked');
   });
 });

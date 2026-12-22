@@ -8,23 +8,33 @@ import {
   PasswordStrength,
 } from '../../../src/security/password-policy';
 
-describe('password policy (extension parity)', () => {
-  it('grades with zxcvbn: score 2 is medium, 3+ is strong, below 2 is rejected', () => {
-    expect(evaluatePassword('password')).toMatchObject({ valid: false, strength: PasswordStrength.WEAK });
-    expect(evaluatePassword('correct horse battery staple 9!').strength).toBe(PasswordStrength.STRONG);
+describe('wallet password policy', () => {
+  it('asks a new wallet password for the backup password level', () => {
+    // 11 characters, zxcvbn score 4: only the length rejects it.
+    expect(findPasswordIssue('tR7#kq9!Lm2')).toBe(PasswordIssue.WRONG_LENGTH);
+    expect(findPasswordIssue('kf8#Qz!a')).toBe(PasswordIssue.WRONG_LENGTH);
+    // 12+ characters, score 2.
+    expect(findPasswordIssue('sunshine2024!')).toBe(PasswordIssue.TOO_SIMPLE);
+    expect(findPasswordIssue('violet-orbit')).toBeNull();
+  });
 
-    const medium = ['adena2026', 'gnoland77', 'mobile-wallet'].map(evaluatePassword).find(result => result.score === 2);
+  it('labels a wallet password weak exactly when the policy rejects it', () => {
+    for (const password of ['short', 'tR7#kq9!Lm2', 'sunshine2024!', 'aaaaaaaaaaaaaaaa', 'violet-orbit', 'correct horse battery', 'x'.repeat(257)]) {
+      const evaluation = evaluatePassword(password);
 
-    if (medium) {
-      expect(medium).toMatchObject({ valid: true, strength: PasswordStrength.MEDIUM });
+      expect(evaluation.valid).toBe(findPasswordIssue(password) === null);
+      expect(evaluation.strength === PasswordStrength.WEAK).toBe(!evaluation.valid);
     }
+
+    expect(evaluatePassword('violet-orbit').strength).toBe(PasswordStrength.MEDIUM);
+    expect(evaluatePassword('correct horse battery').strength).toBe(PasswordStrength.STRONG);
   });
 
   it('reports the first broken rule', () => {
     expect(findPasswordIssue('')).toBe(PasswordIssue.EMPTY);
     expect(findPasswordIssue('Ab3$xyz')).toBe(PasswordIssue.WRONG_LENGTH);
     expect(findPasswordIssue('x'.repeat(257))).toBe(PasswordIssue.WRONG_LENGTH);
-    expect(findPasswordIssue('12345678')).toBe(PasswordIssue.TOO_SIMPLE);
+    expect(findPasswordIssue('123456789012')).toBe(PasswordIssue.TOO_SIMPLE);
     expect(findPasswordIssue('correct horse battery', { confirm: 'other' })).toBe(PasswordIssue.NOT_MATCH);
     expect(findPasswordIssue('correct horse battery', { current: 'correct horse battery' })).toBe(PasswordIssue.SAME_AS_CURRENT);
     expect(findPasswordIssue('correct horse battery', { confirm: 'correct horse battery' })).toBeNull();
@@ -32,9 +42,7 @@ describe('password policy (extension parity)', () => {
 });
 
 describe('backup password policy (offline guessing)', () => {
-  it('needs 12+ characters and zxcvbn 3+, which the wallet policy does not', () => {
-    // Accepted as a wallet password, refused for a backup.
-    expect(findPasswordIssue('sunshine2024!')).toBeNull();
+  it('needs 12+ characters and zxcvbn 3+, like the wallet policy', () => {
     expect(findBackupPasswordIssue('sunshine2024!')).toBe(PasswordIssue.TOO_SIMPLE);
     expect(findBackupPasswordIssue('orbit lan 4')).toBe(PasswordIssue.WRONG_LENGTH);
     expect(findBackupPasswordIssue('x'.repeat(257))).toBe(PasswordIssue.WRONG_LENGTH);

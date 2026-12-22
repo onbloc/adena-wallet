@@ -169,7 +169,7 @@ export class WalletService {
     return generateMnemonic(APP_CONFIG.mnemonicStrength);
   }
 
-  // Same rules as the extension: 8~256 characters and a zxcvbn score of 2 or more.
+  // New passwords only; unlocking never applies the rule.
   validatePassword(password: string): void {
     const issue = findPasswordIssue(password);
 
