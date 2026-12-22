@@ -72,7 +72,7 @@ describe('useActivityList', () => {
     result.current.listProps.onOpen('h2');
     result.current.listProps.onOpen('missing');
     expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith(activities[1]);
+    expect(onOpen).toHaveBeenCalledWith(activities[1], 'net');
     result.current.listProps.onLoadMore();
     expect(q.fetchNextPage).toHaveBeenCalled();
     await act(async () => {
@@ -109,7 +109,7 @@ describe('useActivityList', () => {
     expect(getSwap).toHaveBeenCalledTimes(1);
     expect(getSwap).toHaveBeenCalledWith('unwrap', { id: 'net' }, 'UNWRAP');
     result.current.listProps.onOpen('unwrap');
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ hash: 'unwrap', swap: fetched }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ hash: 'unwrap', swap: fetched }), 'net');
   });
 
   it('reads at most 20 missing details, newest first, and none for a failed row', async () => {

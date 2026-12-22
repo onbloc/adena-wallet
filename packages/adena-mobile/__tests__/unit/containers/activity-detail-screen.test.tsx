@@ -4,6 +4,9 @@ import { Linking } from 'react-native';
 
 import { ActivityDetailScreen } from '../../../src/containers/main/activity-detail-screen';
 import { Activity } from '../../../src/domain/activity';
+import { DEFAULT_NETWORK_ID } from '../../../src/resources';
+import { useSessionStore } from '../../../src/stores/session.store';
+import { transactionExplorerUrl } from '../../../src/utils/explorer';
 import { anchorPopovers } from '../../helpers/popover';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
 
@@ -26,6 +29,11 @@ const full: Activity = {
   timestamp: '2026-11-20T10:00:00Z',
 };
 
+const switchNetwork = (env: Awaited<ReturnType<typeof setupWallet>>['env'], networkId: string): Promise<void> => act(async () => {
+  env.container.networkService.selectNetwork(networkId);
+  useSessionStore.getState().bumpRevision();
+});
+
 const settle = (): Promise<void> => act(async () => {
   await new Promise(resolve => setTimeout(resolve, 0));
 });
@@ -42,7 +50,7 @@ describe('ActivityDetailScreen', () => {
     const { env } = await setupWallet();
 
     jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
-    const { navigation } = await renderScreen(ActivityDetailScreen, { env, params: { activity: full } });
+    const { navigation } = await renderScreen(ActivityDetailScreen, { env, params: { activity: full, networkId: DEFAULT_NETWORK_ID } });
 
     expect(screen.getByText('Received +2')).toBeTruthy();
     expect(screen.getByRole('header', { name: '1500000 ugnot (raw)' })).toBeTruthy();
@@ -72,7 +80,7 @@ describe('ActivityDetailScreen', () => {
     const { env } = await setupWallet();
     const minimal: Activity = { hash: HASH, type: 'CONTRACT_CALL', title: 'Swap', status: 'FAIL', direction: 'out', amount: { value: '5', denom: 'ugnot' } };
 
-    await renderScreen(ActivityDetailScreen, { env, params: { activity: minimal } });
+    await renderScreen(ActivityDetailScreen, { env, params: { activity: minimal, networkId: DEFAULT_NETWORK_ID } });
 
     expect(screen.getByText('Swap')).toBeTruthy();
     expect(screen.getByText('Failed')).toBeTruthy();
@@ -89,12 +97,92 @@ describe('ActivityDetailScreen', () => {
     const { env } = await setupWallet();
 
     env.container.networkService.selectNetwork('atomone-testnet-1');
-    await renderScreen(ActivityDetailScreen, { env, params: { activity: { ...full, direction: 'out', extraInfo: undefined } } });
+    await renderScreen(ActivityDetailScreen, { env, params: { activity: { ...full, direction: 'out', extraInfo: undefined }, networkId: 'atomone-testnet-1' } });
 
     expect(screen.getByText('Received')).toBeTruthy();
     expect(screen.getByText('To')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'View on Gnoscan' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Copy transaction hash' })).toBeTruthy();
     await settle();
+  });
+
+  it.each([
+    ['another Gno network', DEFAULT_NETWORK_ID, 'onyx-1'],
+    ['a Cosmos network', DEFAULT_NETWORK_ID, 'atomone-testnet-1'],
+    ['the default network from a testnet', 'onyx-1', DEFAULT_NETWORK_ID],
+  ])('stays on the opening network after switching to %s', async (_name, openedId, nextId) => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const { env } = await setupWallet();
+    const opened = env.container.networkService.getNetwork(openedId);
+    const next = env.container.networkService.getNetwork(nextId);
+    const getTokenList = jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
+
+    env.container.networkService.selectNetwork(openedId);
+    await renderScreen(ActivityDetailScreen, { env, params: { activity: full, networkId: openedId } });
+    await switchNetwork(env, nextId);
+    await fireEvent.press(screen.getByText('Show more'));
+
+    expect(screen.getByText(opened.networkName)).toBeTruthy();
+    expect(screen.queryByText(next.networkName)).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'View on Gnoscan' }));
+    expect(openURL).toHaveBeenLastCalledWith(transactionExplorerUrl(opened, HASH));
+    expect(getTokenList.mock.calls.map(call => call[1].id)).not.toContain(nextId);
+    await settle();
+  });
+
+  it('reads swap amounts from the opening network', async () => {
+    const { env } = await setupWallet();
+    const getSwap = jest.spyOn(env.container.activityService, 'getSwap').mockResolvedValue(null);
+    const swap: Activity = { ...full, type: 'SWAP', direction: 'none', extraInfo: undefined };
+
+    jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
+    // Opened after the switch, as when the screen is restored above a changed network.
+    env.container.networkService.selectNetwork('onyx-1');
+    await renderScreen(ActivityDetailScreen, { env, params: { activity: swap, networkId: DEFAULT_NETWORK_ID } });
+    await settle();
+
+    expect(getSwap).toHaveBeenCalled();
+    expect(getSwap.mock.calls.map(call => call[1].id)).toEqual(getSwap.mock.calls.map(() => DEFAULT_NETWORK_ID));
+  });
+
+  it('keeps the name but drops the explorer link once the opening network is removed', async () => {
+    const { env } = await setupWallet();
+    const removable = { ...env.container.networkService.getNetwork(DEFAULT_NETWORK_ID), id: 'removed', networkName: 'Old chain' };
+    const getNetworks = env.container.networkService.getNetworks.bind(env.container.networkService);
+    let present = true;
+
+    jest.spyOn(env.container.networkService, 'getNetworks').mockImplementation(() => (present ? [...getNetworks(), removable] : getNetworks()));
+    jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
+    await renderScreen(ActivityDetailScreen, { env, params: { activity: full, networkId: 'removed' } });
+    expect(screen.getByRole('button', { name: 'View on Gnoscan' })).toBeTruthy();
+
+    present = false;
+    await act(async () => {
+      useSessionStore.getState().bumpRevision();
+    });
+
+    expect(screen.queryByRole('button', { name: 'View on Gnoscan' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy transaction hash' })).toBeTruthy();
+    await fireEvent.press(screen.getByText('Show more'));
+    expect(screen.getByText('Old chain')).toBeTruthy();
+    await settle();
+  });
+
+  it('shows no network or explorer link for a network that is already gone', async () => {
+    const { env } = await setupWallet();
+    const current = env.container.networkService.getCurrentNetwork();
+
+    jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
+    const getSwap = jest.spyOn(env.container.activityService, 'getSwap');
+    const swap: Activity = { ...full, type: 'SWAP', direction: 'none' };
+
+    await renderScreen(ActivityDetailScreen, { env, params: { activity: swap, networkId: 'missing' } });
+
+    expect(screen.queryByRole('button', { name: 'View on Gnoscan' })).toBeNull();
+    await fireEvent.press(screen.getByText('Show more'));
+    expect(screen.queryByText('Network')).toBeNull();
+    expect(screen.queryByText(current.networkName)).toBeNull();
+    await settle();
+    expect(getSwap).not.toHaveBeenCalled();
   });
 });

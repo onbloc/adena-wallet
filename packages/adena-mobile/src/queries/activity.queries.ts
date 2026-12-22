@@ -37,8 +37,9 @@ export const activitySwapQueryOptions = (activityService: ActivityService, activ
   refetchInterval: query => (query.state.data === null && query.state.dataUpdateCount < DETAIL_RETRY_LIMIT ? DETAIL_RETRY_MS : false),
 });
 
-export const useActivitySwapQuery = (activity: Activity, network: Network): UseQueryResult<ActivitySwap | null, Error> => {
+export const useActivitySwapQuery = (activity: Activity, network: Network, available = true): UseQueryResult<ActivitySwap | null, Error> => {
   const { activityService } = useContainer();
+  const options = activitySwapQueryOptions(activityService, activity, network);
 
-  return useQuery(activitySwapQueryOptions(activityService, activity, network));
+  return useQuery({ ...options, enabled: available && options.enabled });
 };

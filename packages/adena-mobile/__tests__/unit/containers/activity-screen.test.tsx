@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { ActivityScreen } from '../../../src/containers/main/activity-screen';
 import { Activity } from '../../../src/domain/activity';
+import { DEFAULT_NETWORK_ID } from '../../../src/resources';
 import { useSessionStore } from '../../../src/stores/session.store';
 import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
 
@@ -36,7 +37,7 @@ describe('ActivityScreen', () => {
     const { navigation } = await renderScreen(ActivityScreen, { env });
 
     await fireEvent.press(await screen.findByRole('button', { name: /^Swap/ }));
-    expect(navigation.navigate).toHaveBeenCalledWith('ActivityDetail', { activity: first });
+    expect(navigation.navigate).toHaveBeenCalledWith('ActivityDetail', { activity: first, networkId: DEFAULT_NETWORK_ID });
 
     await fireEvent.press(screen.getByRole('button', { name: 'Load more' }));
     expect(await screen.findByRole('button', { name: /^Stake/ })).toBeTruthy();

@@ -27,7 +27,7 @@ export interface UseActivityListReturn {
   refetch: () => Promise<unknown>;
 }
 
-export const useActivityList = (filter: ActivityFilter, tokens: Token[], onOpen: (activity: Activity) => void): UseActivityListReturn => {
+export const useActivityList = (filter: ActivityFilter, tokens: Token[], onOpen: (activity: Activity, networkId: string) => void): UseActivityListReturn => {
   const { activityService } = useContainer();
   const { account, network } = useWalletSnapshot();
   const query = useActivitiesQuery(account, network, filter);
@@ -66,7 +66,7 @@ export const useActivityList = (filter: ActivityFilter, tokens: Token[], onOpen:
       const activity = activities.find(item => item.hash === hash);
 
       if (activity) {
-        onOpen(activity);
+        onOpen(activity, network.id);
       }
     },
   };

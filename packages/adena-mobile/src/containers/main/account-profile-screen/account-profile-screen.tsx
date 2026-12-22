@@ -69,7 +69,7 @@ export const AccountProfileScreen = ({ navigation, route }: NativeStackScreenPro
       const item = activities.find(entry => entry.hash === hash);
 
       if (item) {
-        navigation.navigate('ActivityDetail', { activity: item });
+        navigation.navigate('ActivityDetail', { activity: item, networkId: network.id });
       }
     },
   };

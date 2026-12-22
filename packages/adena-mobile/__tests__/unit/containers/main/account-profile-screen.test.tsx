@@ -90,7 +90,7 @@ describe('AccountProfileScreen', () => {
   });
 
   it('keeps the listed activity when load more fails and retries the next page', async () => {
-    const { env } = await setupWallet();
+    const { env, network } = await setupWallet();
     const item = { hash: 'h1', type: 'CONTRACT_CALL' as const, title: 'Swap', status: 'SUCCESS' as const, direction: 'none' as const };
 
     jest.spyOn(env.container.tokenService, 'getHoldingsOf').mockResolvedValue({ tokens: [], balances: {} });
@@ -99,9 +99,12 @@ describe('AccountProfileScreen', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValue({ items: [{ ...item, hash: 'h2', title: 'Stake' }], cursor: null, hasNext: false });
 
-    await renderScreen(AccountProfileScreen, { env, params: { address: ADDRESS } });
+    const { navigation } = await renderScreen(AccountProfileScreen, { env, params: { address: ADDRESS } });
+
     await fireEvent.press(screen.getByRole('tab', { name: 'Activity' }));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Load more' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Swap/ }));
+    expect(navigation.navigate).toHaveBeenLastCalledWith('ActivityDetail', { activity: item, networkId: network.id });
+    await fireEvent.press(screen.getByRole('button', { name: 'Load more' }));
 
     expect(await screen.findByText('Couldn’t load more activity.')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Swap/ })).toBeTruthy();
