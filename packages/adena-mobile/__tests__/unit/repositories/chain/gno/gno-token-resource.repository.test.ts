@@ -55,6 +55,17 @@ describe('GnoTokenResourceRepository', () => {
     expect(routes).toEqual({});
   });
 
+  it('requests nothing for a custom network, whose id holds its RPC URL', async () => {
+    const http = new FakeHttpClient();
+    const repository = new GnoTokenResourceRepository(http, BASE);
+    const custom = { ...network, id: `custom:${network.chainId}:https://rpc.example/v2/secret-key`, isCustom: true };
+    const list = await repository.get(custom);
+
+    expect(list).toEqual({ tokens: [expect.objectContaining({ id: 'ugnot', networkId: custom.id })], routes: {}, complete: false });
+    await expect(repository.getCollectionLogos(custom)).resolves.toEqual({});
+    expect(http.calls).toEqual([]);
+  });
+
   it('falls back to the bare native token when both lists fail', async () => {
     const { tokens, routes } = await new GnoTokenResourceRepository(new FakeHttpClient(), BASE).get(network);
 

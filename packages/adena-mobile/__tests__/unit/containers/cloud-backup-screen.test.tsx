@@ -220,6 +220,48 @@ describe('CloudBackupScreen', () => {
     jest.restoreAllMocks();
   });
 
+  // Google's consent screen puts the app in the background while the backup runs.
+  it.each([
+    ['a refused sign-in', new AppError(AppErrorCode.USER_REJECTED), 'Not signed in to iCloud'],
+    ['a backup changed elsewhere', new AppError(AppErrorCode.BACKUP_CONFLICT, 'The backup was changed on another device.'), 'The backup was changed on another device.'],
+  ])('reports %s after the background dropped the password step, until the next attempt', async (_name, error, text) => {
+    const { env } = await setupWallet();
+    const listeners: ((state: string) => void)[] = [];
+
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_event: string, listener: (state: string) => void) => {
+      listeners.push(listener);
+      return { remove: jest.fn() };
+    }) as never);
+    let fail: () => void = () => undefined;
+    const create = jest.spyOn(env.container.cloudBackupService, 'createBackup').mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      fail = (): void => reject(error);
+    }));
+
+    await renderScreen(CloudBackupScreen, { env });
+    await startBackup();
+    await enterWalletPassword();
+    await enterBackupPassword();
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1), AFTER_SHEET);
+    await act(async () => listeners.forEach(listener => listener('background')));
+    expect(screen.queryByText('Confirm your backup password')).toBeNull();
+
+    // A form opened meanwhile is kept, and the late failure shows under it.
+    await fireEvent.press(screen.getByRole('button', { name: 'Create a password' }));
+    await enterWalletPassword();
+    await screen.findByText('Create your recovery password');
+    await act(async () => fail());
+    expect(screen.getByText('Create your recovery password')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText(text)).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Create a password' }));
+    await enterWalletPassword();
+    await screen.findByText('Create your recovery password');
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.queryByText(text)).toBeNull();
+    jest.restoreAllMocks();
+  });
+
   it('stops the Home reminder once the backup is in the cloud', async () => {
     const { env, account } = await setupWallet();
 

@@ -42,6 +42,17 @@ describe('FavoriteService', () => {
     expect(new FavoriteService(new StorageFavoriteRepository(store)).get('n1').tokens).toEqual(['a']);
   });
 
+  it('reads a token starred with its sequence under its registry key, once', () => {
+    const { store, service } = setup();
+    const id = 'gno.land/r/demo/ponzi.PONZI';
+
+    store.setString(StorageKey.FAVORITES, JSON.stringify({ n1: { tokens: [`${id}.000000a`, 'ugnot', id], collections: [`${id}.000000a`] } }));
+
+    expect(service.get('n1')).toEqual({ tokens: [id, 'ugnot'], collections: [`${id}.000000a`] });
+    expect(service.toggleToken('n1', id)).toBe(false);
+    expect(service.get('n1').tokens).toEqual(['ugnot']);
+  });
+
   it('returns a stable snapshot until something changes, and notifies subscribers', () => {
     const { service } = setup();
     const listener = jest.fn();

@@ -28,6 +28,39 @@ describe('StorageTokenListRepository', () => {
     expect(repository.get('a', 'n2')).toEqual([token('t2')]);
   });
 
+  describe('token ids saved with their sequence', () => {
+    const id = 'gno.land/r/demo/ponzi.PONZI';
+    const entry = (tokenId: string, visible: boolean, source: ManagedToken['source'] = 'discovered'): ManagedToken => ({ ...token(tokenId), visible, source });
+
+    it.each([true, false])('reads a discovered token under its registry key with visible %p', (visible) => {
+      repository.save('a', 'n', [entry(`${id}.000000a`, visible), token('t1')]);
+      expect(repository.get('a', 'n')).toEqual([entry(id, visible), token('t1')]);
+    });
+
+    it.each([
+      ['old hidden', [entry(`${id}.000000a`, false), entry(id, true)]],
+      ['new hidden', [entry(`${id}.000000a`, true), entry(id, false)]],
+      ['old hidden, listed last', [entry(id, true), entry(`${id}.000000a`, false)]],
+    ])('merges duplicates and keeps the token hidden: %s', (_name, saved) => {
+      repository.save('a', 'n', saved);
+      expect(repository.get('a', 'n')).toEqual([entry(id, false)]);
+    });
+
+    it.each([true, false])('keeps the choice of the entry the user added: visible %p', (visible) => {
+      const custom = entry(id, visible, 'custom');
+
+      repository.save('a', 'n', [entry(`${id}.000000a`, !visible), custom]);
+      expect(repository.get('a', 'n')).toEqual([custom]);
+      repository.save('a', 'n', [custom, entry(`${id}.000000a`, !visible)]);
+      expect(repository.get('a', 'n')).toEqual([custom]);
+    });
+
+    it('leaves the id of a custom token alone', () => {
+      repository.save('a', 'n', [entry(`${id}.1`, true, 'custom')]);
+      expect(repository.get('a', 'n')).toEqual([entry(`${id}.1`, true, 'custom')]);
+    });
+  });
+
   it('removeAccount drops only that account', () => {
     repository.save('a', 'n1', [token('t1')]);
     repository.save('ab', 'n1', [token('t2')]);

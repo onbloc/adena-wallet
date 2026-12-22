@@ -343,7 +343,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   };
 
   const handleMax = (): void => {
-    if (draftPin.abandoned) {
+    if (draftPin.abandoned || balance === undefined) {
       return;
     }
 

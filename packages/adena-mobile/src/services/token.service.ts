@@ -120,14 +120,14 @@ export class TokenService {
     return this.chainRegistry.assets(network).getBalances(address, tokens, network);
   }
 
-  // Any address's native coin plus the tokens the API reports it holding, without zero balances.
+  // Any address's native coin plus the tokens the API reports it holding, without zero balances; an unknown balance is kept.
   async getHoldingsOf(address: string, network: Network): Promise<{ tokens: Token[]; balances: Record<string, string> }> {
     const assets = this.chainRegistry.assets(network);
     const native = getNativeTokenFor(network);
     const discovered = await assets.discoverHeldTokens(address, network);
     const candidates = [native, ...discovered.filter(token => token.id !== native.id)];
     const balances = await assets.getBalances(address, candidates, network);
-    const tokens = candidates.filter(token => token.id === native.id || (balances[token.id] ?? '0') !== '0');
+    const tokens = candidates.filter(token => token.id === native.id || balances[token.id] !== '0');
 
     return { tokens, balances };
   }

@@ -56,6 +56,7 @@ const parseRoutes = (raw: unknown): Record<string, Grc20RouteFunc> | null => {
 };
 
 // Curated token lists published in onbloc/gno-token-resource, cached per network.
+// Custom networks have none, and their id holds the RPC URL (possibly with an API key), so nothing is requested for them.
 export class GnoTokenResourceRepository {
   private readonly cache = new Map<string, { at: number; value: Promise<CuratedTokenList> }>();
   private readonly logoCache = new Map<string, { at: number; value: Promise<Record<string, string>> }>();
@@ -63,6 +64,10 @@ export class GnoTokenResourceRepository {
   constructor(private readonly http: HttpClient, private readonly baseUrl: string = REMOTE_RESOURCES.gnoTokenResourceBase) {}
 
   get(network: Network): Promise<CuratedTokenList> {
+    if (network.isCustom) {
+      return Promise.resolve({ tokens: [getNativeTokenFor(network)], routes: {}, complete: false });
+    }
+
     const cached = this.cache.get(network.id);
 
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
@@ -84,6 +89,10 @@ export class GnoTokenResourceRepository {
 
   // Collection logos from the GRC721 list, keyed by package path; empty when the list is unavailable.
   getCollectionLogos(network: Network): Promise<Record<string, string>> {
+    if (network.isCustom) {
+      return Promise.resolve({});
+    }
+
     const cached = this.logoCache.get(network.id);
 
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {

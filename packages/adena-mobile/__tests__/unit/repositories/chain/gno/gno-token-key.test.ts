@@ -32,7 +32,18 @@ describe('stripTokenSequence', () => {
     expect(stripTokenSequence('gno.land/r/demo/foo.FOO.12')).toBe('gno.land/r/demo/foo.FOO');
   });
 
+  it('removes a sequence with letters in either length', () => {
+    expect(stripTokenSequence('gno.land/r/demo/foo.FOO.000000a')).toBe('gno.land/r/demo/foo.FOO');
+    expect(stripTokenSequence('gno.land/r/demo/foo.FOO.fzzzzzz')).toBe('gno.land/r/demo/foo.FOO');
+    expect(stripTokenSequence('gno.land/r/demo/foo.FOO.g00000g000000')).toBe('gno.land/r/demo/foo.FOO');
+  });
+
   it.each([
+    'gno.land/r/demo/foo.FOO.v2',
+    'gno.land/r/demo/foo.FOO.000000i',
+    'gno.land/r/demo/foo.FOO.000000A',
+    'gno.land/r/demo/foo.FOO.g000000',
+    'gno.land/r/demo/foo.000000a',
     'ugnot',
     'gno.land/r/demo/foo.FOO',
     'gno.land/r/demo/foo.FOO.abc',

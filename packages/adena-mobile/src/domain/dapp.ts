@@ -131,6 +131,9 @@ const listed = (path: string, list: RealmList): boolean => {
 
 const TOKEN_FUNCTIONS: readonly string[] = ['Transfer', 'TransferFrom', 'Approve', 'SetApprovalForAll', 'SafeTransferFrom'];
 
+// Moves tokens or lets someone else move them.
+export const isTokenFunction = (name: string | undefined): boolean => name !== undefined && TOKEN_FUNCTIONS.includes(name);
+
 // Any blocked package -> malicious; anything but calls into verified realms on a trusted network -> unverified.
 // Plain sends are unverified too: only the self-declared origin vouches for them.
 export const classifyTransaction = (
@@ -148,7 +151,7 @@ export const classifyTransaction = (
   const trusted = (message: (typeof messages)[number]): boolean =>
     message.kind === MessageKind.CALL && message.packagePath !== undefined && listed(message.packagePath, policy.verified)
     // Token moves and allowances are reviewed whoever owns the realm.
-    && !TOKEN_FUNCTIONS.includes(message.functionName ?? '');
+    && !isTokenFunction(message.functionName);
 
   return trustedNetwork && messages.length > 0 && messages.every(trusted) ? DappRisk.VERIFIED : DappRisk.UNVERIFIED;
 };

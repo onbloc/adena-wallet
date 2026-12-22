@@ -293,6 +293,8 @@ export class NotificationService {
     this.repository.setMayBeRegistered(true, server);
     // Settings screens show a pending removal from this flag, so they hear when it turns on as well.
     this.notify();
+    // Cleared first: the server may apply a PUT whose answer is lost, so going back to the earlier state must be sent too.
+    this.repository.setSyncedFingerprint(null);
     await this.api.register(identity, registration);
     this.repository.setSyncedFingerprint(fingerprint);
   }

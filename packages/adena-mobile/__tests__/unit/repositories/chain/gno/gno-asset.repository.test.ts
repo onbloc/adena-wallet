@@ -217,14 +217,21 @@ describe('GnoAssetRepository', () => {
       await expect(repository.getBalances(ADDRESS, [native, { ...native, id: 'uother', denom: 'uother' }], network)).resolves.toEqual({ ugnot: '0', uother: '0' });
     });
 
-    it('reads GRC20 balances from the registry and defaults unknown tokens to 0', async () => {
+    it('reads GRC20 balances from the registry and leaves out tokens it does not know', async () => {
       const { repository, gno } = setup();
       const bar = { ...fooToken, id: 'gno.land/r/demo/bar.BAR' };
 
       gno.state.balances[ADDRESS] = '7ugnot';
       gno.state.evaluate = () => '(true bool)\n(99 int64)\n(false bool)\n(0 int64)';
-      await expect(repository.getBalances(ADDRESS, [native, fooToken, bar], network)).resolves.toEqual({ ugnot: '7', [FOO]: '99', [bar.id]: '0' });
+      await expect(repository.getBalances(ADDRESS, [native, fooToken, bar], network)).resolves.toEqual({ ugnot: '7', [FOO]: '99' });
     });
+  });
+
+  it('keeps a registered token with a zero balance', async () => {
+    const { repository, gno } = setup();
+
+    gno.state.evaluate = () => '(true bool)\n(0 int64)';
+    await expect(repository.getBalances(ADDRESS, [fooToken], network)).resolves.toEqual({ [FOO]: '0' });
   });
 
   describe('buildTransfer', () => {
