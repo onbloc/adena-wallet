@@ -127,6 +127,16 @@ describe('SendAmountScreen for a token hidden in Manage tokens', () => {
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
   });
 
+  it('warns about a hidden token that is not curated', async () => {
+    await setup();
+    await screen.findByText('5 HID');
+    await reviewOrNothing();
+    await screen.findByTestId('review-confirm');
+
+    expect(screen.getByText('gno.land/r/demo/hidden')).toBeTruthy();
+    expect(screen.getByText('Unverified')).toBeTruthy();
+  });
+
   it('passes the hidden token balance to MAX', async () => {
     const { transactionService } = await setup();
 
