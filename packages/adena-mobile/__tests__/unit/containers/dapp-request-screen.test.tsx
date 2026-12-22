@@ -12,6 +12,7 @@ import { setRelayCallbackHandler } from '../../../src/deeplink/open-dapp-callbac
 import { DappRequest } from '../../../src/domain/dapp';
 import NativeAdenaInjectSheet from '../../../src/native/NativeAdenaInjectSheet';
 import { relayCallbackUrl } from '../../../src/relay/relay-protocol';
+import { RelaySessionRepository } from '../../../src/repositories/relay-session.repository';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { useSessionStore } from '../../../src/stores/session.store';
@@ -139,6 +140,77 @@ describe('DappRequestScreen', () => {
     finally {
       setRelayCallbackHandler(null);
     }
+  });
+
+  describe('a relay connect', () => {
+    const RELAY_URL = relayCallbackUrl('a'.repeat(64));
+    const NOTICE = 'This replaces your current connection to dapp.example.com.';
+
+    // A session the current account already has with the app, as an earlier pairing left it.
+    const seedSession = (env: TestEnv, patch: Record<string, unknown> = {}) => {
+      const repository = (env.container.relayService as unknown as { repository: RelaySessionRepository }).repository;
+
+      // The pairing behind this request is not set up here.
+      jest.spyOn(env.container.relayService, 'assertActive').mockImplementation(() => undefined);
+      repository.saveSessions([{
+        topic: 'b'.repeat(64),
+        key: 'c'.repeat(64),
+        origin: ORIGIN,
+        dapp: { name: 'Example' },
+        accountId: env.container.accountService.getCurrentAccount()!.id,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        ...patch,
+      }]);
+      return repository;
+    };
+
+    it('says it replaces the live session of that site and keeps it when cancelled', async () => {
+      const { env } = await setupWallet();
+      const repository = seedSession(env);
+
+      activate({}, { callbackUrl: RELAY_URL });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(screen.getByText(NOTICE)).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+      expect(repository.getSessions()).toHaveLength(1);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['another account', { accountId: 'other' }],
+      ['another site', { origin: 'https://other.example.com' }],
+      ['an expired session', { expiresAt: 1 }],
+    ])('does not mention a replacement for %s', async (_, patch) => {
+      const { env } = await setupWallet();
+
+      seedSession(env, patch);
+      activate({}, { callbackUrl: RELAY_URL });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(screen.queryByText(/replaces your current connection/)).toBeNull();
+    });
+
+    it('does not mention a replacement for a deep link connect', async () => {
+      const { env } = await setupWallet();
+
+      seedSession(env);
+      activate();
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(screen.queryByText(/replaces your current connection/)).toBeNull();
+    });
+
+    it('never marks the site verified, even one on the verified list', async () => {
+      const { env } = await setupWallet();
+
+      activate({}, { callbackUrl: RELAY_URL, callbackOrigin: 'https://app.gnoswap.io' });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(screen.queryByTestId('dapp-verified')).toBeNull();
+      expect(screen.getByText('Unverified app')).toBeTruthy();
+    });
   });
 
   it('connects without the transaction biometric check', async () => {

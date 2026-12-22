@@ -44,7 +44,7 @@ const dappActivity = (tx: { hash: string; height?: string }, titles: string[], f
 };
 
 const DappRequestContent = ({ navigation, route }: Props): ReactElement | null => {
-  const { networkService, dappService } = useContainer();
+  const { networkService, dappService, relayService } = useContainer();
 
   useSessionStore(state => state.revision);
   const bumpRevision = useSessionStore(state => state.bumpRevision);
@@ -179,12 +179,21 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
     finish(approved.callbackUrl, deliversPinnedOnly(request, context?.unprotectedCallback), request.method === DappMethod.CONNECT ? request : undefined);
   };
 
+  // Only a relay pairing keeps one session per app and account that the new one ends.
+  const replacesConnection = request.method === DappMethod.CONNECT
+    && request.callbackUrl !== undefined
+    && isRelayCallbackUrl(request.callbackUrl)
+    && context !== undefined
+    && context !== null
+    && relayService.hasLiveSession(request.callbackOrigin, context.account.id);
+
   return (
     <SheetPresentation dismissible={false} onDismiss={navigation.goBack}>
       <DappRequestPage
         title={flow.title}
         origin={request.callbackOrigin}
         originVerified={flow.originVerified}
+        replacesConnection={replacesConnection}
         callerPackage={request.callerPackage}
         // Other networks are switched to first, so only a message signature names its network.
         network={flow.signMessage ? flow.networkLabel ?? '-' : undefined}

@@ -11,7 +11,7 @@ import { DappPermissions, DappPermissionView } from './dapp-permissions';
 import { useStyles } from './dapp-request.styles';
 import { DappRequestRows } from './dapp-request-rows';
 import { DappRequestTitle } from './dapp-request-title';
-import { DappRequester } from './dapp-requester';
+import { DappRequester, hostOf } from './dapp-requester';
 import { DappRiskNotice, DappRiskSubject, DappRiskView } from './dapp-risk-notice';
 import { DappSignMessage, DappSignMessageProps } from './dapp-sign-message';
 
@@ -20,6 +20,8 @@ export interface DappRequestBodyProps {
   callerPackage?: string;
   // The site is on the verified list and bound to this request's answer.
   originVerified?: boolean;
+  // Approving ends the connection this account already has with the site.
+  replacesConnection?: boolean;
   // Network the request signs on; callers pass it only where the sheet shows it.
   network?: string;
   accountName?: string;
@@ -57,6 +59,9 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
     />
     {/* Blocks approval, so it leads the details. */}
     {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
+    {props.replacesConnection && props.origin
+      ? <InlineAlert tone='warning' title={`This replaces your current connection to ${hostOf(props.origin)}.`} />
+      : null}
     {props.risk && <DappRiskNotice risk={props.risk} origin={props.origin} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
     {props.permissions && <DappPermissions permissions={props.permissions} danger={props.risk?.level === DappRisk.MALICIOUS} />}
     {props.signMessage && <DappSignMessage {...props.signMessage} />}

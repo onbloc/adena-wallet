@@ -224,6 +224,11 @@ export class RelayService {
     }
   }
 
+  // True when approving a pairing for this app would end a session the account already has with it.
+  hasLiveSession(origin: string, accountId: string): boolean {
+    return this.repository.getSessions().some(session => session.origin === origin && session.accountId === accountId && session.expiresAt > this.now());
+  }
+
   // Throws for a malformed or expired pairing link, before anything is sent.
   parsePairing(url: string): RelayPairing {
     return parseRelayPairingUrl(url, this.now());

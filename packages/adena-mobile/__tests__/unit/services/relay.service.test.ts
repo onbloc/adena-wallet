@@ -362,6 +362,32 @@ describe('RelayService', () => {
     expect(client.lastOn(first.sessionTopic, first.sessionKey)).toMatchObject({ type: 'session_delete' });
   });
 
+  it('reports a live session only for its own app and account', async () => {
+    await connect();
+
+    expect(service.hasLiveSession(ORIGIN, 'acc1')).toBe(true);
+    expect(service.hasLiveSession(ORIGIN, 'acc2')).toBe(false);
+    expect(service.hasLiveSession('https://other.example.com', 'acc1')).toBe(false);
+
+    const later = new RelayService(repository, client, connectedApps, {} as AccountService, () => NOW + 8 * 24 * 60 * 60 * 1000);
+
+    expect(later.hasLiveSession(ORIGIN, 'acc1')).toBe(false);
+  });
+
+  it('keeps the earlier session when the replacing pairing is rejected', async () => {
+    const first = await connect();
+    const dapp = createDapp();
+    const pending = service.pair(dapp.url);
+
+    client.deliver(dapp.pairingTopic, 'proposal-2', dapp.proposal());
+    const request = await pending;
+
+    await service.handleCallback(buildCallbackUrl(request.callbackUrl!, { requestId: 'p1', status: DappResponseStatus.FAILURE, error: { code: 'USER_REJECTED', message: 'no' } }));
+
+    expect(service.getTopics()).toEqual([first.sessionTopic]);
+    expect(client.published.some(item => item.topic === first.sessionTopic && item.options.ttl === 604800)).toBe(false);
+  });
+
   it('forgets expired sessions on start', async () => {
     const { sessionTopic } = await connect();
     const later = new RelayService(repository, client, connectedApps, {} as AccountService, () => NOW + 8 * 24 * 60 * 60 * 1000);
