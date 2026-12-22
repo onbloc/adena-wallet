@@ -163,6 +163,26 @@ describe('ImportWalletScreen', () => {
       expect(remove).toHaveBeenCalledTimes(1);
     });
 
+    it('retries when focus returns while the comparison read is still pending', async () => {
+      let answer: (text: string) => void = () => undefined;
+
+      jest.mocked(Clipboard.getString)
+        .mockResolvedValueOnce(TEST_MNEMONIC)
+        .mockImplementationOnce(() => new Promise<string>((resolve) => {
+          answer = resolve;
+        }))
+        .mockResolvedValueOnce(TEST_MNEMONIC);
+      await renderScreen(ImportWalletScreen);
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Paste' }));
+      await waitFor(() => expect(Clipboard.getString).toHaveBeenCalledTimes(2));
+      await regainFocus();
+      await act(async () => answer(''));
+
+      await waitFor(() => expect(Clipboard.setString).toHaveBeenCalledWith(''));
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
+
     it.each(['something else', ''])('leaves a clipboard holding "%s" and checks only once', async (current) => {
       await pasteUnreadable();
       jest.mocked(Clipboard.getString).mockResolvedValueOnce(current);

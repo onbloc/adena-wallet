@@ -88,15 +88,40 @@ const dropPastedRetry = (): void => {
 export const wipePastedSecret = async (value: string): Promise<void> => {
   dropPastedRetry();
 
-  if (await wipeIfStillCopied(value) !== 'unknown' || Platform.OS !== 'android') {
+  if (Platform.OS !== 'android') {
+    await wipeIfStillCopied(value);
+    return;
+  }
+
+  // Listening starts before the read: focus can return while it is still pending.
+  let reading = true;
+  let focusReturned = false;
+  const subscription = AppState.addEventListener('focus', () => {
+    if (reading) {
+      focusReturned = true;
+      return;
+    }
+
+    dropPastedRetry();
+    wipeIfStillCopied(value);
+  });
+
+  pastedRetry = subscription;
+
+  const outcome = await wipeIfStillCopied(value);
+
+  reading = false;
+
+  // A newer paste has taken over, or this one waits for focus.
+  if (pastedRetry !== subscription || (outcome === 'unknown' && !focusReturned)) {
     return;
   }
 
   dropPastedRetry();
-  pastedRetry = AppState.addEventListener('focus', () => {
-    dropPastedRetry();
-    wipeIfStillCopied(value);
-  });
+
+  if (outcome === 'unknown') {
+    await wipeIfStillCopied(value);
+  }
 };
 
 // The TTL can be enforced in the background only when the platform expires the copy itself; otherwise
