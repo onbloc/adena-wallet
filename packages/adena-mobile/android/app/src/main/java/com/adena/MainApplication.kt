@@ -7,6 +7,7 @@ import com.adena.clock.AdenaMonotonicClockPackage
 import com.adena.cloudbackup.AdenaCloudBackupPackage
 import com.adena.injectsheet.AdenaInjectSheetPackage
 import com.adena.network.AdenaStrictHttpPackage
+import com.adena.windowprotection.AdenaWindowProtectionPackage
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
@@ -31,6 +32,7 @@ class MainApplication : Application(), ReactApplication {
           add(AdenaSecureClipboardPackage())
           add(AdenaMonotonicClockPackage())
           add(AdenaStrictHttpPackage())
+          add(AdenaWindowProtectionPackage())
         },
     )
   }

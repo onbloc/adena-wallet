@@ -6,6 +6,7 @@ import { SheetPresentation } from '../../components/molecules';
 import { LedgerSignSheet } from '../../components/pages/ledger';
 import { useContainer } from '../../di/container-provider';
 import { LedgerActivity, LedgerPhase } from '../../services/ledger.service';
+import { protectModalWindow } from '../../utils/modal-window-protection';
 
 // "Confirm on your Ledger" over whatever screen asked for the signature (send, NFT, swap, dApp request), so those
 // flows need no Ledger handling of their own. Cancel rejects the pending signature with nothing signed.
@@ -38,7 +39,7 @@ export const LedgerSignHost = (): ReactElement | null => {
   }
 
   return (
-    <Modal visible transparent animationType='none' statusBarTranslucent onRequestClose={cancel}>
+    <Modal visible transparent animationType='none' statusBarTranslucent onRequestClose={cancel} onShow={protectModalWindow}>
       {sheet}
     </Modal>
   );

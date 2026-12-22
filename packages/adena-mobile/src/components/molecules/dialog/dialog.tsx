@@ -1,6 +1,7 @@
 import React, { ReactElement } from 'react';
 import { Modal, View } from 'react-native';
 
+import { protectModalWindow } from '../../../utils/modal-window-protection';
 import { Button, IconButton, Text } from '../../atoms';
 import { useStyles } from './dialog.styles';
 
@@ -31,7 +32,7 @@ export const Dialog = ({
   const styles = useStyles();
 
   return (
-    <Modal visible={visible} transparent animationType='fade' onRequestClose={onCancel} statusBarTranslucent>
+    <Modal visible={visible} transparent animationType='fade' onRequestClose={onCancel} onShow={protectModalWindow} statusBarTranslucent>
       <View style={styles.scrim}>
         <View style={styles.dialog} accessibilityViewIsModal>
           <View style={styles.header}>
