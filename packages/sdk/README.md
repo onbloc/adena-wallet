@@ -553,7 +553,7 @@ Answers come back over an end-to-end encrypted relay in both cases, so the page 
 
 Methods reject with `AdenaMobileError`, whose `code` is one of `AdenaMobileErrorCode` or of the wallet's (`WalletErrorCode`, e.g. `USER_REJECTED`).
 
-> After `TRANSACTION_PENDING` (`error.data.hash` names the transaction), `REQUEST_EXPIRED` or `RELAY_ERROR` a transaction may still be on chain or be approved. Look it up before asking the user to send it again.
+> After `TRANSACTION_PENDING` (`error.data.hash` names the transaction), `REQUEST_EXPIRED`, `NOT_CONNECTED` or `CANCELED` a transaction may still be on chain or be approved. Look it up before asking the user to send it again. A request the relay did not confirm keeps waiting until its deadline, as the wallet may have it; `RELAY_ERROR` means it was not sent.
 
 Released wallets use `ADENA_RELAY_URL` (the default), QA builds `ADENA_DEV_RELAY_URL`; both sides must use the same one. The site must be https; in development set `dapp.url`.
 

@@ -6,7 +6,7 @@ export const AdenaMobileErrorCode = {
   INVALID_ARGUMENT: 'INVALID_ARGUMENT',
   /** No session, or it ended while the request waited. */
   NOT_CONNECTED: 'NOT_CONNECTED',
-  /** The relay could not be reached or refused the message. */
+  /** The relay could not be reached or refused the message. A request that ends with it did not reach the wallet. */
   RELAY_ERROR: 'RELAY_ERROR',
   /** No answer in time. A `signAndBroadcast` the user approved at the last moment may still be on chain. */
   REQUEST_EXPIRED: 'REQUEST_EXPIRED',

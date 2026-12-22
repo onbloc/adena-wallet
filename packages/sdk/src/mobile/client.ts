@@ -32,7 +32,7 @@ import {
 
 import { isMobileBrowser, openLink } from './environment';
 import { AdenaMobileError, AdenaMobileErrorCode, errorOf } from './errors';
-import { RelayClient, type RelayInboundMessage } from './relay-client';
+import { RelayClient, RelayError, type RelayInboundMessage } from './relay-client';
 import { browserStorage, type MobileStorage, readJson, writeJson } from './storage';
 import type {
   AdenaMobileOptions,
@@ -62,8 +62,8 @@ const CATCH_UP_MS = 15 * 1000;
 // Hidden for less than this, a page keeps its socket.
 const SUSPEND_MS = 2 * 1000;
 const MAX_SEEN = 200;
-const MIN_ENDING_RETRY_MS = 5 * 1000;
-const MAX_ENDING_RETRY_MS = 5 * 60 * 1000;
+const MIN_RETRY_MS = 5 * 1000;
+const MAX_RETRY_MS = 5 * 60 * 1000;
 
 const StorageKey = {
   CLIENT: 'adena:mobile:v1:client',
@@ -160,7 +160,7 @@ export class AdenaMobile {
   private wakeAt: number | null = null;
   private readonly ending = new Map<string, Promise<boolean>>();
   private endingTimer: ReturnType<typeof setTimeout> | null = null;
-  private endingDelay = MIN_ENDING_RETRY_MS;
+  private endingDelay = MIN_RETRY_MS;
   private connecting: Deferred<MobileAccount> | null = null;
   private readonly waiting = new Map<string, Deferred<WalletResponse>>();
   private readonly listeners = new Set<(state: MobileState) => void>();
@@ -408,24 +408,8 @@ export class AdenaMobile {
     this.requests = [...this.requests, { id, topic: session.topic, method, expiresAt, sent: false }];
     this.update();
 
-    try {
-      await this.publish(session.topic, sealed, ttlUntil(expiresAt, now), !session.sameDevice);
-    }
-    catch (error) {
-      // The answer may have come although the relay's did not.
-      if (this.requests.some(request => request.id === id)) {
-        this.endRequest(id, this.relayError(error));
-      }
-    }
-
-    if (this.requests.some(request => request.id === id)) {
-      this.requests = this.requests.map(request => (request.id === id ? { ...request, sent: true } : request));
-      this.update();
-
-      if (session.sameDevice) {
-        this.open(OPEN_WALLET_URI);
-      }
-    }
+    // Not awaited: the wallet's answer may come although the relay's did not.
+    this.sendRequest(id, session, sealed, expiresAt).catch(() => undefined);
 
     const response = await answer.promise;
 
@@ -434,6 +418,44 @@ export class AdenaMobile {
     }
 
     return (response.data ?? {}) as T;
+  }
+
+  // Fails the request only when the relay surely does not hold it. Otherwise the wallet may still answer, so it waits
+  // until its deadline and is sent again; the wallet asks once per request id.
+  private async sendRequest(id: string, { topic, sameDevice }: StoredSession, sealed: string, expiresAt: number): Promise<void> {
+    const { relay } = this;
+    const isWaiting = (): boolean => this.relay === relay && this.requests.some(request => request.id === id);
+    let maybeStored = false;
+
+    for (let delay = MIN_RETRY_MS; isWaiting() && Date.now() < expiresAt; delay = Math.min(delay * 2, MAX_RETRY_MS)) {
+      try {
+        await this.publish(topic, sealed, ttlUntil(expiresAt, Date.now()), !sameDevice);
+
+        if (isWaiting()) {
+          this.requests = this.requests.map(request => (request.id === id ? { ...request, sent: true } : request));
+          this.update();
+
+          if (sameDevice) {
+            this.open(OPEN_WALLET_URI);
+          }
+        }
+
+        return;
+      }
+      catch (error) {
+        maybeStored ||= error instanceof RelayError && error.maybeStored;
+
+        if (!maybeStored) {
+          if (isWaiting()) {
+            this.endRequest(id, this.relayError(error));
+          }
+
+          return;
+        }
+      }
+
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
   }
 
   private receive({ topic, messageId, message }: RelayInboundMessage): void {
@@ -691,7 +713,7 @@ export class AdenaMobile {
     try {
       await this.publish(topic, sealRelayMessage(hexToBytes(key), message), sessionDeleteTtl(expiresAt, Date.now()));
       this.saveEndings(this.readEndings().filter(item => item.topic !== topic));
-      this.endingDelay = MIN_ENDING_RETRY_MS;
+      this.endingDelay = MIN_RETRY_MS;
       return true;
     }
     catch {
@@ -715,7 +737,7 @@ export class AdenaMobile {
       this.endingTimer = null;
       this.sendEndings().catch(() => undefined);
     }, this.endingDelay);
-    this.endingDelay = Math.min(this.endingDelay * 2, MAX_ENDING_RETRY_MS);
+    this.endingDelay = Math.min(this.endingDelay * 2, MAX_RETRY_MS);
   }
 
   private publish(topic: string, message: string, ttl: number, prompt = false): Promise<void> {

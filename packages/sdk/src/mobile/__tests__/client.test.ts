@@ -300,6 +300,73 @@ describe('AdenaMobile', () => {
       await expect(code).resolves.toBe('REQUEST_EXPIRED');
     });
 
+    it.each(['lost', 'unavailable'] as const)('gets the hash of a transaction whose publish answer was %s', async (loseAnswer) => {
+      const client = create();
+
+      await connect(client);
+      relay.loseAnswer = loseAnswer;
+
+      const sent = client.signAndBroadcast({ messages: MESSAGES });
+
+      // Past every attempt of one publish.
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(client.getState().requests).toMatchObject([{ sent: false }]);
+      wallet.answer(lastRequest().id, { status: 'success', data: { hash: 'h' } });
+      await flush();
+      await expect(sent).resolves.toEqual({ hash: 'h' });
+
+      const { length } = relay.published;
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(relay.published).toHaveLength(length);
+    });
+
+    it('keeps waiting when a refusal follows a lost publish answer, and confirms it later', async () => {
+      const client = create({ isSameDevice: () => true });
+
+      await connect(client);
+      opened.length = 0;
+      relay.loseAnswer = 'lost';
+
+      const sent = client.signAndBroadcast({ messages: MESSAGES });
+
+      await flush();
+      relay.failPublish = 'rate_limited';
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(client.getState().requests).toMatchObject([{ sent: false }]);
+      expect(opened).toEqual([]);
+
+      relay.loseAnswer = null;
+      relay.failPublish = null;
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(client.getState().requests).toMatchObject([{ sent: true }]);
+      expect(opened).toHaveLength(1);
+      expect(new Set(wallet.requests().map(({ id }) => id)).size).toBe(1);
+      wallet.answer(lastRequest().id, { status: 'success', data: { hash: 'h' } });
+      await expect(sent).resolves.toEqual({ hash: 'h' });
+    });
+
+    it('expires an unconfirmed request, but fails one that was never sent', async () => {
+      const client = create();
+
+      await connect(client);
+      relay.loseAnswer = 'lost';
+
+      const unconfirmed = codeOf(client.signTransaction({ messages: MESSAGES }, { expiresInMs: 60_000 }));
+
+      await vi.advanceTimersByTimeAsync(130_000);
+      await expect(unconfirmed).resolves.toBe('REQUEST_EXPIRED');
+
+      relay.loseAnswer = null;
+      relay.offline = true;
+      relay.drop();
+
+      const unsent = codeOf(client.signTransaction({ messages: MESSAGES }));
+
+      await vi.advanceTimersByTimeAsync(31_000);
+      await expect(unsent).resolves.toBe('RELAY_ERROR');
+    });
+
     it('needs a session and a request that fits', async () => {
       const client = create();
 

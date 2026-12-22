@@ -25,7 +25,8 @@ export const RelayClientErrorCode = {
 } as const;
 
 export class RelayError extends Error {
-  constructor(readonly code: string, message: string) {
+  /** @param maybeStored The relay may hold the message although it did not confirm it. */
+  constructor(readonly code: string, message: string, readonly maybeStored = false) {
     super(message);
     this.name = 'RelayError';
   }
@@ -47,6 +48,9 @@ const RPC_TIMEOUT_MS = 10_000;
 const PUBLISH_ATTEMPTS = 3;
 const MIN_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 30_000;
+
+// Answers that tell the relay did not store the message; a database timeout or an unknown error may follow a commit.
+const REFUSALS = ['invalid_argument', 'topic_full', 'rate_limited', 'storage_full'];
 
 const isTransient = (error: unknown): boolean =>
   error instanceof RelayError && (error.code === RelayClientErrorCode.DISCONNECTED || error.code === RelayClientErrorCode.TIMEOUT);
@@ -92,14 +96,21 @@ export class RelayClient {
 
   // Sent again after a lost connection or answer: the wallet handles a repeated message id once.
   async publish(topic: string, message: string, ttl: number, prompt = false): Promise<void> {
+    let maybeStored = false;
+
     for (let attempt = 1; ; attempt += 1) {
       try {
         await this.call('publish', { topic, message, ttl, prompt });
         return;
       }
       catch (error) {
+        const { code, message: reason, maybeStored: unconfirmed } = error as RelayError;
+
+        // A later refusal does not undo an earlier attempt.
+        maybeStored ||= unconfirmed;
+
         if (attempt >= PUBLISH_ATTEMPTS || this.closed || !isTransient(error)) {
-          throw error;
+          throw new RelayError(code, reason, maybeStored);
         }
       }
     }
@@ -151,7 +162,7 @@ export class RelayClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new RelayError(RelayClientErrorCode.TIMEOUT, `The relay did not answer ${method}`));
+        reject(new RelayError(RelayClientErrorCode.TIMEOUT, `The relay did not answer ${method}`, true));
 
         // The socket is probably dead although it reads as open; the next attempt needs a new one.
         if (this.socket === socket) {
@@ -272,7 +283,7 @@ export class RelayClient {
     this.pending.clear();
     pending.forEach(({ reject, timer }) => {
       clearTimeout(timer);
-      reject(new RelayError(RelayClientErrorCode.DISCONNECTED, 'The relay connection was closed'));
+      reject(new RelayError(RelayClientErrorCode.DISCONNECTED, 'The relay connection was closed', true));
     });
   }
 
@@ -301,7 +312,9 @@ export class RelayClient {
       clearTimeout(pending.timer);
 
       if (frame.error) {
-        pending.reject(new RelayError(String(frame.error.code ?? 'internal'), String(frame.error.message ?? 'Relay error')));
+        const code = String(frame.error.code ?? 'internal');
+
+        pending.reject(new RelayError(code, String(frame.error.message ?? 'Relay error'), !REFUSALS.includes(code)));
       }
       else {
         pending.resolve(frame.result ?? {});

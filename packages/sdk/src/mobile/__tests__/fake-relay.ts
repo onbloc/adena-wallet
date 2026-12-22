@@ -55,6 +55,8 @@ export class FakeRelay {
   readonly sockets: FakeSocket[] = [];
   offline = false;
   failPublish: string | null = null;
+  // Stores what is published, but the answer gets lost or is an error.
+  loseAnswer: 'lost' | 'unavailable' | null = null;
   private readonly peers = new Map<FakeSocket, Peer>();
   private nextId = 1;
 
@@ -118,13 +120,21 @@ export class FakeRelay {
         answer({ result: {} });
         return;
       }
-      default:
+      default: {
         if (this.failPublish) {
           answer({ error: { code: this.failPublish, message: this.failPublish } });
           return;
         }
 
-        answer({ result: { messageId: this.publish(peer.clientId, params) } });
+        const messageId = this.publish(peer.clientId, params);
+
+        if (this.loseAnswer === 'unavailable') {
+          answer({ error: { code: 'unavailable', message: 'unavailable' } });
+        }
+        else if (!this.loseAnswer) {
+          answer({ result: { messageId } });
+        }
+      }
     }
   }
 

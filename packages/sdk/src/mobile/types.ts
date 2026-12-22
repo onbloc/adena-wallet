@@ -40,7 +40,7 @@ export interface MobileRequest {
   id: string;
   method: RequestMethod;
   expiresAt: number;
-  /** False until the relay holds it: only then can the wallet show it. */
+  /** False until the relay confirmed it. The wallet may already have it when only the confirmation was lost. */
   sent: boolean;
 }
 
