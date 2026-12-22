@@ -170,7 +170,7 @@ describe('RelayService', () => {
     expect(service.getTopics()).toContain(sessionTopic);
     expect(service.getTopics()).not.toContain(sessions[0].topic);
     // Kept on the relay for the rest of the ended session plus the clock skew.
-    expect(client.ttlsOn(sessions[0].topic, Buffer.from(sessions[0].key, 'hex'), 'session_delete')).toEqual([180]);
+    expect(client.ttlsOn(sessions[0].topic, Buffer.from(sessions[0].key, 'hex'), 'session_delete')).toEqual([360]);
   });
 
   it('tells every app and forgets all sessions on a factory reset', async () => {
@@ -543,8 +543,8 @@ describe('RelayService: session_delete lifetime', () => {
 
   it.each(Object.keys(ends).flatMap(end => [
     [end, 'right after it was made', 0, [604800]],
-    [end, '6 days in', 6 * DAY, [86520]],
-    [end, '3 s before it expires', 7 * DAY - 3000, [123]],
+    [end, '6 days in', 6 * DAY, [86700]],
+    [end, '3 s before it expires', 7 * DAY - 3000, [303]],
     [end, 'once it has expired', 7 * DAY, []],
   ]))('keeps the notice of %s %s for the rest of the session plus the clock skew', async (end, _, elapsed, ttls) => {
     const { sessionKey, sessionTopic } = await connect();
@@ -555,15 +555,17 @@ describe('RelayService: session_delete lifetime', () => {
     expect(client.ttlsOn(sessionTopic, sessionKey, 'session_delete')).toEqual(ttls);
   });
 
-  it('still reaches a dApp whose clock runs behind and that got the pairing response late', async () => {
+  it.each([
+    ['2 minutes behind, 90 s late', 2 * 60_000, 90_000],
+    ['5 minutes behind, 5 minutes late', 5 * 60_000, 5 * 60_000],
+  ])('still reaches a dApp whose clock runs behind and that got the pairing response late: %s', async (_, behind, late) => {
     const { response, sessionKey, sessionTopic } = await connect();
-    const behind = 2 * 60_000;
-    const receivedAt = NOW + 90_000;
+    const receivedAt = NOW + late;
     // The dApp ends the session on its own clock, at most 7 days after it got the response.
     const dappExpiresAt = Math.min(response.expiresAt as number, receivedAt - behind + 7 * DAY);
     const dappEndsAt = dappExpiresAt + behind;
 
-    expect(dappEndsAt).toBe(NOW + 7 * DAY + 90_000);
+    expect(dappEndsAt).toBe(NOW + 7 * DAY + late);
 
     // Disconnected while the dApp is offline; it reconnects 45 s after the wallet's own deadline.
     clock.now = NOW + 7 * DAY - 60_000;

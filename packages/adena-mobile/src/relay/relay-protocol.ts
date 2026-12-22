@@ -16,7 +16,7 @@ export const RELAY_CALLBACK_HOST = 'relay';
 // A pairing QR is valid for at most this long after it was made.
 export const PAIRING_MAX_AGE_MS = 5 * 60 * 1000;
 // How far apart the dApp's and the phone's clocks may be.
-export const RELAY_CLOCK_SKEW_MS = 2 * 60 * 1000;
+export const RELAY_CLOCK_SKEW_MS = 5 * 60 * 1000;
 export const RELAY_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Seconds the relay keeps each message for a peer that is offline, as in WalletConnect Sign v2.
@@ -28,6 +28,10 @@ export const RelayTtl = {
 // session_delete outlives the session by the clock skew, as the peer may end it that much later; the relay keeps at most 7 days.
 export const sessionDeleteTtl = (expiresAt: number, now: number): number =>
   Math.ceil(Math.min(RELAY_SESSION_TTL_MS, expiresAt - now + RELAY_CLOCK_SKEW_MS) / 1000);
+
+// An answer lives as long as the request it answers: a dApp that missed it could send the same transaction again.
+export const responseTtl = (expiresAt: number | undefined, now: number): number =>
+  Math.min(RELAY_SESSION_TTL_MS / 1000, Math.max(RelayTtl.RESPONSE, Math.ceil(((expiresAt ?? now) - now) / 1000)));
 
 export const RelayMessageType = {
   PAIR_PROPOSAL: 'pair_proposal',

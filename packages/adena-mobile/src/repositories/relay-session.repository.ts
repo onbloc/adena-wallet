@@ -18,6 +18,8 @@ export interface RelayOutboxEntry {
   topic: string;
   response: DappResponse;
   createdAt: number;
+  // Deadline of the request it answers (ms); the relay keeps the answer until then.
+  expiresAt?: number;
   // Set for a request refused on arrival (invalid, or the queue was full); evicted first when the outbox is full.
   refused?: boolean;
 }
