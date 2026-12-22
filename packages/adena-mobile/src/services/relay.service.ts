@@ -57,9 +57,7 @@ const MAX_ERROR_MESSAGE_LENGTH = 256;
 export const RATE_LIMIT_RETRY_MS = 2_000;
 const RATE_LIMIT_RETRY_MAX_MS = 60_000;
 
-// Not sign-arbitrary: a session's origin is only what the app declared at pairing, so a proof bound to it could be
-// replayed against the site it names.
-const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST];
+const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST, DappMethod.SIGN_ARBITRARY];
 
 // What encoding adds over the request's own JSON: signer fields the wallet fills in, fee, signature, public key, framing.
 const SIGNED_TX_OVERHEAD_BYTES = 2048;

@@ -3,6 +3,7 @@ import { ScrollView, View } from 'react-native';
 
 import { makeStyles, radius, spacing } from '../../../theme';
 import { Text } from '../../atoms';
+import { InlineAlert } from '../../molecules';
 import { hostOf } from './dapp-requester';
 
 export interface DappSignMessageProps {
@@ -10,6 +11,8 @@ export interface DappSignMessageProps {
   purpose: string;
   // The site the proof is bound to.
   origin: string;
+  // The app only declared that site, so another site may be asking in its name.
+  siteDeclared?: boolean;
 }
 
 const useStyles = makeStyles(colors => ({
@@ -28,7 +31,7 @@ const useStyles = makeStyles(colors => ({
 }));
 
 // What a message signature covers: the text, its purpose and the site it is bound to.
-export const DappSignMessage = ({ message, purpose, origin }: DappSignMessageProps): ReactElement => {
+export const DappSignMessage = ({ message, purpose, origin, siteDeclared = false }: DappSignMessageProps): ReactElement => {
   const styles = useStyles();
 
   return (
@@ -47,6 +50,17 @@ export const DappSignMessage = ({ message, purpose, origin }: DappSignMessagePro
           <Text variant='meta' align='right' numberOfLines={1} ellipsizeMode='head' style={styles.value}>{hostOf(origin)}</Text>
         </View>
       </View>
+      {siteDeclared
+        ? (
+            <View testID='dapp-sign-message-site-warning'>
+              <InlineAlert
+                tone='warning'
+                title='Adena cannot confirm this site'
+                description={`The app says it is ${hostOf(origin)}. Sign only if you started this on that site yourself.`}
+              />
+            </View>
+          )
+        : null}
       <Text variant='meta' color='warning' testID='dapp-sign-message-warning'>Be careful: this message may transfer assets</Text>
     </View>
   );

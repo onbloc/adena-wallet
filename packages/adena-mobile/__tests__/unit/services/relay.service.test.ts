@@ -117,7 +117,7 @@ describe('RelayService', () => {
     expect(client.acked).toContain('m-req');
   });
 
-  it('refuses message signatures over a session, whose origin is only declared', async () => {
+  it('queues message signatures over a session', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
     client.deliver(sessionTopic, 'm-sign', sealRelayMessage(sessionKey, {
@@ -128,8 +128,15 @@ describe('RelayService', () => {
       params: { signer: 'g1abc', data: 'Sign in', purpose: 'auth/SignIn' },
     }));
 
-    expect(received).toHaveLength(0);
-    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 's1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method' } } });
+    expect(received).toEqual([expect.objectContaining({
+      requestId: 's1',
+      method: 'sign-arbitrary',
+      callbackOrigin: ORIGIN,
+      callbackUrl: relayCallbackUrl(sessionTopic),
+      signer: 'g1abc',
+      data: 'Sign in',
+      purpose: 'auth/SignIn',
+    })]);
   });
 
   it('refuses a proposal whose key is not the one in the QR code', async () => {

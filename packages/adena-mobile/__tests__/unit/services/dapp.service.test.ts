@@ -345,6 +345,23 @@ describe('DappService', () => {
       expect((error as Error).message).toBe('The answer does not go back to the requesting site, so the proof cannot be bound to it');
     });
 
+    it('binds a proof asked for over the relay to an origin the site does not take for its own', async () => {
+      const { container, signRequest, account } = await setup();
+      const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
+      const request = { ...signRequest(), deepLinkSessionId: undefined, callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
+      const answer = parseRelayCallbackUrl(await service.approveSignArbitrary(request, service.resolveContext(request)) ?? '');
+
+      expect(answer).toMatchObject({
+        topic: 'a'.repeat(64),
+        response: { status: 'success', data: { signed: { msgs: [{ value: { origin: ORIGIN.replace('https:', 'adena-relay:') } }] } } },
+      });
+
+      // The same id with another message is not signed, nor given the first proof.
+      const other = { ...request, data: 'Delete my account' };
+
+      expect(parseRelayCallbackUrl(service.answerDuplicate(other) ?? '')?.response).toMatchObject({ status: 'failure', error: { code: 'INVALID_REQUEST' } });
+    });
+
     it('needs a prior connect like transactions', async () => {
       const { service, signRequest } = await setup({ connected: false });
 
@@ -855,7 +872,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(first, context);
       const answerTo = (request: DappRequest) => parseRelayCallbackUrl(service.answerDuplicate(request) ?? '')?.response;
       const reused = {
-        error: { code: 'INVALID_REQUEST', message: 'This request id was already used for another transaction. Send it with a new id.' },
+        error: { code: 'INVALID_REQUEST', message: 'This request id was already used for another request. Send it with a new id.' },
         status: 'failure',
       };
 

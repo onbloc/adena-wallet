@@ -54,6 +54,14 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
+        <!-- Opened by a web page on this phone, which is answered over the relay. -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="adena" android:host="pair" />
+            <data android:scheme="adena" android:host="open" />
+        </intent-filter>
       </activity>
       <!-- dApp requests open as an overlay inside the caller's task (no taskAffinity, no recents entry). -->
       <activity

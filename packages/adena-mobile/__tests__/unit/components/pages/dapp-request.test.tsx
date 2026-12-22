@@ -230,7 +230,7 @@ describe('DappRequestPage', () => {
       <DappRequestPage {...props({
         title: 'Request from app.example.com',
         risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP },
-        signMessage: { message: 'Sign in to Example', purpose: 'auth/SignIn', origin: 'https://app.example.com' },
+        signMessage: { message: 'Sign in to Example', purpose: 'auth/SignIn', origin: 'https://app.example.com', siteDeclared: false },
         messages: [],
         fee: undefined,
         memo: undefined,
@@ -248,6 +248,22 @@ describe('DappRequestPage', () => {
     expect(screen.getByText('Network')).toBeTruthy();
     expect(screen.getByText('Wallet')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign' })).toBeTruthy();
+    expect(screen.queryByTestId('dapp-sign-message-site-warning')).toBeNull();
+  });
+
+  it('warns that the site of a relay message is only declared', async () => {
+    await renderPage(
+      <DappRequestPage {...props({
+        title: 'Signature request',
+        signMessage: { message: 'Sign in to Example', purpose: 'auth/SignIn', origin: 'adena-relay://app.example.com', siteDeclared: true },
+        messages: [],
+        approveLabel: 'Sign',
+        networkSwitch: undefined,
+      })}
+      />,
+    );
+
+    expect(screen.getByTestId('dapp-sign-message-site-warning')).toHaveTextContent(/The app says it is app\.example\.com\./);
   });
 
   it('shows loading and error states and blocks approval', async () => {

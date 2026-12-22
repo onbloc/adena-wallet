@@ -17,6 +17,7 @@ import { Token, tokenPriceKey, TokenType } from '../domain/token';
 import { MessageKind, MessageSummary } from '../domain/transaction';
 import { storageDepositLabel } from '../presenters/fee.presenter';
 import { queryKeys } from '../queries/query-keys';
+import { isRelayCallbackUrl, signingOriginOf } from '../relay/relay-protocol';
 import { DAPP_FEE_WARNING_MULTIPLIER, DappRequestContext, PreparedDappTransaction } from '../services/dapp.service';
 import { PriceService, TokenPriceMap } from '../services/price.service';
 import { formatTokenAmount, parseCoin } from '../utils/amount';
@@ -30,9 +31,11 @@ const TITLES: Record<DappRequest['method'], { title: string; approve: string }> 
   [DappMethod.SIGN_ARBITRARY]: { title: 'Signature request', approve: 'Sign' },
 };
 
-// A message signature names the host the answer is bound to, never the name the app declares.
+const isOverRelay = ({ callbackUrl }: DappRequest): boolean => callbackUrl !== undefined && isRelayCallbackUrl(callbackUrl);
+
+// A message signature names the host the answer is bound to, never a name or host the app declares.
 const titleOf = (request: DappRequest): string =>
-  (request.method === DappMethod.SIGN_ARBITRARY ? `Request from ${hostOf(request.callbackOrigin)}` : TITLES[request.method].title);
+  (request.method === DappMethod.SIGN_ARBITRARY && !isOverRelay(request) ? `Request from ${hostOf(request.callbackOrigin)}` : TITLES[request.method].title);
 
 // What a sign-arbitrary request asks to sign, for the review sheet.
 export interface DappSignMessageView {
@@ -40,6 +43,8 @@ export interface DappSignMessageView {
   purpose: string;
   // The site the proof is bound to.
   origin: string;
+  // The app only declared that site, over the relay.
+  siteDeclared: boolean;
 }
 
 export interface DappRequestFlowOptions {
@@ -364,7 +369,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     needsSwitch,
     isTransaction,
     signMessage: request?.method === DappMethod.SIGN_ARBITRARY
-      ? { message: request.data, purpose: request.purpose, origin: request.callbackOrigin }
+      ? { message: request.data, purpose: request.purpose, origin: signingOriginOf(request), siteDeclared: isOverRelay(request) }
       : undefined,
     originVerified: originRisk === DappRisk.VERIFIED,
     title: request ? titleOf(request) : '',

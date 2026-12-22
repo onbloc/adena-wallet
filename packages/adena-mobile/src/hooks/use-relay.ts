@@ -1,12 +1,25 @@
 import { useEffect } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 
+import { isOpenedByBrowser, markOpenedByBrowser, returnToBrowser } from '../deeplink/browser-link';
 import { setRelayCallbackHandler } from '../deeplink/open-dapp-callback';
 import { useContainer } from '../di/container-provider';
 import { RelayPairingError } from '../services/relay.service';
 import { useDappRequestStore } from '../stores/dapp-request.store';
 import { SessionStatus, useSessionStore } from '../stores/session.store';
 import { useToastStore } from '../stores/toast.store';
+
+const RETURN_HINT = 'Done. Go back to your browser to continue.';
+const PAIRING_FAILED = 'Could not connect to the app. Connect again from your browser.';
+
+// Once nothing else waits, the page that opened Adena gets the user back.
+const leaveForBrowser = (): void => {
+  const { queue, active } = useDappRequestStore.getState();
+
+  if (isOpenedByBrowser() && queue.length === 0 && !active && !returnToBrowser()) {
+    useToastStore.getState().show(RETURN_HINT, 'success');
+  }
+};
 
 // Keeps the relay connected while the app is in front, queues its requests and sends their answers.
 export const useRelay = (): void => {
@@ -21,9 +34,9 @@ export const useRelay = (): void => {
 
     relayService.setRequestHandler(request => useDappRequestStore.getState().enqueue(request));
     // Session answers are kept and sent later; a failed pairing is not, so it asks for a new QR code.
-    setRelayCallbackHandler(url => relayService.handleCallback(url).then(() => undefined, (error: unknown) => {
+    setRelayCallbackHandler(url => relayService.handleCallback(url).then(leaveForBrowser, (error: unknown) => {
       useToastStore.getState().show(
-        error instanceof RelayPairingError ? error.message : 'Could not reach the app yet. Adena will send the result once the connection is back.',
+        error instanceof RelayPairingError ? (isOpenedByBrowser() ? PAIRING_FAILED : error.message) : 'Could not reach the app yet. Adena will send the result once the connection is back.',
         'error',
       );
     }));
@@ -37,6 +50,8 @@ export const useRelay = (): void => {
       }
       else if (state === 'background') {
         relayService.stop();
+        // The user left by themselves; coming back later is not the page's doing.
+        markOpenedByBrowser(false);
       }
     };
 

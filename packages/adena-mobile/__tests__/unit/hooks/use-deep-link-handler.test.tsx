@@ -3,6 +3,7 @@ import React, { PropsWithChildren } from 'react';
 import { Linking, Platform } from 'react-native';
 
 import { AppError, AppErrorCode } from '../../../src/core/errors';
+import { isOpenedByBrowser, markOpenedByBrowser } from '../../../src/deeplink/browser-link';
 import { AppContainer } from '../../../src/di/container';
 import { ContainerProvider } from '../../../src/di/container-provider';
 import { useDeepLinkHandler } from '../../../src/hooks/use-deep-link-handler';
@@ -13,6 +14,8 @@ import { useToastStore } from '../../../src/stores/toast.store';
 
 const link = (id: string) => `adena://request?payload=${id}`;
 
+const PAIRING = 'adena://pair?v=1&key=k&pub=p&expiresAt=1';
+
 describe('useDeepLinkHandler', () => {
   let urlListener: (event: { url: string }) => void;
   const remove = jest.fn();
@@ -20,11 +23,13 @@ describe('useDeepLinkHandler', () => {
   const isProcessed = jest.fn((_request: unknown) => false);
   const answerDuplicate = jest.fn((request: { requestId: string }) => `cb://duplicate?${request.requestId}`);
   const reconcile = jest.fn((_request: unknown) => Promise.resolve());
+  const isAvailable = jest.fn(() => true);
+  const pair = jest.fn();
   let initialUrl: string | null;
   let navigate: jest.SpyInstance;
 
   const setup = (navigationReady = true) => {
-    const container = { dappService: { parseRequestUrl, isProcessed, answerDuplicate, reconcile } } as unknown as AppContainer;
+    const container = { dappService: { parseRequestUrl, isProcessed, answerDuplicate, reconcile }, relayService: { isAvailable, pair } } as unknown as AppContainer;
     const wrapper = ({ children }: PropsWithChildren) => <ContainerProvider container={container}>{children}</ContainerProvider>;
 
     return renderHook((ready: boolean) => useDeepLinkHandler(ready), { wrapper, initialProps: navigationReady });
@@ -34,6 +39,9 @@ describe('useDeepLinkHandler', () => {
     urlListener = undefined as never;
     initialUrl = null;
     remove.mockClear();
+    isAvailable.mockReset().mockReturnValue(true);
+    pair.mockReset().mockResolvedValue({ requestId: 'paired' });
+    markOpenedByBrowser(false);
     parseRequestUrl.mockClear();
     isProcessed.mockReset().mockReturnValue(false);
     jest.spyOn(Linking, 'getInitialURL').mockImplementation(() => Promise.resolve(initialUrl));
@@ -162,6 +170,66 @@ describe('useDeepLinkHandler', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  describe('links of a browser on this phone', () => {
+    it('presents the connect request of a pairing link, once per link', async () => {
+      initialUrl = PAIRING;
+      await setup();
+      await act(async () => undefined);
+      expect(pair).toHaveBeenCalledWith(PAIRING);
+      expect(useDappRequestStore.getState().active).toEqual({ request: { requestId: 'paired' } });
+      expect(isOpenedByBrowser()).toBe(true);
+
+      await act(async () => urlListener({ url: PAIRING }));
+      expect(pair).toHaveBeenCalledTimes(1);
+    });
+
+    it('only comes to the front for an open link', async () => {
+      await setup();
+      await act(async () => urlListener({ url: 'adena://open' }));
+      expect(pair).not.toHaveBeenCalled();
+      expect(useDappRequestStore.getState().queue).toEqual([]);
+      expect(useToastStore.getState().toast).toBeNull();
+      expect(isOpenedByBrowser()).toBe(true);
+    });
+
+    it('waits for the wallet to load, and pairs while it is locked', async () => {
+      useSessionStore.setState({ status: SessionStatus.BOOTING });
+      await setup();
+      await act(async () => urlListener({ url: PAIRING }));
+      expect(pair).not.toHaveBeenCalled();
+
+      await act(async () => useSessionStore.setState({ status: SessionStatus.LOCKED }));
+      expect(pair).toHaveBeenCalledTimes(1);
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('explains why it cannot connect', async () => {
+      const message = () => useToastStore.getState().toast?.message;
+
+      useSessionStore.setState({ status: SessionStatus.EMPTY });
+      await setup();
+      await act(async () => urlListener({ url: PAIRING }));
+      expect(message()).toBe('Set up your wallet first, then connect again from your browser.');
+
+      await act(async () => useSessionStore.setState({ status: SessionStatus.UNLOCKED }));
+      isAvailable.mockReturnValue(false);
+      await act(async () => urlListener({ url: PAIRING }));
+      expect(message()).toBe('Connecting to web apps is not available yet.');
+      expect(pair).not.toHaveBeenCalled();
+
+      isAvailable.mockReturnValue(true);
+      pair.mockRejectedValueOnce(new AppError(AppErrorCode.REQUEST_EXPIRED, 'expired'));
+      await act(async () => urlListener({ url: PAIRING }));
+      expect(message()).toBe('The connection link expired or the app did not respond. Connect again from your browser.');
+
+      // The same link may be tried again after a failure.
+      pair.mockRejectedValueOnce(new AppError(AppErrorCode.INVALID_REQUEST, 'bad'));
+      await act(async () => urlListener({ url: PAIRING }));
+      expect(message()).toBe('This connection link is invalid. Connect again from your browser.');
+      expect(pair).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('on Android', () => {
     beforeEach(() => {
       jest.replaceProperty(Platform, 'OS', 'android');
@@ -175,8 +243,13 @@ describe('useDeepLinkHandler', () => {
       await setup();
       await act(async () => urlListener?.({ url: link('later') }));
       expect(useDappRequestStore.getState().queue).toEqual([]);
-      expect(Linking.getInitialURL).not.toHaveBeenCalled();
-      expect(Linking.addEventListener).not.toHaveBeenCalledWith('url', expect.anything());
+    });
+
+    it('pairs from the main activity', async () => {
+      await setup();
+      await act(async () => urlListener({ url: PAIRING }));
+      expect(pair).toHaveBeenCalledWith(PAIRING);
+      expect(navigate).toHaveBeenCalledWith('DappRequest');
     });
 
     it('still presents a request queued by the QR scanner', async () => {

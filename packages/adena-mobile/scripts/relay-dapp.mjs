@@ -9,7 +9,8 @@ import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHe
 //
 // Prints a pairing link to show as a QR code (e.g. `qrencode -t ansiutf8 '<link>'`), waits for the wallet to
 // approve, then sends one transaction request when --send <to>:<coins> or --call <pkg>:<func>[:arg1,arg2] is
-// given, prints the answer and ends the session. Flags: --chain <chainId> (default gnoland-1), --sign-only,
+// given, or one message request with --data <text> --purpose <domain/Action>, prints the answer and ends the
+// session. Flags: --chain <chainId> (default gnoland-1), --sign-only,
 // --name <dApp name>, --url <https dApp URL>, --keep (leave the session open).
 
 const args = process.argv.slice(2);
@@ -152,7 +153,9 @@ socket.addEventListener('open', async () => {
   await call('subscribe', { topic: sessionTopic });
   console.error(JSON.stringify((await connected).response, null, 2));
 
-  if (messages.length > 0) {
+  const data = flag('data');
+
+  if (messages.length > 0 || data !== undefined) {
     const id = `req-${Date.now()}`;
     const response = next(sessionTopic, sessionKey, 'response');
 
@@ -163,10 +166,12 @@ socket.addEventListener('open', async () => {
       message: seal(sessionKey, {
         type: 'request',
         id,
-        method: has('sign-only') ? 'sign-transaction' : 'sign-and-broadcast',
+        method: data !== undefined ? 'sign-arbitrary' : has('sign-only') ? 'sign-transaction' : 'sign-and-broadcast',
         chainId,
         expiresAt: Date.now() + 3600 * 1000,
-        params: { memo: flag('memo', ''), messages },
+        params: data !== undefined
+          ? { signer: caller(), data, purpose: flag('purpose') ?? fail('--purpose is required with --data') }
+          : { memo: flag('memo', ''), messages },
       }),
     });
     console.error(`Sent ${id}; review it in Adena…`);

@@ -585,7 +585,7 @@ describe('useDappRequestFlow', () => {
       approveLabel: 'Sign',
       isTransaction: false,
       canApprove: true,
-      signMessage: { message: 'Sign in', purpose: 'auth/SignIn', origin: 'https://app.example.com' },
+      signMessage: { message: 'Sign in', purpose: 'auth/SignIn', origin: 'https://app.example.com', siteDeclared: false },
       risk: { level: 'unverified', subject: 'app' },
     });
     await act(async () => {
@@ -594,6 +594,25 @@ describe('useDappRequestFlow', () => {
     expect(authorize).toHaveBeenCalled();
     expect(dapp.prepareTransaction).not.toHaveBeenCalled();
     expect(dapp.approveSignArbitrary).toHaveBeenCalledWith(sign, context);
+  });
+
+  it('does not present the declared site of a relay message as the requester', async () => {
+    const sign = {
+      method: DappMethod.SIGN_ARBITRARY,
+      requestId: 'req',
+      callbackUrl: `adena://relay/${'a'.repeat(64)}`,
+      callbackOrigin: 'https://app.example.com',
+      dapp: { name: 'Example' },
+      signer: 'g1abc',
+      data: 'Sign in',
+      purpose: 'auth/SignIn',
+    } as unknown as DappRequest;
+    const { result } = await setup(createDapp(), sign, { allowCrossNetwork: false });
+
+    expect(result.current).toMatchObject({
+      title: 'Signature request',
+      signMessage: { origin: 'adena-relay://app.example.com', siteDeclared: true },
+    });
   });
 
   it('marks plain sends as an unverified app', async () => {

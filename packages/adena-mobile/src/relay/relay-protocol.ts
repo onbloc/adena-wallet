@@ -4,7 +4,7 @@ import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode } from '../core/errors';
 import { decodeBase64Url } from '../deeplink/base64url';
 import { getCallbackOrigin, getFragmentParam, getQueryParam, isAdenaLink } from '../deeplink/dapp-protocol';
-import { DappMetadata, DappResponse } from '../domain/dapp';
+import { DappMetadata, DappRequest, DappResponse } from '../domain/dapp';
 import { isUsableRelayPublicKey, RELAY_KEY_BYTES, relayTopicOf } from './relay-crypto';
 
 // Relay protocol v1; the message table lives in adena-push-service docs/relay.md.
@@ -167,7 +167,15 @@ export const parseRelayProposal = (body: unknown, now: number = Date.now()): Rel
 
 export const relayCallbackUrl = (topic: string): string => `${APP_CONFIG.deepLinkScheme}://${RELAY_CALLBACK_HOST}/${topic}`;
 
+// Scheme of the origin signed into a proof asked for over the relay.
+export const RELAY_ORIGIN_SCHEME = 'adena-relay';
+
 export const isRelayCallbackUrl = (url: string): boolean => isAdenaLink(url, RELAY_CALLBACK_HOST);
+
+// The origin a sign-arbitrary proof is bound to. A relay session's origin is only what the app declared when it paired,
+// so its proof gets a scheme of its own: a service refuses it until it accepts that origin.
+export const signingOriginOf = ({ callbackOrigin, callbackUrl }: Pick<DappRequest, 'callbackOrigin' | 'callbackUrl'>): string =>
+  (callbackUrl !== undefined && isRelayCallbackUrl(callbackUrl) ? callbackOrigin.replace(/^https:/i, `${RELAY_ORIGIN_SCHEME}:`) : callbackOrigin);
 
 // The pairing or session topic a relay callback answers on; null for any other callback.
 export const relayCallbackTopic = (url: string): string | null => {
