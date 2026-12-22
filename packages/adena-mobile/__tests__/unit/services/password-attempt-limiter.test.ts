@@ -244,6 +244,55 @@ describe('PasswordAttemptLimiter after the record stops matching the clock', () 
   });
 });
 
+describe('PasswordAttemptLimiter once a wait has run out', () => {
+  const storageError = async (): Promise<never> => {
+    throw new AppError('STORAGE_ERROR');
+  };
+
+  const setupSecure = async () => {
+    const clock = fakeClock();
+    const repository = new SecurePasswordAttemptRepository(new MemorySecureStore());
+    const limiter = new PasswordAttemptLimiter(repository, clock);
+    const reboot = () => Object.assign(clock, { boot: 'boot-2', now: 10 });
+
+    await fail(limiter, LOCKED);
+    clock.now += 30_000;
+    return { clock, repository, limiter, reboot };
+  };
+
+  // An attempt that ends in another error sees the expiry and leaves the failure count alone.
+  const observe = (limiter: PasswordAttemptLimiter) => catchError(() => limiter.run(storageError));
+
+  it('does not restart it on a reboot', async () => {
+    const { limiter, repository, reboot } = await setupSecure();
+
+    expect(isAppError(await observe(limiter), 'STORAGE_ERROR')).toBe(true);
+    reboot();
+    await expect(limiter.remainingMs()).resolves.toBe(0);
+    expect((await repository.get()).failures).toBe(LOCKED);
+    await expect(limiter.run(async () => 'ok')).resolves.toBe('ok');
+  });
+
+  it('starts the next, longer wait on the following wrong password', async () => {
+    const { limiter, repository, reboot } = await setupSecure();
+
+    await observe(limiter);
+    reboot();
+    await fail(limiter, 1);
+    expect((await repository.get()).failures).toBe(LOCKED + 1);
+    await expect(limiter.remainingMs()).resolves.toBe(60_000);
+  });
+
+  it('restarts once when the device rebooted before any attempt saw it run out', async () => {
+    const { clock, limiter, reboot } = await setupSecure();
+
+    reboot();
+    await expect(limiter.remainingMs()).resolves.toBe(30_000);
+    clock.now += 30_000;
+    await expect(limiter.remainingMs()).resolves.toBe(0);
+  });
+});
+
 describe('PasswordAttemptLimiter on the device clock', () => {
   let elapsed: number;
 

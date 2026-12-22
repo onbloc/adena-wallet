@@ -25,6 +25,15 @@ describe('SecurePasswordAttemptRepository', () => {
     await expect(repository.get()).resolves.toEqual(EMPTY);
   });
 
+  it('keeps the expired mark only when it is true', async () => {
+    const state = { failures: 5, lockedAtElapsed: 5, bootId: 'b' };
+
+    await repository.save({ ...state, expired: true });
+    await expect(repository.get()).resolves.toEqual({ ...state, expired: true });
+    await secureStore.setItem(SecureKey.PASSWORD_ATTEMPTS, JSON.stringify({ ...state, expired: 'yes' }));
+    await expect(repository.get()).resolves.toStrictEqual(state);
+  });
+
   it.each([
     ['empty string', ''],
     ['invalid JSON', '{nope'],

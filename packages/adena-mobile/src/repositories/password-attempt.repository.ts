@@ -6,6 +6,8 @@ export interface PasswordAttemptState {
   // Monotonic clock reading when the wait began; null when unknown, which restarts the wait.
   lockedAtElapsed: number | null;
   bootId: string;
+  // Set once the wait was seen to run out, so a later reboot does not restart it.
+  expired?: true;
 }
 
 export interface PasswordAttemptRepository {
@@ -39,6 +41,7 @@ export class SecurePasswordAttemptRepository implements PasswordAttemptRepositor
         failures: Number.isInteger(parsed.failures) && parsed.failures! > 0 ? parsed.failures! : 0,
         lockedAtElapsed: anchored ? parsed.lockedAtElapsed! : null,
         bootId: anchored ? parsed.bootId! : '',
+        ...(parsed.expired === true && { expired: true as const }),
       };
     }
     catch {

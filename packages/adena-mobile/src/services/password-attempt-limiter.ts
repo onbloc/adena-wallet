@@ -32,20 +32,27 @@ export class PasswordAttemptLimiter {
     private readonly clock: MonotonicClock = deviceClock,
   ) {}
 
-  // The wait counts on the monotonic clock. When the record cannot be compared with it (another boot,
-  // an earlier reading, an older record), the full wait restarts from now and is saved, so it runs out.
+  // A record the clock cannot be compared with (e.g. after a reboot) restarts the full wait, also for a
+  // wait that ran out unseen. An expiry seen here is saved; expiry is only checked on a password attempt.
   async remainingMs(): Promise<number> {
-    const { failures, lockedAtElapsed, bootId } = await this.repository.get();
+    const state = await this.repository.get();
+    const { failures, lockedAtElapsed, bootId } = state;
     const delay = delayAfter(failures);
 
-    if (delay === 0) {
+    if (delay === 0 || state.expired) {
       return 0;
     }
 
     const now = this.readClock();
 
     if (lockedAtElapsed !== null && bootId === now.bootId && now.lockedAtElapsed >= lockedAtElapsed) {
-      return Math.max(0, delay - (now.lockedAtElapsed - lockedAtElapsed));
+      const remaining = Math.max(0, delay - (now.lockedAtElapsed - lockedAtElapsed));
+
+      if (remaining === 0) {
+        await this.repository.save({ ...state, expired: true });
+      }
+
+      return remaining;
     }
 
     await this.repository.save({ failures, ...now });
