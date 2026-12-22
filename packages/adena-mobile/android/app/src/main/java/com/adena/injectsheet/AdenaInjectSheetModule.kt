@@ -148,12 +148,18 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
 
   // Defence in depth: the JS protocol already restricts callbacks to https and app schemes.
   private fun isAllowedCallback(url: String): Boolean {
-    val scheme = Uri.parse(url).scheme?.lowercase() ?: return false
+    val uri = Uri.parse(url)
+    val scheme = uri.scheme?.lowercase() ?: return false
+    // A request link host would bring the answer back to the wallet.
+    if (scheme == "https" && uri.host.equals(REQUEST_LINK_HOST, ignoreCase = true)) return false
     return scheme !in BLOCKED_SCHEMES
   }
 
   companion object {
     const val NAME = "AdenaInjectSheet"
+
+    // The host of APP_CONFIG.requestLinkOrigin (checked by a unit test).
+    private const val REQUEST_LINK_HOST = "adena.app"
 
     // Keep equal to BLOCKED_CALLBACK_SCHEMES in src/deeplink/dapp-protocol.ts (checked by a unit test).
     private val BLOCKED_SCHEMES = setOf(

@@ -8,6 +8,7 @@ import { computeRequestMac } from './request-mac';
  * Deep link protocol v2
  *
  * Request:  adena://request?payload=<base64url(JSON RequestPayload)>&session=<id>&mac=<base64url>
+ *           or https://adena.app/request with the same query (then a callback cannot be on adena.app)
  * Response: <callback>#response=<base64url(JSON DappResponse)>
  *
  * The answer is in the fragment, so the callback's query is left as it was and a callback must not have a fragment
@@ -135,7 +136,15 @@ export const isAdenaLink = (url: string, host: string): boolean => {
   return url.toLowerCase().startsWith(prefix) && (url.length === prefix.length || '/?#'.includes(url[prefix.length]));
 };
 
-export const isDappRequestUrl = (url: string): boolean => isAdenaLink(url, REQUEST_HOST);
+// Scheme and host compared as a whole, so no port, userinfo or longer host gets through; the path is exact.
+const isHttpsRequestLink = (url: string): boolean => {
+  const origin = APP_CONFIG.requestLinkOrigin;
+
+  return url.slice(0, origin.length).toLowerCase() === origin && /^\/request\/?([?#]|$)/.test(url.slice(origin.length));
+};
+
+// Relay pairing and callback links stay on the app scheme.
+export const isDappRequestUrl = (url: string): boolean => isAdenaLink(url, REQUEST_HOST) || isHttpsRequestLink(url);
 
 export const parseDappRequestUrl = (url: string, now: number = Date.now()): DappRequest => {
   if (!isDappRequestUrl(url)) {
@@ -185,6 +194,11 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
 
   if (callbackUrl?.includes('#')) {
     invalid('callback must not contain a fragment');
+  }
+
+  // Such an answer would open the wallet again instead of reaching the app, on any port.
+  if (callbackUrl && getCallbackOrigin(callbackUrl).replace(/:\d+$/, '') === APP_CONFIG.requestLinkOrigin) {
+    invalid('callback must not be an adena.app link');
   }
 
   if (!knownOrigin && !callbackUrl && payload.method !== DappMethod.SIGN_AND_BROADCAST) {

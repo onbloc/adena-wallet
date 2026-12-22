@@ -256,6 +256,26 @@ xcrun simctl openurl booted "adena://request?payload=<base64url JSON>&session=<i
 
 Build the payload with `buildDappRequestUrl` (`src/deeplink/dapp-protocol.ts`) or see the protocol notes at the top of that file.
 
+### Request links
+
+A request can be opened as `adena://request?…` or as `https://adena.app/request?…` (also `/request/`) with the same query. A callback on `adena.app` is refused, since the answer would open the wallet again. Pairing links stay `adena://pair`.
+
+The `https` form opens Adena only once `adena.app` hosts these two files, served as `application/json` without a redirect:
+
+* `/.well-known/apple-app-site-association`
+
+  ```json
+  { "applinks": { "details": [{ "appIDs": ["<APPLE_TEAM_ID>.app.adena.Adena"], "components": [{ "/": "/request" }, { "/": "/request/" }] }] } }
+  ```
+
+* `/.well-known/assetlinks.json`
+
+  ```json
+  [{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "android_app", "package_name": "app.adena", "sha256_cert_fingerprints": ["<PLAY_APP_SIGNING_SHA256>"] } }]
+  ```
+
+The App ID also needs the Associated Domains capability, otherwise signed iOS builds fail. Until the link is verified (or without Adena installed) it opens in the browser, which sends the request to the `adena.app` server.
+
 ### Web dApps over the relay
 
 A web app on another device (e.g. GnoSwap on a PC) connects through the Adena relay (`adena-push-service` `apps/relay`; protocol in its `docs/relay.md`).

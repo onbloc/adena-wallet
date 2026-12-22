@@ -5,6 +5,7 @@ describe('APP_CONFIG', () => {
   it('holds the expected app constants', () => {
     expect(shipped).toEqual({
       deepLinkScheme: 'adena',
+      requestLinkOrigin: 'https://adena.app',
       autoLockMs: 300_000,
       mnemonicStrength: 256,
       dappRequestMaxBytes: 65_536,
