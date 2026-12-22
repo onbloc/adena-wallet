@@ -1,6 +1,6 @@
 import { AppError, AppErrorCode, isAppError } from '../../../src/core/errors';
 import { deriveKeyPair } from '../../../src/crypto/key-pair';
-import { KeyringType } from '../../../src/crypto/keyring';
+import { HDKeyring, KeyringRecord, KeyringType } from '../../../src/crypto/keyring';
 import { isValidMnemonic, mnemonicToSeed } from '../../../src/crypto/mnemonic';
 import { isAvatarColor } from '../../../src/domain/account';
 import { StorageKey } from '../../../src/migration/storage-keys';
@@ -58,12 +58,12 @@ describe('WalletService', () => {
     expect(container.walletService.generateMnemonic()).not.toBe(mnemonic);
   });
 
-  it('applies the extension password rules: 8~256 characters and a zxcvbn score of 2+', () => {
+  it('applies the password rules: 12~256 characters and a zxcvbn score of 3+', () => {
     const { container } = createTestContainer();
 
-    expect(() => container.walletService.validatePassword('Ab3$xyz')).toThrow('8~256 characters');
-    expect(() => container.walletService.validatePassword('12345678')).toThrow('too simple');
-    expect(() => container.walletService.validatePassword('password')).toThrow('too simple');
+    expect(() => container.walletService.validatePassword('Ab3$xyz')).toThrow('12~256 characters');
+    expect(() => container.walletService.validatePassword('123456789012')).toThrow('too simple');
+    expect(() => container.walletService.validatePassword('password1234')).toThrow('too simple');
     expect(() => container.walletService.validatePassword(TEST_PASSWORD)).not.toThrow();
   });
 
@@ -551,7 +551,7 @@ describe('WalletService', () => {
       const { wallet } = await setup();
 
       expect(await codeOf(() => wallet.changePassword('wrong password', NEXT_PASSWORD))).toBe('INVALID_PASSWORD');
-      expect(await codeOf(() => wallet.changePassword(TEST_PASSWORD, '12345678'))).toBe('WEAK_PASSWORD');
+      expect(await codeOf(() => wallet.changePassword(TEST_PASSWORD, '123456789012'))).toBe('WEAK_PASSWORD');
       expect(await codeOf(() => wallet.changePassword(TEST_PASSWORD, TEST_PASSWORD))).toBe('WEAK_PASSWORD');
       wallet.lock();
       await expect(wallet.unlock(TEST_PASSWORD)).resolves.toBeUndefined();
@@ -1121,5 +1121,190 @@ describe('WalletService.restoreWallet', () => {
     expect(await relaunched.container.walletService.getStatus()).toBe('locked');
     await relaunched.container.walletService.unlock(TEST_PASSWORD);
     expect(relaunched.container.accountService.getKeyAccounts()).toHaveLength(1);
+  });
+});
+
+describe('a wallet password set under the earlier rule', () => {
+  const OLD_PASSWORD = 'kf8#Qz!a';
+
+  const createOldWallet = async () => {
+    const { container } = createTestContainer();
+    const wallet = container.walletService;
+
+    jest.spyOn(wallet, 'validatePassword').mockImplementationOnce(() => undefined);
+    await wallet.createWallet({ mnemonic: TEST_MNEMONIC, password: OLD_PASSWORD });
+    wallet.lock();
+    return wallet;
+  };
+
+  it('still unlocks the wallet', async () => {
+    const wallet = await createOldWallet();
+
+    await wallet.unlock(OLD_PASSWORD);
+    expect(await wallet.getStatus()).toBe('unlocked');
+  });
+
+  it('can be changed to a password that meets the current rule, but not to another short one', async () => {
+    const wallet = await createOldWallet();
+
+    await wallet.unlock(OLD_PASSWORD);
+    await expect(wallet.changePassword(OLD_PASSWORD, 'tR7#kq9!Lm2')).rejects.toMatchObject({ code: 'WEAK_PASSWORD' });
+    await wallet.changePassword(OLD_PASSWORD, TEST_PASSWORD);
+    wallet.lock();
+    await wallet.unlock(TEST_PASSWORD);
+    expect(await wallet.getStatus()).toBe('unlocked');
+  });
+});
+
+describe('an unlock that fails on one keyring', () => {
+  const BROKEN = { id: 'broken', type: 'FROM_A_NEWER_VERSION' } as unknown as KeyringRecord;
+
+  it('leaves no keyring or vault key behind and reports the error', async () => {
+    const { container } = createTestContainer();
+    const wallet = container.walletService;
+    const { vaultService } = wallet as unknown as { vaultService: VaultService };
+
+    await wallet.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+    wallet.lock();
+    const open = vaultService.open.bind(vaultService);
+    const broken = jest.spyOn(vaultService, 'open').mockImplementation(async (password) => {
+      const content = await open(password);
+
+      return { ...content, keyrings: [...content.keyrings, BROKEN] };
+    });
+    const destroy = jest.spyOn(HDKeyring.prototype, 'destroy');
+
+    await expect(wallet.unlock(TEST_PASSWORD)).rejects.toThrow('Unsupported keyring type');
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(vaultService.hasSessionKey()).toBe(false);
+    expect(container.keyringSession.isUnlocked()).toBe(false);
+    expect(await wallet.getStatus()).toBe('locked');
+
+    broken.mockRestore();
+    destroy.mockRestore();
+    await wallet.unlock(TEST_PASSWORD);
+    expect(await wallet.getStatus()).toBe('unlocked');
+    expect(vaultService.hasSessionKey()).toBe(true);
+  });
+});
+
+describe('an unlock that fails after the vault key was cached', () => {
+  const unlockPaths = [
+    ['password', (wallet: WalletService) => wallet.unlock(TEST_PASSWORD)],
+    ['biometric', (wallet: WalletService) => wallet.unlockWithBiometrics({ title: 'Unlock' })],
+  ] as const;
+
+  const setup = async () => {
+    const { container, secureStore } = createTestContainer();
+    const wallet = container.walletService;
+    const { vaultService } = wallet as unknown as { vaultService: VaultService };
+
+    await wallet.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+    await wallet.enableBiometricUnlock(TEST_PASSWORD);
+    wallet.lock();
+    return { container, secureStore, wallet, vaultService };
+  };
+
+  // The attempt record is cleared after decrypting; biometric unlock only clears one that holds a failure.
+  const failClearingAttempts = async (wallet: WalletService, secureStore: MemorySecureStore) => {
+    await codeOf(() => wallet.verifyPassword('wrong password'));
+    const remove = secureStore.removeItem.bind(secureStore);
+
+    return jest.spyOn(secureStore, 'removeItem').mockImplementation(async (key) => {
+      if (key === SecureKey.PASSWORD_ATTEMPTS) {
+        throw new Error('keychain unavailable');
+      }
+
+      await remove(key);
+    });
+  };
+
+  describe.each(unlockPaths)('through %s unlock', (_name, unlock) => {
+    it('forgets the key when the vault content is from a newer version', async () => {
+      const { container, secureStore, wallet, vaultService } = await setup();
+
+      for (const key of [SecureKey.VAULT, SecureKey.VAULT_STAGING]) {
+        const raw = await secureStore.getItem(key);
+
+        if (raw) {
+          const copy = JSON.parse(raw);
+
+          copy.record.contentVersion = 999;
+          await secureStore.setItem(key, JSON.stringify(copy));
+        }
+      }
+
+      await expect(unlock(wallet)).rejects.toThrow();
+      expect(vaultService.hasSessionKey()).toBe(false);
+      expect(container.keyringSession.isUnlocked()).toBe(false);
+    });
+
+    it('forgets the key when the attempt record cannot be cleared', async () => {
+      const { secureStore, wallet, vaultService } = await setup();
+      const broken = await failClearingAttempts(wallet, secureStore);
+
+      await expect(unlock(wallet)).rejects.toThrow('keychain unavailable');
+      expect(vaultService.hasSessionKey()).toBe(false);
+      broken.mockRestore();
+    });
+
+    it('leaves an already open session usable when a second unlock fails', async () => {
+      const { secureStore, wallet, vaultService } = await setup();
+
+      await wallet.unlock(TEST_PASSWORD);
+      const broken = await failClearingAttempts(wallet, secureStore);
+
+      await expect(unlock(wallet)).rejects.toThrow('keychain unavailable');
+      broken.mockRestore();
+      expect(await wallet.getStatus()).toBe('unlocked');
+      expect(vaultService.hasSessionKey()).toBe(true);
+      await wallet.importPrivateKey('1'.repeat(64), 'Imported');
+    });
+
+    it('keeps the session of the first of two overlapping unlocks', async () => {
+      const { wallet, vaultService } = await setup();
+      const [first, second] = await Promise.allSettled([unlock(wallet), unlock(wallet)]);
+
+      expect(first.status).toBe('fulfilled');
+      expect(second.status).toBe('rejected');
+      expect(await wallet.getStatus()).toBe('unlocked');
+      expect(vaultService.hasSessionKey()).toBe(true);
+      await wallet.importPrivateKey('1'.repeat(64), 'Imported');
+    });
+  });
+
+  describe('a password check that starts behind the lock screen', () => {
+    it.each([
+      ['verifyPassword', (wallet: WalletService, _keyringId: string) => wallet.verifyPassword(TEST_PASSWORD)],
+      ['revealMnemonic', (wallet: WalletService, keyringId: string) => wallet.revealMnemonic(keyringId, TEST_PASSWORD)],
+      ['readBiometricPassword', (wallet: WalletService, _keyringId: string) => wallet.readBiometricPassword({ title: 'Confirm' })],
+    ])('caches no key: %s', async (_name, check) => {
+      const { wallet, vaultService, container } = await setup();
+      const [account] = container.accountService.getKeyAccounts();
+
+      await catchError(() => check(wallet, account.keyringId));
+      expect(vaultService.hasSessionKey()).toBe(false);
+    });
+
+    it('caches no key: removing a phrase wallet when a lock lands mid-removal', async () => {
+      const { wallet, vaultService, container } = await setup();
+
+      await wallet.unlock(TEST_PASSWORD);
+      const [phrase] = container.accountService.getKeyAccounts();
+
+      await wallet.importPrivateKey('1'.repeat(64), 'Imported');
+      const read = vaultService.readWithSessionKey.bind(vaultService);
+      const removal = jest.spyOn(vaultService, 'removeKeyring');
+
+      jest.spyOn(vaultService, 'readWithSessionKey').mockImplementation(async () => {
+        const content = await read();
+
+        wallet.lock();
+        return content;
+      });
+      await catchError(() => wallet.removeAccount(phrase.id, TEST_PASSWORD));
+      expect(removal).toHaveBeenCalled();
+      expect(vaultService.hasSessionKey()).toBe(false);
+    });
   });
 });

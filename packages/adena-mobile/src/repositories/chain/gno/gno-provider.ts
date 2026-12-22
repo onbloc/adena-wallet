@@ -1,6 +1,8 @@
 import { GnoJSONRPCProvider } from '@gnolang/gno-js-client';
 import { Tm2Client } from '@gnolang/tm2-js-client';
 
+import { assertSecureRpcUrl } from '../../../utils/rpc-url';
+
 export type GnoProvider = GnoJSONRPCProvider;
 
 export type GnoProviderFactory = (rpcUrl: string) => Promise<GnoProvider>;
@@ -71,6 +73,13 @@ export const createCachedGnoProviderFactory = (timeoutMs = DEFAULT_GNO_RPC_TIMEO
   const cache = new Map<string, Promise<GnoProvider>>();
 
   return (rpcUrl: string) => {
+    try {
+      assertSecureRpcUrl(rpcUrl);
+    }
+    catch (error) {
+      return Promise.reject(error);
+    }
+
     let provider = cache.get(rpcUrl);
 
     if (!provider) {
@@ -123,4 +132,7 @@ class NoRedirectGnoProvider extends GnoJSONRPCProvider {
 
 // Providers for payloads that must not follow a redirect (a signed simulation probe). Nothing is probed on creation.
 export const createNoRedirectGnoProviderFactory = (post: NoRedirectPost, timeoutMs = DEFAULT_GNO_RPC_TIMEOUT_MS): GnoProviderFactory =>
-  async rpcUrl => withReadTimeout(NoRedirectGnoProvider.from(await Tm2Client.create(new NoRedirectRpcClient(rpcUrl, post, timeoutMs))), timeoutMs);
+  async (rpcUrl) => {
+    assertSecureRpcUrl(rpcUrl);
+    return withReadTimeout(NoRedirectGnoProvider.from(await Tm2Client.create(new NoRedirectRpcClient(rpcUrl, post, timeoutMs))), timeoutMs);
+  };

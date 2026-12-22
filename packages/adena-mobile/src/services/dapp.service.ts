@@ -31,6 +31,7 @@ import { getDefaultTokensFor } from '../resources';
 import { isValidAddress } from '../utils/address';
 import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
+import { isBlockedRpcUrl } from '../utils/rpc-url';
 import { AccountService } from './account.service';
 import { ConnectedAppService } from './connected-app.service';
 import { NetworkService } from './network.service';
@@ -413,6 +414,11 @@ export class DappService {
 
     if (!network) {
       throw new AppError(AppErrorCode.NETWORK_MISMATCH, `Network ${request.chainId} is not configured in Adena`);
+    }
+
+    // Refused before review, as a network problem: the request itself is fine.
+    if (isBlockedRpcUrl(network.rpcUrl)) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'The selected network can\'t be used. Choose another network in Adena.');
     }
 
     const account = this.accountService.getCurrentAccount();

@@ -39,6 +39,13 @@ describe('FeeSelector', () => {
     expect(screen.getByText('Network fee too low')).toBeTruthy();
   });
 
+  it('shows the multiplier error in place of the hint', async () => {
+    await render(<FeeSelector {...props({ selected: FeeTier.CUSTOM, customError: 'Enter a multiplier greater than 0' })} />);
+
+    expect(screen.getByText('Enter a multiplier greater than 0')).toBeTruthy();
+    expect(screen.queryByText('Applied to the simulated gas usage, e.g. 1.5')).toBeNull();
+  });
+
   it('handles no options', async () => {
     await render(<FeeSelector {...props({ options: [] })} />);
     expect(screen.getByText('Network fee')).toBeTruthy();
