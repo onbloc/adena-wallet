@@ -13,6 +13,12 @@ export interface ActivityListProps {
   sections: ActivitySectionView[];
   loading: boolean;
   error?: string;
+  // A first page arrived, so a later failure keeps it on screen.
+  loaded: boolean;
+  loadMoreFailed: boolean;
+  retrying: boolean;
+  // Repeats the request that failed: the next page or the refresh.
+  onRetry: () => void;
   supported: boolean;
   hasMore: boolean;
   loadingMore: boolean;
@@ -23,7 +29,7 @@ export interface ActivityListProps {
 }
 
 // Page section shared by the activity and token detail pages.
-export const ActivityList = ({ sections, loading, error, supported, hasMore, loadingMore, onLoadMore, onOpen, timeline = false }: ActivityListProps): ReactElement => {
+export const ActivityList = ({ sections, loading, error, loaded, loadMoreFailed, retrying, onRetry, supported, hasMore, loadingMore, onLoadMore, onOpen, timeline = false }: ActivityListProps): ReactElement => {
   const styles = useStyles();
 
   if (!supported) {
@@ -34,12 +40,28 @@ export const ActivityList = ({ sections, loading, error, supported, hasMore, loa
     return <View style={styles.list}>{[0, 1, 2].map(key => <Skeleton key={key} height={60} />)}</View>;
   }
 
-  if (error) {
+  if (error && !loaded) {
     return <InlineAlert tone='error' title='Unable to load activity' description={error} />;
   }
 
+  const footer = error && (
+    <View style={styles.footer}>
+      <InlineAlert tone='error' title={loadMoreFailed ? 'Couldn’t load more activity.' : 'Couldn’t refresh activity.'} />
+      <Button label='Retry' tone='secondary' size='compact' loading={retrying} loadingLabel='Retrying…' onPress={onRetry} />
+    </View>
+  );
+
   if (sections.length === 0) {
-    return <EmptyState title='No activity yet' description='Transactions you make will appear here.' />;
+    const empty = <EmptyState title='No activity yet' description='Transactions you make will appear here.' />;
+
+    return footer
+      ? (
+          <View style={styles.list}>
+            {empty}
+            {footer}
+          </View>
+        )
+      : empty;
   }
 
   return (
@@ -70,7 +92,9 @@ export const ActivityList = ({ sections, loading, error, supported, hasMore, loa
           </View>
         ))}
       </View>
-      {hasMore && <Button label='Load more' tone='secondary' size='compact' loading={loadingMore} loadingLabel='Loading…' onPress={onLoadMore} />}
+      {footer}
+      {/* Retry stands in for Load more after a failed page. */}
+      {hasMore && !(error && loadMoreFailed) && <Button label='Load more' tone='secondary' size='compact' loading={loadingMore} loadingLabel='Loading…' onPress={onLoadMore} />}
     </View>
   );
 };

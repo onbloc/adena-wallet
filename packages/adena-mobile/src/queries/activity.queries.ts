@@ -8,7 +8,7 @@ import { Page } from '../domain/nft';
 import { ActivityService } from '../services/activity.service';
 import { NO_ID_KEY, queryKeys } from './query-keys';
 
-const filterKey = (filter: ActivityFilter): string => (filter.kind === ActivityFilterKind.GRC20 ? `grc20:${filter.tokenId}` : filter.kind);
+export const filterKey = (filter: ActivityFilter): string => (filter.kind === ActivityFilterKind.GRC20 ? `grc20:${filter.tokenId}` : filter.kind);
 
 export const useActivitiesQuery = (account: Account | null, network: Network, filter: ActivityFilter): UseInfiniteQueryResult<InfiniteData<Page<Activity>, unknown>, Error> => {
   const { activityService } = useContainer();

@@ -88,4 +88,61 @@ describe('AccountProfileScreen', () => {
     expect(openURL).not.toHaveBeenCalled();
     await act(async () => undefined);
   });
+
+  it('keeps the listed activity when load more fails and retries the next page', async () => {
+    const { env } = await setupWallet();
+    const item = { hash: 'h1', type: 'CONTRACT_CALL' as const, title: 'Swap', status: 'SUCCESS' as const, direction: 'none' as const };
+
+    jest.spyOn(env.container.tokenService, 'getHoldingsOf').mockResolvedValue({ tokens: [], balances: {} });
+    const getActivitiesOf = jest.spyOn(env.container.activityService, 'getActivitiesOf')
+      .mockResolvedValueOnce({ items: [item], cursor: 'c1', hasNext: true })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ items: [{ ...item, hash: 'h2', title: 'Stake' }], cursor: null, hasNext: false });
+
+    await renderScreen(AccountProfileScreen, { env, params: { address: ADDRESS } });
+    await fireEvent.press(screen.getByRole('tab', { name: 'Activity' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Load more' }));
+
+    expect(await screen.findByText('Couldn’t load more activity.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Swap/ })).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('button', { name: /^Stake/ })).toBeTruthy();
+    expect(getActivitiesOf).toHaveBeenLastCalledWith(ADDRESS, expect.anything(), expect.anything(), 'c1');
+    expect(screen.queryByText('Couldn’t load more activity.')).toBeNull();
+  });
+
+  it('keeps retrying the next page after a failed pull to refresh', async () => {
+    const { env } = await setupWallet();
+    const item = { hash: 'h1', type: 'CONTRACT_CALL' as const, title: 'Swap', status: 'SUCCESS' as const, direction: 'none' as const };
+
+    jest.spyOn(env.container.tokenService, 'getHoldingsOf').mockResolvedValue({ tokens: [], balances: {} });
+    const getActivitiesOf = jest.spyOn(env.container.activityService, 'getActivitiesOf')
+      .mockResolvedValueOnce({ items: [item], cursor: 'c1', hasNext: true })
+      .mockRejectedValueOnce(new Error('offline')) // the failed Load more
+      .mockRejectedValueOnce(new Error('offline')) // the failed pull to refresh
+      .mockResolvedValue({ items: [{ ...item, hash: 'h2', title: 'Stake' }], cursor: null, hasNext: false });
+
+    await renderScreen(AccountProfileScreen, { env, params: { address: ADDRESS } });
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'Activity' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Swap/ }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Couldn’t load more activity.')).toBeTruthy();
+
+    const [scroll] = screen.root!.queryAll(node => typeof node.props.refreshControl?.props?.onRefresh === 'function');
+
+    await act(async () => {
+      scroll.props.refreshControl.props.onRefresh();
+    });
+
+    // Load more stays hidden and Retry still targets the next page, not the refresh that just failed too.
+    expect(await screen.findByText('Couldn’t load more activity.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('button', { name: /^Stake/ })).toBeTruthy();
+    expect(getActivitiesOf).toHaveBeenLastCalledWith(ADDRESS, expect.anything(), expect.anything(), 'c1');
+  });
 });

@@ -1,0 +1,112 @@
+import { act, renderHook } from '@testing-library/react-native';
+
+import { RetryableActivityQuery, useActivityRetry } from '../../../src/hooks/use-activity-retry';
+
+const query = (overrides: Partial<RetryableActivityQuery> = {}): RetryableActivityQuery => ({
+  isFetchNextPageError: false,
+  error: null,
+  isFetching: false,
+  fetchNextPage: jest.fn(),
+  refetch: jest.fn(),
+  ...overrides,
+});
+
+describe('useActivityRetry', () => {
+  it('remembers a failed next page through a background poll that also fails', async () => {
+    let q = query({ isFetchNextPageError: true, error: new Error('offline') });
+    const { result, rerender } = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, 'scope'), { initialProps: { query: q } });
+
+    expect(result.current.loadMoreFailed).toBe(true);
+
+    // The 15s poll retries as a plain refetch (no forward direction) and fails too.
+    q = query({ isFetchNextPageError: false, error: new Error('offline again') });
+    await rerender({ query: q });
+    expect(result.current.loadMoreFailed).toBe(true);
+
+    await act(async () => {
+      result.current.onRetry();
+    });
+    expect(q.fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(q.refetch).not.toHaveBeenCalled();
+  });
+
+  it('clears a failed next page once any fetch succeeds', async () => {
+    let q = query({ isFetchNextPageError: true, error: new Error('offline') });
+    const { result, rerender } = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, 'scope'), { initialProps: { query: q } });
+
+    expect(result.current.loadMoreFailed).toBe(true);
+
+    // The next poll succeeds.
+    q = query({ error: null });
+    await rerender({ query: q });
+    expect(result.current.loadMoreFailed).toBe(false);
+  });
+
+  it('clears a failed next page when the scope (account/network/filter) changes', async () => {
+    const q = query({ isFetchNextPageError: true, error: new Error('offline') });
+    const { result, rerender } = await renderHook(({ scope }: { scope: string }) => useActivityRetry(q, scope), { initialProps: { scope: 'net-a' } });
+
+    expect(result.current.loadMoreFailed).toBe(true);
+
+    await rerender({ scope: 'net-b' });
+    expect(result.current.loadMoreFailed).toBe(false);
+  });
+
+  it('retries a refresh failure with refetch, not fetchNextPage', async () => {
+    const q = query({ error: new Error('offline') });
+    const { result } = await renderHook(() => useActivityRetry(q, 'scope'));
+
+    expect(result.current.loadMoreFailed).toBe(false);
+
+    await act(async () => {
+      result.current.onRetry();
+    });
+    expect(q.refetch).toHaveBeenCalledTimes(1);
+    expect(q.fetchNextPage).not.toHaveBeenCalled();
+  });
+
+  it('shows "retrying" only for a retry the user started, not the background poll', async () => {
+    let q = query({ error: new Error('offline') });
+    const { result, rerender } = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, 'scope'), { initialProps: { query: q } });
+
+    // The 15s poll fetches on its own; the hook never started it.
+    q = query({ error: new Error('offline'), isFetching: true });
+    await rerender({ query: q });
+    expect(result.current.retrying).toBe(false);
+
+    await act(async () => {
+      result.current.onRetry();
+    });
+    expect(result.current.retrying).toBe(false);
+    expect(q.refetch).not.toHaveBeenCalled();
+  });
+
+  it('shows "retrying" for a user-started retry and clears it once the fetch settles', async () => {
+    let q = query({ error: new Error('offline') });
+    const { result, rerender } = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, 'scope'), { initialProps: { query: q } });
+
+    await act(async () => {
+      result.current.onRetry();
+    });
+    expect(result.current.retrying).toBe(true);
+
+    q = query({ isFetching: true, error: new Error('offline') });
+    await rerender({ query: q });
+    expect(result.current.retrying).toBe(true);
+
+    q = query({ error: null });
+    await rerender({ query: q });
+    expect(result.current.retrying).toBe(false);
+  });
+
+  it('does not start a second request while one is already in flight', async () => {
+    const q = query({ error: new Error('offline'), isFetching: true });
+    const { result } = await renderHook(() => useActivityRetry(q, 'scope'));
+
+    await act(async () => {
+      result.current.onRetry();
+    });
+    expect(q.refetch).not.toHaveBeenCalled();
+    expect(q.fetchNextPage).not.toHaveBeenCalled();
+  });
+});

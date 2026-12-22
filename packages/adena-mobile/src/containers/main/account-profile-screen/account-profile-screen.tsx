@@ -7,6 +7,7 @@ import { AccountProfilePage, ProfileTab } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { isWatchAccount } from '../../../domain/account';
+import { useActivityRetry } from '../../../hooks/use-activity-retry';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useNftImages } from '../../../hooks/use-nft-images';
 import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
@@ -49,6 +50,7 @@ export const AccountProfileScreen = ({ navigation, route }: NativeStackScreenPro
   })));
 
   const activityQuery = useAddressActivitiesQuery(network, address, tab === 'activity');
+  const activityRetry = useActivityRetry(activityQuery, `${network.id}:${address}`);
   const activities = useMemo(() => activityQuery.data?.pages.flatMap(page => page.items) ?? [], [activityQuery.data]);
   const knownTokens = useMemo(() => [...heldTokens, ...wallet.allTokens], [heldTokens, wallet.allTokens]);
   const activity: ActivityListProps = {
@@ -56,6 +58,10 @@ export const AccountProfileScreen = ({ navigation, route }: NativeStackScreenPro
     supported: activityService.isSupported(network),
     loading: activityQuery.isPending && activityQuery.fetchStatus !== 'idle',
     error: activityQuery.error ? toErrorMessage(activityQuery.error) : undefined,
+    loaded: activityQuery.data !== undefined,
+    loadMoreFailed: activityRetry.loadMoreFailed,
+    retrying: activityRetry.retrying,
+    onRetry: activityRetry.onRetry,
     hasMore: Boolean(activityQuery.hasNextPage),
     loadingMore: activityQuery.isFetchingNextPage,
     onLoadMore: () => activityQuery.fetchNextPage(),
