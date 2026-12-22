@@ -17,7 +17,7 @@ const setup = (settings = LOW_COST) => {
   const secureStore = new MemorySecureStore();
   const repository = new SecureVaultRepository(secureStore);
   const attempts = new SecurePasswordAttemptRepository(secureStore);
-  const limiter = new PasswordAttemptLimiter(attempts, () => 1_000_000);
+  const limiter = new PasswordAttemptLimiter(attempts, { elapsedMs: () => 1_000_000, bootId: () => 'boot' });
 
   return { secureStore, repository, attempts, limiter, service: new VaultService(repository, new ScryptXChaChaVaultCipher(settings), limiter) };
 };

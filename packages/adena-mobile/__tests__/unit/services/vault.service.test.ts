@@ -17,7 +17,7 @@ const PK: KeyringRecord = { id: 'pk', type: KeyringType.PRIVATE_KEY, privateKey:
 const setup = (settings = LOW_COST, secureStore = new MemorySecureStore(), clock = { now: 1_000_000 }) => {
   const cipher = new ScryptXChaChaVaultCipher(settings);
   const repository = new SecureVaultRepository(secureStore);
-  const limiter = new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore), () => clock.now);
+  const limiter = new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore), { elapsedMs: () => clock.now, bootId: () => 'boot' });
 
   return { service: new VaultService(repository, cipher, limiter), repository, cipher, secureStore, clock };
 };
