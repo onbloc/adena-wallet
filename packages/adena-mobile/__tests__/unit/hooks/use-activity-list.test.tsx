@@ -4,10 +4,11 @@ import React, { PropsWithChildren } from 'react';
 
 import { AppContainer } from '../../../src/di/container';
 import { ContainerProvider } from '../../../src/di/container-provider';
-import { Activity, ActivityFilterKind } from '../../../src/domain/activity';
+import { Activity, ActivityFilter, ActivityFilterKind } from '../../../src/domain/activity';
 import { useActivityList } from '../../../src/hooks/use-activity-list';
 import { groupActivities } from '../../../src/presenters/activity.presenter';
 import { activitySwapQueryOptions, useActivitiesQuery } from '../../../src/queries/activity.queries';
+import { useActivityRetryStore } from '../../../src/stores/activity-retry.store';
 import { createTestQueryClient } from '../../helpers/query-wrapper';
 
 jest.mock('../../../src/hooks/use-wallet-snapshot', () => ({ useWalletSnapshot: () => ({ account: { id: 'acc' }, network: { id: 'net' } }) }));
@@ -26,6 +27,8 @@ const query = (overrides: object = {}) => ({
   fetchStatus: 'idle',
   hasNextPage: false,
   isFetchingNextPage: false,
+  isFetchNextPageError: false,
+  isFetching: false,
   isRefetching: false,
   fetchNextPage: jest.fn(),
   refetch: jest.fn().mockResolvedValue('refetched'),
@@ -42,7 +45,10 @@ describe('useActivityList', () => {
     </QueryClientProvider>
   );
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    useActivityRetryStore.setState({ failedAtPages: {} });
+  });
 
   it('is loading only while a pending query is fetching', async () => {
     (useActivitiesQuery as jest.Mock).mockReturnValue(query({ isPending: true, fetchStatus: 'fetching' }));
@@ -70,7 +76,7 @@ describe('useActivityList', () => {
     result.current.listProps.onOpen('h2');
     result.current.listProps.onOpen('missing');
     expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith(activities[1]);
+    expect(onOpen).toHaveBeenCalledWith(activities[1], 'net');
     result.current.listProps.onLoadMore();
     expect(q.fetchNextPage).toHaveBeenCalled();
     await act(async () => {
@@ -107,7 +113,7 @@ describe('useActivityList', () => {
     expect(getSwap).toHaveBeenCalledTimes(1);
     expect(getSwap).toHaveBeenCalledWith('unwrap', { id: 'net' }, 'UNWRAP');
     result.current.listProps.onOpen('unwrap');
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ hash: 'unwrap', swap: fetched }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ hash: 'unwrap', swap: fetched }), 'net');
   });
 
   it('reads at most 20 missing details, newest first, and none for a failed row', async () => {
@@ -161,6 +167,134 @@ describe('useActivityList', () => {
     finally {
       jest.useRealTimers();
     }
+  });
+
+  it.each([
+    ['a failed next page', true],
+    ['a failed refresh', false],
+  ])('retries %s with the matching request', async (_name, nextPage) => {
+    const q = query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: nextPage });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(q);
+    const { result } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    expect(result.current.listProps).toMatchObject({ loaded: true, loadMoreFailed: nextPage });
+    result.current.listProps.onRetry();
+    expect(q.fetchNextPage).toHaveBeenCalledTimes(nextPage ? 1 : 0);
+    expect(q.refetch).toHaveBeenCalledTimes(nextPage ? 0 : 1);
+  });
+
+  it('keeps remembering a failed next page through a 15s poll that fails too, and still retries the next page', async () => {
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true }));
+    const { result, rerender } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    await waitFor(() => expect(result.current.listProps.loadMoreFailed).toBe(true));
+
+    // The poll retries as a plain refetch (no forward direction), so react-query's own flag clears, but it fails too.
+    const polled = query({ data: { pages: [{ items: [] }] }, error: new Error('offline again'), isFetchNextPageError: false });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(polled);
+    await rerender(undefined);
+
+    expect(result.current.listProps.loadMoreFailed).toBe(true);
+    expect(result.current.listProps.hasMore).toBe(false);
+    result.current.listProps.onRetry();
+    expect(polled.fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(polled.refetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps remembering a failed next page after an unrelated 15s poll succeeds', async () => {
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true, hasNextPage: true }));
+    const { result, rerender } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    await waitFor(() => expect(result.current.listProps.loadMoreFailed).toBe(true));
+
+    // The poll only re-fetched the page already cached; the failed next page never loaded.
+    const polled = query({ data: { pages: [{ items: [] }] }, hasNextPage: true });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(polled);
+    await rerender(undefined);
+
+    expect(result.current.listProps).toMatchObject({ error: undefined, loadMoreFailed: true });
+    result.current.listProps.onRetry();
+    expect(polled.fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(polled.refetch).not.toHaveBeenCalled();
+  });
+
+  it('forgets a failed next page once the failed page actually loads', async () => {
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true, hasNextPage: true }));
+    const { result, rerender } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    await waitFor(() => expect(result.current.listProps.loadMoreFailed).toBe(true));
+
+    const loaded = query({ data: { pages: [{ items: [] }, { items: [] }] }, hasNextPage: true });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(loaded);
+    await rerender(undefined);
+
+    expect(result.current.listProps).toMatchObject({ error: undefined, loadMoreFailed: false });
+    result.current.listProps.onRetry();
+    expect(loaded.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a failed next page when a refresh shows there is no next page', async () => {
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true, hasNextPage: true }));
+    const { result, rerender } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    await waitFor(() => expect(result.current.listProps.loadMoreFailed).toBe(true));
+
+    const noMore = query({ data: { pages: [{ items: [] }] }, hasNextPage: false });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(noMore);
+    await rerender(undefined);
+
+    expect(result.current.listProps).toMatchObject({ error: undefined, loadMoreFailed: false, hasMore: false });
+  });
+
+  it('forgets a failed next page when the account/network/filter scope changes', async () => {
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: true }));
+    const { result, rerender } = await renderHook(({ filter: current }: { filter: ActivityFilter }) => useActivityList(current, [], jest.fn()), { wrapper, initialProps: { filter } });
+
+    await waitFor(() => expect(result.current.listProps.loadMoreFailed).toBe(true));
+
+    // A different filter (e.g. switching token or network) still carries the same error, but is a new scope.
+    const otherScope = query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetchNextPageError: false });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(otherScope);
+    await rerender({ filter: { kind: 'grc20', tokenId: 't', pkgPath: 'p' } as never });
+
+    expect(result.current.listProps.loadMoreFailed).toBe(false);
+    result.current.listProps.onRetry();
+    expect(otherScope.refetch).toHaveBeenCalledTimes(1);
+    expect(otherScope.fetchNextPage).not.toHaveBeenCalled();
+  });
+
+  it('shows "retrying" only for a user-started retry, not the background poll, and guards against a second request', async () => {
+    const q = query({ data: { pages: [{ items: [] }] }, error: new Error('offline') });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(q);
+    const { result, rerender } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    expect(result.current.listProps.retrying).toBe(false);
+
+    // The background poll is fetching on its own; the hook never started it.
+    const polling = query({ data: { pages: [{ items: [] }] }, error: new Error('offline'), isFetching: true });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(polling);
+    await rerender(undefined);
+    expect(result.current.listProps.retrying).toBe(false);
+    result.current.listProps.onRetry();
+    expect(polling.refetch).not.toHaveBeenCalled();
+
+    const idle = query({ data: { pages: [{ items: [] }] }, error: new Error('offline') });
+
+    (useActivitiesQuery as jest.Mock).mockReturnValue(idle);
+    await rerender(undefined);
+    await act(async () => {
+      result.current.listProps.onRetry();
+    });
+    expect(result.current.listProps.retrying).toBe(true);
+    expect(idle.refetch).toHaveBeenCalledTimes(1);
   });
 });
 

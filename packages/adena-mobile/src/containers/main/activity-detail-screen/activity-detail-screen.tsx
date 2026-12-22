@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { ReactElement } from 'react';
+import React, { ReactElement, useState } from 'react';
 import { Linking } from 'react-native';
 
 import { ActivityDetailPage, ActivityDetailRow, ActivityDetailSwapSide } from '../../../components/pages';
@@ -9,8 +9,9 @@ import { ActivityAmount, ActivityDirection, ActivityStatus, ActivityType, isExch
 import { tokenPriceKey } from '../../../domain/token';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
+import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { activityIcon, findActivityToken, formatActivityAmount, formatLongDateTime, formatShortDateTime } from '../../../presenters/activity.presenter';
+import { activityIcon, findActivityToken, formatActivityAmount, formatLongDateTime, formatNftLabel, formatShortDateTime } from '../../../presenters/activity.presenter';
 import { useActivitySwapQuery } from '../../../queries/activity.queries';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
@@ -21,19 +22,28 @@ import { formatUSD } from '../../../utils/price';
 const hasValue = (amount?: ActivityAmount): amount is ActivityAmount => Boolean(amount && amount.value !== '' && amount.value !== '0');
 
 export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ActivityDetail'>): ReactElement => {
-  const { activity } = route.params;
+  const { activity, networkId } = route.params;
   const { addressBookService, accountService } = useContainer();
-  const { allTokens, network, prices } = useWalletAssets();
+  const { networks, network: currentNetwork } = useWalletSnapshot();
+  // The screen belongs to the network it was opened on; a removed one keeps its name but gets no explorer link.
+  const listed = networks.find(item => item.id === networkId);
+  const [remembered] = useState(listed);
+  const network = listed ?? remembered;
+  const assets = useWalletAssets(network);
+  const allTokens = network ? assets.allTokens : [];
+  const prices = network ? assets.prices : undefined;
   const copy = useCopyToClipboard();
   const showToast = useToastStore(state => state.show);
-  const explorerUrl = transactionExplorerUrl(network, activity.hash);
-  const explorer = explorerName(network);
+  const explorerUrl = listed ? transactionExplorerUrl(listed, activity.hash) : null;
+  const explorer = network ? explorerName(network) : 'explorer';
   const failed = activity.status === ActivityStatus.FAIL;
   // Swaps and wraps: sent and received blocks instead of a headline amount.
   const isSwap = isExchangeActivity(activity.type);
   const isNft = activity.type === ActivityType.TRANSFER_GRC721;
-  const swapQuery = useActivitySwapQuery(activity, network);
-  const swap = activity.swap ?? swapQuery.data ?? undefined;
+  const swapQuery = useActivitySwapQuery(activity, network ?? currentNetwork, Boolean(listed));
+  // Keyed by the active network while the source cannot be resolved; a disabled query still reads
+  // whatever is cached under that key, so its result is unusable then, not just unfetched.
+  const swap = activity.swap ?? (network ? swapQuery.data : undefined) ?? undefined;
 
   // USD of a history amount when its token and price are known.
   const fiatOf = (amount: ActivityAmount): string | undefined => {
@@ -45,7 +55,7 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
 
   // A saved contact or one of the user's wallets is shown by name.
   const nameOf = (address: string): string | undefined => addressBookService.findByAddress(address)?.name
-    ?? accountService.getAccounts().find(item => accountService.getAddress(item, network) === address)?.name;
+    ?? (network && accountService.getAccounts().find(item => accountService.getAddress(item, network) === address)?.name);
 
   const addressRow = (label: string, address: string): ActivityDetailRow => ({
     label,
@@ -88,7 +98,7 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
   const moreRows: ActivityDetailRow[] = [
     { label: 'Type', value: activity.typeName ?? activity.title },
     ...(!isSwap && otherSide ? [otherSide] : []),
-    { label: 'Network', value: network.networkName },
+    ...(network ? [{ label: 'Network', value: network.networkName }] : []),
     ...(activity.height ? [{ label: 'Block', value: String(activity.height) }] : []),
     ...(isSwap ? [] : [submittedRow]),
   ];
@@ -105,7 +115,7 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
   return (
     <ActivityDetailPage
       title={activity.extraInfo ? `${activity.title} ${activity.extraInfo}` : activity.title}
-      amountLabel={amount && !isSwap ? formatActivityAmount(amount, allTokens, isNft) : undefined}
+      amountLabel={isNft ? formatNftLabel(activity.nft) : (amount && !isSwap ? formatActivityAmount(amount, allTokens) : undefined)}
       amountColor={failed ? 'disabled' : 'primary'}
       amountFiatLabel={amount && !isNft && !isSwap ? fiatOf(amount) : undefined}
       status={failed ? 'Failed' : 'Confirmed'}

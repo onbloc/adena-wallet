@@ -496,6 +496,7 @@ describe('DappRequestScreen', () => {
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
     expect(navigation.replace).toHaveBeenCalledWith('ActivityDetail', {
       activity: expect.objectContaining({ hash: 'HASH', status: 'SUCCESS', from: address, networkFee: expect.objectContaining({ denom: 'ugnot' }) }),
+      networkId: env.container.networkService.getCurrentNetwork().id,
     });
     expect(openURL).not.toHaveBeenCalled();
     expect(useDappRequestStore.getState().active).toBeNull();

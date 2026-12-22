@@ -8,7 +8,7 @@ import { Page } from '../domain/nft';
 import { ActivityService } from '../services/activity.service';
 import { NO_ID_KEY, queryKeys } from './query-keys';
 
-const filterKey = (filter: ActivityFilter): string => (filter.kind === ActivityFilterKind.GRC20 ? `grc20:${filter.tokenId}` : filter.kind);
+export const filterKey = (filter: ActivityFilter): string => (filter.kind === ActivityFilterKind.GRC20 ? `grc20:${filter.tokenId}` : filter.kind);
 
 export const useActivitiesQuery = (account: Account | null, network: Network, filter: ActivityFilter): UseInfiniteQueryResult<InfiniteData<Page<Activity>, unknown>, Error> => {
   const { activityService } = useContainer();
@@ -37,8 +37,9 @@ export const activitySwapQueryOptions = (activityService: ActivityService, activ
   refetchInterval: query => (query.state.data === null && query.state.dataUpdateCount < DETAIL_RETRY_LIMIT ? DETAIL_RETRY_MS : false),
 });
 
-export const useActivitySwapQuery = (activity: Activity, network: Network): UseQueryResult<ActivitySwap | null, Error> => {
+export const useActivitySwapQuery = (activity: Activity, network: Network, available = true): UseQueryResult<ActivitySwap | null, Error> => {
   const { activityService } = useContainer();
+  const options = activitySwapQueryOptions(activityService, activity, network);
 
-  return useQuery(activitySwapQueryOptions(activityService, activity, network));
+  return useQuery({ ...options, enabled: available && options.enabled });
 };

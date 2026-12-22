@@ -2,7 +2,7 @@ import { toBase64 } from '@cosmjs/encoding';
 
 import { Activity } from '../src/domain/activity';
 import { TransactionHistoryItem } from '../src/infrastructure/http/onbloc-api.client';
-import { groupActivities, toActivityView } from '../src/presenters/activity.presenter';
+import { activityIcon, groupActivities, toActivityView } from '../src/presenters/activity.presenter';
 import { mapApiHistoryItem, toHexHash } from '../src/repositories/chain/gno/history/gno-api-history.mapper';
 import { resolveImageSource } from '../src/utils/image-source';
 import { API_URL, createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from './helpers/test-container';
@@ -53,6 +53,18 @@ describe('API history mapping (extension rules)', () => {
     expect(mapApiHistoryItem(historyItem({ successYn: false }), ME).status).toBe('FAIL');
   });
 
+  it('shows a received NFT with its sender, the receive icon, and the token id with no sign', () => {
+    const activity = mapApiHistoryItem(historyItem({
+      func: [{ funcType: 'TransferFrom', messageType: '/vm.m_call', pkgPath: 'gno.land/r/demo/nft' }],
+      isGRC721Transfer: true,
+      fromAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5',
+      amountIn: { denom: 'gno.land/r/demo/nft', value: '7' },
+    }), ME);
+
+    expect(toActivityView(activity, [])).toMatchObject({ amountLabel: 'nft #7', summary: 'nft #7 from g1jg8m...fvsqf5' });
+    expect(activityIcon(activity)).toBe('receive');
+  });
+
   it('converts legacy base64 hashes to hex', () => {
     expect(toHexHash(toBase64(new Uint8Array([0xde, 0xad])))).toBe('dead');
   });
@@ -62,9 +74,9 @@ describe('activity presenter', () => {
   const tokens = [{ id: 'ugnot', denom: 'ugnot', symbol: 'GNOT', decimals: 6 }] as never[];
   const base: Activity = { hash: 'h1', type: 'TRANSFER', title: 'Received', status: 'SUCCESS', direction: 'in', from: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: { value: '1500000', denom: 'ugnot' }, timestamp: '2026-11-23T09:00:00' };
 
-  it('formats amounts with token metadata and keeps NFT counts plain', () => {
+  it('formats amounts with token metadata and shows an NFT by its token id', () => {
     expect(toActivityView(base, tokens)).toMatchObject({ amountLabel: '+1.5 GNOT', tone: 'positive', description: 'From: g1jg8m...fvsqf5' });
-    expect(toActivityView({ ...base, type: 'TRANSFER_GRC721', amount: { value: '3', denom: 'gno.land/r/x/nft' } }, tokens).amountLabel).toBe('+3 nft');
+    expect(toActivityView({ ...base, type: 'TRANSFER_GRC721', amount: undefined, nft: { tokenId: '3', pkgPath: 'gno.land/r/x/nft' } }, tokens).amountLabel).toBe('nft #3');
   });
 
   it('groups by Today / Yesterday, then by month', () => {
