@@ -260,6 +260,17 @@ describe('SendNftScreen', () => {
       expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
     });
 
+    it('signs nothing for a multiplier too large for a transaction', async () => {
+      const { transactionService } = await openCustom();
+
+      await type('10000000000000000');
+
+      expect(screen.getByText('Multiplier is too large')).toBeTruthy();
+      expect(screen.getByTestId('review-confirm')).toBeDisabled();
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    });
+
     it('confirms again after going back to a preset tier', async () => {
       const { transactionService } = await openCustom();
 

@@ -1,3 +1,4 @@
+import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
 import { TransactionFee } from './transaction';
 
@@ -75,6 +76,14 @@ export interface ComputedFee extends TransactionFee {
   // True when the budget is below the simulated usage and the tx would run out of gas.
   tooLow: boolean;
 }
+
+export const OVERSIZED_GAS_MULTIPLIER_MESSAGE = 'Multiplier is too large';
+
+// tm2 carries gas_wanted and coin amounts as int64.
+const MAX_INT64 = '9223372036854775807';
+
+export const fitsTransaction = ({ gasWanted, gasFee }: TransactionFee): boolean =>
+  [gasWanted, parseCoin(gasFee)?.amount].every(value => value !== undefined && new BigNumber(value).isLessThanOrEqualTo(MAX_INT64));
 
 export const computeFee = (estimate: FeeEstimate, selection: FeeSelection): ComputedFee => {
   const { policy } = estimate;
