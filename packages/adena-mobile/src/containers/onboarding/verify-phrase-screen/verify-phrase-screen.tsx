@@ -3,18 +3,21 @@ import React, { ReactElement, useMemo, useRef, useState } from 'react';
 
 import { VerifyPhrasePage } from '../../../components/pages';
 import { usePhraseQuiz } from '../../../hooks/use-phrase-quiz';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 
 // The phrase just shown, put back in order; the backup counts as done once it matches and the user acknowledges it.
-export const VerifyPhraseScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'VerifyPhrase'>): ReactElement => {
+export const VerifyPhraseScreen = ({ navigation, route }: NativeStackScreenProps<OnboardingStackParamList, 'VerifyPhrase'>): ReactElement => {
   const mnemonic = useOnboardingStore(state => state.mnemonic);
   const setPhraseSaved = useOnboardingStore(state => state.setPhraseSaved);
   const phrase = useMemo(() => mnemonic?.split(' ') ?? [], [mnemonic]);
   const quiz = usePhraseQuiz(phrase);
   const [finishVisible, setFinishVisible] = useState(false);
   const finishRef = useRef(false);
+
+  useScreenshotWarning(navigation, route.key, phrase.length > 0);
 
   const handleOpenFinish = (): void => {
     if (quiz.correct) {

@@ -6,6 +6,7 @@ import { RestoreBackupPage, RestoreBackupPageState } from '../../../components/p
 import { isValidMnemonic, normalizeMnemonic } from '../../../crypto/mnemonic';
 import { useContainer } from '../../../di/container-provider';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { cloudProviderName, describeBackupError, formatBackupTime } from '../../../presenters/cloud-backup.presenter';
 import { useRestorableBackupsQuery } from '../../../queries/cloud-backup.queries';
@@ -14,7 +15,7 @@ import { formatAddress } from '../../../utils/address';
 
 // Searches the cloud for backups: one goes straight to its password, several are listed,
 // and with none the recovery phrase can be entered here.
-export const RestoreBackupScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'RestoreBackup'>): ReactElement => {
+export const RestoreBackupScreen = ({ navigation, route }: NativeStackScreenProps<OnboardingStackParamList, 'RestoreBackup'>): ReactElement => {
   const { cloudBackupService } = useContainer();
   const setMnemonic = useOnboardingStore(state => state.setMnemonic);
   const provider = cloudBackupService.provider;
@@ -51,6 +52,9 @@ export const RestoreBackupScreen = ({ navigation }: NativeStackScreenProps<Onboa
       : backupsQuery.isError
         ? { kind: 'error', ...describeBackupError(backupsQuery.error, provider) }
         : { kind: 'loading' };
+
+  // The phrase field exists only when no backup was found.
+  useScreenshotWarning(navigation, route.key, state.kind === 'empty' && !hidden && phrase.trim() !== '');
 
   const handleSelect = (id: string): void => {
     const backup = backups?.find(item => item.fileName === id);

@@ -2,7 +2,9 @@ package com.adena
 
 import android.app.Activity
 import android.os.Build
+import android.view.Window
 import android.view.WindowManager
+import com.facebook.react.interfaces.ExtraWindowEventListener
 
 /**
  * Wallet windows are secure: no screenshots, screen recording or recents thumbnail on every API
@@ -29,4 +31,14 @@ object WindowProtection {
   fun filterObscuredTouches(activity: Activity) {
     activity.window.decorView.filterTouchesWhenObscured = true
   }
+
+  // The same for RN `Modal` dialogs, which announce their window as they show it, before it can take input.
+  val dialogWindowFilter =
+      object : ExtraWindowEventListener {
+        override fun onExtraWindowCreate(window: Window) {
+          window.decorView.filterTouchesWhenObscured = true
+        }
+
+        override fun onExtraWindowDestroy(window: Window) = Unit
+      }
 }

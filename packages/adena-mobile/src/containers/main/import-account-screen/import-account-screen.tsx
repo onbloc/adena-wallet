@@ -7,6 +7,7 @@ import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { SecretImportMode } from '../../../domain/account';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
@@ -27,6 +28,8 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
   const [submitting, setSubmitting] = useState(false);
   const { hidden, reveal } = useHideWhenInactive();
   const submittingRef = useRef(false);
+
+  useScreenshotWarning(navigation, route.key, !hidden && secret.trim() !== '');
 
   const submit = async (): Promise<void> => {
     if (!secret.trim() || submittingRef.current) {

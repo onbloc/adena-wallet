@@ -1,4 +1,6 @@
 import { toHex } from '@cosmjs/encoding';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 
 import { isAppError } from '../src/core/errors';
 import { HDKeyring } from '../src/crypto/keyring';
@@ -215,5 +217,16 @@ describe('activity amounts for GRC20 tokens', () => {
 
     expect(formatActivityAmount({ value: '10000000000', denom: 'gno.land/r/gnoswap/gns' }, [gns])).toBe('10,000 GNS');
     expect(formatActivityAmount({ value: '5', denom: 'gno.land/r/demo/unknown' }, [gns])).toBe('5 unknown (raw)');
+  });
+});
+
+describe('Android activities', () => {
+  const manifest = readFileSync(join(__dirname, '../android/app/src/main/AndroidManifest.xml'), 'utf8');
+  const activities = manifest.match(/<activity\b[^>]*>/g) ?? [];
+
+  // With the default affinity, another app declaring it could place its screens in the wallet's task.
+  it('join no task by affinity', () => {
+    expect(activities.length).toBeGreaterThan(0);
+    activities.forEach(activity => expect(activity).toContain('android:taskAffinity=""'));
   });
 });

@@ -3,15 +3,18 @@ import React, { ReactElement, useState } from 'react';
 
 import { BackupPhrasePage } from '../../../components/pages';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { useSensitiveClipboard } from '../../../hooks/use-sensitive-clipboard';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 
-export const BackupPhraseScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'BackupPhrase'>): ReactElement => {
+export const BackupPhraseScreen = ({ navigation, route }: NativeStackScreenProps<OnboardingStackParamList, 'BackupPhrase'>): ReactElement => {
   const mnemonic = useOnboardingStore(state => state.mnemonic);
   const [revealed, setRevealed] = useState(false);
   const { hidden, reveal } = useHideWhenInactive();
   const clipboard = useSensitiveClipboard();
+
+  useScreenshotWarning(navigation, route.key, revealed && !hidden && Boolean(mnemonic));
 
   const handleReveal = (): void => {
     setRevealed(true);
@@ -20,12 +23,7 @@ export const BackupPhraseScreen = ({ navigation }: NativeStackScreenProps<Onboar
 
   const handleCopy = (): void => {
     if (mnemonic) {
-      clipboard.copy(
-        mnemonic,
-        clipboard.outlivesBackground
-          ? 'Recovery phrase copied. The clipboard clears in 60 seconds.'
-          : 'Recovery phrase copied. The clipboard clears in 60 seconds or when you leave Adena.',
-      );
+      clipboard.copy(mnemonic, `Recovery phrase copied. ${clipboard.clearNotice}`);
     }
   };
 

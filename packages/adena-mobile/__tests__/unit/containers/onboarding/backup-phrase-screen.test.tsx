@@ -15,7 +15,7 @@ describe('BackupPhraseScreen', () => {
   let handlers: ((state: AppStateStatus) => void)[] = [];
   const listener = (state: AppStateStatus): void => handlers.forEach(handler => handler(state));
   const remove = jest.fn();
-  const navigation = { navigate: jest.fn(), goBack: jest.fn() };
+  const navigation = { navigate: jest.fn(), goBack: jest.fn(), isFocused: () => true, addListener: () => jest.fn() };
   const props = { navigation, route: { key: 'BackupPhrase', name: 'BackupPhrase' } } as unknown as BackupPhraseProps;
   const firstWord = TEST_MNEMONIC.split(' ')[0];
 

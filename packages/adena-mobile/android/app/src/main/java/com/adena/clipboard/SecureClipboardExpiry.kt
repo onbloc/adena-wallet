@@ -24,8 +24,11 @@ internal object SecureClipboardExpiry {
   private const val KEY_BOOT_COUNT = "boot_count"
   private const val ACTION_CLEAR = "com.adena.clipboard.action.CLEAR_EXPIRED"
 
+  // The marker, its alarm and the clearing change together: the main and module threads both get here.
+  private val lock = Any()
+
   /** Records the deadline of a new copy, replacing any earlier one, and arms the expiry alarm. */
-  fun arm(context: Context, value: String, delayMs: Long) {
+  fun arm(context: Context, value: String, delayMs: Long): Unit = synchronized(lock) {
     cancelAlarm(context)
     val elapsedDeadline = SystemClock.elapsedRealtime() + delayMs
     // commit(): the marker must be on disk before the secret reaches the clipboard.
@@ -53,7 +56,7 @@ internal object SecureClipboardExpiry {
    * clip cannot be inspected: Android 10+ hides it (and its description) from apps without window focus, so the
    * marker stays and the next focused check decides. [focused]: the caller's window has focus.
    */
-  fun clearIfExpired(context: Context, focused: Boolean): Boolean {
+  fun clearIfExpired(context: Context, focused: Boolean): Boolean = synchronized(lock) {
     val prefs = prefs(context)
     val hash = prefs.getString(KEY_HASH, null) ?: return false
     if (!isExpired(context)) return false
@@ -64,16 +67,15 @@ internal object SecureClipboardExpiry {
       // A null clip is only known to be empty where reading is allowed.
       if (clip == null && !focused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return false
       val current = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-      if (current != null && sha256(current) == hash) {
-        clear(clipboard)
-      }
+      // A failed clear keeps the marker for a later check.
+      if (current != null && sha256(current) == hash && runCatching { clear(clipboard) }.isFailure) return false
     }
     forget(context)
-    return true
+    true
   }
 
   /** Drops the marker and the alarm without touching the clipboard. */
-  fun cancel(context: Context) = forget(context)
+  fun cancel(context: Context): Unit = synchronized(lock) { forget(context) }
 
   private fun isExpired(context: Context): Boolean {
     val prefs = prefs(context)

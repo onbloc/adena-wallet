@@ -7,6 +7,7 @@ import { RecoveryPhrasePage, VerifyPhrasePage } from '../../../components/pages'
 import { useContainer } from '../../../di/container-provider';
 import { usePasswordGate } from '../../../hooks/use-password-gate';
 import { usePhraseQuiz } from '../../../hooks/use-phrase-quiz';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { useSensitiveClipboard } from '../../../hooks/use-sensitive-clipboard';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
@@ -31,6 +32,8 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
   const clipboard = useSensitiveClipboard();
   const { clear: clearClipboard } = clipboard;
   const quiz = usePhraseQuiz(words ?? NO_WORDS);
+
+  useScreenshotWarning(navigation, route.key, words !== undefined);
 
   useEffect(() => {
     verifyingRef.current = verifying;
@@ -96,12 +99,7 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
 
   const handleCopy = (): void => {
     if (words) {
-      clipboard.copy(
-        words.join(' '),
-        clipboard.outlivesBackground
-          ? 'Recovery phrase copied. The clipboard clears in 60 seconds.'
-          : 'Recovery phrase copied. The clipboard clears in 60 seconds or when you leave Adena.',
-      );
+      clipboard.copy(words.join(' '), `Recovery phrase copied. ${clipboard.clearNotice}`);
     }
   };
 

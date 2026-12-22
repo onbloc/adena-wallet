@@ -121,6 +121,7 @@
         "AdenaLaunchNotification": "AdenaLaunchNotification",
         "AdenaMonotonicClock": "AdenaMonotonicClock",
         "AdenaQrImageScanner": "AdenaQrImageScanner",
+        "AdenaScreenshot": "AdenaScreenshot",
         "AdenaSecureClipboard": "AdenaSecureClipboard",
         "AdenaStrictHttp": "AdenaStrictHttp"
       }

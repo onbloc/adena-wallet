@@ -19,6 +19,7 @@ import { queryKeys } from '../queries/query-keys';
 import { SessionStatus, useSessionStore } from '../stores/session.store';
 import { themeColors } from '../theme';
 import { AppThemeProvider } from './app-theme-provider';
+import { ScreenshotWarningHost } from './screenshot-warning-host';
 import { ToastHost } from './toast-host';
 
 // Navigation chrome (scene backgrounds, transitions) follows the resolved scheme.
@@ -101,6 +102,7 @@ export const AppShell = (): ReactElement => {
           </ThemedNavigationContainer>
           <ToastHost />
           <LedgerSignHost />
+          <ScreenshotWarningHost />
         </View>
       </HapticsContext>
     </AppThemeProvider>
