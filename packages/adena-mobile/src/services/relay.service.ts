@@ -3,7 +3,7 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
-import { DappRequestPayload, MAX_REQUEST_ID_LENGTH, parseDappRequestPayload } from '../deeplink/dapp-protocol';
+import { buildCallbackUrl, DappRequestPayload, MAX_REQUEST_ID_LENGTH, parseDappRequestPayload } from '../deeplink/dapp-protocol';
 import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest, EnqueueResult } from '../domain/dapp';
 import { RelayClient, RelayClientErrorCode, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
 import {
@@ -63,6 +63,7 @@ const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.S
 const SIGNED_TX_OVERHEAD_BYTES = 2048;
 // Longer than any bech32 address a signed response names.
 const ADDRESS_PLACEHOLDER = 'a'.repeat(90);
+const BUSY_MESSAGE = 'Too many requests are waiting in Adena. Try again later.';
 const TOO_LARGE_MESSAGE = 'The signed transaction is too large to send back over the relay.';
 const ANSWER_TOO_LARGE_MESSAGE = 'The answer is too large to send back over the relay.';
 
@@ -293,6 +294,20 @@ export class RelayService {
     }
 
     return true;
+  }
+
+  // Whether the result of an approval or rejection still has to reach a connected app.
+  hasUnsentAnswers(): boolean {
+    return this.repository.getOutbox().some(entry => !entry.refused && this.findSession(entry.topic) !== undefined);
+  }
+
+  // Tells the app that its connect request could not be shown, so it does not wait until the link expires.
+  async refusePairing(request: DappConnectRequest): Promise<void> {
+    const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, BUSY_MESSAGE);
+
+    if (request.callbackUrl) {
+      await this.handleCallback(buildCallbackUrl(request.callbackUrl, failure(request.requestId, busy)));
+    }
   }
 
   // Factory reset: tells every connected app (briefly waited for) and forgets sessions and pending pairings.
@@ -571,7 +586,7 @@ export class RelayService {
     }
 
     if (result === 'full') {
-      const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Too many requests are waiting in Adena. Try again later.');
+      const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, BUSY_MESSAGE);
 
       return { refused: failure(request.requestId, busy), expiresAt: request.expiresAt };
     }

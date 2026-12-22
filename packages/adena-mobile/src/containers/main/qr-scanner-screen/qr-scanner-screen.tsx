@@ -113,6 +113,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
       relayService.pair(pairingUrl).then((request) => {
         if (useDappRequestStore.getState().enqueue(request) === 'full') {
           showToast('Too many pending requests. Try again later.', 'error');
+          relayService.refusePairing(request).catch(() => undefined);
         }
       }, (pairingError) => {
         showToast(toErrorMessage(pairingError, 'Could not connect to the app.'), 'error');

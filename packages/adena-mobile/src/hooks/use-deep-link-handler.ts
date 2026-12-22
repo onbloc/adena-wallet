@@ -71,14 +71,20 @@ export const useDeepLinkHandler = (navigationReady: boolean): void => {
     showToast('Connecting to the app…', 'info');
 
     const pair = async (): Promise<void> => {
-      if (useDappRequestStore.getState().enqueue(await relayService.pair(pairingUrl)) === 'full') {
+      const request = await relayService.pair(pairingUrl);
+
+      if (useDappRequestStore.getState().enqueue(request) === 'full') {
         showToast('Too many pending requests. Try again later.', 'error');
+        await relayService.refusePairing(request).catch(() => undefined);
       }
     };
 
     pair().catch((error: unknown) => {
       // May be tried again, e.g. after a lost connection.
-      pairedUrlRef.current = null;
+      if (pairedUrlRef.current === pairingUrl) {
+        pairedUrlRef.current = null;
+      }
+
       showToast(isAppError(error, AppErrorCode.REQUEST_EXPIRED)
         ? 'The connection link expired or the app did not respond. Connect again from your browser.'
         : 'This connection link is invalid. Connect again from your browser.', 'error');

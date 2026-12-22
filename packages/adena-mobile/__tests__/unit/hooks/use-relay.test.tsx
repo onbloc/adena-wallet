@@ -35,6 +35,7 @@ describe('useRelay', () => {
       handler = next;
     }),
     handleCallback: jest.fn(async () => true),
+    hasUnsentAnswers: jest.fn(() => false),
     onSessionsChanged: jest.fn((listener: () => void) => {
       sessionsChanged = listener;
       return () => undefined;
@@ -117,6 +118,15 @@ describe('useRelay', () => {
       // Only for the visit the page caused.
       await act(() => openDappCallback(url));
       expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays in front while an answer is still being sent', async () => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      relayService.hasUnsentAnswers.mockReturnValueOnce(true);
+      await render();
+      await act(() => openDappCallback(url));
+      expect(NativeAdenaInjectSheet!.moveAppToBack).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast).toMatchObject({ tone: 'info', message: 'Adena is still sending the result. Keep it open for a moment, then go back to your browser.' });
     });
 
     it('tells how to go back on iOS', async () => {

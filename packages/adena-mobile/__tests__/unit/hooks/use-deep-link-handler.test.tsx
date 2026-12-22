@@ -25,11 +25,12 @@ describe('useDeepLinkHandler', () => {
   const reconcile = jest.fn((_request: unknown) => Promise.resolve());
   const isAvailable = jest.fn(() => true);
   const pair = jest.fn();
+  const refusePairing = jest.fn(async (_request: unknown) => undefined);
   let initialUrl: string | null;
   let navigate: jest.SpyInstance;
 
   const setup = (navigationReady = true) => {
-    const container = { dappService: { parseRequestUrl, isProcessed, answerDuplicate, reconcile }, relayService: { isAvailable, pair } } as unknown as AppContainer;
+    const container = { dappService: { parseRequestUrl, isProcessed, answerDuplicate, reconcile }, relayService: { isAvailable, pair, refusePairing } } as unknown as AppContainer;
     const wrapper = ({ children }: PropsWithChildren) => <ContainerProvider container={container}>{children}</ContainerProvider>;
 
     return renderHook((ready: boolean) => useDeepLinkHandler(ready), { wrapper, initialProps: navigationReady });
@@ -181,6 +182,15 @@ describe('useDeepLinkHandler', () => {
 
       await act(async () => urlListener({ url: PAIRING }));
       expect(pair).toHaveBeenCalledTimes(1);
+    });
+
+    it('tells the page when too many requests wait', async () => {
+      useSessionStore.setState({ status: SessionStatus.LOCKED });
+      useDappRequestStore.setState({ queue: Array.from({ length: MAX_QUEUED_DAPP_REQUESTS }, (_, index) => link(String(index))) });
+      await setup();
+      await act(async () => urlListener({ url: PAIRING }));
+      expect(useToastStore.getState().toast).toMatchObject({ message: 'Too many pending requests. Try again later.' });
+      expect(refusePairing).toHaveBeenCalledWith({ requestId: 'paired' });
     });
 
     it('only comes to the front for an open link', async () => {

@@ -17,7 +17,7 @@ class MainActivity : ReactActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     WindowProtection.apply(this)
-    intent?.let { dropForeignLink(it) }
+    intent?.let { dropForeignLink(it, savedInstanceState != null) }
     // react-native-screens cannot restore fragments, so saved state is not passed on.
     super.onCreate(null)
     WindowProtection.filterObscuredTouches(this)
@@ -26,11 +26,12 @@ class MainActivity : ReactActivity() {
   }
 
   // Another app can start this exported activity with any link. It takes only those a web page opens to be answered over
-  // the relay; other dApp requests belong to InjectSheetActivity. A link reopened from recents was handled before.
-  private fun dropForeignLink(intent: Intent) {
+  // the relay; other dApp requests belong to InjectSheetActivity. A link reopened from recents, or with a
+  // restored activity, was handled before.
+  private fun dropForeignLink(intent: Intent, restored: Boolean = false) {
     val link = intent.data ?: return
     val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-    if (fromHistory || !link.scheme.equals("adena", ignoreCase = true) || link.host?.lowercase() !in BROWSER_LINK_HOSTS) {
+    if (restored || fromHistory || !link.scheme.equals("adena", ignoreCase = true) || link.host?.lowercase() !in BROWSER_LINK_HOSTS) {
       intent.data = null
     }
   }

@@ -10,13 +10,22 @@ import { SessionStatus, useSessionStore } from '../stores/session.store';
 import { useToastStore } from '../stores/toast.store';
 
 const RETURN_HINT = 'Done. Go back to your browser to continue.';
+const STILL_SENDING = 'Adena is still sending the result. Keep it open for a moment, then go back to your browser.';
 const PAIRING_FAILED = 'Could not connect to the app. Connect again from your browser.';
 
-// Once nothing else waits, the page that opened Adena gets the user back.
-const leaveForBrowser = (): void => {
+// Once nothing else waits, the page that opened Adena gets the user back. In the background nothing is sent, so an
+// answer the relay has not taken yet keeps Adena in front.
+const leaveForBrowser = (hasUnsentAnswers: boolean): void => {
   const { queue, active } = useDappRequestStore.getState();
 
-  if (isOpenedByBrowser() && queue.length === 0 && !active && !returnToBrowser()) {
+  if (!isOpenedByBrowser() || queue.length > 0 || active) {
+    return;
+  }
+
+  if (hasUnsentAnswers) {
+    useToastStore.getState().show(STILL_SENDING, 'info');
+  }
+  else if (!returnToBrowser()) {
     useToastStore.getState().show(RETURN_HINT, 'success');
   }
 };
@@ -34,7 +43,7 @@ export const useRelay = (): void => {
 
     relayService.setRequestHandler(request => useDappRequestStore.getState().enqueue(request));
     // Session answers are kept and sent later; a failed pairing is not, so it asks for a new QR code.
-    setRelayCallbackHandler(url => relayService.handleCallback(url).then(leaveForBrowser, (error: unknown) => {
+    setRelayCallbackHandler(url => relayService.handleCallback(url).then(() => leaveForBrowser(relayService.hasUnsentAnswers()), (error: unknown) => {
       useToastStore.getState().show(
         error instanceof RelayPairingError ? (isOpenedByBrowser() ? PAIRING_FAILED : error.message) : 'Could not reach the app yet. Adena will send the result once the connection is back.',
         'error',
