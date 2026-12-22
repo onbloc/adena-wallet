@@ -33,26 +33,19 @@ export class PasswordAttemptLimiter {
   ) {}
 
   // A record the clock cannot be compared with (e.g. after a reboot) restarts the full wait, also for a
-  // wait that ran out unseen. An expiry seen here is saved; expiry is only checked on a password attempt.
+  // wait that ran out unseen. An expiry is kept only by an attempt that ends in a non-password error.
   async remainingMs(): Promise<number> {
-    const state = await this.repository.get();
-    const { failures, lockedAtElapsed, bootId } = state;
+    const { failures, lockedAtElapsed, bootId, expired } = await this.repository.get();
     const delay = delayAfter(failures);
 
-    if (delay === 0 || state.expired) {
+    if (delay === 0 || expired) {
       return 0;
     }
 
     const now = this.readClock();
 
     if (lockedAtElapsed !== null && bootId === now.bootId && now.lockedAtElapsed >= lockedAtElapsed) {
-      const remaining = Math.max(0, delay - (now.lockedAtElapsed - lockedAtElapsed));
-
-      if (remaining === 0) {
-        await this.repository.save({ ...state, expired: true });
-      }
-
-      return remaining;
+      return Math.max(0, delay - (now.lockedAtElapsed - lockedAtElapsed));
     }
 
     await this.repository.save({ failures, ...now });
@@ -73,7 +66,9 @@ export class PasswordAttemptLimiter {
     }
 
     // Counted as a failure before the slow check, so a reader elsewhere (or a killed process) cannot get a free guess.
-    const before = await this.repository.get();
+    const stored = await this.repository.get();
+    // Any wait on it has run out here. Marked in the rollback state only, to add no keychain write.
+    const before: PasswordAttemptState = delayAfter(stored.failures) > 0 ? { ...stored, expired: true } : stored;
     const pending = { failures: before.failures + 1, ...this.readClock() };
 
     await this.repository.save(pending);

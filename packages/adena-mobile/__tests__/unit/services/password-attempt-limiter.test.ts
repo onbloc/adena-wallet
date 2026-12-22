@@ -283,6 +283,31 @@ describe('PasswordAttemptLimiter once a wait has run out', () => {
     await expect(limiter.remainingMs()).resolves.toBe(60_000);
   });
 
+  // Each keychain write replaces the record, so checking expiry must not add one before the password check.
+  it('writes once before the password check and keeps the count when rolling back', async () => {
+    const { limiter, repository } = await setupSecure();
+    const save = jest.spyOn(repository, 'save');
+    let savesBeforeCheck = 0;
+
+    await catchError(() => limiter.run(async () => {
+      savesBeforeCheck = save.mock.calls.length;
+      return storageError();
+    }));
+
+    expect(savesBeforeCheck).toBe(1);
+    expect(await repository.get()).toMatchObject({ failures: LOCKED, expired: true });
+  });
+
+  it('marks nothing while attempts are still free', async () => {
+    const repository = new SecurePasswordAttemptRepository(new MemorySecureStore());
+    const limiter = new PasswordAttemptLimiter(repository, fakeClock());
+
+    await fail(limiter, FREE_PASSWORD_ATTEMPTS);
+    await catchError(() => limiter.run(storageError));
+    expect(await repository.get()).toMatchObject({ failures: FREE_PASSWORD_ATTEMPTS });
+    expect(await repository.get()).not.toHaveProperty('expired');
+  });
+
   it('restarts once when the device rebooted before any attempt saw it run out', async () => {
     const { clock, limiter, reboot } = await setupSecure();
 
