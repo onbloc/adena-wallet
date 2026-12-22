@@ -1,5 +1,5 @@
 import React, { ReactElement, useEffect, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Keyboard, Platform, StyleSheet, View } from 'react-native';
 import { FullWindowOverlay } from 'react-native-screens';
 
 import { DialogPanel } from '../components/molecules';
@@ -18,6 +18,8 @@ export const ScreenshotWarningHost = (): ReactElement | null => {
 
     const subscription = NativeAdenaScreenshot?.onScreenshot(() => {
       if (wasSecretExposed()) {
+        // An open keyboard would cover the dialog and keep typing into the field behind it.
+        Keyboard.dismiss();
         setVisible(true);
       }
     });

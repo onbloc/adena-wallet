@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { Platform } from 'react-native';
+import { Keyboard, Platform } from 'react-native';
 
 import { ScreenshotWarningHost } from '../../../src/app/screenshot-warning-host';
 import { SHEET_ROUTE } from '../../../src/components/molecules';
@@ -76,6 +76,18 @@ describe('screenshot warning', () => {
     await takeScreenshot();
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(warning()).toBeNull();
+  });
+
+  it('closes the keyboard only when it warns', async () => {
+    const dismiss = jest.spyOn(Keyboard, 'dismiss');
+    const { navigation, rerender } = await setup(false);
+
+    await takeScreenshot();
+    expect(dismiss).not.toHaveBeenCalled();
+
+    await rerender(tree(navigation, true));
+    await takeScreenshot();
+    expect(dismiss).toHaveBeenCalledTimes(1);
   });
 
   it('stays quiet while no secret is shown', async () => {
