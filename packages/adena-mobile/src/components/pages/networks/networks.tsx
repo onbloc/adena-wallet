@@ -10,6 +10,8 @@ export interface NetworkListItem {
   selected: boolean;
   isCustom: boolean;
   isTestnet: boolean;
+  // It cannot be selected, so pressing the row removes it.
+  blocked?: boolean;
 }
 
 export interface NetworksPageProps {
@@ -27,7 +29,7 @@ export const NetworksPage = ({ networks, onSelect, onRemove, onAddNetwork, onBac
   >
     <SectionLabel label='Choose a network for this wallet.' />
     {networks.map((network) => {
-      const handlePress = (): void => (network.selected && network.isCustom ? onRemove(network.id) : onSelect(network.id));
+      const handlePress = (): void => (network.isCustom && (network.selected || network.blocked) ? onRemove(network.id) : onSelect(network.id));
 
       return (
         <ListRow

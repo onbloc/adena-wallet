@@ -40,3 +40,32 @@ describe('NetworksScreen', () => {
     expect(navigation.goBack).not.toHaveBeenCalled();
   });
 });
+
+describe('NetworksScreen in a release build', () => {
+  const globals = globalThis as { __DEV__?: boolean };
+  const originalDev = globals.__DEV__;
+
+  beforeEach(resetStores);
+  afterEach(() => {
+    globals.__DEV__ = originalDev;
+  });
+
+  it.each([false, true])('explains and removes a stored http network (selected: %p)', async (selected) => {
+    const { env } = await setupWallet();
+    const custom = await env.container.networkService.addCustomNetwork({ networkName: 'My node', rpcUrl: 'http://localhost:26657', chainId: 'gnoland-1' });
+
+    if (selected) {
+      env.container.networkService.selectNetwork(custom.id);
+    }
+
+    globals.__DEV__ = false;
+    const { navigation } = await renderScreen(NetworksScreen, { env });
+
+    expect(screen.getByText('RPC URL must use https. Tap to remove.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: /^My node, / }));
+
+    expect(env.container.networkService.getNetworks().some(network => network.id === custom.id)).toBe(false);
+    expect(env.container.networkService.getCurrentNetwork().id).toBe('gnoland-1');
+    expect(navigation.goBack).not.toHaveBeenCalled();
+  });
+});
