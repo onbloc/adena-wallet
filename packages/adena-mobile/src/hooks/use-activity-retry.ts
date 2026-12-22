@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+
+import { useActivityRetryStore } from '../stores/activity-retry.store';
 
 // The shape both useInfiniteQuery and useQuery results expose that this hook needs.
 export interface RetryableActivityQuery {
@@ -17,7 +19,8 @@ export interface RetryableActivityQuery {
 export interface ActivityRetry {
   // A failed next page, remembered past the 15s poll (which can fail too, clearing react-query's
   // own fetch direction) until the failed page actually loads, a refresh shows there is no next
-  // page, or `scope` changes.
+  // page, or `scope` changes. Kept in a store keyed by `scope`, not local state, so every screen
+  // watching the same account/network/filter query (e.g. Home and the main Activity tab) agrees.
   loadMoreFailed: boolean;
   // True only for a retry the user started, not the background poll.
   retrying: boolean;
@@ -26,20 +29,17 @@ export interface ActivityRetry {
 
 // Shared between the Activity tab and the account profile's activity list.
 export const useActivityRetry = (query: RetryableActivityQuery, scope: string): ActivityRetry => {
-  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
+  const failedAtPages = useActivityRetryStore(state => state.failedAtPages[scope]);
+  const markFailed = useActivityRetryStore(state => state.markFailed);
+  const clear = useActivityRetryStore(state => state.clear);
   const [retrying, setRetrying] = useState(false);
-  // The page count at the moment of failure, so a later success is believed only once it beats it.
-  const failedAtPagesRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    failedAtPagesRef.current = null;
-    setLoadMoreFailed(false);
-  }, [scope]);
+  const loadMoreFailed = failedAtPages !== undefined;
 
   useEffect(() => {
     if (query.isFetchNextPageError) {
-      failedAtPagesRef.current ??= query.pagesLoaded;
-      setLoadMoreFailed(true);
+      if (failedAtPages === undefined) {
+        markFailed(scope, query.pagesLoaded);
+      }
 
       return;
     }
@@ -49,11 +49,10 @@ export const useActivityRetry = (query: RetryableActivityQuery, scope: string): 
       return;
     }
 
-    if (failedAtPagesRef.current !== null && (query.pagesLoaded > failedAtPagesRef.current || !query.hasNextPage)) {
-      failedAtPagesRef.current = null;
-      setLoadMoreFailed(false);
+    if (failedAtPages !== undefined && (query.pagesLoaded > failedAtPages || !query.hasNextPage)) {
+      clear(scope);
     }
-  }, [query.isFetchNextPageError, query.error, query.pagesLoaded, query.hasNextPage]);
+  }, [query.isFetchNextPageError, query.error, query.pagesLoaded, query.hasNextPage, scope, failedAtPages, markFailed, clear]);
 
   useEffect(() => {
     if (!query.isFetching) {

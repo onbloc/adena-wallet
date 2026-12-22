@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react-native';
 
 import { RetryableActivityQuery, useActivityRetry } from '../../../src/hooks/use-activity-retry';
+import { useActivityRetryStore } from '../../../src/stores/activity-retry.store';
 
 const query = (overrides: Partial<RetryableActivityQuery> = {}): RetryableActivityQuery => ({
   isFetchNextPageError: false,
@@ -14,6 +15,8 @@ const query = (overrides: Partial<RetryableActivityQuery> = {}): RetryableActivi
 });
 
 describe('useActivityRetry', () => {
+  beforeEach(() => useActivityRetryStore.setState({ failedAtPages: {} }));
+
   it('remembers a failed next page through a background poll that also fails', async () => {
     let q = query({ isFetchNextPageError: true, error: new Error('offline') });
     const { result, rerender } = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, 'scope'), { initialProps: { query: q } });
@@ -68,14 +71,38 @@ describe('useActivityRetry', () => {
     expect(result.current.loadMoreFailed).toBe(false);
   });
 
-  it('clears a failed next page when the scope (account/network/filter) changes', async () => {
+  it('keeps a failed next page across a second observer of the same query (e.g. Home and the Activity tab)', async () => {
+    const scope = 'shared-scope';
+    let q = query({ isFetchNextPageError: true, error: new Error('offline'), pagesLoaded: 1, hasNextPage: true });
+    const first = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, scope), { initialProps: { query: q } });
+
+    expect(first.result.current.loadMoreFailed).toBe(true);
+
+    // The 15s poll succeeds without loading the missing page.
+    q = query({ error: null, pagesLoaded: 1, hasNextPage: true });
+    await first.rerender({ query: q });
+    expect(first.result.current.loadMoreFailed).toBe(true);
+
+    // A second observer of the same query (e.g. opening the main Activity tab) mounts fresh and
+    // must see the same, still-incomplete, cache.
+    const second = await renderHook(({ query: current }: { query: RetryableActivityQuery }) => useActivityRetry(current, scope), { initialProps: { query: q } });
+
+    expect(second.result.current.loadMoreFailed).toBe(true);
+  });
+
+  it('does not carry a failed next page over to a different scope (account/network/filter)', async () => {
     const q = query({ isFetchNextPageError: true, error: new Error('offline') });
-    const { result, rerender } = await renderHook(({ scope }: { scope: string }) => useActivityRetry(q, scope), { initialProps: { scope: 'net-a' } });
+    const { result, rerender } = await renderHook(({ query: current, scope }: { query: RetryableActivityQuery; scope: string }) => useActivityRetry(current, scope), { initialProps: { query: q, scope: 'net-a' } });
 
     expect(result.current.loadMoreFailed).toBe(true);
 
-    await rerender({ scope: 'net-b' });
+    // A different scope is a different underlying query, so it starts with its own, unfailed, state.
+    await rerender({ query: query(), scope: 'net-b' });
     expect(result.current.loadMoreFailed).toBe(false);
+
+    // The first scope's own memory still stands.
+    await rerender({ query: q, scope: 'net-a' });
+    expect(result.current.loadMoreFailed).toBe(true);
   });
 
   it('retries a refresh failure with refetch, not fetchNextPage', async () => {

@@ -8,6 +8,7 @@ import { Activity, ActivityFilter, ActivityFilterKind } from '../../../src/domai
 import { useActivityList } from '../../../src/hooks/use-activity-list';
 import { groupActivities } from '../../../src/presenters/activity.presenter';
 import { activitySwapQueryOptions, useActivitiesQuery } from '../../../src/queries/activity.queries';
+import { useActivityRetryStore } from '../../../src/stores/activity-retry.store';
 import { createTestQueryClient } from '../../helpers/query-wrapper';
 
 jest.mock('../../../src/hooks/use-wallet-snapshot', () => ({ useWalletSnapshot: () => ({ account: { id: 'acc' }, network: { id: 'net' } }) }));
@@ -44,7 +45,10 @@ describe('useActivityList', () => {
     </QueryClientProvider>
   );
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    useActivityRetryStore.setState({ failedAtPages: {} });
+  });
 
   it('is loading only while a pending query is fetching', async () => {
     (useActivitiesQuery as jest.Mock).mockReturnValue(query({ isPending: true, fetchStatus: 'fetching' }));
