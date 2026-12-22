@@ -7,17 +7,19 @@ import { ImportPhrasePage } from '../../../components/pages';
 import { ADENA_LINKS } from '../../../config/endpoints';
 import { isValidMnemonic, normalizeMnemonic } from '../../../crypto/mnemonic';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { wipeIfStillCopied } from '../../../hooks/use-sensitive-clipboard';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 import { useToastStore } from '../../../stores/toast.store';
 
-export const ImportWalletScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'ImportWallet'>): ReactElement => {
+export const ImportWalletScreen = ({ navigation, route }: NativeStackScreenProps<OnboardingStackParamList, 'ImportWallet'>): ReactElement => {
   const setMnemonic = useOnboardingStore(state => state.setMnemonic);
   const [phrase, setPhrase] = useState('');
   const [error, setError] = useState<string>();
   const { hidden, reveal } = useHideWhenInactive();
   const showToast = useToastStore(state => state.show);
+  const { warning: screenshotWarning } = useScreenshotWarning(navigation, route.key, !hidden && phrase.trim() !== '');
 
   const handleChangePhrase = (value: string): void => {
     setPhrase(value);
@@ -53,16 +55,19 @@ export const ImportWalletScreen = ({ navigation }: NativeStackScreenProps<Onboar
   };
 
   return (
-    <ImportPhrasePage
-      phrase={phrase}
-      onChangePhrase={handleChangePhrase}
-      onPaste={handlePaste}
-      hidden={hidden}
-      onReveal={reveal}
-      error={error}
-      onOpenHelp={handleOpenHelp}
-      onSubmit={handleSubmit}
-      onBack={navigation.goBack}
-    />
+    <>
+      <ImportPhrasePage
+        phrase={phrase}
+        onChangePhrase={handleChangePhrase}
+        onPaste={handlePaste}
+        hidden={hidden}
+        onReveal={reveal}
+        error={error}
+        onOpenHelp={handleOpenHelp}
+        onSubmit={handleSubmit}
+        onBack={navigation.goBack}
+      />
+      {screenshotWarning}
+    </>
   );
 };

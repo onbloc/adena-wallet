@@ -7,6 +7,7 @@ import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { SecretImportMode } from '../../../domain/account';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
@@ -27,6 +28,7 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
   const [submitting, setSubmitting] = useState(false);
   const { hidden, reveal } = useHideWhenInactive();
   const submittingRef = useRef(false);
+  const { warning: screenshotWarning, afterWarning } = useScreenshotWarning(navigation, route.key, !hidden && secret.trim() !== '');
 
   const submit = async (): Promise<void> => {
     if (!secret.trim() || submittingRef.current) {
@@ -46,11 +48,12 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
 
       bumpRevision();
       showToast(`${account.name} imported`, 'success');
-      whenOnTop(() => {
+      // Leaving would take a pending screenshot warning with it.
+      afterWarning(() => whenOnTop(() => {
         accountService.selectAccount(account.id);
         bumpRevision();
         navigation.popToTop();
-      });
+      }));
     }
     catch (submitError) {
       setError(toErrorMessage(submitError));
@@ -82,21 +85,24 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
     : mode === SecretImportMode.MNEMONIC ? 'Import recovery phrase' : 'Import private key';
 
   return (
-    <ImportWalletPage
-      title={title}
-      mode={mode}
-      onChangeMode={fixedMode === undefined ? handleChangeMode : undefined}
-      secret={secret}
-      onChangeSecret={handleChangeSecret}
-      hidden={hidden}
-      onReveal={reveal}
-      accountName={accountName}
-      onChangeAccountName={setAccountName}
-      error={error}
-      submitting={submitting}
-      submitLabel='Import'
-      onSubmit={submit}
-      onBack={navigation.goBack}
-    />
+    <>
+      <ImportWalletPage
+        title={title}
+        mode={mode}
+        onChangeMode={fixedMode === undefined ? handleChangeMode : undefined}
+        secret={secret}
+        onChangeSecret={handleChangeSecret}
+        hidden={hidden}
+        onReveal={reveal}
+        accountName={accountName}
+        onChangeAccountName={setAccountName}
+        error={error}
+        submitting={submitting}
+        submitLabel='Import'
+        onSubmit={submit}
+        onBack={navigation.goBack}
+      />
+      {screenshotWarning}
+    </>
   );
 };

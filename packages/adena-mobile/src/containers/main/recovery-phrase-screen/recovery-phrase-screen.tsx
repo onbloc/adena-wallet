@@ -7,6 +7,7 @@ import { RecoveryPhrasePage, VerifyPhrasePage } from '../../../components/pages'
 import { useContainer } from '../../../di/container-provider';
 import { usePasswordGate } from '../../../hooks/use-password-gate';
 import { usePhraseQuiz } from '../../../hooks/use-phrase-quiz';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { useSensitiveClipboard } from '../../../hooks/use-sensitive-clipboard';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
@@ -31,6 +32,7 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
   const clipboard = useSensitiveClipboard();
   const { clear: clearClipboard } = clipboard;
   const quiz = usePhraseQuiz(words ?? NO_WORDS);
+  const { warning: screenshotWarning, afterWarning } = useScreenshotWarning(navigation, route.key, words !== undefined);
 
   useEffect(() => {
     verifyingRef.current = verifying;
@@ -128,37 +130,44 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
     if (finishRef.current) {
       backupReminder.clear(keyringId);
       bumpRevision();
-      navigation.popTo('Main');
+      // Only leaving waits for a screenshot warning: the backup counts even if the app is left meanwhile.
+      afterWarning(() => navigation.popTo('Main'));
     }
   };
 
   if (verifying && words) {
     return (
-      <VerifyPhrasePage
-        slots={quiz.slots}
-        chips={quiz.chips}
-        onPickChip={quiz.pick}
-        onClearSlot={quiz.clear}
-        incorrect={quiz.complete && !quiz.correct}
-        canContinue={quiz.correct}
-        onContinue={handleOpenFinish}
-        onBack={() => setVerifying(false)}
-        finishSheet={{ visible: finishVisible, onBack: () => setFinishVisible(false), onContinue: handleFinish, onDismissed: handleFinishDismissed }}
-      />
+      <>
+        <VerifyPhrasePage
+          slots={quiz.slots}
+          chips={quiz.chips}
+          onPickChip={quiz.pick}
+          onClearSlot={quiz.clear}
+          incorrect={quiz.complete && !quiz.correct}
+          canContinue={quiz.correct}
+          onContinue={handleOpenFinish}
+          onBack={() => setVerifying(false)}
+          finishSheet={{ visible: finishVisible, onBack: () => setFinishVisible(false), onContinue: handleFinish, onDismissed: handleFinishDismissed }}
+        />
+        {screenshotWarning}
+      </>
     );
   }
 
   return (
-    <RecoveryPhrasePage
-      words={words}
-      onOpenPasswordSheet={backupFlow ? reveal.open : (): void => setPrivacyVisible(true)}
-      passwordSheet={reveal.sheetProps}
-      onCopy={handleCopy}
-      onBack={navigation.goBack}
-      privacySheet={backupFlow
-        ? undefined
-        : { visible: privacyVisible, onClose: () => setPrivacyVisible(false), onView: handleView }}
-      onContinue={backupFlow ? (): void => setVerifying(true) : undefined}
-    />
+    <>
+      <RecoveryPhrasePage
+        words={words}
+        onOpenPasswordSheet={backupFlow ? reveal.open : (): void => setPrivacyVisible(true)}
+        passwordSheet={reveal.sheetProps}
+        onCopy={handleCopy}
+        onBack={navigation.goBack}
+        privacySheet={backupFlow
+          ? undefined
+          : { visible: privacyVisible, onClose: () => setPrivacyVisible(false), onView: handleView }}
+        onContinue={backupFlow ? (): void => setVerifying(true) : undefined}
+      />
+      {screenshotWarning}
+    </>
   );
 };

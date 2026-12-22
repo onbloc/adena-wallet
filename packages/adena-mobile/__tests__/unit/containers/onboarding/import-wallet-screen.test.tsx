@@ -11,7 +11,7 @@ type ImportWalletProps = Parameters<typeof ImportWalletScreen>[0];
 
 describe('ImportWalletScreen', () => {
   let listener: (state: AppStateStatus) => void;
-  const navigation = { navigate: jest.fn(), goBack: jest.fn() };
+  const navigation = { navigate: jest.fn(), goBack: jest.fn(), isFocused: () => true, addListener: () => jest.fn() };
   const props = { navigation, route: { key: 'ImportWallet', name: 'ImportWallet' } } as unknown as ImportWalletProps;
 
   beforeEach(() => {

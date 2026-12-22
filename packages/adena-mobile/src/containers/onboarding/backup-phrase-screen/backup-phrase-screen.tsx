@@ -3,15 +3,17 @@ import React, { ReactElement, useState } from 'react';
 
 import { BackupPhrasePage } from '../../../components/pages';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
+import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
 import { useSensitiveClipboard } from '../../../hooks/use-sensitive-clipboard';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 
-export const BackupPhraseScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'BackupPhrase'>): ReactElement => {
+export const BackupPhraseScreen = ({ navigation, route }: NativeStackScreenProps<OnboardingStackParamList, 'BackupPhrase'>): ReactElement => {
   const mnemonic = useOnboardingStore(state => state.mnemonic);
   const [revealed, setRevealed] = useState(false);
   const { hidden, reveal } = useHideWhenInactive();
   const clipboard = useSensitiveClipboard();
+  const { warning: screenshotWarning } = useScreenshotWarning(navigation, route.key, revealed && !hidden && Boolean(mnemonic));
 
   const handleReveal = (): void => {
     setRevealed(true);
@@ -33,14 +35,17 @@ export const BackupPhraseScreen = ({ navigation }: NativeStackScreenProps<Onboar
   const handleContinue = (): void => navigation.navigate('VerifyPhrase');
 
   return (
-    <BackupPhrasePage
-      words={mnemonic?.split(' ') ?? []}
-      masked={!revealed || hidden}
-      onReveal={handleReveal}
-      onCopy={handleCopy}
-      canContinue={revealed}
-      onContinue={handleContinue}
-      onBack={navigation.goBack}
-    />
+    <>
+      <BackupPhrasePage
+        words={mnemonic?.split(' ') ?? []}
+        masked={!revealed || hidden}
+        onReveal={handleReveal}
+        onCopy={handleCopy}
+        canContinue={revealed}
+        onContinue={handleContinue}
+        onBack={navigation.goBack}
+      />
+      {screenshotWarning}
+    </>
   );
 };

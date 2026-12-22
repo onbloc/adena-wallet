@@ -23,6 +23,7 @@
 		C2E3F405162738495A6B7C01 /* AdenaQrImageScanner.mm in Sources */ = {isa = PBXBuildFile; fileRef = C2E3F405162738495A6B7C02 /* AdenaQrImageScanner.mm */; };
 		C2E3F405162738495A6B7C03 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C2E3F405162738495A6B7C04 /* Vision.framework */; };
 		D3F405162738495A6B7C8D01 /* AdenaLaunchNotification.mm in Sources */ = {isa = PBXBuildFile; fileRef = D3F405162738495A6B7C8D02 /* AdenaLaunchNotification.mm */; };
+		D3F405162738495A6B7C8E01 /* AdenaScreenshot.mm in Sources */ = {isa = PBXBuildFile; fileRef = D3F405162738495A6B7C8E02 /* AdenaScreenshot.mm */; };
 		E4F5061728394A5B6C7D8E01 /* AdenaMonotonicClock.mm in Sources */ = {isa = PBXBuildFile; fileRef = E4F5061728394A5B6C7D8E02 /* AdenaMonotonicClock.mm */; };
 		E5B26D17A257A9AE12CE8A37 /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5181AA330E86C988E6E73B72 /* Inter-Regular.ttf */; };
 		ECA4983C50E9B365C922C917 /* Inter-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6C4A1DB47C2AE8F4B6C903CA /* Inter-SemiBold.ttf */; };
@@ -54,6 +55,7 @@
 		C2E3F405162738495A6B7C02 /* AdenaQrImageScanner.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AdenaQrImageScanner.mm; path = AdenaMobile/AdenaQrImageScanner.mm; sourceTree = "<group>"; };
 		C2E3F405162738495A6B7C04 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		D3F405162738495A6B7C8D02 /* AdenaLaunchNotification.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AdenaLaunchNotification.mm; path = AdenaMobile/AdenaLaunchNotification.mm; sourceTree = "<group>"; };
+		D3F405162738495A6B7C8E02 /* AdenaScreenshot.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AdenaScreenshot.mm; path = AdenaMobile/AdenaScreenshot.mm; sourceTree = "<group>"; };
 		E4F5061728394A5B6C7D8E02 /* AdenaMonotonicClock.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AdenaMonotonicClock.mm; path = AdenaMobile/AdenaMonotonicClock.mm; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -87,6 +89,7 @@
 				B1D2E3F405162738495A6C04 /* AdenaStrictHttpRequest.m */,
 				D3F405162738495A6B7C8D02 /* AdenaLaunchNotification.mm */,
 				E4F5061728394A5B6C7D8E02 /* AdenaMonotonicClock.mm */,
+				D3F405162738495A6B7C8E02 /* AdenaScreenshot.mm */,
 				A0C1D2E3F4051627384950A5 /* AdenaMobile.entitlements */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
@@ -406,6 +409,7 @@
 				B1D2E3F405162738495A6C03 /* AdenaStrictHttpRequest.m in Sources */,
 				D3F405162738495A6B7C8D01 /* AdenaLaunchNotification.mm in Sources */,
 				E4F5061728394A5B6C7D8E01 /* AdenaMonotonicClock.mm in Sources */,
+				D3F405162738495A6B7C8E01 /* AdenaScreenshot.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

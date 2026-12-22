@@ -11,6 +11,8 @@ export interface DialogProps {
   description?: string;
   confirmLabel: string;
   cancelLabel?: string;
+  // A notice with a single action; the close button still calls onCancel.
+  hideCancel?: boolean;
   destructive?: boolean;
   loading?: boolean;
   onConfirm: () => void;
@@ -24,6 +26,7 @@ export const Dialog = ({
   description,
   confirmLabel,
   cancelLabel = 'Cancel',
+  hideCancel = false,
   destructive = false,
   loading = false,
   onConfirm,
@@ -41,7 +44,7 @@ export const Dialog = ({
           </View>
           {description && <Text variant='body' color='secondary'>{description}</Text>}
           <View style={styles.actions}>
-            <Button label={cancelLabel} tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onCancel} />
+            {!hideCancel && <Button label={cancelLabel} tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onCancel} />}
             <Button
               label={confirmLabel}
               tone={destructive ? 'destructive' : 'primary'}
