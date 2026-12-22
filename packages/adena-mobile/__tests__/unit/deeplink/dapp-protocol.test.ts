@@ -21,6 +21,7 @@ import {
 import { computeRequestMac } from '../../../src/deeplink/request-mac';
 import { DappMethod, DappResponseStatus } from '../../../src/domain/dapp';
 import { PROCESSED_REQUEST_TTL_MS } from '../../../src/repositories/processed-dapp-request.repository';
+import { HOSTILE_TEXT } from '../../helpers/hostile-text';
 
 const NOW = 1_700_000_000_000;
 
@@ -219,8 +220,8 @@ describe('parseDappRequestUrl', () => {
     expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), version })), /Unsupported protocol version/);
   });
 
-  it.each(['sign', '', undefined, 'CONNECT'])('rejects method %p', (method) => {
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), method })), /Unsupported method/);
+  it.each(['sign', '', undefined, 'CONNECT', HOSTILE_TEXT])('rejects method %p without echoing it', (method) => {
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), method })), /^Unsupported method$/);
   });
 
   it('validates required and optional strings', () => {

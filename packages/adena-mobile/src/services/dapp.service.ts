@@ -541,7 +541,7 @@ export class DappService {
     const network = request.chainId ? this.networkFor(request.chainId) : current;
 
     if (!network) {
-      throw new AppError(AppErrorCode.NETWORK_MISMATCH, `Network ${request.chainId} is not configured in Adena`);
+      throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'The requested network is not configured in Adena');
     }
 
     const account = this.accountService.getCurrentAccount();
@@ -565,7 +565,7 @@ export class DappService {
     // (and, on Android, the same launching package).
     if (request.method !== DappMethod.CONNECT && !this.connectedAppService.isConnected(request.callbackOrigin, account.id, request.callerPackage)) {
       // The message reaches the dApp, so it must not reveal the account name.
-      throw new AppError(AppErrorCode.NOT_CONNECTED, `${request.callbackOrigin} is not connected to this account. Connect the app first.`);
+      throw notVerified();
     }
 
     const address = this.accountService.getAddress(account, network);
@@ -594,7 +594,13 @@ export class DappService {
       : null;
     const summaries = (priced: TransactionDraft): MessageSummary[] => this.transactionService.describe(priced, network);
     // Runs before approval, so it must not sign: code-bearing messages fall back to the static gas table.
-    const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false });
+    // The node's reason for a failed simulation can repeat what the request sent, so it is not shown.
+    const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false })
+      .catch((error: unknown) => {
+        throw isAppError(error, AppErrorCode.TRANSACTION_FAILED)
+          ? new AppError(AppErrorCode.TRANSACTION_FAILED, 'The transaction could not be simulated, so it was not sent.', { cause: error })
+          : error;
+      });
     // Only VM messages can lock storage; plain bank sends never do.
     const locksStorage = (draft.messages as { type?: unknown }[]).some(message => message.type !== GnoMessageType.BANK_MSG_SEND);
     const depositOf = (estimated: FeeEstimate | null): StorageDepositEstimate => {

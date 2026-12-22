@@ -12,6 +12,7 @@ import { NetworkRepository } from '../../../src/repositories/network.repository'
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
 import { connectSession, TestSession } from '../../helpers/dapp-session';
+import { HOSTILE_TEXT } from '../../helpers/hostile-text';
 import { catchError, untilCalled } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -164,6 +165,27 @@ describe('DappService', () => {
 
         expect(await lookedUpOn(env)).toEqual([builtIn.id]);
       });
+    });
+
+    it('does not repeat the requested chain id in its refusal', async () => {
+      const { service } = await setup();
+      const request = service.parseRequestUrl(buildDappRequestUrl(payload({ chainId: 'evil.example\nrestore\u202E' })));
+      const error = await catchError(() => service.resolveContext(request));
+
+      expect((error as Error).message).toBe('The requested network is not configured in Adena');
+      expect(readResponse(service.fail(request, error)).error.message).toBe('The requested network is not configured in Adena');
+    });
+
+    it('does not repeat the origin of an app that is not connected', async () => {
+      const { service, txRequest } = await setup({ connected: false });
+      const request = { ...txRequest(), callbackOrigin: 'https://evil.example', deepLinkSessionId: 'gone' };
+      const relayed = { ...request, accountId: undefined };
+
+      for (const item of [request, relayed]) {
+        const error = await catchError(() => service.resolveContext(item));
+
+        expect((error as Error).message).toBe('This app is not connected to this account. Connect the app first.');
+      }
     });
 
     it('requires an account', async () => {
@@ -346,6 +368,20 @@ describe('DappService', () => {
 
       expect(prepared.draft.fee).toEqual({ gasWanted: '110253', gasFee: '111ugnot' });
       expect(prepared.summaries.map(summary => summary.title)).toEqual(['Call']);
+    });
+
+    it('does not show what the node echoes when a simulation fails', async () => {
+      const { service, txRequest, gno } = await setup();
+
+      gno.state.simulate = () => ({
+        gas_used: 0n,
+        response_base: { error: { type_url: '/abci.StringError', value: new Uint8Array() }, events: [], data: new Uint8Array(), log: `VM panic: ${HOSTILE_TEXT}`, info: '' },
+      });
+      const request = txRequest();
+      const error = await catchError(() => service.prepareTransaction(request, service.resolveContext(request)));
+
+      expect(error).toMatchObject({ code: 'TRANSACTION_FAILED', message: 'The transaction could not be simulated, so it was not sent.' });
+      expect(readResponse(service.fail(request, error)).error.message).not.toContain('evil.example');
     });
 
     it('keeps a well-formed fee requested by the dApp', async () => {

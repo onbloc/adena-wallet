@@ -9,7 +9,7 @@ tags: [dapp]
     env:
       URL: ${DAPP_TX_URL}
 - extendedWaitUntil:
-    visible: .*is not connected to.*
+    visible: This app is not connected to this account. Connect the app first.
     timeout: 30000
 - runFlow:
     when:
@@ -53,7 +53,7 @@ tags: [dapp]
       URL: ${DAPP_TX_URL_2}
 # Connecting does not let a request that is not signed with the session key through.
 - extendedWaitUntil:
-    visible: .*is not connected to.*
+    visible: This app is not connected to this account. Connect the app first.
     timeout: 30000
 - runFlow:
     when:

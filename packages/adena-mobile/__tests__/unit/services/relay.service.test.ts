@@ -126,7 +126,7 @@ describe('RelayService', () => {
     }));
 
     expect(received).toHaveLength(0);
-    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 's1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method sign-arbitrary' } } });
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 's1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method' } } });
   });
 
   it('refuses a proposal whose key is not the one in the QR code', async () => {
@@ -185,7 +185,7 @@ describe('RelayService', () => {
     const { sessionKey, sessionTopic } = await connect();
 
     client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'connect', expiresAt: NOW + 1000 }));
-    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method connect' } } });
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method' } } });
 
     client.deliver(sessionTopic, 'm2', sealRelayMessage(sessionKey, { type: 'request', id: 'r2', method: 'sign-transaction', chainId: 'test', params: { messages: [] } }));
     expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r2', response: { error: { message: 'expiresAt is required for transaction requests' } } });

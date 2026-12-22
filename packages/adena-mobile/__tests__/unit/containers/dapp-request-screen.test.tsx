@@ -12,8 +12,8 @@ import { setRelayCallbackHandler } from '../../../src/deeplink/open-dapp-callbac
 import { DappRequest } from '../../../src/domain/dapp';
 import NativeAdenaInjectSheet from '../../../src/native/NativeAdenaInjectSheet';
 import { relayCallbackUrl } from '../../../src/relay/relay-protocol';
-import { RelaySessionRepository } from '../../../src/repositories/relay-session.repository';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
+import { RelaySessionRepository } from '../../../src/repositories/relay-session.repository';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { useSessionStore } from '../../../src/stores/session.store';
 import { useToastStore } from '../../../src/stores/toast.store';
@@ -467,7 +467,7 @@ describe('DappRequestScreen', () => {
     activate(callRequest(address, 'unknown-9'));
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    expect(screen.getByText('Network unknown-9 is not configured in Adena')).toBeTruthy();
+    expect(screen.getByText('The requested network is not configured in Adena')).toBeTruthy();
   });
 
   it('signs and broadcasts a connected transaction', async () => {

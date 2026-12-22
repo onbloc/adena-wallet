@@ -6,6 +6,7 @@ import { StorageRelaySessionRepository } from '../../../src/repositories/relay-s
 import { AccountService } from '../../../src/services/account.service';
 import { RATE_LIMIT_RETRY_MS, RelayService } from '../../../src/services/relay.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { HOSTILE_TEXT } from '../../helpers/hostile-text';
 import { createRelayHarness, FakeRelayClient, NOW, RelayHarness } from '../../helpers/relay-harness';
 
 let client: RelayHarness['client'];
@@ -168,7 +169,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
     await flush();
 
     expect(restarted.getTopics()).toEqual([sessionTopic]);
-    expect(restartedClient.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r9', response: { error: { message: 'Unsupported method connect' } } });
+    expect(restartedClient.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r9', response: { error: { message: 'Unsupported method' } } });
     expect(restartedClient.acked).toContain('m-bad');
     expect(repository.getOutbox()).toEqual([]);
   });
@@ -451,15 +452,15 @@ describe('RelayService: answers that cannot be sent yet', () => {
     expect(repository.getOutbox()).toEqual([]);
   });
 
-  it('bounds the message of a refusal that repeats what the dApp sent', async () => {
+  it('does not repeat what the dApp sent in a refusal', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
-    client.deliver(sessionTopic, 'm-method', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'x'.repeat(5_000), expiresAt: NOW + 1000 }));
+    client.deliver(sessionTopic, 'm-method', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: HOSTILE_TEXT, expiresAt: NOW + 1000 }));
     await flush();
 
     const refusal = client.lastOn(sessionTopic, sessionKey) as { response: { error: { message: string } } };
 
-    expect(refusal.response.error.message).toHaveLength(256);
+    expect(refusal.response.error.message).toBe('Unsupported method');
     expect(client.acked).toContain('m-method');
   });
 });

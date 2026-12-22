@@ -172,7 +172,7 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
   }
 
   if (!METHODS.includes(payload.method)) {
-    invalid(`Unsupported method ${String(payload.method)}`);
+    invalid('Unsupported method');
   }
 
   const callbackUrl = knownOrigin ? undefined : optionalString(payload.callback, 'callback', 2048) || undefined;

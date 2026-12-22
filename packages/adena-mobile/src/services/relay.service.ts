@@ -546,7 +546,7 @@ export class RelayService {
 
     try {
       if (!SESSION_METHODS.includes(message.method as DappMethod)) {
-        throw new AppError(AppErrorCode.INVALID_REQUEST, `Unsupported method ${String(message.method)}`);
+        throw new AppError(AppErrorCode.INVALID_REQUEST, 'Unsupported method');
       }
 
       // Same bound as a deep link payload.
