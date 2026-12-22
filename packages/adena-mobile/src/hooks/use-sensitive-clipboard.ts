@@ -48,7 +48,7 @@ const wipeClipboard = (): boolean => {
 };
 
 // Stops the native expiry from firing later; a missing or failing module never blocks the wipe.
-const cancelNativeExpiry = (): void => {
+export const cancelNativeExpiry = (): void => {
   try {
     NativeAdenaSecureClipboard?.cancelExpiry();
   }
