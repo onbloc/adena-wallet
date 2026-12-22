@@ -1,6 +1,6 @@
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useCallback, useEffect, useRef } from 'react';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, NativeEventSubscription, Platform } from 'react-native';
 
 import NativeAdenaSecureClipboard from '../native/NativeAdenaSecureClipboard';
 import { useToastStore } from '../stores/toast.store';
@@ -60,7 +60,7 @@ const cancelNativeExpiry = (): void => {
 // `unknown`: the clip could not be read (Android 10+ without input focus reads ''), so ownership is open.
 type WipeOutcome = 'wiped' | 'replaced' | 'unknown';
 
-export const wipeIfStillCopied = async (value: string): Promise<WipeOutcome> => {
+const wipeIfStillCopied = async (value: string): Promise<WipeOutcome> => {
   try {
     const current = await Clipboard.getString();
 
@@ -74,6 +74,29 @@ export const wipeIfStillCopied = async (value: string): Promise<WipeOutcome> => 
   catch {
     return 'unknown';
   }
+};
+
+let pastedRetry: NativeEventSubscription | undefined;
+
+const dropPastedRetry = (): void => {
+  pastedRetry?.remove();
+  pastedRetry = undefined;
+};
+
+// A pasted secret has no expiry. Android hides the clip while the window has no focus, so an unreadable wipe is
+// tried once more when focus returns, also after the screen is gone.
+export const wipePastedSecret = async (value: string): Promise<void> => {
+  dropPastedRetry();
+
+  if (await wipeIfStillCopied(value) !== 'unknown' || Platform.OS !== 'android') {
+    return;
+  }
+
+  dropPastedRetry();
+  pastedRetry = AppState.addEventListener('focus', () => {
+    dropPastedRetry();
+    wipeIfStillCopied(value);
+  });
 };
 
 // The TTL can be enforced in the background only when the platform expires the copy itself; otherwise

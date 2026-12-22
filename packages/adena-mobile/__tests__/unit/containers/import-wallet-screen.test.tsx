@@ -1,5 +1,6 @@
 import Clipboard from '@react-native-clipboard/clipboard';
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { AppState, AppStateEvent, Platform } from 'react-native';
 
 import { ImportWalletScreen } from '../../../src/containers/onboarding/import-wallet-screen';
 import { useOnboardingStore } from '../../../src/stores/onboarding.store';
@@ -106,6 +107,71 @@ describe('ImportWalletScreen', () => {
 
     await waitFor(() => expect(Clipboard.setString).toHaveBeenCalled());
     expect(screen.getByDisplayValue(TEST_MNEMONIC)).toBeTruthy();
+  });
+
+  describe('when focus is lost before the wipe on Android', () => {
+    let focus: (() => void) | undefined;
+    let original: typeof AppState.addEventListener | undefined;
+    const remove = jest.fn(() => {
+      focus = undefined;
+    });
+
+    beforeEach(() => {
+      focus = undefined;
+      remove.mockClear();
+      jest.replaceProperty(Platform, 'OS', 'android');
+      // The preset already mocks it, so its implementation is put back by hand.
+      const mocked = jest.mocked(AppState.addEventListener);
+
+      original = mocked.getMockImplementation();
+      mocked.mockImplementation((type: AppStateEvent, handler) => {
+        if (type !== 'focus') {
+          return { remove: jest.fn() } as never;
+        }
+
+        focus = handler as () => void;
+        return { remove } as never;
+      });
+    });
+
+    afterEach(() => {
+      jest.mocked(AppState.addEventListener).mockImplementation(original!);
+      jest.restoreAllMocks();
+    });
+
+    const pasteUnreadable = async () => {
+      jest.mocked(Clipboard.getString).mockResolvedValueOnce(TEST_MNEMONIC).mockResolvedValueOnce('');
+      const view = await renderScreen(ImportWalletScreen);
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Paste' }));
+      await waitFor(() => expect(focus).toBeDefined());
+      expect(Clipboard.setString).not.toHaveBeenCalled();
+      return view;
+    };
+
+    const regainFocus = () => act(async () => focus?.());
+
+    it('clears the same text once focus returns, also after the screen is gone', async () => {
+      const { unmount } = await pasteUnreadable();
+
+      await unmount();
+      jest.mocked(Clipboard.getString).mockResolvedValueOnce(TEST_MNEMONIC);
+
+      await regainFocus();
+
+      expect(Clipboard.setString).toHaveBeenCalledWith('');
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['something else', ''])('leaves a clipboard holding "%s" and checks only once', async (current) => {
+      await pasteUnreadable();
+      jest.mocked(Clipboard.getString).mockResolvedValueOnce(current);
+
+      await regainFocus();
+
+      expect(Clipboard.setString).not.toHaveBeenCalled();
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('ignores an empty clipboard', async () => {

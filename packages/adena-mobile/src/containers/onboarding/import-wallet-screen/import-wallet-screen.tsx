@@ -8,7 +8,7 @@ import { ADENA_LINKS } from '../../../config/endpoints';
 import { isValidMnemonic, normalizeMnemonic } from '../../../crypto/mnemonic';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
 import { useScreenshotWarning } from '../../../hooks/use-screenshot-warning';
-import { wipeIfStillCopied } from '../../../hooks/use-sensitive-clipboard';
+import { wipePastedSecret } from '../../../hooks/use-sensitive-clipboard';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 import { useToastStore } from '../../../stores/toast.store';
@@ -35,7 +35,7 @@ export const ImportWalletScreen = ({ navigation, route }: NativeStackScreenProps
 
       if (isValidMnemonic(text)) {
         // Compared as read, so spacing and capitals do not keep it on the clipboard.
-        await wipeIfStillCopied(text);
+        await wipePastedSecret(text);
       }
     }
   };
