@@ -9,12 +9,14 @@ import { Activity } from '../../../../src/domain/activity';
 import { ChainFamily, Network } from '../../../../src/domain/network';
 import { Token, TokenType } from '../../../../src/domain/token';
 import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
+import { useWalletSnapshot } from '../../../../src/hooks/use-wallet-snapshot';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { anchorPopovers } from '../../../helpers/popover';
 import { createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { wrapPage } from '../../components/pages/render-page';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
+jest.mock('../../../../src/hooks/use-wallet-snapshot', () => ({ useWalletSnapshot: jest.fn() }));
 
 type ActivityDetailProps = Parameters<typeof ActivityDetailScreen>[0];
 
@@ -36,8 +38,9 @@ const NAME_SERVICES = {
 
 const setup = async ({ network = NETWORK, activity = ACTIVITY, tokens = [], prices, services = {} }: SetupOptions = {}) => {
   jest.mocked(useWalletAssets).mockReturnValue({ allTokens: tokens, network, prices } as unknown as ReturnType<typeof useWalletAssets>);
+  jest.mocked(useWalletSnapshot).mockReturnValue({ network, networks: [network] } as unknown as ReturnType<typeof useWalletSnapshot>);
   const { Wrapper } = createWrapper({ ...NAME_SERVICES, ...services });
-  const props = { navigation: { goBack: jest.fn() }, route: { key: 'ActivityDetail', name: 'ActivityDetail', params: { activity } } } as unknown as ActivityDetailProps;
+  const props = { navigation: { goBack: jest.fn() }, route: { key: 'ActivityDetail', name: 'ActivityDetail', params: { activity, networkId: network.id } } } as unknown as ActivityDetailProps;
 
   await render(wrapPage(<Wrapper><ActivityDetailScreen {...props} /></Wrapper>));
 };
