@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Runs on a device or emulator: a dialog window, like an RN `Modal`, is reached from outside its activity. */
+/** Runs on a device or emulator: the listener gets a dialog window, as RN hands it one for a `Modal`. */
 @RunWith(AndroidJUnit4::class)
 class WindowProtectionTest {
 
@@ -32,7 +32,7 @@ class WindowProtectionTest {
 
     instrumentation.runOnMainSync {
       assertFalse(root.filterTouchesWhenObscured)
-      WindowProtection.filterObscuredTouchesInAllWindows()
+      WindowProtection.dialogWindowFilter.onExtraWindowCreate(dialog.window!!)
       assertTrue(root.filterTouchesWhenObscured)
       dialog.dismiss()
       activity.finish()

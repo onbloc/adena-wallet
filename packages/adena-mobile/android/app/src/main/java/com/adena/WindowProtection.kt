@@ -1,11 +1,10 @@
 package com.adena
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Build
-import android.view.View
+import android.view.Window
 import android.view.WindowManager
-import android.view.inspector.WindowInspector
+import com.facebook.react.interfaces.ExtraWindowEventListener
 
 /**
  * Wallet windows are secure: no screenshots, screen recording or recents thumbnail on every API
@@ -33,21 +32,13 @@ object WindowProtection {
     activity.window.decorView.filterTouchesWhenObscured = true
   }
 
-  // The same for every window of the process, so dialogs shown so far are covered too. Main thread only.
-  fun filterObscuredTouchesInAllWindows() {
-    val roots =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WindowInspector.getGlobalWindowViews()
-        else legacyWindowViews()
-    roots.forEach { it.filterTouchesWhenObscured = true }
-  }
+  // The same for RN `Modal` dialogs, which announce their window as they show it, before it can take input.
+  val dialogWindowFilter =
+      object : ExtraWindowEventListener {
+        override fun onExtraWindowCreate(window: Window) {
+          window.decorView.filterTouchesWhenObscured = true
+        }
 
-  // API 24-28 have no public list of window roots; nothing is filtered if the internals differ.
-  @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
-  private fun legacyWindowViews(): List<View> =
-      runCatching {
-        val type = Class.forName("android.view.WindowManagerGlobal")
-        val global = type.getMethod("getInstance").invoke(null)
-        val views = type.getDeclaredField("mViews").apply { isAccessible = true }.get(global)
-        (views as List<*>).filterIsInstance<View>()
-      }.getOrDefault(emptyList())
+        override fun onExtraWindowDestroy(window: Window) = Unit
+      }
 }

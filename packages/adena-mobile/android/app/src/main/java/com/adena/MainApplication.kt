@@ -7,11 +7,12 @@ import com.adena.clock.AdenaMonotonicClockPackage
 import com.adena.cloudbackup.AdenaCloudBackupPackage
 import com.adena.injectsheet.AdenaInjectSheetPackage
 import com.adena.network.AdenaStrictHttpPackage
-import com.adena.windowprotection.AdenaWindowProtectionPackage
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
+import com.facebook.react.ReactInstanceEventListener
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
+import com.facebook.react.bridge.ReactContext
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import io.invertase.firebase.appcheck.ReactNativeFirebaseAppCheckPackage
 
@@ -32,7 +33,6 @@ class MainApplication : Application(), ReactApplication {
           add(AdenaSecureClipboardPackage())
           add(AdenaMonotonicClockPackage())
           add(AdenaStrictHttpPackage())
-          add(AdenaWindowProtectionPackage())
         },
     )
   }
@@ -40,5 +40,12 @@ class MainApplication : Application(), ReactApplication {
   override fun onCreate() {
     super.onCreate()
     loadReactNative(this)
+    reactHost.addReactInstanceEventListener(
+        object : ReactInstanceEventListener {
+          override fun onReactContextInitialized(context: ReactContext) {
+            context.addExtraWindowEventListener(WindowProtection.dialogWindowFilter)
+          }
+        },
+    )
   }
 }

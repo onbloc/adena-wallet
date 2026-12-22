@@ -3,7 +3,6 @@ import { LayoutChangeEvent, Modal, Pressable, useWindowDimensions, View } from '
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 import { useThemeColors } from '../../../theme';
-import { protectModalWindow } from '../../../utils/modal-window-protection';
 import { Icon, IconButton, IconName, Text } from '../../atoms';
 import { useStyles } from './popover-menu.styles';
 
@@ -122,7 +121,7 @@ export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID
           ? renderTrigger(open)
           : <IconButton icon='more' accessibilityLabel={accessibilityLabel} onPress={open} testID={testID} />}
       </View>
-      <Modal transparent visible={trigger !== null} animationType='fade' onRequestClose={close} onShow={protectModalWindow} statusBarTranslucent>
+      <Modal transparent visible={trigger !== null} animationType='fade' onRequestClose={close} statusBarTranslucent>
         <Pressable accessibilityLabel='Close menu' style={[styles.backdrop, renderTrigger && styles.dimmed]} onPress={close}>
           {trigger && visibleTrigger && renderTrigger && (
             <View
