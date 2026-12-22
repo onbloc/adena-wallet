@@ -11,7 +11,7 @@ import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { activityIcon, findActivityToken, formatActivityAmount, formatLongDateTime, formatShortDateTime } from '../../../presenters/activity.presenter';
+import { activityIcon, findActivityToken, formatActivityAmount, formatLongDateTime, formatNftLabel, formatShortDateTime } from '../../../presenters/activity.presenter';
 import { useActivitySwapQuery } from '../../../queries/activity.queries';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
@@ -113,7 +113,7 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
   return (
     <ActivityDetailPage
       title={activity.extraInfo ? `${activity.title} ${activity.extraInfo}` : activity.title}
-      amountLabel={amount && !isSwap ? formatActivityAmount(amount, allTokens, isNft) : undefined}
+      amountLabel={isNft ? formatNftLabel(activity.nft) : (amount && !isSwap ? formatActivityAmount(amount, allTokens) : undefined)}
       amountColor={failed ? 'disabled' : 'primary'}
       amountFiatLabel={amount && !isNft && !isSwap ? fiatOf(amount) : undefined}
       status={failed ? 'Failed' : 'Confirmed'}

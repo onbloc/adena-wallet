@@ -4,6 +4,7 @@ import { Linking } from 'react-native';
 
 import { ActivityDetailScreen } from '../../../src/containers/main/activity-detail-screen';
 import { Activity } from '../../../src/domain/activity';
+import { mapApiHistoryItem } from '../../../src/repositories/chain/gno/history/gno-api-history.mapper';
 import { DEFAULT_NETWORK_ID } from '../../../src/resources';
 import { useSessionStore } from '../../../src/stores/session.store';
 import { transactionExplorerUrl } from '../../../src/utils/explorer';
@@ -184,5 +185,34 @@ describe('ActivityDetailScreen', () => {
     expect(screen.queryByText(current.networkName)).toBeNull();
     await settle();
     expect(getSwap).not.toHaveBeenCalled();
+  });
+
+  it('leads a received NFT with its sender', async () => {
+    const { env } = await setupWallet();
+    const nft = { denom: 'gno.land/r/demo/nft', value: '7' };
+    const received = mapApiHistoryItem({
+      txHash: HASH,
+      blockHeight: 42,
+      successYn: true,
+      timestamp: '2026-11-20T10:00:00Z',
+      fromAddress: 'g1from',
+      toAddress: 'g1to',
+      messageCount: 1,
+      func: [{ funcType: 'TransferFrom', messageType: '/vm.m_call', pkgPath: nft.denom }],
+      fee: { denom: 'ugnot', value: '1000' },
+      amountIn: nft,
+      amountOut: { denom: '', value: '' },
+      isGRC20Transfer: false,
+      isGRC721Transfer: true,
+    }, 'g1to');
+
+    jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
+    await renderScreen(ActivityDetailScreen, { env, params: { activity: received, networkId: DEFAULT_NETWORK_ID } });
+
+    expect(screen.getByRole('header', { name: 'nft #7' })).toBeTruthy();
+    expect(screen.getByText('From')).toBeTruthy();
+    expect(screen.getByText('g1from')).toBeTruthy();
+    expect(screen.queryByText('g1to')).toBeNull();
+    await settle();
   });
 });

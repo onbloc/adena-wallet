@@ -39,7 +39,8 @@ export type ActivityFilterKind = (typeof ActivityFilterKind)[keyof typeof Activi
 export interface ActivityAmount {
   // Raw integer amount in the smallest unit of `denom`.
   value: string;
-  // Native denom ("ugnot"), GRC20 registry key or GRC721 package path.
+  // Native denom ("ugnot") or GRC20 registry key. A GRC721 transfer's package path and token id
+  // are carried on `nft` instead, never here.
   denom: string;
 }
 
@@ -49,6 +50,13 @@ export const isExchangeActivity = (type: ActivityType): boolean => type === Acti
 export interface ActivitySwap {
   sent: ActivityAmount;
   received: ActivityAmount;
+}
+
+// A GRC721 transfer's token id and collection; the history API's value field on these rows is the
+// token id, not a quantity, so it is never read as an ActivityAmount.
+export interface ActivityNft {
+  tokenId: string;
+  pkgPath: string;
 }
 
 export interface Activity {
@@ -61,6 +69,7 @@ export interface Activity {
   direction: ActivityDirection;
   amount?: ActivityAmount;
   swap?: ActivitySwap;
+  nft?: ActivityNft;
   networkFee?: ActivityAmount;
   extraInfo?: string;
   from?: string;

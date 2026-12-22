@@ -1,8 +1,8 @@
 import { fromBase64, toHex } from '@cosmjs/encoding';
 
-import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivitySwap, ActivityType } from '../../../../domain/activity';
+import { Activity, ActivityAmount, ActivityDirection, ActivityNft, ActivityStatus, ActivitySwap, ActivityType } from '../../../../domain/activity';
 import { TransactionAction, TransactionHistoryItem } from '../../../../infrastructure/http/onbloc-api.client';
-import { stripTokenSequence } from '../gno-token-key';
+import { parseRegistryKey, stripTokenSequence } from '../gno-token-key';
 
 const MESSAGE = {
   BANK_SEND: '/bank.MsgSend',
@@ -48,6 +48,15 @@ export const titleFromMessageType = (messageType?: string): string => {
   }
 
   return segment.split('_').filter(Boolean).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+};
+
+// The history API reports an unused side as "0" with a denom, but a real token id can also be "0".
+// A missing matching side always defers to the other one; a "0" matching side only does when the
+// other side carries a different, non-"0" value (its own "0" is still a real id, not a filler).
+const grc721TokenId = (matching?: { denom: string; value: string }, other?: { denom: string; value: string }): ActivityNft | undefined => {
+  const chosen = !matching?.value || (matching.value === '0' && other?.value && other.value !== '0') ? other : matching;
+
+  return chosen?.value ? { tokenId: chosen.value, pkgPath: parseRegistryKey(chosen.denom || other?.denom || '')?.pkgPath ?? (chosen.denom || other?.denom || '') } : undefined;
 };
 
 const toAmount = (amount?: { denom: string; value: string }, fallbackDenom = ''): ActivityAmount | undefined =>
@@ -212,10 +221,24 @@ export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string):
     };
   }
 
+  if (messageType === MESSAGE.VM_CALL && item.isGRC721Transfer) {
+    // Neither side is the viewer when it moved someone else's token.
+    const sentDirection = item.fromAddress === viewer ? ActivityDirection.OUT : ActivityDirection.NONE;
+
+    return {
+      ...base,
+      type: ActivityType.TRANSFER_GRC721,
+      typeName: 'Contract Interaction',
+      title: functionTitle,
+      direction: received ? ActivityDirection.IN : sentDirection,
+      nft: grc721TokenId(received ? item.amountIn : item.amountOut, received ? item.amountOut : item.amountIn),
+    };
+  }
+
   if (messageType === MESSAGE.VM_CALL) {
     return {
       ...base,
-      type: item.isGRC721Transfer ? 'TRANSFER_GRC721' : 'CONTRACT_CALL',
+      type: ActivityType.CONTRACT_CALL,
       typeName: 'Contract Interaction',
       title: functionTitle,
       direction: ActivityDirection.NONE,

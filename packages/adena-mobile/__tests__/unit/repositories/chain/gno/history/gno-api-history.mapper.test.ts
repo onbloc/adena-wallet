@@ -102,8 +102,75 @@ describe('mapApiHistoryItem', () => {
 
   it('maps contract calls and GRC721 transfers', () => {
     expect(withMessage('/vm.m_call', 'Mint')).toMatchObject({ type: 'CONTRACT_CALL', typeName: 'Contract Interaction', title: 'Mint', direction: 'none', amount: { value: '9' } });
-    expect(withMessage('/vm.m_call', '', { isGRC721Transfer: true, amountOut: { denom: 'gno.land/r/demo/nft', value: '1' } }))
-      .toMatchObject({ type: 'TRANSFER_GRC721', title: 'Call', amount: { value: '1', denom: 'gno.land/r/demo/nft' } });
+  });
+
+  const NFT = 'gno.land/r/demo/nft';
+  const grc721 = (overrides: Partial<TransactionHistoryItem>) => withMessage('/vm.m_call', 'TransferFrom', {
+    isGRC721Transfer: true,
+    amountIn: { denom: NFT, value: '7' },
+    amountOut: { denom: NFT, value: '42' },
+    ...overrides,
+  });
+
+  it.each([
+    ['received', { fromAddress: 'g1other', toAddress: ME }, 'in', '7'],
+    ['sent', { fromAddress: ME, toAddress: 'g1other' }, 'out', '42'],
+    ['sent to itself', { fromAddress: ME, toAddress: ME }, 'in', '7'],
+    ['moved between others by the account', { fromAddress: 'g1a', toAddress: 'g1b' }, 'none', '42'],
+  ])('maps a GRC721 transfer %s, reading the token id, not a quantity, from the matching side', (_name, addresses, direction, tokenId) => {
+    expect(grc721(addresses)).toMatchObject({
+      type: 'TRANSFER_GRC721',
+      title: 'TransferFrom',
+      from: addresses.fromAddress,
+      to: addresses.toAddress,
+      direction,
+      nft: { tokenId, pkgPath: NFT },
+    });
+  });
+
+  it('keeps token id 0 when both sides are zero or missing', () => {
+    expect(grc721({ fromAddress: 'g1other', toAddress: ME, amountIn: { denom: NFT, value: '0' }, amountOut: { denom: '', value: '' } }))
+      .toMatchObject({ direction: 'in', nft: { tokenId: '0', pkgPath: NFT } });
+  });
+
+  it('keeps a large token id unchanged, as a string', () => {
+    const big = '99999999999999999999';
+
+    expect(grc721({ fromAddress: ME, toAddress: 'g1other', amountOut: { denom: NFT, value: big } }))
+      .toMatchObject({ direction: 'out', nft: { tokenId: big, pkgPath: NFT } });
+  });
+
+  it('falls back to the other side when the matching side is zero but the other side has a real id (a Mint with no sender)', () => {
+    expect(grc721({ fromAddress: '', toAddress: ME, amountIn: { denom: '', value: '' }, amountOut: { denom: NFT, value: '5' } }))
+      .toMatchObject({ direction: 'in', nft: { tokenId: '5', pkgPath: NFT } });
+  });
+
+  it('falls back to the other side for a non-viewer move too', () => {
+    expect(grc721({ fromAddress: 'g1a', toAddress: 'g1b', amountOut: { denom: '', value: '0' }, amountIn: { denom: NFT, value: '9' } }))
+      .toMatchObject({ direction: 'none', nft: { tokenId: '9', pkgPath: NFT } });
+  });
+
+  it('falls back to the other side\'s id 0 when the matching side is missing (a Mint with no sender, id 0)', () => {
+    expect(grc721({ fromAddress: '', toAddress: ME, amountIn: { denom: '', value: '' }, amountOut: { denom: NFT, value: '0' } }))
+      .toMatchObject({ direction: 'in', nft: { tokenId: '0', pkgPath: NFT } });
+  });
+
+  it('a GRC721 transfer never carries an amount', () => {
+    expect(grc721({}).amount).toBeUndefined();
+  });
+
+  it('strips the symbol and sequence from a GRC721 denom shaped like a GRC20 registry key', () => {
+    expect(grc721({ amountIn: { denom: `${NFT}.SEAL.0000000`, value: '2' }, fromAddress: 'g1other', toAddress: ME }))
+      .toMatchObject({ nft: { tokenId: '2', pkgPath: NFT } });
+  });
+
+  it('maps a burn (no recipient) with the id on the sent side', () => {
+    expect(grc721({ fromAddress: ME, toAddress: '', amountOut: { denom: NFT, value: '3' }, amountIn: { denom: '', value: '' } }))
+      .toMatchObject({ direction: 'out', from: ME, to: undefined, nft: { tokenId: '3', pkgPath: NFT } });
+  });
+
+  it('keeps a plain contract call without a direction', () => {
+    expect(withMessage('/vm.m_call', 'Mint', { fromAddress: ME, toAddress: 'g1x' })).toMatchObject({ direction: 'none', amount: { value: '9' } });
   });
 
   it('maps package deployments', () => {
