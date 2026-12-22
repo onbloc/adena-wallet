@@ -98,8 +98,10 @@ describe('session_delete lifetime', () => {
   it.each([
     ['a whole session', 7 * DAY, 604800],
     ['no more than the relay allows', 8 * DAY, 604800],
-    ['a part second, rounded up', DAY - 999, 86400],
-    ['at least the relay minimum', 3000, 10],
+    ['no more than the relay allows once the clock skew is added', 7 * DAY - 119_000, 604800],
+    ['the clock skew on top of the session', DAY, 86520],
+    ['a part second, rounded up', DAY - 999, 86520],
+    ['the clock skew past a session about to expire', 3000, 123],
   ])('keeps %s', (_, left, ttl) => {
     expect(sessionDeleteTtl(NOW + left, NOW)).toBe(ttl);
   });

@@ -815,7 +815,7 @@ export class RelayService {
     }
   }
 
-  // An expired session is already over for the dApp, so it gets no notice.
+  // An expired session gets no notice: the dApp ends it by itself, at most the clock skew later.
   private sendSessionDelete(session: RelaySession): Promise<void> {
     const now = this.now();
 

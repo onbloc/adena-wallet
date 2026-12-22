@@ -15,8 +15,8 @@ export const RELAY_CALLBACK_HOST = 'relay';
 
 // A pairing QR is valid for at most this long after it was made.
 export const PAIRING_MAX_AGE_MS = 5 * 60 * 1000;
-// How far the dApp's clock may run ahead of the phone's when it sets the QR deadline.
-export const PAIRING_CLOCK_SKEW_MS = 2 * 60 * 1000;
+// How far apart the dApp's and the phone's clocks may be.
+export const RELAY_CLOCK_SKEW_MS = 2 * 60 * 1000;
 export const RELAY_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Seconds the relay keeps each message for a peer that is offline, as in WalletConnect Sign v2.
@@ -25,12 +25,9 @@ export const RelayTtl = {
   RESPONSE: 5 * 60,
 } as const;
 
-// The relay's shortest message lifetime, in seconds.
-const RELAY_MIN_TTL = 10;
-
-// session_delete lives as long as the session it ends, within the relay's TTL range.
+// session_delete outlives the session by the clock skew, as the peer may end it that much later; the relay keeps at most 7 days.
 export const sessionDeleteTtl = (expiresAt: number, now: number): number =>
-  Math.min(RELAY_SESSION_TTL_MS / 1000, Math.max(RELAY_MIN_TTL, Math.ceil((expiresAt - now) / 1000)));
+  Math.ceil(Math.min(RELAY_SESSION_TTL_MS, expiresAt - now + RELAY_CLOCK_SKEW_MS) / 1000);
 
 export const RelayMessageType = {
   PAIR_PROPOSAL: 'pair_proposal',
@@ -110,7 +107,7 @@ export const parseRelayPairingUrl = (url: string, now: number = Date.now()): Rel
   const peerPublicKey = decodePublicKey(getQueryParam(url, 'pub') ?? invalid('pub is missing'), 'pub');
   const expiresAt = Number(getQueryParam(url, 'expiresAt') ?? Number.NaN);
 
-  if (!Number.isSafeInteger(expiresAt) || expiresAt > now + PAIRING_MAX_AGE_MS + PAIRING_CLOCK_SKEW_MS) {
+  if (!Number.isSafeInteger(expiresAt) || expiresAt > now + PAIRING_MAX_AGE_MS + RELAY_CLOCK_SKEW_MS) {
     invalid('expiresAt must be within 5 minutes');
   }
 

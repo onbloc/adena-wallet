@@ -174,9 +174,9 @@ socket.addEventListener('open', async () => {
   }
 
   if (!has('keep')) {
-    // session_delete lives as long as the session it ends, within the relay's 10 s - 7 day range.
+    // session_delete outlives the session by the 2 minutes of allowed clock skew; the relay keeps at most 7 days.
     const ttl = Number.isSafeInteger(paired.expiresAt)
-      ? Math.min(604800, Math.max(10, Math.ceil((paired.expiresAt - Date.now()) / 1000)))
+      ? Math.min(604800, Math.max(10, Math.ceil((paired.expiresAt - Date.now()) / 1000) + 120))
       : 604800;
 
     await call('publish', { topic: sessionTopic, ttl, message: seal(sessionKey, { type: 'session_delete', id: `delete-${Date.now()}` }) });
