@@ -6,9 +6,11 @@ import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/co
 import { buildDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
 import { ContainerProvider } from '../../../src/di/container-provider';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
-import { NOT_INCLUDED_MESSAGE, PENDING_POLL_INTERVAL_MS, usePendingBroadcast } from '../../../src/hooks/use-pending-broadcast';
+import { Network } from '../../../src/domain/network';
+import { NOT_INCLUDED_MESSAGE, PENDING_POLL_ATTEMPTS, PENDING_POLL_INTERVAL_MS, usePendingBroadcast } from '../../../src/hooks/use-pending-broadcast';
 import { queryKeys } from '../../../src/queries/query-keys';
 import { getNativeTokenFor } from '../../../src/resources';
+import { PendingReconciliation } from '../../../src/services/transaction.service';
 import { usePendingBroadcastStore } from '../../../src/stores/pending-broadcast.store';
 import { useToastStore } from '../../../src/stores/toast.store';
 import { createTestQueryClient } from '../../helpers/query-wrapper';
@@ -117,7 +119,7 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
 
   const records = () => env.container.pendingBroadcastRepository.list(account.id, network.chainId);
 
-  return { ...env, account, network, address, show, screenHook, sendUnknown, sendHeld, dappApprove, settledToasts, invalidated, poll, records };
+  return { ...env, account, network, address, show, wrapper, screenHook, sendUnknown, sendHeld, dappApprove, settledToasts, invalidated, poll, records };
 };
 
 describe('usePendingBroadcast when another caller settles the watched tx', () => {
@@ -636,5 +638,106 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
     expect(second.onSettled).toHaveBeenCalledWith('committed');
     expect(env.settledToasts()).toEqual([]);
     expect(env.records()).toEqual([]);
+  });
+});
+
+describe('usePendingBroadcast when the network changes to another one on the same chain', () => {
+  beforeEach(() => {
+    usePendingBroadcastStore.setState({ entries: {} });
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  // A send is pending and the screen first watches it through a node that never answers.
+  const setupDeadNode = async () => {
+    const env = await setup();
+    const error = await env.sendUnknown();
+    const dead: Network = { ...env.network, id: 'custom:dead', rpcUrl: 'http://192.168.0.2', isCustom: true };
+    const service = env.container.transactionService;
+    const reconcile = service.reconcilePending.bind(service);
+    // Answers for the dead node, in call order; a test may hold one back.
+    const held: ((result: PendingReconciliation) => void)[] = [];
+    let hold = false;
+    const spy = jest.spyOn(service, 'reconcilePending').mockImplementation((account, network) => {
+      if (network.id !== dead.id) {
+        return reconcile(account, network);
+      }
+
+      return hold ? new Promise(resolve => held.push(resolve)) : Promise.resolve({ status: 'pending', settled: [] });
+    });
+    const hook = await renderHook(({ network }: { network: Network }) => usePendingBroadcast(env.account, network, jest.fn()), { wrapper: env.wrapper, initialProps: { network: dead } });
+    const commit = (): void => {
+      env.gno.state.transactions[error.hash] = 'committed';
+      env.gno.state.sequence = '4';
+    };
+
+    return {
+      ...env,
+      ...hook,
+      dead,
+      spy,
+      held,
+      commit,
+      holdNext: () => {
+        hold = true;
+      },
+    };
+  };
+
+  it.each([
+    ['while it is still checking', 1],
+    ['after it gave up', PENDING_POLL_ATTEMPTS],
+  ])('checks the pending send on the new network %s', async (_label, attempts) => {
+    const env = await setupDeadNode();
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS);
+      });
+    }
+
+    env.commit();
+    expect(env.result.current.canSend).toBe(false);
+    await act(async () => {
+      env.rerender({ network: env.network });
+    });
+    await env.poll();
+
+    expect(env.spy).toHaveBeenLastCalledWith(env.account, env.network);
+    expect(env.settledToasts()).toEqual([['Your previous transaction was confirmed.', 'success']]);
+    expect(env.result.current.canSend).toBe(true);
+  });
+
+  it.each<PendingReconciliation>([
+    { status: 'none', settled: [] },
+    { status: 'replaceable', target: { hashes: ['STALE'], sequence: '1' } as never, settled: [] },
+  ])('ignores a late $status result from the previous network', async (late) => {
+    const env = await setupDeadNode();
+
+    env.holdNext();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS);
+    });
+    expect(env.held).toHaveLength(1);
+    await act(async () => {
+      env.rerender({ network: env.network });
+    });
+    await act(async () => {
+      env.held[0](late);
+    });
+
+    expect(env.result.current.canSend).toBe(false);
+    expect(env.result.current.replacement).toBeUndefined();
+    expect(Object.values(usePendingBroadcastStore.getState().entries)).toMatchObject([{ phase: 'checking', network: { id: env.network.id } }]);
+
+    env.commit();
+    await env.poll();
+    expect(env.settledToasts()).toEqual([['Your previous transaction was confirmed.', 'success']]);
+    expect(env.result.current.canSend).toBe(true);
+    expect(env.held).toHaveLength(1);
   });
 });

@@ -206,13 +206,15 @@ export const usePendingBroadcast = (
     const key = pendingScope(accountId, network.chainId);
     const current = usePendingBroadcastStore.getState().entries[key];
     const recorded = repository.list(accountId, network.chainId).length > 0;
+    // Another network on the same chain shares the entry: a new round, so nothing from the old one applies.
+    const moved = Boolean(current) && current?.network.id !== network.id;
 
     // Settled while no screen was watching (e.g. by a dApp approval): nothing is left to block on.
     if (current && !recorded) {
       setEntry(key, null);
     }
-    else if (current?.phase === 'unconfirmed') {
-      setEntry(key, { ...current, phase: 'checking', round: nextRound++ });
+    else if (current && (moved || current.phase === 'unconfirmed')) {
+      setEntry(key, { ...current, network, replacement: moved ? undefined : current.replacement, phase: 'checking', round: nextRound++ });
     }
     else if (!current && recorded) {
       setEntry(key, { accountId, network, phase: 'checking', round: nextRound++ });

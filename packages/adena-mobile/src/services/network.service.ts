@@ -3,6 +3,7 @@ import { ChainFamily, Network } from '../domain/network';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
 import { NetworkRepository } from '../repositories/network.repository';
 import { BUILT_IN_NETWORKS, DEFAULT_NETWORK_ID } from '../resources';
+import { assertSecureRpcUrl, isBlockedRpcUrl } from '../utils/rpc-url';
 
 export interface CustomNetworkInput {
   networkName: string;
@@ -67,8 +68,11 @@ export class NetworkService {
     return network;
   }
 
+  // A blocked http network must not shadow a usable one with the same chain id.
   findByChainId(chainId: string): Network | undefined {
-    return this.getNetworks().find(network => network.chainId === chainId);
+    const matches = this.getNetworks().filter(network => network.chainId === chainId);
+
+    return matches.find(network => !isBlockedRpcUrl(network.rpcUrl)) ?? matches[0];
   }
 
   getCurrentNetwork(): Network {
@@ -81,6 +85,7 @@ export class NetworkService {
   selectNetwork(networkId: string): Network {
     const network = this.getNetwork(networkId);
 
+    assertSecureRpcUrl(network.rpcUrl);
     this.setCurrentNetworkId(network.id, this.getCurrentNetwork().id);
     return network;
   }
@@ -96,8 +101,10 @@ export class NetworkService {
     const endpoint = /^(https?):\/\/(\[[^\]]*\]|[^/:?#]+)/i.exec(rpcUrl);
 
     if (!endpoint) {
-      throw new AppError(AppErrorCode.INVALID_REQUEST, 'URL must start with http:// or https://');
+      throw new AppError(AppErrorCode.INVALID_REQUEST, __DEV__ ? 'URL must start with http:// or https://' : 'URL must start with https://');
     }
+
+    assertSecureRpcUrl(rpcUrl);
 
     // iOS ATS blocks cleartext to public hosts, so http:// is limited to local development endpoints.
     if (endpoint[1].toLowerCase() === 'http' && !isLocalHost(endpoint[2])) {

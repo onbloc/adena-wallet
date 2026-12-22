@@ -41,6 +41,10 @@ pnpm android
 After pulling changes that add native modules, reinstall pods / rebuild the native app; a JS bundle that
 imports a native module missing from the installed binary fails at startup.
 
+Custom networks may use `http://` RPC URLs (localhost or a private address) in debug builds only, so
+local nodes work. Release builds require `https://`; iOS also gets `NSAllowsLocalNetworking` only in
+Debug, added by an Xcode build phase rather than `Info.plist`.
+
 | Script | Purpose |
 | --- | --- |
 | `typecheck` | `tsc --noEmit` |
