@@ -20,7 +20,16 @@ export class KeyringSession {
 
   open(records: KeyringRecord[]): void {
     this.close();
-    records.forEach(record => this.keyrings.set(record.id, keyringFromRecord(record)));
+
+    try {
+      records.forEach(record => this.keyrings.set(record.id, keyringFromRecord(record)));
+    }
+    catch (error) {
+      // All or nothing: keyrings loaded before the failing one must not stay in memory.
+      this.close();
+      throw error;
+    }
+
     this.unlocked = true;
   }
 

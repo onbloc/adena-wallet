@@ -1,6 +1,7 @@
 import { REMOTE_RESOURCES } from '../config/endpoints';
 import { FEATURES } from '../config/features';
 import { isAnswerPinned } from '../deeplink/callback-delivery';
+import { MonotonicClock } from '../infrastructure/clock/monotonic-clock';
 import { GnoswapApiClient } from '../infrastructure/http/gnoswap-api.client';
 import { FetchHttpClient, HttpClient } from '../infrastructure/http/http-client';
 import { AppCheckTokenSource, NOOP_NOTIFICATION_API, NotificationApiClient, NotificationRegistrationApi } from '../infrastructure/http/notification-api.client';
@@ -97,6 +98,8 @@ export interface Infrastructure {
   backupCodec?: BackupCodec;
   // Wall clock, injectable for tests.
   now?: () => number;
+  // Times password attempt waits; defaults to the device's monotonic clock.
+  clock?: MonotonicClock;
   // Bundled onramp providers unless a test passes its own.
   onrampConfig?: OnrampConfig;
   // Silent unless the native container passes the device engine.
@@ -196,7 +199,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
 
   // A lock or reset cancels a Ledger request still waiting on the device and closes the link.
   keyringSession.onClose(() => void ledgerService.disconnect());
-  const attemptLimiter = new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore), infra.now);
+  const attemptLimiter = new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore), infra.clock);
   const vaultService = new VaultService(vaultRepository, infra.vaultCipher ?? new ScryptXChaChaVaultCipher(), attemptLimiter);
   const accountService = overrides.accountService ?? new AccountService(accountRepository, keyringSession, chainRegistry, infra.random, infra.walletMutations ?? runtimeWalletMutations, vaultService);
   const accountPhotoService = overrides.accountPhotoService ?? new AccountPhotoService(new StorageAccountPhotoRepository(keyValueStore));
@@ -228,7 +231,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     vaultService,
     accountService,
     walletService,
-    new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore, SecureKey.BACKUP_PASSWORD_ATTEMPTS), infra.now),
+    new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore, SecureKey.BACKUP_PASSWORD_ATTEMPTS), infra.clock),
     infra.now,
   );
 

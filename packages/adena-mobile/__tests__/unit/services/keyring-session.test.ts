@@ -1,6 +1,6 @@
 import { isAppError } from '../../../src/core/errors';
 import { KeyPair } from '../../../src/crypto/key-pair';
-import { KeyringRecord, KeyringType } from '../../../src/crypto/keyring';
+import { HDKeyring, KeyringRecord, KeyringType, PrivateKeyKeyring } from '../../../src/crypto/keyring';
 import { KeyringSession } from '../../../src/services/keyring-session';
 import { catchError } from '../../helpers/service-fakes';
 import { TEST_MNEMONIC } from '../../helpers/test-container';
@@ -97,5 +97,36 @@ describe('KeyringSession', () => {
     expect(await codeOf(() => session.getMnemonic('hd'))).toBe('WALLET_LOCKED');
     session.open([]);
     expect(await codeOf(() => session.getMnemonic('hd'))).toBe('WALLET_NOT_FOUND');
+  });
+});
+
+describe('KeyringSession.open with a keyring that cannot be loaded', () => {
+  const BROKEN = { id: 'broken', type: 'FROM_A_NEWER_VERSION' } as unknown as KeyringRecord;
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['second', [HD, BROKEN], 1],
+    ['last', [HD, PK, BROKEN], 2],
+    ['first', [BROKEN, HD, PK], 0],
+  ])('wipes what was already loaded when the %s one throws', async (_name, records, loaded) => {
+    const destroyed = [jest.spyOn(HDKeyring.prototype, 'destroy'), jest.spyOn(PrivateKeyKeyring.prototype, 'destroy')];
+    const session = new KeyringSession();
+
+    expect(() => session.open(records)).toThrow('Unsupported keyring type');
+    expect(destroyed[0].mock.calls.length + destroyed[1].mock.calls.length).toBe(loaded);
+    expect((session as unknown as { keyrings: Map<string, unknown> }).keyrings.size).toBe(0);
+    expect(session.isUnlocked()).toBe(false);
+  });
+
+  it('also wipes for a keyring with damaged key material, and opens normally afterwards', () => {
+    const destroy = jest.spyOn(HDKeyring.prototype, 'destroy');
+    const session = new KeyringSession();
+
+    expect(() => session.open([HD, { ...PK, privateKey: 'not hex' } as KeyringRecord])).toThrow();
+    expect(destroy).toHaveBeenCalledTimes(1);
+    session.open([HD, PK]);
+    expect(session.isUnlocked()).toBe(true);
+    expect(session.getMnemonic('hd')).toBe(TEST_MNEMONIC);
   });
 });

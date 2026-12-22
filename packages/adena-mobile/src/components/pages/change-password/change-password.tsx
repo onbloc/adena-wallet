@@ -110,7 +110,7 @@ export const ChangePasswordPage = ({
         label='New password'
         value={newPassword}
         onChangeText={onChangeNewPassword}
-        placeholder='At least 8 characters'
+        placeholder='At least 12 characters'
         secure
         returnKeyType='next'
         submitBehavior='submit'

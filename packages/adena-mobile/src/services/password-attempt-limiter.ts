@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
+import { deviceClock, MonotonicClock } from '../infrastructure/clock/monotonic-clock';
 import { PasswordAttemptRepository, PasswordAttemptState } from '../repositories/password-attempt.repository';
 import { SerialQueue } from '../utils/serial-queue';
 
@@ -28,25 +29,30 @@ const attemptQueue = new SerialQueue();
 export class PasswordAttemptLimiter {
   constructor(
     private readonly repository: PasswordAttemptRepository,
-    private readonly now: () => number = Date.now,
+    private readonly clock: MonotonicClock = deviceClock,
   ) {}
 
-  // A deadline further away than the policy delay means the clock moved back; it is re-anchored
-  // to now so the wait still runs out instead of lasting until the old future time.
+  // A record the clock cannot be compared with (e.g. after a reboot) restarts the full wait, also for a
+  // wait that ran out unseen. An expiry is kept only by an attempt that ends in a non-password error.
   async remainingMs(): Promise<number> {
-    const { failures, lockedUntil } = await this.repository.get();
-    const now = this.now();
+    const { failures, lockedAtElapsed, bootId, expired } = await this.repository.get();
     const delay = delayAfter(failures);
 
-    if (lockedUntil - now > delay) {
-      await this.repository.save({ failures, lockedUntil: now + delay });
-      return delay;
+    if (delay === 0 || expired) {
+      return 0;
     }
 
-    return Math.max(0, lockedUntil - now);
+    const now = this.readClock();
+
+    if (lockedAtElapsed !== null && bootId === now.bootId && now.lockedAtElapsed >= lockedAtElapsed) {
+      return Math.max(0, delay - (now.lockedAtElapsed - lockedAtElapsed));
+    }
+
+    await this.repository.save({ failures, ...now });
+    return delay;
   }
 
-  // Deadline check, password check and failure update run as one queued step, so overlapping
+  // Wait check, password check and failure update run as one queued step, so overlapping
   // attempts each see the failures recorded before them.
   run<T>(check: () => Promise<T>): Promise<T> {
     return attemptQueue.run(() => this.attempt(check));
@@ -60,8 +66,10 @@ export class PasswordAttemptLimiter {
     }
 
     // Counted as a failure before the slow check, so a reader elsewhere (or a killed process) cannot get a free guess.
-    const before = await this.repository.get();
-    const pending = { failures: before.failures + 1, lockedUntil: this.now() + delayAfter(before.failures + 1) };
+    const stored = await this.repository.get();
+    // Any wait on it has run out here. Marked in the rollback state only, to add no keychain write.
+    const before: PasswordAttemptState = delayAfter(stored.failures) > 0 ? { ...stored, expired: true } : stored;
+    const pending = { failures: before.failures + 1, ...this.readClock() };
 
     await this.repository.save(pending);
 
@@ -83,7 +91,7 @@ export class PasswordAttemptLimiter {
   async reset(): Promise<void> {
     const state = await this.repository.get();
 
-    if (state.failures > 0 || state.lockedUntil > 0) {
+    if (state.failures > 0 || state.lockedAtElapsed !== null) {
       await this.repository.clear();
     }
   }
@@ -92,8 +100,15 @@ export class PasswordAttemptLimiter {
   private async undo(pending: PasswordAttemptState, before: PasswordAttemptState): Promise<void> {
     const current = await this.repository.get();
 
-    if (current.failures === pending.failures && current.lockedUntil === pending.lockedUntil) {
+    if (current.failures === pending.failures && current.lockedAtElapsed === pending.lockedAtElapsed && current.bootId === pending.bootId) {
       await this.repository.save(before);
     }
+  }
+
+  private readClock(): { lockedAtElapsed: number; bootId: string } {
+    // elapsedMs() first: it decides which clock the boot id belongs to.
+    const lockedAtElapsed = this.clock.elapsedMs();
+
+    return { lockedAtElapsed, bootId: this.clock.bootId() };
   }
 }
