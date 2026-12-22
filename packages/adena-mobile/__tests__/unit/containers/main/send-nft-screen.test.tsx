@@ -225,6 +225,64 @@ describe('SendNftScreen', () => {
     await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
   });
 
+  describe('with a custom gas multiplier', () => {
+    const openCustom = async () => {
+      const context = await setup();
+
+      await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+      await screen.findByTestId('review-confirm');
+      await fireEvent.press(screen.getByRole('button', { name: 'Custom' }));
+
+      return context;
+    };
+    const type = (value: string) => fireEvent.changeText(screen.getByLabelText('Gas multiplier'), value);
+
+    it.each(['1,5', '1.5'])('signs %s as 1.5 times the simulated gas', async (value) => {
+      const { transactionService } = await openCustom();
+
+      await type(value);
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+
+      expect(transactionService.signAndBroadcast.mock.calls[0][0].fee.gasWanted).toBe('150000');
+    });
+
+    it.each(['abc', '0', '-1', ''])('keeps the review open and signs nothing for %p', async (value) => {
+      const { transactionService } = await openCustom();
+
+      await type(value);
+
+      expect(screen.getByText('Enter a multiplier greater than 0')).toBeTruthy();
+      expect(screen.getByTestId('review-confirm')).toBeDisabled();
+      // No fee is shown for a multiplier that would not be signed.
+      expect(screen.queryByText(/^0\.0001 GNOT$/)).toBeNull();
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    });
+
+    it('signs nothing for a multiplier too large for a transaction', async () => {
+      const { transactionService } = await openCustom();
+
+      await type('10000000000000000');
+
+      expect(screen.getByText('Multiplier is too large')).toBeTruthy();
+      expect(screen.getByTestId('review-confirm')).toBeDisabled();
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    });
+
+    it('confirms again after going back to a preset tier', async () => {
+      const { transactionService } = await openCustom();
+
+      await type('abc');
+      await fireEvent.press(screen.getByRole('button', { name: 'Average' }));
+
+      expect(screen.queryByText('Enter a multiplier greater than 0')).toBeNull();
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      expect(transactionService.signAndBroadcast.mock.calls[0][0].fee.gasWanted).toBe('110000');
+    });
+  });
+
   describe('when the broadcast outcome is unknown', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());
