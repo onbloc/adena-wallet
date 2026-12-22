@@ -217,6 +217,7 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
 
     submittingRef.current = true;
     setSubmitting(true);
+    setNotice(undefined);
     const epoch = formEpochRef.current;
 
     try {
@@ -233,11 +234,15 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
       }
     }
     catch (error) {
-      if (epoch !== formEpochRef.current) {
-        return;
-      }
+      const failure = isAppError(error, AppErrorCode.INVALID_PASSWORD)
+        ? { title: 'Incorrect wallet password', description: 'Start the backup again.' }
+        : describeBackupError(error, provider);
 
-      if (isAppError(error, AppErrorCode.WEAK_PASSWORD)) {
+      // Dropped meanwhile (e.g. Google's consent screen backgrounds the app): only the notice, so a form opened since is kept.
+      if (epoch !== formEpochRef.current) {
+        setNotice(failure);
+      }
+      else if (isAppError(error, AppErrorCode.WEAK_PASSWORD)) {
         updateForm({ step: 'create', confirmPassword: '', passwordError: error.message });
       }
       else if (isAppError(error, AppErrorCode.BACKUP_CONFLICT)) {
@@ -246,9 +251,7 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
       }
       else {
         discardForm();
-        setNotice(isAppError(error, AppErrorCode.INVALID_PASSWORD)
-          ? { title: 'Incorrect wallet password', description: 'Start the backup again.' }
-          : describeBackupError(error, provider));
+        setNotice(failure);
       }
     }
     finally {
