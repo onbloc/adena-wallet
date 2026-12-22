@@ -406,11 +406,11 @@ export class WalletService {
   unlock(password: string): Promise<void> {
     const epoch = this.keyringSession.epoch;
 
-    return this.accountService.runExclusive(async () => {
+    return this.accountService.runExclusive(() => this.forgetKeyOnFailedUnlock(async () => {
       this.assertNoPendingReset();
       await this.openSession(await this.vaultService.open(password), epoch);
       await this.syncVault();
-    });
+    }));
   }
 
   lock(): void {
@@ -423,13 +423,28 @@ export class WalletService {
   unlockWithBiometrics(prompt: SecurePrompt): Promise<void> {
     const epoch = this.keyringSession.epoch;
 
-    return this.accountService.runExclusive(async () => {
+    return this.accountService.runExclusive(() => this.forgetKeyOnFailedUnlock(async () => {
       this.assertNoPendingReset();
       const password = await this.readEscrowedPassword(prompt);
 
       await this.openSession(await this.vaultService.openWithEscrowedPassword(password), epoch);
       await this.syncVault();
-    });
+    }));
+  }
+
+  // The vault key is cached as soon as the vault decrypts, so any later failure must drop it,
+  // unless a session is open (an overlapping or repeated unlock) and still needs it.
+  private async forgetKeyOnFailedUnlock(unlock: () => Promise<void>): Promise<void> {
+    try {
+      await unlock();
+    }
+    catch (error) {
+      if (!this.keyringSession.isUnlocked()) {
+        this.vaultService.forgetSessionKey();
+      }
+
+      throw error;
+    }
   }
 
   // Runs under the cross-root wallet lock, like every password change, keyring write and reset.
@@ -443,12 +458,13 @@ export class WalletService {
 
   // A lock or reset that happened while the vault was being read wins over this unlock.
   private async openSession(content: VaultContent, epoch: number): Promise<void> {
-    this.assertCurrentOrForget(epoch);
-    this.keyringSession.open(content.keyrings);
-    // Opening bumps the epoch, so later checks compare against the opened session.
-    const opened = this.keyringSession.epoch;
+    this.assertCurrent(epoch);
+    let opened: number;
 
     try {
+      this.keyringSession.open(content.keyrings);
+      // Opening bumps the epoch, so later checks compare against the opened session.
+      opened = this.keyringSession.epoch;
       await this.restoreMissingAccounts(content.keyrings);
       await this.followRecordedHdIndexes(content.keyrings);
     }
@@ -461,7 +477,7 @@ export class WalletService {
 
     // Best effort: a failure is retried on the next unlock. A lock during the write still wins over this unlock.
     await this.recordHdIndexes(content.keyrings).catch(() => undefined);
-    this.assertCurrentOrForget(opened);
+    this.assertCurrent(opened);
   }
 
   // A tracked record is the committed HD layout, so an add or removal stopped after its vault write is finished here:

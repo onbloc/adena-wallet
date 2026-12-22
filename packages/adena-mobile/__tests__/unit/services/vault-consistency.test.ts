@@ -86,8 +86,18 @@ describe('VaultService session key after an unconfirmed write', () => {
     return { ...weak, service: new VaultService(weak.repository, new ScryptXChaChaVaultCipher(LOW_COST), weak.limiter) };
   };
 
+  // Unlocked, but the unlock could not re-save: the session has a key and the vault keeps the older format.
+  const unlockedOlderFormat = async () => {
+    const vault = await olderFormat();
+
+    jest.spyOn(vault.repository, 'write').mockRejectedValueOnce(new Error('keychain write failed'));
+    await vault.service.open(PASSWORD);
+    jest.restoreAllMocks();
+    return vault;
+  };
+
   it('writes the vault once for a password change whose check finds an older format', async () => {
-    const { service, repository } = await olderFormat();
+    const { service, repository } = await unlockedOlderFormat();
     const write = jest.spyOn(repository, 'write');
 
     await service.changePassword(PASSWORD, NEXT);
@@ -102,7 +112,7 @@ describe('VaultService session key after an unconfirmed write', () => {
     ['landed', true, NEXT],
     ['did not land', false, PASSWORD],
   ] as const)('keeps a session key that opens the vault when an unconfirmed password change %s', async (_name, lands, opens) => {
-    const { service, repository } = await olderFormat();
+    const { service, repository } = await unlockedOlderFormat();
     const write = repository.write.bind(repository);
 
     jest.spyOn(repository, 'write').mockImplementationOnce(async (record) => {
@@ -120,7 +130,7 @@ describe('VaultService session key after an unconfirmed write', () => {
   });
 
   it('keeps the key that opens the vault across consecutive unconfirmed writes', async () => {
-    const { service, repository } = await olderFormat();
+    const { service, repository } = await unlockedOlderFormat();
     const write = repository.write.bind(repository);
 
     // The first write lands, the second does not; neither can be confirmed.
@@ -158,12 +168,89 @@ describe('VaultService session key after an unconfirmed write', () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
-  it('drops a key derived by a check that was called before a lock', async () => {
+  it('caches no key for a password change made after the lock', async () => {
     const { service } = setup();
 
     await service.create([pk('a', '1')], PASSWORD);
     service.forgetSessionKey();
-    // The queued check starts only after the lock.
+    await service.changePassword(PASSWORD, NEXT);
+
+    expect(service.hasSessionKey()).toBe(false);
+    await service.open(NEXT);
+  });
+
+  it('follows a password change with the session key while unlocked', async () => {
+    const { service } = setup();
+
+    await service.create([pk('a', '1')], PASSWORD);
+    await service.changePassword(PASSWORD, NEXT);
+    await service.addKeyringWithSessionKey(pk('b', '2'));
+
+    expect((await service.open(NEXT)).keyrings.map(keyring => keyring.id)).toEqual(['a', 'b']);
+  });
+
+  it('caches no key when a locked backup read re-saves an older format', async () => {
+    const { service, repository } = await olderFormat();
+
+    service.forgetSessionKey();
+    const write = jest.spyOn(repository, 'write');
+
+    await service.open(PASSWORD, { refreshOnly: true });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(service.hasSessionKey()).toBe(false);
+  });
+
+  // An unconfirmed write that landed: a key kept for it would open the vault.
+  const landUnconfirmed = (repository: SecureVaultRepository, before: () => void = () => undefined) => {
+    const write = repository.write.bind(repository);
+
+    jest.spyOn(repository, 'write').mockImplementationOnce(async (record) => {
+      before();
+      await write(record);
+      throw new VaultWriteUnconfirmedError();
+    });
+  };
+
+  it('keeps no key of an unconfirmed password change made after the lock', async () => {
+    const { service, repository } = setup();
+
+    await service.create([pk('a', '1')], PASSWORD);
+    service.forgetSessionKey();
+    landUnconfirmed(repository);
+    await expect(service.changePassword(PASSWORD, NEXT)).rejects.toBeInstanceOf(VaultWriteUnconfirmedError);
+
+    await expect(service.addKeyringWithSessionKey(pk('b', '2'))).rejects.toMatchObject({ code: 'WALLET_LOCKED' });
+    expect(service.hasSessionKey()).toBe(false);
+  });
+
+  it('keeps no key of an unconfirmed write that a lock overtook', async () => {
+    const { service, repository } = setup();
+
+    landUnconfirmed(repository, () => service.forgetSessionKey());
+    await expect(service.create([pk('a', '1')], PASSWORD)).rejects.toBeInstanceOf(VaultWriteUnconfirmedError);
+
+    await expect(service.addKeyringWithSessionKey(pk('b', '2'))).rejects.toMatchObject({ code: 'WALLET_LOCKED' });
+    expect(service.hasSessionKey()).toBe(false);
+  });
+
+  it('caches no key for a password change still queued when the lock lands', async () => {
+    const { service } = setup();
+
+    await service.create([pk('a', '1')], PASSWORD);
+    const checking = service.verifyPassword(PASSWORD);
+    const changing = service.changePassword(PASSWORD, NEXT);
+
+    service.forgetSessionKey();
+    await Promise.all([checking, changing]);
+    expect(service.hasSessionKey()).toBe(false);
+    await service.open(NEXT);
+  });
+
+  it('caches no key from a check, whether it was called before or after a lock', async () => {
+    const { service } = setup();
+
+    await service.create([pk('a', '1')], PASSWORD);
+    // Called before the lock; the queued check starts only after it.
     const checking = service.verifyPassword(PASSWORD);
 
     service.forgetSessionKey();
@@ -171,7 +258,12 @@ describe('VaultService session key after an unconfirmed write', () => {
     expect(service.hasSessionKey()).toBe(false);
 
     await service.verifyPassword(PASSWORD);
-    expect(service.hasSessionKey()).toBe(true);
+    expect(service.hasSessionKey()).toBe(false);
+
+    // Unlocking still caches it, and a later check keeps it usable.
+    await service.open(PASSWORD);
+    await service.verifyPassword(PASSWORD);
+    await service.addKeyringWithSessionKey(pk('b', '2'));
   });
 });
 
