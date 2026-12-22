@@ -23,12 +23,7 @@ export const BackupPhraseScreen = ({ navigation, route }: NativeStackScreenProps
 
   const handleCopy = (): void => {
     if (mnemonic) {
-      clipboard.copy(
-        mnemonic,
-        clipboard.outlivesBackground
-          ? 'Recovery phrase copied. The clipboard clears in 60 seconds.'
-          : 'Recovery phrase copied. The clipboard clears in 60 seconds or when you leave Adena.',
-      );
+      clipboard.copy(mnemonic, `Recovery phrase copied. ${clipboard.clearNotice}`);
     }
   };
 

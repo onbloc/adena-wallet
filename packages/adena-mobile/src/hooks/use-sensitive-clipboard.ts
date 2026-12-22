@@ -9,8 +9,8 @@ export const SENSITIVE_CLIPBOARD_TTL_MS = 60_000;
 
 export interface SensitiveClipboard {
   copy: (value: string, message: string) => void;
-  // False when nothing can clear the secret while the app is backgrounded, so it is wiped on leaving.
-  outlivesBackground: boolean;
+  // Tells the user when the copy goes, to follow what was copied.
+  clearNotice: string;
   // Wipes the copied secret; while the app is not active the wipe is re-checked on the next `active`.
   clear: () => Promise<void>;
 }
@@ -21,7 +21,7 @@ interface CopiedSecret {
   expiresNatively: boolean;
 }
 
-// The native copy expires on its own, also while backgrounded; the plain clipboard is the fallback.
+// The native copy carries its own expiry; the plain clipboard is the fallback.
 const writeSecret = (value: string, ttlMs: number): boolean => {
   if (NativeAdenaSecureClipboard) {
     try {
@@ -35,6 +35,17 @@ const writeSecret = (value: string, ttlMs: number): boolean => {
 
   Clipboard.setString(value);
   return false;
+};
+
+// Only iOS expires the copy itself. Android 10+ hides the clip from a backgrounded app, so the expiry waits for it.
+const getClearNotice = (): string => {
+  if (!NativeAdenaSecureClipboard) {
+    return 'The clipboard clears in 60 seconds or when you leave Adena.';
+  }
+
+  return Platform.OS === 'android'
+    ? 'The clipboard clears in 60 seconds. If you leave Adena, it may stay until you return.'
+    : 'The clipboard clears in 60 seconds.';
 };
 
 const wipeClipboard = (): boolean => {
@@ -247,5 +258,5 @@ export const useSensitiveClipboard = (ttlMs = SENSITIVE_CLIPBOARD_TTL_MS): Sensi
     copiedRef.current = undefined;
   }, []);
 
-  return { copy, clear, outlivesBackground: Boolean(NativeAdenaSecureClipboard) };
+  return { copy, clear, clearNotice: getClearNotice() };
 };

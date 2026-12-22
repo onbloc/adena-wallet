@@ -1,6 +1,6 @@
 import Clipboard from '@react-native-clipboard/clipboard';
 import { act, cleanup, renderHook } from '@testing-library/react-native';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, Platform } from 'react-native';
 
 import { SENSITIVE_CLIPBOARD_TTL_MS, useSensitiveClipboard } from '../../../src/hooks/use-sensitive-clipboard';
 import { useToastStore } from '../../../src/stores/toast.store';
@@ -86,7 +86,7 @@ describe('useSensitiveClipboard', () => {
   it('wipes the secret on background, since nothing would clear it at the deadline there', async () => {
     const { result } = await renderAndCopy();
 
-    expect(result.current.outlivesBackground).toBe(false);
+    expect(result.current.clearNotice).toBe('The clipboard clears in 60 seconds or when you leave Adena.');
     await act(async () => emitAppState('background'));
     expect(Clipboard.setString).toHaveBeenLastCalledWith('');
 
@@ -219,11 +219,22 @@ describe('useSensitiveClipboard', () => {
       expect(useToastStore.getState().toast).toMatchObject({ message: 'Copied', tone: 'success' });
     });
 
+    it.each([
+      ['ios', 'The clipboard clears in 60 seconds.'],
+      // Android 10+ hides the clip from a backgrounded app, so the expiry cannot be promised there.
+      ['android', 'The clipboard clears in 60 seconds. If you leave Adena, it may stay until you return.'],
+    ] as const)('says when the native copy clears on %s', async (os, notice) => {
+      jest.replaceProperty(Platform, 'OS', os);
+      mockNative.current = createNative();
+      const { result } = await renderHook(() => useSensitiveClipboard());
+
+      expect(result.current.clearNotice).toBe(notice);
+    });
+
     it('keeps the background, deferred-active and unmount handling', async () => {
       mockNative.current = createNative();
       const { result, unmount } = await renderHook(() => useSensitiveClipboard());
 
-      expect(result.current.outlivesBackground).toBe(true);
       await act(async () => result.current.copy(SECRET, 'Copied'));
       // The native copy expires on its own, so backgrounding keeps it pasteable elsewhere.
       await act(async () => emitAppState('background'));
