@@ -42,8 +42,11 @@ export interface VerifyArbitrarySignatureOptions {
   chainId?: string;
   /** Exact message, typically including a server-issued nonce, that must have been signed */
   data?: string;
-  /** Origin of the service verifying the proof */
-  origin?: string;
+  /**
+   * Origin of the service verifying the proof, or every origin it accepts. A proof made in Adena Mobile over the relay
+   * carries `relayOriginOf(<your https origin>)`.
+   */
+  origin?: string | readonly string[];
   /** Use the proof must have been made for */
   purpose?: string;
 }
@@ -319,7 +322,11 @@ export async function checkArbitrarySignature(
     }
 
     const keys = ['signer', 'chainId', 'data', 'origin', 'purpose'] as const;
-    const mismatch = keys.find(key => expected[key] !== undefined && expected[key] !== content[key]);
+    const mismatch = keys.find((key) => {
+      const value = expected[key];
+
+      return value !== undefined && !(typeof value === 'string' ? [value] : value).includes(content[key]);
+    });
     if (mismatch) {
       return refuse(
         `${mismatch} is ${JSON.stringify(content[mismatch])}, expected ${JSON.stringify(expected[mismatch])}`,

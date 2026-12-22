@@ -308,6 +308,14 @@ describe('verifyArbitrarySignature', () => {
     await expect(verifyArbitrarySignature(proof, expected)).resolves.toBe(false);
   });
 
+  it('takes a list of accepted origins', async () => {
+    const proof = await sign(MNEMONIC, CHAIN_ID, SIGNER, 'hello');
+
+    await expect(verifyArbitrarySignature(proof, { origin: ['https://other.example', ORIGIN] })).resolves.toBe(true);
+    await expect(verifyArbitrarySignature(proof, { origin: ['https://other.example', `${ORIGIN}.evil.example`] })).resolves.toBe(false);
+    await expect(verifyArbitrarySignature(proof, { origin: [] })).resolves.toBe(false);
+  });
+
   it('rejects a document altered after signing', async () => {
     const proof = await sign(MNEMONIC, CHAIN_ID, SIGNER, 'hello');
     const tampered = makeArbitrarySignDoc(content('hellp'));
