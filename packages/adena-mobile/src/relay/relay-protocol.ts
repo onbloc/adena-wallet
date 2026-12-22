@@ -25,13 +25,16 @@ export const RelayTtl = {
   RESPONSE: 5 * 60,
 } as const;
 
-// session_delete outlives the session by the clock skew, as the peer may end it that much later; the relay keeps at most 7 days.
-export const sessionDeleteTtl = (expiresAt: number, now: number): number =>
+// Seconds until a deadline has passed on the peer's clock too, which may run behind; the relay keeps at most 7 days.
+const ttlThrough = (expiresAt: number, now: number): number =>
   Math.ceil(Math.min(RELAY_SESSION_TTL_MS, expiresAt - now + RELAY_CLOCK_SKEW_MS) / 1000);
+
+// session_delete lives as long as the session it ends.
+export const sessionDeleteTtl = ttlThrough;
 
 // An answer lives as long as the request it answers: a dApp that missed it could send the same transaction again.
 export const responseTtl = (expiresAt: number | undefined, now: number): number =>
-  Math.min(RELAY_SESSION_TTL_MS / 1000, Math.max(RelayTtl.RESPONSE, Math.ceil(((expiresAt ?? now) - now) / 1000)));
+  expiresAt === undefined ? RelayTtl.RESPONSE : Math.max(RelayTtl.RESPONSE, ttlThrough(expiresAt, now));
 
 export const RelayMessageType = {
   PAIR_PROPOSAL: 'pair_proposal',

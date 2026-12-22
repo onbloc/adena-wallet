@@ -113,10 +113,9 @@ describe('response lifetime', () => {
 
   it.each([
     ['5 minutes without a request deadline', undefined, 300],
-    ['at least 5 minutes', NOW + 60_000, 300],
     ['at least 5 minutes past the deadline', NOW - 60_000, 300],
-    ['until the request expires, rounded up', NOW + 600_001, 601],
-    ['a day for the longest request', NOW + DAY, 86400],
+    ['until the request expires plus the clock skew, rounded up', NOW + 600_001, 901],
+    ['a day and the clock skew for the longest request', NOW + DAY, 86700],
     ['no more than the relay allows', NOW + 8 * DAY, 604800],
   ])('keeps %s', (_, expiresAt, ttl) => {
     expect(responseTtl(expiresAt, NOW)).toBe(ttl);

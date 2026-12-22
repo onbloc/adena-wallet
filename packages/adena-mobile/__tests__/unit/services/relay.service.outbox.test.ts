@@ -63,7 +63,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
     client.deliver(sessionTopic, 'm1', request('r1'));
     clock.now = NOW + 10 * 60_000;
     await service.handleCallback(answer(received[0]));
-    expect(ttls()).toEqual([3000]);
+    expect(ttls()).toEqual([3300]);
 
     client.deliver(sessionTopic, 'm2', request('r2'));
     client.failPublish = true;
@@ -78,7 +78,26 @@ describe('RelayService: answers that cannot be sent yet', () => {
     await Promise.resolve();
     await Promise.resolve();
     restarted.stop();
-    expect(restartedClient.ttlsOn(sessionTopic, sessionKey, 'response')).toEqual([1800]);
+    expect(restartedClient.ttlsOn(sessionTopic, sessionKey, 'response')).toEqual([2100]);
+  });
+
+  it.each([
+    ['4 minutes', 4 * 60_000],
+    ['5 minutes', 5 * 60_000],
+  ])('still answers a dApp %s behind that reconnects before its own request deadline', async (_, behind) => {
+    const { sessionKey, sessionTopic } = await connect();
+    const lifetime = 10 * 60_000;
+
+    // Made at NOW with the dApp's slow clock, so its deadline really passes at NOW + lifetime.
+    client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, {
+      type: 'request', id: 'r1', method: 'sign-and-broadcast', chainId: 'test', expiresAt: NOW - behind + lifetime, params: { messages: [] },
+    }));
+    await service.handleCallback(answer(received[0]));
+
+    const ttl = client.ttlsOn(sessionTopic, sessionKey, 'response').at(-1)!;
+
+    expect(NOW + ttl * 1000).toBeGreaterThan(NOW + 8 * 60_000);
+    expect(NOW + ttl * 1000).toBeGreaterThanOrEqual(NOW + lifetime);
   });
 
   it('keeps a queue-full refusal until its request expires, and an invalid request\'s for 5 minutes', async () => {
@@ -91,7 +110,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
     client.deliver(sessionTopic, 'm1', request('r1', 'sign-transaction'));
     client.deliver(sessionTopic, 'm2', request('r2', 'connect'));
     await Promise.resolve();
-    expect(client.ttlsOn(sessionTopic, sessionKey, 'response').slice(1)).toEqual([3600, 300]);
+    expect(client.ttlsOn(sessionTopic, sessionKey, 'response').slice(1)).toEqual([3900, 300]);
   });
 
   it('sends a stored answer after a restart instead of queueing the request again', async () => {

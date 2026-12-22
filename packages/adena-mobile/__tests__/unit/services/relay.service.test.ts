@@ -113,7 +113,7 @@ describe('RelayService', () => {
       id: 'r1',
       response: { requestId: 'r1', status: 'success', data: { hash: 'H' } },
     });
-    expect(client.published.at(-1)?.options).toEqual({ ttl: 300 });
+    expect(client.published.at(-1)?.options).toEqual({ ttl: 360 });
     expect(client.acked).toContain('m-req');
   });
 
