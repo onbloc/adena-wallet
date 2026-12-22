@@ -71,6 +71,34 @@ describe('DappMessageList calls', () => {
   });
 });
 
+describe('DappMessageList token functions', () => {
+  const call = (name: string, args: string) => ({
+    title: 'Call',
+    functionName: name,
+    details: [
+      { label: 'Package', value: 'gno.land/r/demo/foo' },
+      { label: 'Function', value: name },
+      { label: 'Arguments', value: args },
+      { label: 'Send', value: '0 GNOT' },
+    ],
+  });
+  const ARGS = '1. "g1spender"\n2. "1000"';
+
+  it.each(['Approve', 'TransferFrom', 'Transfer', 'SetApprovalForAll', 'SafeTransferFrom'])('shows the arguments of %s without opening the details', async (name) => {
+    await render(<DappMessageList messages={[call(name, ARGS)]} />);
+
+    expect(screen.getByText(ARGS)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('dapp-details-toggle-0'));
+    expect(screen.getAllByText(ARGS)).toHaveLength(1);
+  });
+
+  it('keeps the arguments collapsed when the transfer is headlined', async () => {
+    await render(<DappMessageList messages={[{ ...call('Transfer', ARGS), recipient: 'g1spender', sending: { amount: '1000', tokenPath: 'gno.land/r/demo/foo' } }]} />);
+
+    expect(screen.queryByText(ARGS)).toBeNull();
+  });
+});
+
 describe('DappMessageList sending', () => {
   const transfer = {
     title: 'Transfer',

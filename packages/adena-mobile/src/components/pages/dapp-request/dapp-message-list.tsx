@@ -1,6 +1,7 @@
 import React, { ReactElement, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { isTokenFunction } from '../../../domain/dapp';
 import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
 import { Button, Icon, Text } from '../../atoms';
@@ -10,6 +11,8 @@ import { TOKEN_ICON_SIZE, useStyles } from './dapp-message-list.styles';
 export interface DappMessageView {
   title: string;
   details: { label: string; value: string }[];
+  // Function a call names.
+  functionName?: string;
   code?: { name: string; body: string }[];
   warning?: string;
   // A value transfer, headlined as "Sending". An unlisted token has no `token`: its raw amount and path are shown.
@@ -42,8 +45,11 @@ const COIN_LABELS = ['Send', 'Max deposit'];
 // "0 GNOT, 5foo" still attaches 5foo, so a coin list is zero only when every coin is.
 const isZeroCoins = (value: string): boolean => value.split(',').every(coin => /^0(\.0+)?(\s|$)/.test(coin.trim()));
 
-const isPinned = (detail: { label: string; value: string }): boolean =>
-  PINNED_LABELS.includes(detail.label) && !(COIN_LABELS.includes(detail.label) && isZeroCoins(detail.value));
+// Who may move the tokens and how much stay visible too, unless the transfer is already headlined.
+const showsArguments = (message: DappMessageView): boolean => !message.sending && isTokenFunction(message.functionName);
+
+const isPinned = (message: DappMessageView, detail: { label: string; value: string }): boolean =>
+  (detail.label === 'Arguments' && showsArguments(message)) || (PINNED_LABELS.includes(detail.label) && !(COIN_LABELS.includes(detail.label) && isZeroCoins(detail.value)));
 
 const lineCount = (body: string): number => body.split('\n').length;
 
@@ -93,7 +99,7 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
                   </Text>
                 )
               : null}
-            {message.details.filter(isPinned).map(detail => (
+            {message.details.filter(detail => isPinned(message, detail)).map(detail => (
               <KeyValueRow key={detail.label} label={detail.label} value={detail.value} multiline={detail.value.includes('\n')} />
             ))}
             {message.warning ? <InlineAlert tone='warning' title={message.warning} /> : null}
@@ -108,7 +114,7 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
               <Text variant='meta' color='secondary' style={styles.toggleLabel}>{open ? 'Hide details' : 'View details'}</Text>
               <Icon name={open ? 'chevronUp' : 'chevronDown'} size={24} color={colors.icon.primary} />
             </Pressable>
-            {open && message.details.filter(detail => !isPinned(detail)).map(detail => (
+            {open && message.details.filter(detail => !isPinned(message, detail)).map(detail => (
               <KeyValueRow
                 key={detail.label}
                 label={detail.label}
