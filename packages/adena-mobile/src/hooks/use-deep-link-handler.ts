@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 import { toErrorMessage } from '../core/error-message';
 import { isDappRequestUrl } from '../deeplink/dapp-protocol';
@@ -25,6 +25,11 @@ export const useDeepLinkHandler = (navigationReady: boolean): void => {
         showToast('Too many pending requests. Try again later.', 'error');
       }
     };
+
+    // Android dApp links belong to InjectSheetActivity, which knows the caller; the main activity takes none.
+    if (Platform.OS === 'android') {
+      return;
+    }
 
     Linking.getInitialURL().then(capture);
     const subscription = Linking.addEventListener('url', ({ url }) => capture(url));
