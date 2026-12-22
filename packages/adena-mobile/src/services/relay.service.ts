@@ -134,6 +134,7 @@ export class RelayService {
   // Outbox entries being sent right now, so overlapping retries do not double-publish.
   private readonly sending = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  private readonly answerListeners = new Set<() => void>();
   private requestHandler: RelayRequestHandler | null = null;
   // The connection the latest connect approval created, if it created one; a pairing answer follows its approval directly.
   private createdConnection: ConnectedApp | null = null;
@@ -191,6 +192,14 @@ export class RelayService {
     this.listeners.add(listener);
     return (): void => {
       this.listeners.delete(listener);
+    };
+  }
+
+  // Hears of every answer the relay took, also one sent by a later retry.
+  onAnswerSent(listener: () => void): () => void {
+    this.answerListeners.add(listener);
+    return (): void => {
+      this.answerListeners.delete(listener);
     };
   }
 
@@ -750,6 +759,8 @@ export class RelayService {
     finally {
       this.sending.delete(key);
     }
+
+    this.answerListeners.forEach(listener => listener());
   }
 
   // Resends stored answers; drops those whose session ended or whose request can no longer be waited for.

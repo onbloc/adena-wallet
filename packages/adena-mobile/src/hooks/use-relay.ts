@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 
-import { isOpenedByBrowser, markOpenedByBrowser, returnToBrowser } from '../deeplink/browser-link';
+import { isOpenedByBrowser, isReturnOnceSent, markOpenedByBrowser, markReturnOnceSent, returnToBrowser } from '../deeplink/browser-link';
 import { setRelayCallbackHandler } from '../deeplink/open-dapp-callback';
 import { useContainer } from '../di/container-provider';
 import { RelayPairingError } from '../services/relay.service';
@@ -23,6 +23,7 @@ const leaveForBrowser = (hasUnsentAnswers: boolean): void => {
   }
 
   if (hasUnsentAnswers) {
+    markReturnOnceSent();
     useToastStore.getState().show(STILL_SENDING, 'info');
   }
   else if (!returnToBrowser()) {
@@ -44,11 +45,20 @@ export const useRelay = (): void => {
     relayService.setRequestHandler(request => useDappRequestStore.getState().enqueue(request));
     // Session answers are kept and sent later; a failed pairing is not, so it asks for a new QR code.
     setRelayCallbackHandler(url => relayService.handleCallback(url).then(() => leaveForBrowser(relayService.hasUnsentAnswers()), (error: unknown) => {
+      if (!(error instanceof RelayPairingError)) {
+        markReturnOnceSent();
+      }
+
       useToastStore.getState().show(
         error instanceof RelayPairingError ? (isOpenedByBrowser() ? PAIRING_FAILED : error.message) : 'Could not reach the app yet. Adena will send the result once the connection is back.',
         'error',
       );
     }));
+    const stopAnswers = relayService.onAnswerSent(() => {
+      if (isReturnOnceSent() && !relayService.hasUnsentAnswers()) {
+        leaveForBrowser(false);
+      }
+    });
     const stopSessions = relayService.onSessionsChanged(() => {
       notificationService.sync().catch(() => undefined);
     });
@@ -70,6 +80,7 @@ export const useRelay = (): void => {
     return (): void => {
       appState.remove();
       stopSessions();
+      stopAnswers();
       relayService.stop();
       relayService.setRequestHandler(null);
       setRelayCallbackHandler(null);

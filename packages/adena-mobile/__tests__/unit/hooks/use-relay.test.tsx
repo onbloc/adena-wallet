@@ -26,6 +26,7 @@ const REQUEST: DappRequest = {
 describe('useRelay', () => {
   let handler: RelayRequestHandler | null = null;
   let sessionsChanged: () => void = () => undefined;
+  let answerSent: () => void = () => undefined;
   let appStateListener: (state: AppStateStatus) => void = () => undefined;
   const relayService = {
     isAvailable: jest.fn(() => true),
@@ -36,6 +37,10 @@ describe('useRelay', () => {
     }),
     handleCallback: jest.fn(async () => true),
     hasUnsentAnswers: jest.fn(() => false),
+    onAnswerSent: jest.fn((listener: () => void) => {
+      answerSent = listener;
+      return () => undefined;
+    }),
     onSessionsChanged: jest.fn((listener: () => void) => {
       sessionsChanged = listener;
       return () => undefined;
@@ -127,6 +132,68 @@ describe('useRelay', () => {
       await act(() => openDappCallback(url));
       expect(NativeAdenaInjectSheet!.moveAppToBack).not.toHaveBeenCalled();
       expect(useToastStore.getState().toast).toMatchObject({ tone: 'info', message: 'Adena is still sending the result. Keep it open for a moment, then go back to your browser.' });
+    });
+
+    it.each([
+      ['stored for a retry', () => relayService.hasUnsentAnswers.mockReturnValueOnce(true)],
+      ['not sent at first', () => relayService.handleCallback.mockRejectedValueOnce(new Error('offline'))],
+    ])('goes back once an answer %s is sent', async (_, delay) => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      const back = NativeAdenaInjectSheet!.moveAppToBack;
+
+      delay();
+      await render();
+      await act(() => openDappCallback(url));
+      expect(back).not.toHaveBeenCalled();
+
+      // Another answer still waits.
+      relayService.hasUnsentAnswers.mockReturnValueOnce(true);
+      await act(async () => answerSent());
+      expect(back).not.toHaveBeenCalled();
+
+      await act(async () => answerSent());
+      await act(async () => answerSent());
+      expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays when a later send finds a new request, and goes back after its answer', async () => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      const back = NativeAdenaInjectSheet!.moveAppToBack;
+
+      relayService.hasUnsentAnswers.mockReturnValueOnce(true);
+      await render();
+      await act(() => openDappCallback(url));
+      await act(async () => useDappRequestStore.setState({ queue: [REQUEST] }));
+      await act(async () => answerSent());
+      expect(back).not.toHaveBeenCalled();
+
+      await act(async () => useDappRequestStore.setState({ queue: [] }));
+      await act(() => openDappCallback(url));
+      expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not go back for an answer of an earlier visit', async () => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      const back = NativeAdenaInjectSheet!.moveAppToBack;
+
+      await render();
+      await act(async () => answerSent());
+      expect(back).not.toHaveBeenCalled();
+
+      relayService.hasUnsentAnswers.mockReturnValueOnce(true);
+      await act(() => openDappCallback(url));
+      await act(async () => appStateListener('background'));
+      markOpenedByBrowser(true);
+      await act(async () => answerSent());
+      expect(back).not.toHaveBeenCalled();
+    });
+
+    it('tells how to go back on iOS after a late send', async () => {
+      relayService.hasUnsentAnswers.mockReturnValueOnce(true);
+      await render();
+      await act(() => openDappCallback(url));
+      await act(async () => answerSent());
+      expect(useToastStore.getState().toast).toMatchObject({ tone: 'success', message: 'Done. Go back to your browser to continue.' });
     });
 
     it('tells how to go back on iOS', async () => {
