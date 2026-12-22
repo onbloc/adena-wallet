@@ -8,7 +8,7 @@ import { computeRequestMac } from './request-mac';
  * Deep link protocol v2
  *
  * Request:  adena://request?payload=<base64url(JSON RequestPayload)>&session=<id>&mac=<base64url>
- *           or https://adena.app/request with the same query (then a callback cannot be on adena.app)
+ *           or https://relay.adena.app/request with the same query (then a callback cannot be on that host)
  * Response: <callback>#response=<base64url(JSON DappResponse)>
  *
  * The answer is in the fragment, so the callback's query is left as it was and a callback must not have a fragment
@@ -198,7 +198,7 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
 
   // Such an answer would open the wallet again instead of reaching the app, on any port.
   if (callbackUrl && getCallbackOrigin(callbackUrl).replace(/:\d+$/, '') === APP_CONFIG.requestLinkOrigin) {
-    invalid('callback must not be an adena.app link');
+    invalid('callback must not be a relay.adena.app link');
   }
 
   if (!knownOrigin && !callbackUrl && payload.method !== DappMethod.SIGN_AND_BROADCAST) {

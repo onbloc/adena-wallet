@@ -159,7 +159,7 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     const val NAME = "AdenaInjectSheet"
 
     // The host of APP_CONFIG.requestLinkOrigin (checked by a unit test).
-    private const val REQUEST_LINK_HOST = "adena.app"
+    private const val REQUEST_LINK_HOST = "relay.adena.app"
 
     // Keep equal to BLOCKED_CALLBACK_SCHEMES in src/deeplink/dapp-protocol.ts (checked by a unit test).
     private val BLOCKED_SCHEMES = setOf(

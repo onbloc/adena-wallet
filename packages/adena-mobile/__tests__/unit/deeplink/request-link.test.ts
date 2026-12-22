@@ -14,38 +14,39 @@ const adenaUrl = buildDappRequestUrl(payload('https://dapp.example.com/cb'));
 const query = adenaUrl.slice(adenaUrl.indexOf('?'));
 
 describe('https request links', () => {
-  it.each(['https://adena.app/request', 'https://adena.app/request/', 'HTTPS://Adena.App/request'])('reads %s like adena://request', (prefix) => {
+  it.each(['https://relay.adena.app/request', 'https://relay.adena.app/request/', 'HTTPS://Relay.Adena.App/request'])('reads %s like adena://request', (prefix) => {
     expect(isDappRequestUrl(`${prefix}${query}`)).toBe(true);
     expect(parseDappRequestUrl(`${prefix}${query}`, NOW)).toEqual(parseDappRequestUrl(adenaUrl, NOW));
   });
 
   it.each([
-    'https://adena.app.evil.com/request',
-    'https://evil.com/adena.app/request',
-    'https://adena.app@evil.com/request',
-    'https://user@adena.app/request',
-    'https://adena.app:443/request',
-    'https://www.adena.app/request',
-    'http://adena.app/request',
-    'https://adena.app/requests',
-    'https://adena.app/request/more',
-    'https://adena.app/Request',
-    'https://adena.app/',
-    'https://adena.app\\@evil.com/request',
+    'https://adena.app/request',
+    'https://relay.adena.app.evil.com/request',
+    'https://evil.com/relay.adena.app/request',
+    'https://relay.adena.app@evil.com/request',
+    'https://user@relay.adena.app/request',
+    'https://relay.adena.app:443/request',
+    'https://www.relay.adena.app/request',
+    'http://relay.adena.app/request',
+    'https://relay.adena.app/requests',
+    'https://relay.adena.app/request/more',
+    'https://relay.adena.app/Request',
+    'https://relay.adena.app/',
+    'https://relay.adena.app\\@evil.com/request',
   ])('does not take %s', (prefix) => {
     expect(isDappRequestUrl(`${prefix}${query}`)).toBe(false);
   });
 
   it('keeps pairing links to the app scheme', () => {
-    expect(isRelayPairingUrl('https://adena.app/pair?v=1')).toBe(false);
+    expect(isRelayPairingUrl('https://relay.adena.app/pair?v=1')).toBe(false);
   });
 
-  it.each(['https://adena.app/cb', 'https://Adena.App/request?x=1', 'https://adena.app:8443/cb'])('refuses the callback %s, which would come back to the wallet', (callback) => {
-    expect(() => parseDappRequestUrl(buildDappRequestUrl(payload(callback)), NOW)).toThrow('callback must not be an adena.app link');
+  it.each(['https://relay.adena.app/cb', 'https://Relay.Adena.App/request?x=1', 'https://relay.adena.app:8443/cb'])('refuses the callback %s, which would come back to the wallet', (callback) => {
+    expect(() => parseDappRequestUrl(buildDappRequestUrl(payload(callback)), NOW)).toThrow('callback must not be a relay.adena.app link');
   });
 
   it('allows callbacks on other hosts that only resemble it', () => {
-    expect(parseDappRequestUrl(buildDappRequestUrl(payload('https://adena.app.example.com/cb')), NOW).callbackUrl).toBeDefined();
+    expect(parseDappRequestUrl(buildDappRequestUrl(payload('https://relay.adena.app.example.com/cb')), NOW).callbackUrl).toBeDefined();
   });
 });
 

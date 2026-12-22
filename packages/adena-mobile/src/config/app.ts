@@ -1,7 +1,7 @@
 export const APP_CONFIG = {
   deepLinkScheme: 'adena',
   // Request links are also taken from here (iOS universal link, Android app link).
-  requestLinkOrigin: 'https://adena.app',
+  requestLinkOrigin: 'https://relay.adena.app',
   // Auto-lock after this much time idle or in the background.
   autoLockMs: 5 * 60 * 1000,
   // New wallets get 24 words; imports accept 12 or 24.

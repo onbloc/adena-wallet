@@ -262,14 +262,14 @@ Build the payload with `buildDappRequestUrl` (`src/deeplink/dapp-protocol.ts`) o
 
 ### Request links
 
-A request can be opened as `adena://request?…` or as `https://adena.app/request?…` (also `/request/`) with the same query. A callback on `adena.app` is refused, since the answer would open the wallet again. Pairing links stay `adena://pair`.
+A request can be opened as `adena://request?…` or as `https://relay.adena.app/request?…` (also `/request/`) with the same query. A callback on `relay.adena.app` is refused, since the answer would open the wallet again. Pairing links stay `adena://pair`.
 
-The `https` form opens Adena only once `adena.app` hosts these two files, served as `application/json` without a redirect:
+The `https` form opens Adena only once `relay.adena.app` serves these two files as `application/json` without a redirect. The relay (`adena-push-service` `apps/relay`) serves them; `assetlinks.json` only once its `android_cert_sha256s` is set.
 
 * `/.well-known/apple-app-site-association`
 
   ```json
-  { "applinks": { "details": [{ "appIDs": ["<APPLE_TEAM_ID>.app.adena.Adena"], "components": [{ "/": "/request" }, { "/": "/request/" }] }] } }
+  { "applinks": { "details": [{ "appIDs": ["B7JC2QW6YV.app.adena.Adena"], "components": [{ "/": "/request" }, { "/": "/request/" }] }] } }
   ```
 
 * `/.well-known/assetlinks.json`
@@ -278,7 +278,7 @@ The `https` form opens Adena only once `adena.app` hosts these two files, served
   [{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "android_app", "package_name": "app.adena", "sha256_cert_fingerprints": ["<PLAY_APP_SIGNING_SHA256>"] } }]
   ```
 
-The App ID also needs the Associated Domains capability, otherwise signed iOS builds fail. Until the link is verified (or without Adena installed) it opens in the browser, which sends the request to the `adena.app` server.
+The App ID also needs the Associated Domains capability, otherwise signed iOS builds fail. Until the link is verified (or without Adena installed) it opens in the browser, which sends the request to the relay server.
 
 ### Web dApps over the relay
 
