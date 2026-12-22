@@ -19,6 +19,8 @@ export interface Spec extends TurboModule {
   // Opens a callback from the main app (QR requests): BROWSABLE targets only, as there is no verified caller;
   // pinnedOnly https only in the default browser. Resolves false when nothing could open it.
   openBrowsable(callbackUrl: string, pinnedOnly: boolean, recipientPackage: string | null): Promise<boolean>;
+  // Puts the main app behind the one it was opened from; does nothing while another activity is in front.
+  moveAppToBack(): void;
   // True while an approval signs or broadcasts: back then cannot close the sheet before it answers.
   setBusy(sheetToken: string, busy: boolean): void;
   // Back was pressed on the sheet with this token; JS answers the dApp, then completes or dismisses.

@@ -117,7 +117,7 @@ describe('RelayService', () => {
     expect(client.acked).toContain('m-req');
   });
 
-  it('refuses message signatures over a session, whose origin is only declared', async () => {
+  it('queues message signatures over a session', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
     client.deliver(sessionTopic, 'm-sign', sealRelayMessage(sessionKey, {
@@ -128,8 +128,15 @@ describe('RelayService', () => {
       params: { signer: 'g1abc', data: 'Sign in', purpose: 'auth/SignIn' },
     }));
 
-    expect(received).toHaveLength(0);
-    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 's1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method' } } });
+    expect(received).toEqual([expect.objectContaining({
+      requestId: 's1',
+      method: 'sign-arbitrary',
+      callbackOrigin: ORIGIN,
+      callbackUrl: relayCallbackUrl(sessionTopic),
+      signer: 'g1abc',
+      data: 'Sign in',
+      purpose: 'auth/SignIn',
+    })]);
   });
 
   it('refuses a proposal whose key is not the one in the QR code', async () => {
@@ -237,6 +244,33 @@ describe('RelayService', () => {
     expect(client.published.filter(item => item.topic === dapp.pairingTopic).map(item => item.options)).toEqual([{ ttl: 300 }]);
     expect(repository.getSessions()).toEqual([]);
     expect(client.topics).toEqual([]);
+  });
+
+  it('answers a connect request it could not show', async () => {
+    const dapp = createDapp();
+    const pending = service.pair(dapp.url);
+
+    client.deliver(dapp.pairingTopic, 'proposal', dapp.proposal());
+    await service.refusePairing(await pending);
+
+    expect(client.lastOn(dapp.pairingTopic, dapp.pairingKey)).toMatchObject({ type: 'pair_response', id: 'p1', response: { status: 'failure', error: { code: 'REQUEST_IN_PROGRESS' } } });
+    expect(repository.getSessions()).toEqual([]);
+    expect(client.topics).toEqual([]);
+  });
+
+  it('knows an answer the relay has not taken yet', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    expect(service.hasUnsentAnswers()).toBe(false);
+    client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, {
+      type: 'request', id: 'r1', method: 'sign-transaction', chainId: 'test', expiresAt: NOW + 60_000, params: { messages: [] },
+    }));
+
+    const answer = service.handleCallback(buildCallbackUrl(received[0].callbackUrl!, { requestId: 'r1', status: DappResponseStatus.SUCCESS }));
+
+    expect(service.hasUnsentAnswers()).toBe(true);
+    await answer;
+    expect(service.hasUnsentAnswers()).toBe(false);
   });
 
   it('drops the session again when its key cannot be sent, never touching the one it would replace', async () => {

@@ -3,7 +3,7 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
-import { DappRequestPayload, MAX_REQUEST_ID_LENGTH, parseDappRequestPayload } from '../deeplink/dapp-protocol';
+import { buildCallbackUrl, DappRequestPayload, MAX_REQUEST_ID_LENGTH, parseDappRequestPayload } from '../deeplink/dapp-protocol';
 import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest, EnqueueResult } from '../domain/dapp';
 import { RelayClient, RelayClientErrorCode, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
 import {
@@ -57,14 +57,13 @@ const MAX_ERROR_MESSAGE_LENGTH = 256;
 export const RATE_LIMIT_RETRY_MS = 2_000;
 const RATE_LIMIT_RETRY_MAX_MS = 60_000;
 
-// Not sign-arbitrary: a session's origin is only what the app declared at pairing, so a proof bound to it could be
-// replayed against the site it names.
-const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST];
+const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST, DappMethod.SIGN_ARBITRARY];
 
 // What encoding adds over the request's own JSON: signer fields the wallet fills in, fee, signature, public key, framing.
 const SIGNED_TX_OVERHEAD_BYTES = 2048;
 // Longer than any bech32 address a signed response names.
 const ADDRESS_PLACEHOLDER = 'a'.repeat(90);
+const BUSY_MESSAGE = 'Too many requests are waiting in Adena. Try again later.';
 const TOO_LARGE_MESSAGE = 'The signed transaction is too large to send back over the relay.';
 const ANSWER_TOO_LARGE_MESSAGE = 'The answer is too large to send back over the relay.';
 
@@ -135,6 +134,7 @@ export class RelayService {
   // Outbox entries being sent right now, so overlapping retries do not double-publish.
   private readonly sending = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  private readonly answerListeners = new Set<() => void>();
   private requestHandler: RelayRequestHandler | null = null;
   // The connection the latest connect approval created, if it created one; a pairing answer follows its approval directly.
   private createdConnection: ConnectedApp | null = null;
@@ -192,6 +192,14 @@ export class RelayService {
     this.listeners.add(listener);
     return (): void => {
       this.listeners.delete(listener);
+    };
+  }
+
+  // Hears of every answer the relay took, also one sent by a later retry.
+  onAnswerSent(listener: () => void): () => void {
+    this.answerListeners.add(listener);
+    return (): void => {
+      this.answerListeners.delete(listener);
     };
   }
 
@@ -295,6 +303,20 @@ export class RelayService {
     }
 
     return true;
+  }
+
+  // Whether the result of an approval or rejection still has to reach a connected app.
+  hasUnsentAnswers(): boolean {
+    return this.repository.getOutbox().some(entry => !entry.refused && this.findSession(entry.topic) !== undefined);
+  }
+
+  // Tells the app that its connect request could not be shown, so it does not wait until the link expires.
+  async refusePairing(request: DappConnectRequest): Promise<void> {
+    const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, BUSY_MESSAGE);
+
+    if (request.callbackUrl) {
+      await this.handleCallback(buildCallbackUrl(request.callbackUrl, failure(request.requestId, busy)));
+    }
   }
 
   // Factory reset: tells every connected app (briefly waited for) and forgets sessions and pending pairings.
@@ -573,7 +595,7 @@ export class RelayService {
     }
 
     if (result === 'full') {
-      const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Too many requests are waiting in Adena. Try again later.');
+      const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, BUSY_MESSAGE);
 
       return { refused: failure(request.requestId, busy), expiresAt: request.expiresAt };
     }
@@ -737,6 +759,8 @@ export class RelayService {
     finally {
       this.sending.delete(key);
     }
+
+    this.answerListeners.forEach(listener => listener());
   }
 
   // Resends stored answers; drops those whose session ended or whose request can no longer be waited for.

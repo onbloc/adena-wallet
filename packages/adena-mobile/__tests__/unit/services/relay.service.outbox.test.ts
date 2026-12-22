@@ -2,6 +2,7 @@ import { buildCallbackUrl } from '../../../src/deeplink/dapp-protocol';
 import { DappRequest, DappResponseStatus } from '../../../src/domain/dapp';
 import { RelayError } from '../../../src/infrastructure/relay/relay-client';
 import { openRelayMessage, sealRelayMessage } from '../../../src/relay/relay-crypto';
+import { relayCallbackUrl } from '../../../src/relay/relay-protocol';
 import { StorageRelaySessionRepository } from '../../../src/repositories/relay-session.repository';
 import { AccountService } from '../../../src/services/account.service';
 import { RATE_LIMIT_RETRY_MS, RelayService } from '../../../src/services/relay.service';
@@ -287,6 +288,26 @@ describe('RelayService: answers that cannot be sent yet', () => {
       jest.advanceTimersByTime(ms);
       await flush();
     };
+
+    it('tells when a retry sent the answer, not while it is only stored', async () => {
+      const { sessionTopic } = await connect();
+      const unsent: boolean[] = [];
+      const stop = service.onAnswerSent(() => unsent.push(service.hasUnsentAnswers()));
+      const answer = (requestId: string) => service.handleCallback(buildCallbackUrl(relayCallbackUrl(sessionTopic), { requestId, status: DappResponseStatus.SUCCESS }));
+
+      client.failPublish = limited();
+      await expect(answer('r1')).rejects.toThrow('slow down');
+      await answer('r2');
+      expect(unsent).toEqual([]);
+
+      client.failPublish = false;
+      await later(RATE_LIMIT_RETRY_MS);
+      expect(unsent).toEqual([true, false]);
+
+      stop();
+      await answer('r3');
+      expect(unsent).toHaveLength(2);
+    });
 
     it('keeps a refusal and sends it again after a growing back-off, acking its request only then', async () => {
       const { sessionKey, sessionTopic } = await connect();

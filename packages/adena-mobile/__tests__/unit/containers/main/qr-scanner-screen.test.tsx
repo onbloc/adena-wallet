@@ -176,7 +176,7 @@ describe('QrScannerScreen', () => {
       receivedAt: 0,
     };
     const relay = (pair: () => Promise<DappRequest>, parsePairing = jest.fn()) => ({
-      relayService: { isAvailable: () => true, parsePairing, pair: jest.fn(pair) },
+      relayService: { isAvailable: () => true, parsePairing, pair: jest.fn(pair), refusePairing: jest.fn(async () => undefined) },
     });
 
     it('closes, then queues the connect request once the app answers', async () => {
@@ -195,6 +195,15 @@ describe('QrScannerScreen', () => {
 
       await act(async () => answer(CONNECT));
       expect(useDappRequestStore.getState().queue).toEqual([CONNECT]);
+    });
+
+    it('tells the app when too many requests wait', async () => {
+      useDappRequestStore.setState({ queue: Array.from({ length: MAX_QUEUED_DAPP_REQUESTS }, (_, index) => `adena://request?payload=${index}`) });
+      const services = relay(async () => CONNECT);
+
+      await setup({}, ACCOUNT, services);
+      await scan(PAIRING_URL);
+      expect(services.relayService.refusePairing).toHaveBeenCalledWith(CONNECT);
     });
 
     it('shows why pairing failed after closing', async () => {

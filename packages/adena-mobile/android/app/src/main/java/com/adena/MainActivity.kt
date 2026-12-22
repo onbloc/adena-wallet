@@ -17,8 +17,7 @@ class MainActivity : ReactActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     WindowProtection.apply(this)
-    // Another app can start this exported activity with a link; only InjectSheetActivity takes dApp requests.
-    intent?.data = null
+    intent?.let { dropForeignLink(it, savedInstanceState != null) }
     // react-native-screens cannot restore fragments, so saved state is not passed on.
     super.onCreate(null)
     WindowProtection.filterObscuredTouches(this)
@@ -26,8 +25,19 @@ class MainActivity : ReactActivity() {
     releaseLaunchBackgroundAfterFirstContent()
   }
 
+  // Another app can start this exported activity with any link. It takes only those a web page opens to be answered over
+  // the relay; other dApp requests belong to InjectSheetActivity. A link reopened from recents, or with a
+  // restored activity, was handled before.
+  private fun dropForeignLink(intent: Intent, restored: Boolean = false) {
+    val link = intent.data ?: return
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (restored || fromHistory || !link.scheme.equals("adena", ignoreCase = true) || link.host?.lowercase() !in BROWSER_LINK_HOSTS) {
+      intent.data = null
+    }
+  }
+
   override fun onNewIntent(intent: Intent) {
-    intent.data = null
+    dropForeignLink(intent)
     setIntent(intent)
     super.onNewIntent(intent)
   }
@@ -75,4 +85,9 @@ class MainActivity : ReactActivity() {
 
   override fun createReactActivityDelegate(): ReactActivityDelegate =
       DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
+
+  private companion object {
+    // PAIR_HOST and OPEN_HOST in src (checked by a unit test).
+    val BROWSER_LINK_HOSTS = setOf("pair", "open")
+  }
 }

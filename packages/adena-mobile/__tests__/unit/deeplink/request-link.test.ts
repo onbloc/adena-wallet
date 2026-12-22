@@ -2,8 +2,9 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import { APP_CONFIG } from '../../../src/config/app';
+import { isBrowserLink, OPEN_HOST } from '../../../src/deeplink/browser-link';
 import { buildDappRequestUrl, DappRequestPayload, isDappRequestUrl, parseDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
-import { isRelayPairingUrl } from '../../../src/relay/relay-protocol';
+import { isRelayPairingUrl, PAIR_HOST } from '../../../src/relay/relay-protocol';
 
 const NOW = 1_700_000_000_000;
 const root = join(__dirname, '../../..');
@@ -67,6 +68,30 @@ describe('native request link settings', () => {
 
   it('refuses callbacks on that host natively too', () => {
     expect(read('android/app/src/main/java/com/adena/injectsheet/AdenaInjectSheetModule.kt')).toContain(`REQUEST_LINK_HOST = "${host}"`);
+  });
+
+  it('opens the main activity, not the sheet, for the links answered over the relay', () => {
+    const activities = read('android/app/src/main/AndroidManifest.xml').match(/<activity[\s\S]*?<\/activity>/g)!;
+    const hostsOf = (activity: string): string[] =>
+      [...activity.matchAll(/android:scheme="adena" android:host="([^"]+)"/g)].map(match => match[1]);
+    const main = activities.find(activity => activity.includes('android:name=".MainActivity"'))!;
+
+    expect(hostsOf(main)).toEqual([PAIR_HOST, OPEN_HOST]);
+    activities.filter(activity => activity !== main).forEach((activity) => {
+      expect(hostsOf(activity)).not.toEqual(expect.arrayContaining([PAIR_HOST]));
+      expect(hostsOf(activity)).not.toEqual(expect.arrayContaining([OPEN_HOST]));
+    });
+    expect(read('android/app/src/main/java/com/adena/MainActivity.kt')).toContain(`BROWSER_LINK_HOSTS = setOf("${PAIR_HOST}", "${OPEN_HOST}")`);
+  });
+
+  it.each([
+    ['adena://open', true],
+    ['adena://pair?v=1', true],
+    ['adena://request?payload=x', false],
+    ['adena://opener', false],
+    ['https://relay.adena.app/open', false],
+  ])('tells whether a web page opened %s to be answered over the relay', (url, expected) => {
+    expect(isBrowserLink(url)).toBe(expected);
   });
 
   it('declares the associated domain on iOS', () => {

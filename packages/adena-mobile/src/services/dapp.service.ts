@@ -19,7 +19,7 @@ import { FeeEstimate, StorageDepositEstimate, storageDepositOf } from '../domain
 import { ChainFamily, Network } from '../domain/network';
 import { contentDigest, REUSED_ID_ERROR } from '../domain/request-content';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
-import { relayCallbackTopic } from '../relay/relay-protocol';
+import { relayCallbackTopic, signingOriginOf } from '../relay/relay-protocol';
 import { GnoMessageType } from '../repositories/chain/gno/gno-messages';
 import { DeepLinkSession, DeepLinkSessionRepository, MemoryDeepLinkSessionRepository } from '../repositories/deep-link-session.repository';
 import {
@@ -185,7 +185,7 @@ const processedKey = (request: DappRequest): string => {
 // Protocol v1 recorded every deep link outcome under this key, and records live on through an upgrade.
 const legacyKey = ({ callbackOrigin, requestId }: DappRequest): string => `${callbackOrigin}\n${requestId}`;
 
-// Its id was answered for another transaction: neither that answer nor a new prompt (which could broadcast twice) fits.
+// Its id was answered for other content: neither that answer nor a new prompt (which could broadcast twice) fits.
 const REUSED_ID = failure(REUSED_ID_ERROR.code, REUSED_ID_ERROR.message);
 
 const reusedId = (request: DappRequest, record: ProcessedDappRequest | undefined): boolean =>
@@ -302,8 +302,9 @@ const assertSignable = (request: DappSignArbitraryRequest, network: Network, add
     invalidRequest(SIGN_ARBITRARY_NO_ORIGIN_ERROR);
   }
 
-  // Only an origin the answer goes back to may be bound; a declared one could be replayed against that site.
-  if (!isOriginBound(request)) {
+  // Only an origin the answer goes back to may be bound; a declared one could be replayed against that site. A relay
+  // session's proof is bound to signingOriginOf instead, which the site does not take for its own.
+  if (relayTopicOf(request) === null && !isOriginBound(request)) {
     invalidRequest(SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR);
   }
 
@@ -328,7 +329,7 @@ const assertLedgerSignable = (request: DappRequest, network: Network, available:
   }
 
   const invalid = request.method === DappMethod.SIGN_ARBITRARY
-    ? validateLedgerArbitraryMessage({ chainId: network.chainId, signer: request.signer, data: request.data, origin: request.callbackOrigin, purpose: request.purpose })
+    ? validateLedgerArbitraryMessage({ chainId: network.chainId, signer: request.signer, data: request.data, origin: signingOriginOf(request), purpose: request.purpose })
     : null;
 
   if (invalid) {
@@ -787,7 +788,7 @@ export class DappService {
       const result = await this.transactionService.signArbitrary(account, network, {
         signer: request.signer,
         data: request.data,
-        origin: request.callbackOrigin,
+        origin: signingOriginOf(request),
         purpose: request.purpose,
       });
 

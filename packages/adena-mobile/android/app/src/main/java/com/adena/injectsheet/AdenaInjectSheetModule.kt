@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import com.adena.MainActivity
 import com.adena.specs.NativeAdenaInjectSheetSpec
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -84,6 +85,11 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
   }
 
   override fun getDefaultBrowser(): String? = defaultBrowser(reactApplicationContext)
+
+  override fun moveAppToBack() {
+    val activity = reactApplicationContext.currentActivity as? MainActivity ?: return
+    activity.runOnUiThread { activity.moveTaskToBack(true) }
+  }
 
   override fun setBusy(sheetToken: String, busy: Boolean) {
     sheets[sheetToken]?.get()?.busy = busy
