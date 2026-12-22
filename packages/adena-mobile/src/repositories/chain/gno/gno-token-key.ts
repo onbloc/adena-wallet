@@ -15,9 +15,12 @@ export const looksLikeTokenKey = (value: string): boolean => /\/[^/]+\.[^./]+$/.
 
 export const toRegistryKey = (pkgPath: string, symbol: string): string => `${pkgPath}.${symbol}`;
 
-// On-chain token ids carry a numeric sequence: "{pkgPath}.{symbol}.{seq}".
+// On-chain token ids end in a gno seqid, lowercase cford32: 7 characters (first 0-f), or 13 (first g-z) from 2^34.
+const TOKEN_SEQUENCE = /^(.+\/[^/]+\.[^./]+)\.(?:\d+|[0-9a-f][0-9a-hjkmnp-tv-z]{6}|[ghjkmnp-tv-z][0-9a-hjkmnp-tv-z]{12})$/;
+
+// "{pkgPath}.{symbol}.{seq}" -> "{pkgPath}.{symbol}".
 export const stripTokenSequence = (tokenId: string): string => {
-  const match = /^(.+\/[^/]+\.[^./]+)\.\d+$/.exec(tokenId);
+  const match = TOKEN_SEQUENCE.exec(tokenId);
 
   return match ? match[1] : tokenId;
 };
