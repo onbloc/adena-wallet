@@ -4,7 +4,7 @@ import { Pressable, PressableStateCallbackType, ScrollView, StyleProp, TextInput
 import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
 import { formatAddress } from '../../../utils/address';
-import { Avatar, Button, Divider, Icon, Text } from '../../atoms';
+import { Avatar, Badge, Button, Divider, Icon, Text } from '../../atoms';
 import {
   AssetRow,
   BottomSheet,
@@ -28,6 +28,12 @@ export interface TransferReview {
   // Number and symbol of the "You send" hero, from the reviewed token; falls back to `amountLabel`.
   amountParts?: { value: string; symbol: string };
   amountFiatLabel?: string;
+  // Network the transfer is broadcast on.
+  networkLabel: string;
+  // Set for a user-added network, whose name may copy a built-in one.
+  customChainId?: string;
+  // Full key of a token outside the curated list; absent for curated tokens and the native coin.
+  tokenPath?: string;
   recipientName?: string;
   recipientAddress: string;
   // Sending account's name.
@@ -309,6 +315,28 @@ const SendReview = ({ review, confirming, error, onConfirm, onBack }: SendReview
           <View style={styles.reviewRow}>
             <Text variant='meta' color='secondary'>From wallet</Text>
             <Text variant='row' numberOfLines={1} style={styles.reviewRowText}>{review.fromName}</Text>
+          </View>
+        )}
+        <View
+          accessible
+          accessibilityLabel={['Network', review.networkLabel, ...(review.customChainId ? ['Custom', `chain ID ${review.customChainId}`] : [])].join(', ')}
+          style={[styles.reviewRow, styles.reviewRowBreakable]}
+        >
+          <Text variant='meta' color='secondary'>Network</Text>
+          <View style={styles.reviewRowNetwork}>
+            <Text variant='row' align='right'>{review.networkLabel}</Text>
+            {review.customChainId && <Text variant='meta' color='secondary' align='right'>{`Custom · ${review.customChainId}`}</Text>}
+          </View>
+        </View>
+        {review.tokenPath && (
+          <View accessible accessibilityLabel={`Token path, ${review.tokenPath}, Unverified`} style={[styles.reviewRow, styles.reviewRowBreakable]}>
+            <Text variant='meta' color='secondary'>Token path</Text>
+            <View style={styles.reviewRowValue}>
+              {/* Never shortened: look-alike realms differ anywhere in the path. */}
+              <Text variant='row' align='right'>{review.tokenPath}</Text>
+              {/* The badge aligns itself to the start; the wrapper keeps it at the right edge. */}
+              <View><Badge label='Unverified' tone='warning' /></View>
+            </View>
           </View>
         )}
         <View accessible accessibilityLabel={`Network fee, ${review.feeLabel}`} style={styles.reviewRow} testID='review-fee'>

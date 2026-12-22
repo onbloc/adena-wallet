@@ -9,6 +9,7 @@ const recipient = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
 const review = (overrides: Partial<TransferReview> = {}): TransferReview => ({
   amountLabel: '12.5 GNOT',
+  networkLabel: 'Gno.land Mainnet',
   recipientAddress: recipient,
   feeLabel: '0.0001 GNOT',
   fee: {
@@ -117,6 +118,21 @@ describe('SendAmountPage', () => {
     expect(screen.getByText('Alice')).toBeTruthy();
   });
 
+  it('shows the network and the unverified token path only when one is given', async () => {
+    const transfer = review({ tokenPath: 'gno.land/r/demo/usdc.USDC' });
+    const { rerender } = await renderPage(<SendAmountPage {...props({ review: review() })} />);
+
+    expect(screen.getByLabelText('Network, Gno.land Mainnet')).toBeTruthy();
+    expect(screen.queryByText('Token path')).toBeNull();
+    expect(screen.queryByText('Unverified')).toBeNull();
+
+    await rerender(<SendAmountPage {...props({ review: transfer })} />);
+
+    expect(screen.getByLabelText('Token path, gno.land/r/demo/usdc.USDC, Unverified')).toBeTruthy();
+    expect(screen.getByText('gno.land/r/demo/usdc.USDC').props.numberOfLines).toBeUndefined();
+    expect(screen.getByText('Unverified')).toBeTruthy();
+  });
+
   it('reviews on a full page with the recipient name, a short address and the fee', async () => {
     const transfer = review({ recipientName: 'Alice', amountFiatLabel: '$5.00', fromName: 'Account 1' });
 
@@ -133,7 +149,7 @@ describe('SendAmountPage', () => {
     expect(screen.getByText('Account 1')).toBeTruthy();
     expect(screen.getByText('0.0001 GNOT')).toBeTruthy();
     expect(screen.queryByText('Total')).toBeNull();
-    expect(screen.queryByText('Network')).toBeNull();
+    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
     // The amount form is replaced, not covered.
     expect(screen.queryByRole('keyboardkey', { name: '1' })).toBeNull();
   });

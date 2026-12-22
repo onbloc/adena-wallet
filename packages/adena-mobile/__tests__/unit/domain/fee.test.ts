@@ -6,6 +6,7 @@ import {
   FeeRateTarget,
   FeeTier,
   GNO_FEE_POLICY,
+  parseGasMultiplier,
   pickFeeTier,
 } from '../../../src/domain/fee';
 
@@ -38,8 +39,8 @@ describe('computeFee (gno, scales gas)', () => {
     expect(computeFee(gno(), { tier: FeeTier.CUSTOM, adjustment: 0.5 }).tooLow).toBe(true);
   });
 
-  it.each([0, -1, NaN, Infinity])('ignores invalid adjustment %p', (adjustment) => {
-    expect(computeFee(gno(), { tier: FeeTier.SLOW, adjustment }).gasWanted).toBe('100000');
+  it.each([0, -1, NaN, Infinity])('refuses to price the invalid adjustment %p', (adjustment) => {
+    expect(() => computeFee(gno(), { tier: FeeTier.CUSTOM, adjustment })).toThrow('Enter a multiplier greater than 0');
   });
 
   it('handles zero gas and huge values', () => {
@@ -105,5 +106,15 @@ describe('pickFeeTier', () => {
 
     await expect(pickFeeTier(gno(), canAfford)).resolves.toBe(FeeTier.AVERAGE);
     expect(canAfford).not.toHaveBeenCalled();
+  });
+});
+
+describe('parseGasMultiplier', () => {
+  it.each([['1.5', 1.5], ['1,5', 1.5], [' 2 ', 2], ['1.', 1], ['1,', 1], ['.5', 0.5], [',5', 0.5], ['10', 10], ['1,000', 1]])('reads %p as %p', (text, value) => {
+    expect(parseGasMultiplier(text)).toBe(value);
+  });
+
+  it.each(['', ' ', 'abc', '0', '0,0', '-1', '.', '1,2,3', '1.2.3', '1e3', 'Infinity', 'NaN', '9'.repeat(400)])('rejects %p', (text) => {
+    expect(parseGasMultiplier(text)).toBeNull();
   });
 });
