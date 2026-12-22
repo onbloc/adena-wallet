@@ -1,11 +1,14 @@
 import { fromBase64, toBase64 } from '@cosmjs/encoding';
 
-export const encodeBase64Url = (text: string): string =>
-  toBase64(new TextEncoder().encode(text)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const encodeBytesBase64Url = (bytes: Uint8Array): string =>
+  toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-export const decodeBase64Url = (value: string): string => {
+export const decodeBase64UrlBytes = (value: string): Uint8Array => {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
 
-  return new TextDecoder().decode(fromBase64(padded));
+  return fromBase64(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
 };
+
+export const encodeBase64Url = (text: string): string => encodeBytesBase64Url(new TextEncoder().encode(text));
+
+export const decodeBase64Url = (value: string): string => new TextDecoder().decode(decodeBase64UrlBytes(value));

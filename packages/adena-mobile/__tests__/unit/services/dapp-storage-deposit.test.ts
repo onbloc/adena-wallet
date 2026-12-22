@@ -4,6 +4,7 @@ import { isAppError } from '../../../src/core/errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
+import { connectSession } from '../../helpers/dapp-session';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -39,7 +40,8 @@ const setup = async (balance = '1000000000ugnot', now?: () => number) => {
   const address = env.container.accountService.getAddress(account, network);
   const service = env.container.dappService;
 
-  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+  const session = connectSession(service, `${ORIGIN}/cb`);
+
   env.gno.state.balances[address] = balance;
 
   const call = (send = '') => ({ type: '/vm.m_call', value: { caller: address, send, pkg_path: 'gno.land/r/demo/board', func: 'CreatePost', args: [] } });
@@ -47,7 +49,7 @@ const setup = async (balance = '1000000000ugnot', now?: () => number) => {
   const addpkg = () => ({ type: '/vm.m_addpkg', value: { creator: address, send: '', package: { name: 'x', path: 'gno.land/r/demo/x', files: [{ name: 'x.gno', body: 'package x' }] } } });
   const bankSend = (amount: string) => ({ type: '/bank.MsgSend', value: { from_address: address, to_address: RECIPIENT, amount } });
   const txRequest = (params: DappRequestPayload['params'], method = 'sign-and-broadcast') => service.parseRequestUrl(buildDappRequestUrl({
-    version: 1,
+    version: 2,
     id: 'req-1',
     method,
     callback: `${ORIGIN}/cb`,
@@ -55,7 +57,7 @@ const setup = async (balance = '1000000000ugnot', now?: () => number) => {
     chainId: 'gnoland-1',
     expiresAt: Date.now() + 600_000,
     params,
-  } as DappRequestPayload)) as DappTransactionRequest;
+  } as DappRequestPayload, session)) as DappTransactionRequest;
   const prepare = async (request: DappTransactionRequest) => {
     const context = service.resolveContext(request);
 

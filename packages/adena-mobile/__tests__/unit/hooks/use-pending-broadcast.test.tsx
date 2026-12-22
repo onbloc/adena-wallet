@@ -11,6 +11,7 @@ import { queryKeys } from '../../../src/queries/query-keys';
 import { getNativeTokenFor } from '../../../src/resources';
 import { usePendingBroadcastStore } from '../../../src/stores/pending-broadcast.store';
 import { useToastStore } from '../../../src/stores/toast.store';
+import { connectSession } from '../../helpers/dapp-session';
 import { createTestQueryClient } from '../../helpers/query-wrapper';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
@@ -95,9 +96,10 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
   // `dappService` of another container stands in for the Android sheet's root.
   const dappApprove = async (id: string, dappService = env.container.dappService) => {
     const call = { type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } };
+    const session = connectSession(dappService, `${ORIGIN}/cb`);
     const request = dappService.parseRequestUrl(buildDappRequestUrl({
-      version: 1, id, method: 'sign-and-broadcast', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, chainId: network.chainId, expiresAt: Date.now() + 600_000, params: { messages: [call] },
-    })) as DappTransactionRequest;
+      version: 2, id, method: 'sign-and-broadcast', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, chainId: network.chainId, expiresAt: Date.now() + 600_000, params: { messages: [call] },
+    }, session)) as DappTransactionRequest;
     const context = dappService.resolveContext(request);
     const { draft } = await dappService.prepareTransaction(request, context);
 

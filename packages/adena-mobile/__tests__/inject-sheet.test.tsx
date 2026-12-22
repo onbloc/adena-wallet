@@ -9,15 +9,17 @@ import { decodeBase64Url } from '../src/deeplink/base64url';
 import { buildDappRequestUrl } from '../src/deeplink/dapp-protocol';
 import { ContainerProvider } from '../src/di/container-provider';
 import { createSheetSession, InjectSheetScreen } from '../src/inject-sheet/inject-sheet-screen';
+import { StorageKey } from '../src/migration/storage-keys';
 import NativeAdenaInjectSheet from '../src/native/NativeAdenaInjectSheet';
+import { connectSession, TestSession } from './helpers/dapp-session';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from './helpers/test-container';
 
 jest.mock('../src/native/NativeAdenaInjectSheet', () => ({
   __esModule: true,
-  default: { complete: jest.fn(), dismiss: jest.fn(), setBusy: jest.fn(), canOpenInPackage: jest.fn() },
+  default: { complete: jest.fn(), dismiss: jest.fn(), setBusy: jest.fn(), canOpenInPackage: jest.fn(), getDefaultBrowser: jest.fn() },
 }));
 
-const native = NativeAdenaInjectSheet as unknown as { complete: jest.Mock; dismiss: jest.Mock; canOpenInPackage: jest.Mock };
+const native = NativeAdenaInjectSheet as unknown as { complete: jest.Mock; dismiss: jest.Mock; canOpenInPackage: jest.Mock; getDefaultBrowser: jest.Mock };
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 
 const renderSheet = async (container: ReturnType<typeof createTestContainer>['container'], requestUrl?: string, callerPackage?: string): Promise<void> => {
@@ -39,20 +41,21 @@ const fund = (env: ReturnType<typeof createTestContainer>, address: string): voi
   env.gno.state.balances[address] = '1000000000ugnot';
 };
 
-const request = (overrides: object): string => buildDappRequestUrl({
-  version: 1,
+const request = (overrides: object, session?: TestSession): string => buildDappRequestUrl({
+  version: 2,
   id: 'req-1',
   method: 'connect',
   callback: 'exampleapp://adena',
   dapp: { name: 'Example' },
   ...overrides,
-});
+}, session);
 
 describe('Android overlay inject sheet', () => {
   beforeEach(() => {
     native.complete.mockReset().mockResolvedValue(true);
     native.dismiss.mockReset();
     native.canOpenInPackage.mockReset().mockReturnValue(false);
+    native.getDefaultBrowser.mockReset().mockReturnValue('com.example.dapp');
   });
 
   it('signs with biometrics, returns the response natively and locks again', async () => {
@@ -63,7 +66,7 @@ describe('Android overlay inject sheet', () => {
     env.container.walletService.lock();
     const network = env.container.networkService.getCurrentNetwork();
 
-    env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
+    const linked = connectSession(env.container.dappService, 'exampleapp://adena');
     const address = env.container.accountService.getAddress(account, network);
 
     fund(env, address);
@@ -73,7 +76,7 @@ describe('Android overlay inject sheet', () => {
       expiresAt: Date.now() + 600_000,
       chainId: 'gnoland-1',
       params: { messages: [{ type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment' } }] },
-    }));
+    }, linked));
 
     const approve = await screen.findByRole('button', { name: 'Confirm' });
 
@@ -95,7 +98,8 @@ describe('Android overlay inject sheet', () => {
     const network = env.container.networkService.getCurrentNetwork();
 
     env.container.walletService.lock();
-    env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
+    const linked = connectSession(env.container.dappService, 'exampleapp://adena');
+
     fund(env, env.container.accountService.getAddress(account, network));
     jest.spyOn(env.container.transactionService, 'signAndBroadcast')
       .mockRejectedValue(new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, 'A previous transaction is not confirmed yet.'));
@@ -104,7 +108,7 @@ describe('Android overlay inject sheet', () => {
       expiresAt: Date.now() + 600_000,
       chainId: 'gnoland-1',
       params: { messages: [{ type: '/vm.m_call', value: { caller: env.container.accountService.getAddress(account, network), pkg_path: 'gno.land/r/demo/counter', func: 'Increment' } }] },
-    }));
+    }, linked));
 
     await waitFor(() => expect(screen.getByText('Network fee')).toBeTruthy());
     await fireEvent.changeText(screen.getByPlaceholderText('Password'), TEST_PASSWORD);
@@ -137,18 +141,18 @@ describe('Android overlay inject sheet', () => {
       const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
       const network = env.container.networkService.getCurrentNetwork();
       const sign = jest.spyOn(env.container.transactionService, 'sign');
-      const origin = callback.startsWith('https:') ? new URL(callback).origin : 'exampleapp:';
 
       fund(env, env.container.accountService.getAddress(account, network));
       env.container.walletService.lock();
-      env.container.connectedAppService.touch(origin, { name: 'Example' }, account.id, network.id, callerPackage);
+      const linked = connectSession(env.container.dappService, callback, callerPackage);
+
       await renderSheet(env.container, request({
         method: 'sign-transaction',
         callback,
         expiresAt: Date.now() + 600_000,
         chainId: 'gnoland-1',
         params: { messages: [{ type: '/vm.m_call', value: { caller: env.container.accountService.getAddress(account, network), pkg_path: 'gno.land/r/demo/counter', func: 'Increment' } }] },
-      }), callerPackage);
+      }, linked), callerPackage);
       await waitFor(() => expect(screen.getByText('Network fee')).toBeTruthy());
 
       return { ...env, sign };
@@ -210,13 +214,14 @@ describe('Android overlay inject sheet', () => {
       const network = env.container.networkService.getCurrentNetwork();
 
       env.container.walletService.lock();
-      env.container.connectedAppService.touch('https://dapp.example.com', { name: 'Example' }, account.id, network.id, 'com.example.dapp');
+      const linked = connectSession(env.container.dappService, 'https://dapp.example.com/cb', 'com.example.dapp');
+
       await renderSheet(env.container, request({
         method: 'sign-arbitrary',
         callback: 'https://dapp.example.com/cb',
         expiresAt: Date.now() + 600_000,
         params: { signer: env.container.accountService.getAddress(account, network), data: 'Sign in to Example', purpose: 'auth/SignIn' },
-      }), 'com.example.dapp');
+      }, linked), 'com.example.dapp');
       await screen.findByRole('button', { name: 'Sign' });
 
       expect(screen.getByText(WARNING)).toBeTruthy();
@@ -271,6 +276,60 @@ describe('Android overlay inject sheet', () => {
     });
   });
 
+  describe('connect on Android', () => {
+    const os = Platform.OS;
+    const callback = 'https://dapp.example.com/cb';
+
+    beforeEach(() => {
+      Platform.OS = 'android';
+      jest.spyOn(Platform, 'Version', 'get').mockReturnValue(34);
+    });
+
+    afterEach(() => {
+      Platform.OS = os;
+      jest.restoreAllMocks();
+    });
+
+    const openConnect = async (callerPackage: string | undefined) => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      env.container.walletService.lock();
+      await renderSheet(env.container, request({ callback }), callerPackage);
+      return env;
+    };
+    const approve = async (): Promise<void> => {
+      await fireEvent.changeText(screen.getByPlaceholderText('Password'), TEST_PASSWORD);
+      await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+    };
+
+    it('refuses an https connect launched by another app than the default browser', async () => {
+      native.getDefaultBrowser.mockReturnValue('com.android.chrome');
+      const env = await openConnect('org.mozilla.firefox');
+
+      expect(await screen.findByText('Open this site in your default browser and connect again.')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+      expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+      await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+      const response = new URL(native.complete.mock.calls[0][1]).searchParams.get('response') ?? '';
+
+      expect(JSON.parse(decodeBase64Url(response))).toMatchObject({ status: 'failure', error: { code: 'INVALID_REQUEST' } });
+    });
+
+    it('undoes a connect whose answer could not be delivered, so it can be asked again', async () => {
+      native.complete.mockResolvedValue(false);
+      const env = await openConnect('com.example.dapp');
+
+      await approve();
+
+      expect(await screen.findByText(/the connection did not complete/)).toBeTruthy();
+      expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+      expect(env.keyValueStore.getString(StorageKey.DEEP_LINK_SESSIONS)).toBe('[]');
+      expect(env.container.dappService.isProcessed(env.container.dappService.parseRequestUrl(request({ callback }), 'com.example.dapp'))).toBe(false);
+    });
+  });
+
   it('answers a rejection through the callback', async () => {
     const env = createTestContainer();
 
@@ -316,7 +375,8 @@ describe('Android overlay inject sheet', () => {
 
     fund(env, address);
     env.container.walletService.lock();
-    env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
+    const linked = connectSession(env.container.dappService, 'exampleapp://adena');
+
     await renderSheet(env.container, request({
       method: 'sign-and-broadcast',
       expiresAt: Date.now() + 600_000,
@@ -327,7 +387,7 @@ describe('Android overlay inject sheet', () => {
           value: { caller: address, send: '', package: { name: 'main', path: '', files: [{ name: 'script.gno', body: 'package main\n\nfunc main() { drain() }' }] } },
         }],
       },
-    }));
+    }, linked));
 
     expect(await screen.findByText(/runs code with your account's permissions/)).toBeTruthy();
     await fireEvent.changeText(screen.getByPlaceholderText('Password'), TEST_PASSWORD);

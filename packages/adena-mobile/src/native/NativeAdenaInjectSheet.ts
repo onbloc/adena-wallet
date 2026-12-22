@@ -13,6 +13,8 @@ export interface Spec extends TurboModule {
   // hides it, and always for https.
   canOpenInPackage(callbackUrl: string, packageName: string): boolean;
   dismiss(sheetToken: string): void;
+  // The user's default browser, the only app a pinnedOnly https answer opens in; null when none is resolved.
+  getDefaultBrowser(): string | null;
   // Opens a callback from the main app (QR requests): BROWSABLE targets only, as there is no verified caller;
   // pinnedOnly https only in the default browser. Resolves false when nothing could open it.
   openBrowsable(callbackUrl: string, pinnedOnly: boolean): Promise<boolean>;

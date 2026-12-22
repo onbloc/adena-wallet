@@ -3,9 +3,11 @@ import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
 import { StorageKey } from '../../../src/migration/storage-keys';
+import { StorageDeepLinkSessionRepository } from '../../../src/repositories/deep-link-session.repository';
 import { MAX_PROCESSED_REQUESTS, ProcessedOverflow, StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { seedSession } from '../../helpers/dapp-session';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -43,13 +45,20 @@ const setup = async ({ maxEntries, relaunch }: { maxEntries?: number; relaunch?:
         now,
         undefined,
         new StorageProcessedDappRequestRepository(env.keyValueStore, now, undefined, maxEntries, StorageKey.PROCESSED_DAPP_REJECTIONS, ProcessedOverflow.EVICT_OLDEST),
+        undefined,
+        undefined,
+        new StorageDeepLinkSessionRepository(env.keyValueStore),
       );
 
   env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+  const session = seedSession(env.keyValueStore, ORIGIN, account.id);
 
-  const parse = (overrides: Partial<DappRequestPayload>) => service.parseRequestUrl(buildDappRequestUrl({
-    version: 1, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides,
-  }));
+  // Only the connected site holds the session; a request with another callback carries none.
+  const parse = (overrides: Partial<DappRequestPayload>) => {
+    const payload: DappRequestPayload = { version: 2, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides };
+
+    return service.parseRequestUrl(buildDappRequestUrl(payload, payload.callback?.startsWith(ORIGIN) ? session : undefined));
+  };
   const call = { type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } };
   const txRequest = (overrides: Partial<DappRequestPayload> = {}) => parse({
     method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: clock.now + 10 * 60 * 1000, params: { messages: [call] }, ...overrides,
@@ -63,7 +72,13 @@ const setup = async ({ maxEntries, relaunch }: { maxEntries?: number; relaunch?:
   const connect = (id: string) => {
     const request = parse({ id });
 
-    return service.approveConnect(request, service.resolveContext(request));
+    try {
+      return service.approveConnect(request, service.resolveContext(request));
+    }
+    finally {
+      // A connect replaces the session; the requests below keep signing with the seeded one.
+      seedSession(env.keyValueStore, ORIGIN, account.id);
+    }
   };
 
   return { ...env, clock, service, parse, txRequest, approve, connect };

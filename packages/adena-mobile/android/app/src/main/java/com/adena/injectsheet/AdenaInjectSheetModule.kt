@@ -77,6 +77,8 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     return !isHttps(uri) && packageIntents(uri, packageName).any { resolves(reactApplicationContext, it) }
   }
 
+  override fun getDefaultBrowser(): String? = defaultBrowser(reactApplicationContext)
+
   override fun setBusy(sheetToken: String, busy: Boolean) {
     sheets[sheetToken]?.get()?.busy = busy
   }

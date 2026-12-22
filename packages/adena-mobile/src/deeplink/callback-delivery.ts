@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 import NativeAdenaInjectSheet from '../native/NativeAdenaInjectSheet';
 import { isRelayCallbackUrl } from '../relay/relay-protocol';
-import { AnswerTarget, isPinnedByTransport } from './answer-target';
+import { AnswerTarget, ConnectRecipient, isPinnedByTransport } from './answer-target';
 
 export { PACKAGE_NAME_PATTERN } from './answer-target';
 
@@ -39,4 +39,30 @@ export const isAnswerPinned = (target: AnswerTarget): boolean => {
   }
 
   return Boolean(callerPackage) && launcherOpens(callbackUrl, callerPackage!);
+};
+
+const defaultBrowser = (): string | null => {
+  try {
+    return NativeAdenaInjectSheet?.getDefaultBrowser() ?? null;
+  }
+  catch {
+    return null;
+  }
+};
+
+// An Android https connect answer opens only in the default browser, so that is who receives it.
+export const connectRecipientOf = ({ callbackUrl, callerPackage }: AnswerTarget): ConnectRecipient => {
+  if (Platform.OS !== 'android' || !callbackUrl || isRelayCallbackUrl(callbackUrl) || !/^https:/i.test(callbackUrl)) {
+    return { callerPackage };
+  }
+
+  const browser = defaultBrowser();
+
+  if (!browser) {
+    return { refusal: 'Set a default browser on this device and connect again.' };
+  }
+
+  return callerPackage && callerPackage !== browser
+    ? { refusal: 'Open this site in your default browser and connect again.' }
+    : { callerPackage: browser };
 };

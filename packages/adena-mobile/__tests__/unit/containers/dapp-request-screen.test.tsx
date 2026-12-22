@@ -8,17 +8,20 @@ import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/co
 import { LedgerError, LedgerErrorKind } from '../../../src/crypto/ledger/ledger-errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload, parseDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
+import { setRelayCallbackHandler } from '../../../src/deeplink/open-dapp-callback';
 import { DappRequest } from '../../../src/domain/dapp';
 import NativeAdenaInjectSheet from '../../../src/native/NativeAdenaInjectSheet';
+import { relayCallbackUrl } from '../../../src/relay/relay-protocol';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { useSessionStore } from '../../../src/stores/session.store';
 import { useToastStore } from '../../../src/stores/toast.store';
+import { connectSession, TestSession } from '../../helpers/dapp-session';
 import { createMockNavigation, renderScreen, resetStores, setupWallet, TestEnv } from '../../helpers/render-screen';
 
 jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({
   __esModule: true,
-  default: { openBrowsable: jest.fn(async () => true), canOpenInPackage: jest.fn(() => false) },
+  default: { openBrowsable: jest.fn(async () => true), canOpenInPackage: jest.fn(() => false), getDefaultBrowser: jest.fn(() => 'com.android.chrome') },
 }));
 
 jest.mock('../../../src/components/pages', () => {
@@ -33,9 +36,14 @@ const client = (): QueryClient => new QueryClient({ defaultOptions: { queries: {
 
 const readResponse = (callbackUrl: string) => JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl).searchParams.get('response') ?? '')));
 
+let linked: { env: TestEnv; session: TestSession } | undefined;
+
 const activate = (overrides: Partial<DappRequestPayload> = {}, patch: Partial<DappRequest> = {}): DappRequest => {
-  const url = buildDappRequestUrl({ version: 1, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides });
-  const request = { ...parseDappRequestUrl(url), ...patch } as DappRequest;
+  const payload: DappRequestPayload = { version: 2, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides };
+  // A connected app's requests carry its session and are parsed by the wallet; the rest are only read.
+  const signed = payload.method === 'connect' ? undefined : linked;
+  const url = buildDappRequestUrl(payload, signed?.session);
+  const request = { ...(signed ? signed.env.container.dappService.parseRequestUrl(url) : parseDappRequestUrl(url)), ...patch } as DappRequest;
 
   useDappRequestStore.getState().setActive({ url, request });
   return request;
@@ -49,11 +57,11 @@ const callRequest = (address: string, chainId = 'gnoland-1'): Partial<DappReques
 });
 
 // Connects the current account and funds its fee token, which approval checks.
-const connect = (env: TestEnv): void => {
+const connect = (env: TestEnv, callback = `${ORIGIN}/cb`): void => {
   const account = env.container.accountService.getCurrentAccount()!;
   const network = env.container.networkService.getCurrentNetwork();
 
-  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+  linked = { env, session: connectSession(env.container.dappService, callback) };
   env.gno.state.balances[env.container.accountService.getAddress(account, network)] = '1000000000ugnot';
 };
 
@@ -64,6 +72,7 @@ describe('DappRequestScreen', () => {
 
   beforeEach(() => {
     resetStores();
+    linked = undefined;
     openURL.mockReset().mockResolvedValue(undefined);
   });
 
@@ -97,6 +106,39 @@ describe('DappRequestScreen', () => {
     expect(navigation.goBack).toHaveBeenCalled();
     expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(1);
     expect(useToastStore.getState().toast).toMatchObject({ message: 'Connected', tone: 'success', placement: 'top' });
+  });
+
+  it('undoes a connect whose answer could not be delivered and does not report it as connected', async () => {
+    const { env } = await setupWallet();
+
+    openURL.mockRejectedValue(new Error('No activity'));
+    const request = activate();
+
+    await renderScreen(DappRequestScreen, { env, client: client() });
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+
+    await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: expect.stringContaining('did not complete') }));
+    expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+    expect(env.container.dappService.isProcessed(request)).toBe(false);
+  });
+
+  it('keeps what the relay reports about a pairing over the connected notice', async () => {
+    const { env } = await setupWallet();
+
+    jest.spyOn(env.container.relayService, 'assertActive').mockImplementation(() => undefined);
+    setRelayCallbackHandler(async () => useToastStore.getState().show('Pairing failed', 'error'));
+
+    try {
+      activate({}, { callbackUrl: relayCallbackUrl('a'.repeat(64)) });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+      await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+
+      await waitFor(() => expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(1));
+      await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ message: 'Pairing failed', tone: 'error' }));
+    }
+    finally {
+      setRelayCallbackHandler(null);
+    }
   });
 
   it('connects without the transaction biometric check', async () => {
@@ -265,7 +307,7 @@ describe('DappRequestScreen', () => {
     activate(callRequest(address));
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    expect(screen.getByText(`${ORIGIN} is not connected to this account. Connect the app first.`)).toBeTruthy();
+    expect(screen.getByText('This app is not connected to this account. Connect the app first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
     await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -278,11 +320,10 @@ describe('DappRequestScreen', () => {
 
     it('warns that an app-scheme answer could reach another app, and signs only once approved', async () => {
       const { env, address } = await setupWallet();
-      const account = env.container.accountService.getCurrentAccount()!;
       const sign = jest.spyOn(env.container.transactionService, 'sign');
 
       env.gno.state.balances[address] = '1000000000ugnot';
-      env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, env.container.networkService.getCurrentNetwork().id);
+      connect(env, 'exampleapp://cb');
       activate({ ...callRequest(address), method: 'sign-transaction', callback: 'exampleapp://cb' });
       await renderScreen(DappRequestScreen, { env, client: client() });
 
@@ -302,12 +343,12 @@ describe('DappRequestScreen', () => {
       const os = Platform.OS;
       const openBrowsable = jest.mocked(NativeAdenaInjectSheet!.openBrowsable).mockClear();
 
-      Platform.OS = 'android';
-
       try {
         const { env, address } = await setupWallet();
 
+        // Connected before the switch: an Android connect would bind the session to the browser, which no scan names.
         connect(env);
+        Platform.OS = 'android';
         activate({ method: 'sign-arbitrary', expiresAt: Date.now() + 600_000, params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn' } });
         await renderScreen(DappRequestScreen, { env, client: client() });
 
@@ -350,6 +391,7 @@ describe('DappRequestScreen', () => {
   it('names the unconfigured network in the error', async () => {
     const { env, address } = await setupWallet();
 
+    connect(env);
     activate(callRequest(address, 'unknown-9'));
     await renderScreen(DappRequestScreen, { env, client: client() });
 
@@ -772,6 +814,7 @@ describe('DappRequestScreen after a rejection on the Ledger', () => {
 
   beforeEach(() => {
     resetStores();
+    linked = undefined;
     openURL.mockReset().mockResolvedValue(undefined);
   });
 

@@ -10,6 +10,7 @@ import { parseRelayCallbackUrl, relayCallbackUrl } from '../../../src/relay/rela
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
+import { connectSession, TestSession } from '../../helpers/dapp-session';
 import { catchError, untilCalled } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -17,7 +18,7 @@ const ORIGIN = 'https://dapp.example.com';
 const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
 const payload = (overrides: Partial<DappRequestPayload> = {}): DappRequestPayload => ({
-  version: 1,
+  version: 2,
   id: 'req-1',
   method: 'connect',
   callback: `${ORIGIN}/cb`,
@@ -41,24 +42,23 @@ const setup = async ({ connected = true } = {}) => {
   const address = env.container.accountService.getAddress(account, network);
   const service = env.container.dappService;
 
-  if (connected) {
-    env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
-  }
+  const session = connected ? connectSession(service, `${ORIGIN}/cb`) : undefined;
 
   // Enough for the fee of every request below; approval checks the balance.
   env.gno.state.balances[address] = '1000000000ugnot';
 
   const call = (caller = address) => ({ type: '/vm.m_call', value: { caller, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } });
   const txRequest = (overrides: Partial<DappRequestPayload> = {}, params: DappRequestPayload['params'] = { messages: [call()] }) =>
-    service.parseRequestUrl(buildDappRequestUrl(payload({ method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: Date.now() + 600_000, params, ...overrides }))) as DappTransactionRequest;
+    service.parseRequestUrl(buildDappRequestUrl(payload({ method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: Date.now() + 600_000, params, ...overrides }), session)) as DappTransactionRequest;
 
-  const signRequest = (params: Record<string, unknown> = {}, overrides: Partial<DappRequestPayload> = {}) =>
+  // `using: null` sends the request without a session.
+  const signRequest = (params: Record<string, unknown> = {}, overrides: Partial<DappRequestPayload> = {}, using: TestSession | null | undefined = session) =>
     service.parseRequestUrl(buildDappRequestUrl(payload({
       method: 'sign-arbitrary',
       expiresAt: Date.now() + 600_000,
       params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn', ...params } as DappRequestPayload['params'],
       ...overrides,
-    }))) as DappSignArbitraryRequest;
+    }), using ?? undefined)) as DappSignArbitraryRequest;
 
   return { ...env, service, account, network, address, call, txRequest, signRequest };
 };
@@ -165,7 +165,11 @@ describe('DappService', () => {
       const request = service.parseRequestUrl(buildDappRequestUrl(payload({ chainId: 'onyx-1' })));
       const response = readResponse(service.approveConnect(request, service.resolveContext(request)));
 
-      expect(response).toEqual({ requestId: 'req-1', status: 'success', data: { address, publicKey: account.publicKey, chainId: 'onyx-1' } });
+      expect(response).toEqual({
+        requestId: 'req-1',
+        status: 'success',
+        data: { address, publicKey: account.publicKey, chainId: 'onyx-1', session: { id: expect.any(String), key: expect.any(String) } },
+      });
       expect(container.connectedAppService.find(ORIGIN, account.id, 'onyx-1')).toMatchObject({ name: 'Example', icon: `${ORIGIN}/icon.png` });
     });
   });
@@ -211,7 +215,7 @@ describe('DappService', () => {
       expect(await reason(signRequest({ data: '' }))).toEqual(['INVALID_REQUEST', 'Arbitrary message signing requires a non-empty message']);
       expect(await reason(signRequest({ data: 'x'.repeat(4097) }))).toEqual(['INVALID_REQUEST', 'data is over 4096 UTF-8 bytes']);
       expect((await reason(signRequest({ purpose: 'has space' })) as string[])[0]).toBe('INVALID_REQUEST');
-      expect(await reason(signRequest({}, { callback: 'exampleapp://cb' }))).toEqual(['NOT_CONNECTED', 'exampleapp: is not connected to this account. Connect the app first.']);
+      expect(await reason(signRequest({}, { callback: 'exampleapp://cb' }, null))).toEqual(['NOT_CONNECTED', 'This app is not connected to this account. Connect the app first.']);
     });
 
     it('refuses, before review, a network whose chain id verifiers reject', async () => {
@@ -225,10 +229,9 @@ describe('DappService', () => {
     });
 
     it('refuses an app without a web origin even once connected', async () => {
-      const { service, signRequest, container, account, network } = await setup();
-
-      container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
-      const error = await catchError(() => service.resolveContext(signRequest({}, { callback: 'exampleapp://cb' })));
+      const { service, signRequest } = await setup();
+      const appSession = connectSession(service, 'exampleapp://cb');
+      const error = await catchError(() => service.resolveContext(signRequest({}, { callback: 'exampleapp://cb' }, appSession)));
 
       expect(isAppError(error, AppErrorCode.INVALID_REQUEST)).toBe(true);
       expect((error as Error).message).toBe('The requesting app has no web origin, so the proof cannot be bound to a site');
@@ -446,7 +449,6 @@ describe('DappService', () => {
       expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
       expect(isAppError((results[1] as PromiseRejectedResult).reason, 'DUPLICATE_REQUEST')).toBe(true);
       expect(gno.state.broadcasts).toHaveLength(1);
-      expect(await codeOf(() => service.approveConnect(service.parseRequestUrl(buildDappRequestUrl(payload())), context))).toBe('DUPLICATE_REQUEST');
     });
 
     it('keeps a definitely failed approval retryable', async () => {
@@ -538,7 +540,7 @@ describe('DappService', () => {
 
       env.gno.state.balances[caller] = '1000000000ugnot';
 
-      env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+      const session = connectSession(service, `${ORIGIN}/cb`);
       const connect = service.parseRequestUrl(buildDappRequestUrl(payload({ expiresAt })));
       const tx = service.parseRequestUrl(buildDappRequestUrl(payload({
         id: 'req-2',
@@ -546,7 +548,7 @@ describe('DappService', () => {
         chainId: 'gnoland-1',
         expiresAt,
         params: { messages: [{ type: '/vm.m_call', value: { caller, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } }] },
-      }))) as DappTransactionRequest;
+      }), session)) as DappTransactionRequest;
       const context = service.resolveContext(tx);
       const { draft } = await service.prepareTransaction(tx, context);
 
@@ -634,7 +636,7 @@ describe('DappService', () => {
     });
 
     it('replays a broadcast result whose callback never opened', async () => {
-      const { service, txRequest, keyValueStore } = await setup();
+      const { service, txRequest, keyValueStore, account } = await setup();
       const request = txRequest();
       const context = service.resolveContext(request);
       const { draft } = await service.prepareTransaction(request, context);
@@ -643,7 +645,7 @@ describe('DappService', () => {
       expect(readResponse(service.answerDuplicate(txRequest()))).toEqual({
         requestId: 'req-1', status: 'success', data: { hash: 'HASH', height: '42', committed: expect.any(Boolean) },
       });
-      expect(new StorageProcessedDappRequestRepository(keyValueStore).get(`${ORIGIN}\nreq-1`)).toMatchObject({ state: 'done', tx: { hash: 'HASH' } });
+      expect(new StorageProcessedDappRequestRepository(keyValueStore).get(JSON.stringify([ORIGIN, 'req-1', 'deep-link', account.id]))).toMatchObject({ state: 'done', tx: { hash: 'HASH' } });
     });
 
     it('tells a second sheet the request is still being processed, without overwriting it', async () => {
@@ -694,7 +696,7 @@ describe('DappService', () => {
       const { container, txRequest, gno, account } = await setup();
       // Without the relay session check: only the processed-request scoping is under test.
       const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
-      const relayed = (topic: string, accountId: string) => ({ ...txRequest(), callbackUrl: relayCallbackUrl(topic), accountId });
+      const relayed = (topic: string, accountId: string) => ({ ...txRequest(), deepLinkSessionId: undefined, callbackUrl: relayCallbackUrl(topic), accountId });
       const viaA = relayed('a'.repeat(64), account.id);
       // The same app's session on another account reuses the id.
       const otherAccount = relayed('b'.repeat(64), 'other-account');
@@ -705,6 +707,7 @@ describe('DappService', () => {
       expect(service.isProcessed(viaA)).toBe(true);
 
       expect(service.isProcessed(otherAccount)).toBe(false);
+      // A deep link session of the same account keeps its own record.
       expect(service.isProcessed(txRequest())).toBe(false);
       expect(service.broadcastOf(otherAccount)).toBeUndefined();
       expect(parseRelayCallbackUrl(service.reject(otherAccount) ?? '')?.response).toMatchObject({ status: 'failure', error: { code: 'USER_REJECTED' } });
@@ -715,7 +718,7 @@ describe('DappService', () => {
     it('answers a request repeated after re-pairing with the first outcome instead of broadcasting again', async () => {
       const { container, txRequest, gno, account } = await setup();
       const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
-      const first = { ...txRequest(), callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
+      const first = { ...txRequest(), deepLinkSessionId: undefined, callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
       const repaired = { ...first, callbackUrl: relayCallbackUrl('c'.repeat(64)) };
       const context = service.resolveContext(first);
       const { draft } = await service.prepareTransaction(first, context);
@@ -733,7 +736,7 @@ describe('DappService', () => {
     it('refuses a relay request that reuses an id for another transaction, but not a retry of the same one', async () => {
       const { container, txRequest, account, gno } = await setup();
       const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
-      const first = { ...txRequest(), callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
+      const first = { ...txRequest(), deepLinkSessionId: undefined, callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
       const context = service.resolveContext(first);
       const { draft } = await service.prepareTransaction(first, context);
       const answerTo = (request: DappRequest) => parseRelayCallbackUrl(service.answerDuplicate(request) ?? '')?.response;
@@ -769,8 +772,8 @@ describe('DappService', () => {
       expect(guarded.isProcessed(connect('b'.repeat(64)))).toBe(false);
     });
 
-    it('keeps the origin and id key for deep links', async () => {
-      const env = await setup();
+    it('keeps the origin and id key for deep link connects', async () => {
+      const env = await setup({ connected: false });
       const request = env.service.parseRequestUrl(buildDappRequestUrl(payload()));
 
       env.service.approveConnect(request, env.service.resolveContext(request));
@@ -797,24 +800,20 @@ describe('DappService', () => {
     });
 
     it('scopes a connection to the caller package that connected', async () => {
-      const { service, txRequest, container, account, network } = await setup({ connected: false });
-      const connectUrl = buildDappRequestUrl(payload({ id: 'connect-1' }));
-      const connect = service.parseRequestUrl(connectUrl, 'com.example.wallet');
+      const { service, call, container, account, network } = await setup({ connected: false });
+      const session = connectSession(service, `${ORIGIN}/cb`, 'com.example.wallet');
+      const tx = (id: string, callerPackage?: string) => service.parseRequestUrl(buildDappRequestUrl(payload({
+        id, method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: Date.now() + 600_000, params: { messages: [call()] },
+      }), session), callerPackage);
 
-      service.approveConnect(connect, service.resolveContext(connect));
-      const sameCaller = { ...txRequest({ id: 'tx-1' }), callerPackage: 'com.example.wallet' };
-      const otherCaller = { ...txRequest({ id: 'tx-2' }), callerPackage: 'com.evil.app' };
-      const noCaller = txRequest({ id: 'tx-3' });
-
-      expect(() => service.resolveContext(sameCaller)).not.toThrow();
-      expect(await codeOf(() => service.resolveContext(otherCaller))).toBe('NOT_CONNECTED');
-      expect(await codeOf(() => service.resolveContext(noCaller))).toBe('NOT_CONNECTED');
+      expect(() => service.resolveContext(tx('tx-1', 'com.example.wallet'))).not.toThrow();
+      expect(await codeOf(() => service.resolveContext(tx('tx-2', 'com.evil.app')))).toBe('NOT_CONNECTED');
+      expect(await codeOf(() => service.resolveContext(tx('tx-3')))).toBe('NOT_CONNECTED');
       expect(container.connectedAppService.find(ORIGIN, account.id, network.id, 'com.example.wallet')).toMatchObject({ callerPackage: 'com.example.wallet' });
     });
   });
 
   describe('signed transaction delivery', () => {
-    const APP_ORIGIN = 'exampleapp:';
     const APP_CALLBACK = 'exampleapp://cb';
 
     // A connected app-scheme dApp; `callerPackage` is the Android launcher that connected it (none on iOS).
@@ -827,15 +826,20 @@ describe('DappService', () => {
         undefined, Date.now, () => undefined, undefined, pinned,
       );
 
-      env.container.connectedAppService.touch(APP_ORIGIN, { name: 'Example' }, env.account.id, env.network.id, callerPackage);
-
-      const appTx = (overrides: Partial<DappRequestPayload> = {}, caller = callerPackage) => {
-        const request = env.txRequest({ method: 'sign-transaction', callback: APP_CALLBACK, ...overrides });
-
-        return (caller ? { ...request, callerPackage: caller } : request) as DappTransactionRequest;
+      let session = connectSession(service, APP_CALLBACK, callerPackage);
+      const adopt = (next: TestSession): void => {
+        session = next;
       };
+      const appTx = (overrides: Partial<DappRequestPayload> = {}, caller = callerPackage) => service.parseRequestUrl(buildDappRequestUrl(payload({
+        method: 'sign-transaction',
+        callback: APP_CALLBACK,
+        chainId: 'gnoland-1',
+        expiresAt: Date.now() + 600_000,
+        params: { messages: [env.call()] },
+        ...overrides,
+      }), session), caller) as DappTransactionRequest;
 
-      return { ...env, service, pinned, appTx };
+      return { ...env, service, pinned, appTx, adopt };
     };
 
     it('flags, for review, a signed transaction whose answer is not pinned, and signs once approved', async () => {
@@ -901,11 +905,16 @@ describe('DappService', () => {
     });
 
     it('flags and re-checks a sign-arbitrary answer: its signature is bound to the dApp origin', async () => {
-      const { container, service, signRequest, pinned, account, network } = await setupApp('com.android.chrome');
+      const { container, service, pinned, address } = await setupApp('com.android.chrome');
       const signArbitrary = jest.spyOn(container.transactionService, 'signArbitrary');
-      const fromBrowser = (id: string) => ({ ...signRequest({}, { id }), callerPackage: 'com.android.chrome' }) as DappSignArbitraryRequest;
+      const session = connectSession(service, `${ORIGIN}/cb`, 'com.android.chrome');
+      const fromBrowser = (id: string) => service.parseRequestUrl(buildDappRequestUrl(payload({
+        id,
+        method: 'sign-arbitrary',
+        expiresAt: Date.now() + 600_000,
+        params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn' },
+      }), session), 'com.android.chrome') as DappSignArbitraryRequest;
 
-      container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id, 'com.android.chrome');
       const warned = fromBrowser('sign-1');
       const warnedContext = service.resolveContext(warned);
 
@@ -944,13 +953,15 @@ describe('DappService', () => {
     });
 
     it('pins only https and relay answers without a platform check', async () => {
-      const { container, txRequest, account } = await setup();
+      const { container, txRequest, account, call, service: connecting } = await setup();
+      const appSession = connectSession(connecting, APP_CALLBACK, 'com.example.dapp');
       const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
       const https = txRequest({ method: 'sign-transaction', callback: 'HTTPS://dapp.example.com/cb' });
-      const relay = { ...txRequest({ id: 'req-2', method: 'sign-transaction' }), callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
+      const relay = { ...txRequest({ id: 'req-2', method: 'sign-transaction' }), deepLinkSessionId: undefined, callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
 
-      container.connectedAppService.touch(APP_ORIGIN, { name: 'Example' }, account.id, container.networkService.getCurrentNetwork().id, 'com.example.dapp');
-      const app = { ...txRequest({ id: 'req-3', method: 'sign-transaction', callback: APP_CALLBACK }), callerPackage: 'com.example.dapp' };
+      const app = connecting.parseRequestUrl(buildDappRequestUrl(payload({
+        id: 'req-3', method: 'sign-transaction', callback: APP_CALLBACK, chainId: 'gnoland-1', expiresAt: Date.now() + 600_000, params: { messages: [call()] },
+      }), appSession), 'com.example.dapp');
 
       expect(service.resolveContext(https).unprotectedCallback).toBeUndefined();
       expect(service.resolveContext(relay).unprotectedCallback).toBeUndefined();
@@ -963,12 +974,15 @@ describe('DappService', () => {
     });
 
     it('does not flag connect or sign-and-broadcast: their answers hold no signature', async () => {
-      const { service, appTx } = await setupApp();
+      const { service, appTx, adopt } = await setupApp();
       const connect = service.parseRequestUrl(buildDappRequestUrl(payload({ id: 'connect-1', callback: APP_CALLBACK })));
       const connectContext = service.resolveContext(connect);
 
       expect(connectContext.unprotectedCallback).toBeUndefined();
-      expect(readResponse(service.approveConnect(connect, connectContext)).data).not.toHaveProperty('signedTx');
+      const connected = readResponse(service.approveConnect(connect, connectContext)).data;
+
+      expect(connected).not.toHaveProperty('signedTx');
+      adopt(connected.session);
 
       const broadcast = appTx({ id: 'tx-2', method: 'sign-and-broadcast' });
       const context = service.resolveContext(broadcast);

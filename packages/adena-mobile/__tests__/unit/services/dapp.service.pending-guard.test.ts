@@ -2,7 +2,9 @@ import { AppError, AppErrorCode, isAppError } from '../../../src/core/errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
+import { StorageDeepLinkSessionRepository } from '../../../src/repositories/deep-link-session.repository';
 import { DAPP_SETTLE_TIMEOUT_MS, DappService } from '../../../src/services/dapp.service';
+import { connectSession } from '../../helpers/dapp-session';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -27,14 +29,19 @@ const setup = async () => {
   const address = env.container.accountService.getAddress(account, network);
   const service = env.container.dappService;
 
-  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+  let session = connectSession(service, `${ORIGIN}/cb`);
+  // A connect for the account selected now.
+  const reconnect = (): void => {
+    session = connectSession(service, `${ORIGIN}/cb`);
+  };
+
   // Approval checks the fee-token balance.
   env.gno.state.balances[address] = '1000000000ugnot';
 
   const call = (caller = address) => ({ type: '/vm.m_call', value: { caller, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } });
   const txRequest = (overrides: Partial<DappRequestPayload> = {}, params: DappRequestPayload['params'] = { messages: [call()] }) =>
     service.parseRequestUrl(buildDappRequestUrl({
-      version: 1,
+      version: 2,
       id: 'req-1',
       method: 'sign-and-broadcast',
       callback: `${ORIGIN}/cb`,
@@ -43,9 +50,9 @@ const setup = async () => {
       expiresAt: Date.now() + 600_000,
       params,
       ...overrides,
-    })) as DappTransactionRequest;
+    }, session)) as DappTransactionRequest;
 
-  return { ...env, service, account, network, address, call, txRequest };
+  return { ...env, service, account, network, address, call, txRequest, reconnect };
 };
 
 describe('DappService once an earlier broadcast is settled', () => {
@@ -157,11 +164,11 @@ describe('DappService once an earlier broadcast is settled', () => {
   });
 
   it('does not block another account', async () => {
-    const { container, service, gno, txRequest } = await unknownOutcome();
+    const { container, service, gno, txRequest, reconnect } = await unknownOutcome();
     const second = await container.accountService.createAccount(container.accountService.getKeyAccounts()[0].keyringId, 'HD_WALLET');
 
     container.accountService.selectAccount(second.id);
-    container.connectedAppService.touch(ORIGIN, { name: 'Example' }, second.id, container.networkService.getCurrentNetwork().id);
+    reconnect();
     const address = container.accountService.getAddress(second, container.networkService.getCurrentNetwork());
 
     gno.state.balances[address] = '1000000000ugnot';
@@ -290,7 +297,8 @@ describe('DappService while it settles earlier txs before signing', () => {
   const approvalWith = async (assertActive: () => void = () => undefined) => {
     const env = await setup();
     let clock = Date.now();
-    const service = new DappService(env.container.networkService, env.container.accountService, env.container.transactionService, env.container.connectedAppService, undefined, () => clock, assertActive);
+    const service = new DappService(env.container.networkService, env.container.accountService, env.container.transactionService, env.container.connectedAppService, undefined, () => clock, assertActive, undefined, undefined, undefined,
+      new StorageDeepLinkSessionRepository(env.keyValueStore));
     const request = env.txRequest({ expiresAt: clock + 60_000 });
     const context = service.resolveContext(request);
     const { draft } = await service.prepareTransaction(request, context);

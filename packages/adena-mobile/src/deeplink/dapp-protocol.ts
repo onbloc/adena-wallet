@@ -2,15 +2,26 @@ import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode } from '../core/errors';
 import { DappMethod, DappRequest, DappResponse } from '../domain/dapp';
 import { decodeBase64Url, encodeBase64Url } from './base64url';
+import { computeRequestMac } from './request-mac';
 
 /**
- * Deep link protocol v1
+ * Deep link protocol v2
  *
- * Request:  adena://request?payload=<base64url(JSON RequestPayload)>
+ * Request:  adena://request?payload=<base64url(JSON RequestPayload)>&session=<id>&mac=<base64url>
  * Response: <callback>?response=<base64url(JSON DappResponse)>
  *
- * callback may be left out of sign-and-broadcast only. dapp.url (https) is then required and stands in as
- * the origin; the wallet answers nobody and opens the transaction in the app instead.
+ * connect takes no session or mac. Its success answer carries data.session = { id, key } (16 and 32 random bytes,
+ * base64url). Every other request names that session and sends mac = base64url(HMAC-SHA256(key bytes, the payload
+ * query value after percent-decoding, as UTF-8)). The origin and account are the session's: a callback must be on
+ * the same origin, and on Android the request must be launched by the same app. A request that cannot be verified
+ * is answered NOT_CONNECTED. A new connect replaces the session; disconnecting the app ends it.
+ *
+ * On Android an https connect is refused (INVALID_REQUEST) without a default browser, or when another app than it
+ * launched the request: the answer could not reach the requester. A connect whose answer cannot be opened is undone.
+ * With no launching package (QR) it is bound to the default browser; an app-scheme one stays unbound (recipient unknown).
+ *
+ * callback may be left out of sign-and-broadcast only: the wallet then answers nobody and opens the transaction in
+ * the app. dapp.url is shown as metadata and never stands in as the origin.
  *
  * expiresAt (ms since epoch) is optional for connect. Transaction requests must set it, at most
  * APP_CONFIG.dappRequestTtlMs (24 h) after the wallet receives them; otherwise INVALID_REQUEST.
@@ -20,13 +31,14 @@ import { decodeBase64Url, encodeBase64Url } from './base64url';
  * into the signed document.
  *
  * Any installed app can register an app scheme, so on Android an app-scheme answer goes to the package that launched
- * the request (the one that connected) when that package opens it. On Android a sign-transaction or sign-arbitrary
- * answer to an https callback is warned about (intent resolution does not verify the recipient) and opens only in the
- * resolved default browser, never in another app (not delivered without one). Otherwise (an app scheme on iOS, QR,
- * an Android launcher that does not open the scheme or that Adena cannot see) such a signed answer is warned about
- * before approval and then opened by any handler.
+ * the request (the one that connected) when that package opens it. On Android an https connect answer (it carries the
+ * session key) and a sign-transaction or sign-arbitrary answer to an https callback open only in the resolved default
+ * browser, never in another app (not delivered without one); the signed ones are also warned about, since intent
+ * resolution does not verify the recipient. Otherwise (an app scheme on iOS, QR, an Android launcher that does not
+ * open the scheme or that Adena cannot see) a signed answer is warned about before approval and then opened by any
+ * handler.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const REQUEST_HOST = 'request';
 
 const METHODS: DappMethod[] = Object.values(DappMethod);
@@ -140,6 +152,11 @@ export const parseDappRequestUrl = (url: string, now: number = Date.now()): Dapp
     return invalid('payload is not valid base64url JSON');
   }
 
+  // Only deep links are versioned here; the relay has its own protocol version.
+  if (payload && typeof payload === 'object' && payload.version !== PROTOCOL_VERSION) {
+    invalid('Unsupported protocol version');
+  }
+
   return parseDappRequestPayload(payload, { now });
 };
 
@@ -154,10 +171,6 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
     invalid('payload must be an object');
   }
 
-  if (payload.version !== PROTOCOL_VERSION) {
-    invalid(`Unsupported protocol version ${String(payload.version)}`);
-  }
-
   if (!METHODS.includes(payload.method)) {
     invalid(`Unsupported method ${String(payload.method)}`);
   }
@@ -169,10 +182,8 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
     invalid('callback is required');
   }
 
-  const origin = knownOrigin
-    ?? (callbackUrl
-      ? getCallbackOrigin(callbackUrl)
-      : dappUrl?.toLowerCase().startsWith('https:') ? getCallbackOrigin(dappUrl) : invalid('dapp.url must be an https URL when callback is omitted'));
+  // Self-declared until DappService verifies the session; empty without a callback, when only a session names it.
+  const origin = knownOrigin ?? (callbackUrl ? getCallbackOrigin(callbackUrl) : '');
   const expiresAt = typeof payload.expiresAt === 'number' ? payload.expiresAt : undefined;
 
   if (expiresAt !== undefined && expiresAt < now) {
@@ -248,8 +259,14 @@ export const buildCallbackUrl = (callbackUrl: string, response: DappResponse): s
   return `${withoutHash}${separator}response=${encoded}${hash !== undefined ? `#${hash}` : ''}`;
 };
 
-// Test and SDK helper: builds a request link from a payload.
-export const buildDappRequestUrl = (payload: RequestPayload): string =>
-  `${APP_CONFIG.deepLinkScheme}://${REQUEST_HOST}?payload=${encodeURIComponent(encodeBase64Url(JSON.stringify(payload)))}`;
+// Test and SDK helper: builds a request link from a payload, signed when a connect session is given.
+export const buildDappRequestUrl = (payload: RequestPayload, session?: { id: string; key: string }): string => {
+  const encoded = encodeBase64Url(JSON.stringify(payload));
+  const auth = session
+    ? `&session=${encodeURIComponent(session.id)}&mac=${computeRequestMac(session.key, encoded)}`
+    : '';
+
+  return `${APP_CONFIG.deepLinkScheme}://${REQUEST_HOST}?payload=${encodeURIComponent(encoded)}${auth}`;
+};
 
 export type { RequestPayload as DappRequestPayload };

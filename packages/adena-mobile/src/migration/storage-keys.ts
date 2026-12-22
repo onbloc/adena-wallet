@@ -21,6 +21,7 @@ export const StorageKey = {
   BACKUP_REQUIRED: 'backup.required',
   NOTIFICATIONS: 'notifications',
   RELAY: 'relay',
+  DEEP_LINK_SESSIONS: 'deep-link-sessions',
 } as const;
 
 export type StorageKey = (typeof StorageKey)[keyof typeof StorageKey];

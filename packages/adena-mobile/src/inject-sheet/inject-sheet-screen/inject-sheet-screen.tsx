@@ -86,7 +86,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
   const [focusRequest, setFocusRequest] = useState(0);
   const passwordRef = useRef<TextInputInstance>(null);
   const [done, setDone] = useState(false);
-  const [undelivered, setUndelivered] = useState(false);
+  const [undelivered, setUndelivered] = useState<'answer' | 'connect'>();
   const biometricMode = Boolean(biometricLabel) && !usePassword;
 
   // Focus follows the switch to the password, once the field is rendered.
@@ -166,7 +166,12 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       : parsed.duplicate
         ? { title: 'Request already handled', description: 'Adena already received this request. Close to send its status back to the app.' }
         : undelivered
-          ? { title: 'Response not delivered', description: 'Adena could not open the app to return the response. Go back to the app and try again.' }
+          ? {
+              title: 'Response not delivered',
+              description: undelivered === 'connect'
+                ? 'Adena could not open the app to return the response, so the connection did not complete. Go back to the app and connect again.'
+                : 'Adena could not open the app to return the response. Go back to the app and try again.',
+            }
           : done
             ? { title: 'Response sent', description: 'You can return to the app.' }
             : undefined;
@@ -194,12 +199,16 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       }
     : undefined;
 
-  const answer = (callbackUrl: string | null, pinnedOnly = false): void => {
+  const answer = (callbackUrl: string | null, pinnedOnly = false, connected?: DappRequest): void => {
     session.done = true;
     finishSheet(session.token, callbackUrl, pinnedOnly).then((delivered) => {
       if (!delivered) {
+        if (connected) {
+          dappService.undoConnect(connected);
+        }
+
         setDone(true);
-        setUndelivered(true);
+        setUndelivered(connected ? 'connect' : 'answer');
       }
     });
   };
@@ -244,7 +253,11 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       setPassword('');
       setDone(true);
       // A signed answer reviewed without a warning must reach the launching package only, as it did at review.
-      answer(answered, Boolean(request && deliversPinnedOnly(request, context?.unprotectedCallback)));
+      answer(
+        answered,
+        Boolean(request && deliversPinnedOnly(request, context?.unprotectedCallback)),
+        request?.method === DappMethod.CONNECT ? request : undefined,
+      );
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.

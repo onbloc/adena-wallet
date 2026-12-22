@@ -11,12 +11,14 @@ import {
   buildDappRequestUrl,
   DappRequestPayload,
   getCallbackOrigin,
+  getQueryParam,
   isDappRequestUrl,
   parseDappRequestPayload,
   parseDappRequestUrl,
   PROTOCOL_VERSION,
   REQUEST_HOST,
 } from '../../../src/deeplink/dapp-protocol';
+import { computeRequestMac } from '../../../src/deeplink/request-mac';
 import { DappMethod, DappResponseStatus } from '../../../src/domain/dapp';
 import { PROCESSED_REQUEST_TTL_MS } from '../../../src/repositories/processed-dapp-request.repository';
 
@@ -60,7 +62,7 @@ const expectInvalid = (fn: () => unknown, message?: string | RegExp, code: AppEr
 
 describe('constants', () => {
   it('exposes protocol constants', () => {
-    expect(PROTOCOL_VERSION).toBe(1);
+    expect(PROTOCOL_VERSION).toBe(2);
     expect(REQUEST_HOST).toBe('request');
   });
 });
@@ -213,7 +215,7 @@ describe('parseDappRequestUrl', () => {
     expectInvalid(() => parseDappRequestUrl(rawUrl(value)), 'payload must be an object');
   });
 
-  it.each([0, 2, '1', undefined])('rejects protocol version %p', (version) => {
+  it.each([0, 1, '2', undefined])('rejects protocol version %p', (version) => {
     expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), version })), /Unsupported protocol version/);
   });
 
@@ -238,18 +240,17 @@ describe('parseDappRequestUrl', () => {
     expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(connect({ callback: 'javascript:alert(1)' })), NOW), 'callback must use https or an app scheme');
   });
 
-  it('lets sign-and-broadcast leave the callback out, with dapp.url as the origin', () => {
+  it('lets sign-and-broadcast leave the callback out, taking no origin from dapp.url', () => {
     for (const callback of [undefined, '']) {
       const request = parseDappRequestUrl(rawUrl({ ...sign({ dapp: { name: 'Example', url: 'https://App.Example.com/swap' } }), callback }), NOW);
 
       expect(request.callbackUrl).toBeUndefined();
-      expect(request.callbackOrigin).toBe('https://app.example.com');
+      expect(request.callbackOrigin).toBe('');
     }
 
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign(), callback: undefined }), NOW), 'dapp.url must be an https URL when callback is omitted');
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign({ dapp: { name: 'x', url: 'http://app.example.com' } }), callback: undefined }), NOW), /dapp.url must be an https URL/);
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign({ method: DappMethod.SIGN_TRANSACTION, dapp: { name: 'x', url: 'https://app.example.com' } }), callback: undefined }), NOW), 'callback is required');
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect({ dapp: { name: 'x', url: 'https://app.example.com' } }), callback: '' }), NOW), 'callback is required');
+    expect(parseDappRequestUrl(rawUrl({ ...sign(), callback: undefined }), NOW).callbackOrigin).toBe('');
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign({ method: DappMethod.SIGN_TRANSACTION }), callback: undefined }), NOW), 'callback is required');
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), callback: '' }), NOW), 'callback is required');
   });
 
   it('validates transaction params', () => {
@@ -259,6 +260,15 @@ describe('parseDappRequestUrl', () => {
     expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign(), params: { messages: [], memo: 'm'.repeat(1025) } }), NOW), /params.memo must be/);
     expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign(), params: { messages: [], gasWanted: 100 } }), NOW), /params.gasWanted must be/);
     expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign(), params: { messages: [], gasFee: 'f'.repeat(65) } }), NOW), /params.gasFee must be/);
+  });
+
+  it('appends the session and a MAC of the payload value when built for a session', () => {
+    const session = { id: 'session-id', key: encodeBase64Url('k'.repeat(32)) };
+    const url = buildDappRequestUrl(sign(), session);
+
+    expect(getQueryParam(url, 'session')).toBe('session-id');
+    expect(getQueryParam(url, 'mac')).toBe(computeRequestMac(session.key, getQueryParam(url, 'payload')!));
+    expect(buildDappRequestUrl(sign())).not.toMatch(/session=|mac=/);
   });
 
   it('keeps unicode metadata', () => {
