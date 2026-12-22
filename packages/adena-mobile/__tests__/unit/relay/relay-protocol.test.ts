@@ -8,6 +8,8 @@ import {
   parseRelayPairingUrl,
   parseRelayProposal,
   relayCallbackUrl,
+  responseTtl,
+  sessionDeleteTtl,
 } from '../../../src/relay/relay-protocol';
 
 const NOW = 1_765_000_000_000;
@@ -27,10 +29,10 @@ describe('pairing links', () => {
     expect(parseRelayPairingUrl(url, NOW)).toEqual({ key: KEY, topic: relayTopicOf(KEY), peerPublicKey: PEER, expiresAt: NOW + 60_000 });
   });
 
-  it('accepts a code from a clock running up to 2 minutes ahead, capped at 10 minutes', () => {
-    const url = pairingUrl(`v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW + 12 * 60_000}`);
+  it('accepts a code from a clock running up to 5 minutes ahead, capped at 5 minutes', () => {
+    const url = pairingUrl(`v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW + 10 * 60_000}`);
 
-    expect(parseRelayPairingUrl(url, NOW).expiresAt).toBe(NOW + 10 * 60_000);
+    expect(parseRelayPairingUrl(url, NOW).expiresAt).toBe(NOW + 5 * 60_000);
   });
 
   it('accepts only the exact pair host', () => {
@@ -45,8 +47,8 @@ describe('pairing links', () => {
     ['a short key', `v=1&key=${Buffer.alloc(16).toString('base64url')}&${PUB}&expiresAt=${NOW + 1000}`, 'key must be 32 bytes'],
     ['no dApp public key', `v=1&key=${KEY_PARAM}&expiresAt=${NOW + 1000}`, 'pub is missing'],
     ['a low-order dApp public key', `v=1&key=${KEY_PARAM}&pub=${LOW_ORDER}&expiresAt=${NOW + 1000}`, 'pub is not a usable X25519 key'],
-    ['a deadline too far ahead', `v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW + 12 * 60_000 + 1}`, 'expiresAt must be within 10 minutes'],
-    ['no deadline', `v=1&key=${KEY_PARAM}&${PUB}`, 'expiresAt must be within 10 minutes'],
+    ['a deadline too far ahead', `v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW + 10 * 60_000 + 1}`, 'expiresAt must be within 5 minutes'],
+    ['no deadline', `v=1&key=${KEY_PARAM}&${PUB}`, 'expiresAt must be within 5 minutes'],
     ['an expired code', `v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW - 1}`, 'This QR code has expired'],
   ])('rejects %s', (_, params, message) => {
     expect(() => parseRelayPairingUrl(pairingUrl(params), NOW)).toThrow(message);
@@ -75,7 +77,7 @@ describe('pairing proposals', () => {
   });
 
   it('caps the deadline at the pairing lifetime', () => {
-    expect(parseRelayProposal({ ...proposal, expiresAt: NOW + 3_600_000 }, NOW).expiresAt).toBe(NOW + 10 * 60_000);
+    expect(parseRelayProposal({ ...proposal, expiresAt: NOW + 3_600_000 }, NOW).expiresAt).toBe(NOW + 5 * 60_000);
   });
 
   it.each([
@@ -88,6 +90,35 @@ describe('pairing proposals', () => {
     ['not an object', 'proposal', 'message must be an object'],
   ])('rejects %s', (_, body, message) => {
     expect(() => parseRelayProposal(body, NOW)).toThrow(message);
+  });
+});
+
+describe('session_delete lifetime', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it.each([
+    ['a whole session', 7 * DAY, 604800],
+    ['no more than the relay allows', 8 * DAY, 604800],
+    ['no more than the relay allows once the clock skew is added', 7 * DAY - 299_000, 604800],
+    ['the clock skew on top of the session', DAY, 86700],
+    ['a part second, rounded up', DAY - 999, 86700],
+    ['the clock skew past a session about to expire', 3000, 303],
+  ])('keeps %s', (_, left, ttl) => {
+    expect(sessionDeleteTtl(NOW + left, NOW)).toBe(ttl);
+  });
+});
+
+describe('response lifetime', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it.each([
+    ['5 minutes without a request deadline', undefined, 300],
+    ['at least 5 minutes past the deadline', NOW - 60_000, 300],
+    ['until the request expires plus the clock skew, rounded up', NOW + 600_001, 901],
+    ['a day and the clock skew for the longest request', NOW + DAY, 86700],
+    ['no more than the relay allows', NOW + 8 * DAY, 604800],
+  ])('keeps %s', (_, expiresAt, ttl) => {
+    expect(responseTtl(expiresAt, NOW)).toBe(ttl);
   });
 });
 

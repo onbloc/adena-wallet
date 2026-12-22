@@ -27,6 +27,8 @@ import {
   RelayPairing,
   RelayProposal,
   RelayTtl,
+  responseTtl,
+  sessionDeleteTtl,
 } from '../relay/relay-protocol';
 import { RelayOutboxEntry, RelaySession, RelaySessionRepository } from '../repositories/relay-session.repository';
 import { randomBytes } from '../utils/id';
@@ -110,7 +112,7 @@ interface PendingPairing {
 export type RelayRequestHandler = (request: DappRequest) => boolean;
 
 // 'retry' when the request could not be queued yet; queued requests await the user, refused ones are answered at once.
-type SessionOutcome = 'done' | 'retry' | { queued: DappRequest } | { refused: DappResponse };
+type SessionOutcome = 'done' | 'retry' | { queued: DappRequest } | { refused: DappResponse; expiresAt?: number };
 
 // Beyond the cap, refusals go first so they never push out the result of a signature or broadcast.
 const capOutbox = (entries: RelayOutboxEntry[]): RelayOutboxEntry[] => {
@@ -130,7 +132,7 @@ export class RelayService {
   private readonly pairings = new Map<string, PendingPairing>();
   private readonly handled: string[] = [];
   // Queued requests are acked once answered, so a restart before the user decides gets them again.
-  private readonly unacked = new Map<string, string>();
+  private readonly unacked = new Map<string, { messageId: string; expiresAt?: number }>();
   // Outbox entries being sent right now, so overlapping retries do not double-publish.
   private readonly sending = new Set<string>();
   private readonly listeners = new Set<() => void>();
@@ -274,10 +276,12 @@ export class RelayService {
 
     // An answer the relay would refuse is replaced by one it accepts, rather than retried for good.
     const fits = sealedRelayLength({ type: RelayMessageType.RESPONSE, id: response.requestId, response }) <= RELAY_MAX_MESSAGE_CHARS;
+    const expiresAt = this.unacked.get(ackKey(topic, response.requestId))?.expiresAt;
     const entry = {
       topic,
       response: fits ? response : failure(response.requestId, new AppError(AppErrorCode.INVALID_REQUEST, ANSWER_TOO_LARGE_MESSAGE)),
       createdAt: this.now(),
+      ...(expiresAt === undefined ? {} : { expiresAt }),
     };
 
     this.storeAnswer(entry);
@@ -395,7 +399,7 @@ export class RelayService {
 
   private receive({ topic, messageId, message }: RelayInboundMessage): void {
     if (this.handled.includes(messageId)) {
-      const waiting = [...this.unacked].find(([, id]) => id === messageId)?.[0];
+      const waiting = [...this.unacked].find(([, item]) => item.messageId === messageId)?.[0];
 
       // A request still waiting for the user is acked when answered; one already answered gets its answer again.
       if (waiting === undefined) {
@@ -435,7 +439,7 @@ export class RelayService {
           this.client?.ack(topic, messageId);
         }
         else {
-          this.unacked.set(ackKey(topic, requestId), messageId);
+          this.unacked.set(ackKey(topic, requestId), { messageId });
         }
 
         this.retryAnswers();
@@ -466,11 +470,11 @@ export class RelayService {
             this.client?.ack(topic, messageId);
           }
           else {
-            this.unacked.set(ackKey(topic, outcome.queued.requestId), messageId);
+            this.unacked.set(ackKey(topic, outcome.queued.requestId), { messageId, expiresAt: outcome.queued.expiresAt });
           }
         }
         else {
-          this.refuse(session, messageId, outcome.refused);
+          this.refuse(session, messageId, outcome.refused, outcome.expiresAt);
         }
 
         return;
@@ -579,14 +583,14 @@ export class RelayService {
     if (!this.requestHandler(request)) {
       const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Too many requests are waiting in Adena. Try again later.');
 
-      return { refused: failure(request.requestId, busy) };
+      return { refused: failure(request.requestId, busy), expiresAt: request.expiresAt };
     }
 
     return { queued: request };
   }
 
   // A refusal goes through the outbox like any answer, so the request is acked only once the refusal is sent.
-  private refuse(session: RelaySession, messageId: string, response: DappResponse): void {
+  private refuse(session: RelaySession, messageId: string, response: DappResponse, expiresAt?: number): void {
     const key = ackKey(session.topic, response.requestId);
 
     // A request with this id still waits for the user; its answer covers this one.
@@ -601,9 +605,9 @@ export class RelayService {
       return;
     }
 
-    const entry = { topic: session.topic, response, createdAt: this.now(), refused: true };
+    const entry = { topic: session.topic, response, createdAt: this.now(), ...(expiresAt === undefined ? {} : { expiresAt }), refused: true };
 
-    this.unacked.set(key, messageId);
+    this.unacked.set(key, { messageId });
 
     if (this.storeAnswer(entry) && !this.waitForRetry()) {
       this.deliverAnswer(session, entry).catch(() => undefined);
@@ -682,7 +686,7 @@ export class RelayService {
     this.sending.add(key);
 
     try {
-      await this.send(session, { type: RelayMessageType.RESPONSE, id: entry.response.requestId, response: entry.response }, RelayTtl.RESPONSE);
+      await this.send(session, { type: RelayMessageType.RESPONSE, id: entry.response.requestId, response: entry.response }, responseTtl(entry.expiresAt, this.now()));
       this.repository.saveOutbox(this.otherAnswers(entry.topic, entry.response.requestId));
       this.ackRequest(entry.topic, entry.response.requestId);
       this.retryDelay = RATE_LIMIT_RETRY_MS;
@@ -806,16 +810,23 @@ export class RelayService {
   }
 
   private ackRequest(topic: string, requestId: string): void {
-    const messageId = this.unacked.get(ackKey(topic, requestId));
+    const waiting = this.unacked.get(ackKey(topic, requestId));
 
-    if (messageId) {
+    if (waiting) {
       this.unacked.delete(ackKey(topic, requestId));
-      this.client?.ack(topic, messageId);
+      this.client?.ack(topic, waiting.messageId);
     }
   }
 
+  // An expired session gets no notice: the dApp ends it by itself, at most the clock skew later.
   private sendSessionDelete(session: RelaySession): Promise<void> {
-    return this.send(session, { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomBytes(16)) }, RelayTtl.SESSION_DELETE);
+    const now = this.now();
+
+    if (session.expiresAt <= now) {
+      return Promise.resolve();
+    }
+
+    return this.send(session, { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomBytes(16)) }, sessionDeleteTtl(session.expiresAt, now));
   }
 
   private send(session: RelaySession, body: Record<string, unknown>, ttl: number): Promise<void> {
