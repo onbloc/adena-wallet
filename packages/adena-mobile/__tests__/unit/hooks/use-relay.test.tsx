@@ -62,7 +62,7 @@ describe('useRelay', () => {
     await render();
 
     expect(relayService.start).toHaveBeenCalledTimes(1);
-    expect(handler?.(REQUEST)).toBe(true);
+    expect(handler?.(REQUEST)).toBe('queued');
     expect(useDappRequestStore.getState().queue).toEqual([REQUEST]);
 
     await act(async () => appStateListener('inactive'));

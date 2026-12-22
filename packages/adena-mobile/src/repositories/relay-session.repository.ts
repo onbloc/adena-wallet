@@ -20,6 +20,8 @@ export interface RelayOutboxEntry {
   createdAt: number;
   // Set for a request refused on arrival (invalid, or the queue was full); evicted first when the outbox is full.
   refused?: boolean;
+  // Content of the answered request, to tell a reused id apart; absent on refusals.
+  digest?: string;
 }
 
 interface RelayDocument {

@@ -84,6 +84,9 @@ export type DappRequest = DappConnectRequest | DappTransactionRequest | DappSign
 export const isDappTransactionRequest = (request: DappRequest): request is DappTransactionRequest =>
   request.method === DappMethod.SIGN_TRANSACTION || request.method === DappMethod.SIGN_AND_BROADCAST;
 
+// What queueing a request did; 'conflict' is an id already waiting with other content.
+export type EnqueueResult = 'queued' | 'full' | 'conflict';
+
 export interface DappResponse {
   requestId: string;
   status: DappResponseStatus;

@@ -198,7 +198,7 @@ describe('RelayService', () => {
       type: 'request', id, method: 'sign-transaction', chainId: 'test', expiresAt: NOW + 1000, params: { messages: [] },
     });
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.deliver(sessionTopic, 'm1', request('r1'));
     expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { error: { code: 'REQUEST_IN_PROGRESS' } } });
     await Promise.resolve();

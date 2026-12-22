@@ -111,7 +111,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
       finish();
       showToast('Connecting to the app…', 'info');
       relayService.pair(pairingUrl).then((request) => {
-        if (!useDappRequestStore.getState().enqueue(request)) {
+        if (useDappRequestStore.getState().enqueue(request) === 'full') {
           showToast('Too many pending requests. Try again later.', 'error');
         }
       }, (pairingError) => {
@@ -128,7 +128,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     if (requestUrl) {
       finish();
 
-      if (!useDappRequestStore.getState().enqueue(requestUrl)) {
+      if (useDappRequestStore.getState().enqueue(requestUrl) === 'full') {
         showToast('Too many pending requests. Try again later.', 'error');
       }
 

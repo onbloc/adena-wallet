@@ -4,7 +4,8 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { DappRequestPayload, MAX_REQUEST_ID_LENGTH, parseDappRequestPayload } from '../deeplink/dapp-protocol';
-import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest } from '../domain/dapp';
+import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest, EnqueueResult } from '../domain/dapp';
+import { contentDigest, REUSED_ID_ERROR } from '../domain/request-content';
 import { RelayClient, RelayClientErrorCode, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
 import {
   createRelayKeyPair,
@@ -106,11 +107,10 @@ interface PendingPairing {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-// Returns false when the request could not be queued.
-export type RelayRequestHandler = (request: DappRequest) => boolean;
+export type RelayRequestHandler = (request: DappRequest) => EnqueueResult;
 
 // 'retry' when the request could not be queued yet; queued requests await the user, refused ones are answered at once.
-type SessionOutcome = 'done' | 'retry' | { queued: DappRequest } | { refused: DappResponse };
+type SessionOutcome = 'done' | 'retry' | { reused: string } | { queued: DappRequest } | { refused: DappResponse };
 
 // Beyond the cap, refusals go first so they never push out the result of a signature or broadcast.
 const capOutbox = (entries: RelayOutboxEntry[]): RelayOutboxEntry[] => {
@@ -131,6 +131,8 @@ export class RelayService {
   private readonly handled: string[] = [];
   // Queued requests are acked once answered, so a restart before the user decides gets them again.
   private readonly unacked = new Map<string, string>();
+  // Content of queued requests by topic and id, stored with their answers.
+  private readonly digests = new Map<string, string>();
   // Outbox entries being sent right now, so overlapping retries do not double-publish.
   private readonly sending = new Set<string>();
   private readonly listeners = new Set<() => void>();
@@ -279,10 +281,12 @@ export class RelayService {
 
     // An answer the relay would refuse is replaced by one it accepts, rather than retried for good.
     const fits = sealedRelayLength({ type: RelayMessageType.RESPONSE, id: response.requestId, response }) <= RELAY_MAX_MESSAGE_CHARS;
+    const digest = this.digests.get(ackKey(topic, response.requestId));
     const entry = {
       topic,
       response: fits ? response : failure(response.requestId, new AppError(AppErrorCode.INVALID_REQUEST, ANSWER_TOO_LARGE_MESSAGE)),
       createdAt: this.now(),
+      ...(digest ? { digest } : {}),
     };
 
     this.storeAnswer(entry);
@@ -306,6 +310,7 @@ export class RelayService {
     this.stopped = true;
     this.clearRetry();
     this.unacked.clear();
+    this.digests.clear();
     this.repository.saveOutbox([]);
     this.saveSessions([]);
   }
@@ -432,7 +437,16 @@ export class RelayService {
       const requestId = relayMessageType(body) === RelayMessageType.REQUEST ? (body as { id?: unknown }).id : undefined;
 
       // Answered before a restart or a lost connection: the stored answer is sent instead of asking again.
-      if (typeof requestId === 'string' && this.repository.getOutbox().some(item => item.topic === topic && item.response.requestId === requestId)) {
+      const stored = typeof requestId === 'string'
+        ? this.repository.getOutbox().find(item => item.topic === topic && item.response.requestId === requestId)
+        : undefined;
+
+      if (typeof requestId === 'string' && stored) {
+        if (this.reusesId(session, body, stored.digest)) {
+          this.refuseReused(session, messageId, requestId);
+          return;
+        }
+
         this.remember(messageId);
 
         // Another message with this id already waits for the answer; this one is a duplicate.
@@ -459,6 +473,11 @@ export class RelayService {
 
       // Left unacked so the relay delivers it again once a request can be queued.
       if (outcome === 'retry') {
+        return;
+      }
+
+      if (typeof outcome !== 'string' && 'reused' in outcome) {
+        this.refuseReused(session, messageId, outcome.reused);
         return;
       }
 
@@ -545,33 +564,7 @@ export class RelayService {
     let request: DappRequest;
 
     try {
-      if (!SESSION_METHODS.includes(message.method as DappMethod)) {
-        throw new AppError(AppErrorCode.INVALID_REQUEST, 'Unsupported method');
-      }
-
-      // Same bound as a deep link payload.
-      if (JSON.stringify(message).length > APP_CONFIG.dappRequestMaxBytes) {
-        throw new AppError(AppErrorCode.INVALID_REQUEST, 'payload is too large');
-      }
-
-      request = {
-        ...parseDappRequestPayload({
-          version: 1,
-          id: message.id as string,
-          method: message.method as DappMethod,
-          dapp: session.dapp,
-          chainId: message.chainId as string | undefined,
-          expiresAt: message.expiresAt as number | undefined,
-          params: message.params as DappRequestPayload['params'],
-        }, { now: this.now(), origin: session.origin }),
-        callbackUrl: relayCallbackUrl(session.topic),
-        accountId: session.accountId,
-      };
-
-      // Refused before the user is asked, not after signing.
-      if (request.method === DappMethod.SIGN_TRANSACTION && !signedResponseFits(request)) {
-        throw new AppError(AppErrorCode.INVALID_REQUEST, TOO_LARGE_MESSAGE);
-      }
+      request = this.parseSessionRequest(session, message);
     }
     catch (error) {
       return requestId ? { refused: failure(requestId, error) } : 'done';
@@ -581,13 +574,83 @@ export class RelayService {
       return 'retry';
     }
 
-    if (!this.requestHandler(request)) {
+    const result = this.requestHandler(request);
+
+    if (result === 'conflict') {
+      return { reused: request.requestId };
+    }
+
+    if (result === 'full') {
       const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Too many requests are waiting in Adena. Try again later.');
 
       return { refused: failure(request.requestId, busy) };
     }
 
+    const digest = contentDigest(request);
+
+    if (digest) {
+      this.digests.set(ackKey(session.topic, request.requestId), digest);
+    }
+
     return { queued: request };
+  }
+
+  private parseSessionRequest(session: RelaySession, message: Record<string, unknown>): DappRequest {
+    if (!SESSION_METHODS.includes(message.method as DappMethod)) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Unsupported method');
+    }
+
+    // Same bound as a deep link payload.
+    if (JSON.stringify(message).length > APP_CONFIG.dappRequestMaxBytes) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'payload is too large');
+    }
+
+    const request: DappRequest = {
+      ...parseDappRequestPayload({
+        version: 1,
+        id: message.id as string,
+        method: message.method as DappMethod,
+        dapp: session.dapp,
+        chainId: message.chainId as string | undefined,
+        expiresAt: message.expiresAt as number | undefined,
+        params: message.params as DappRequestPayload['params'],
+      }, { now: this.now(), origin: session.origin }),
+      callbackUrl: relayCallbackUrl(session.topic),
+      accountId: session.accountId,
+    };
+
+    // Refused before the user is asked, not after signing.
+    if (request.method === DappMethod.SIGN_TRANSACTION && !signedResponseFits(request)) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, TOO_LARGE_MESSAGE);
+    }
+
+    return request;
+  }
+
+  // A message that cannot be parsed (e.g. an expired retry) is not told apart and gets the stored answer.
+  private reusesId(session: RelaySession, body: unknown, digest: string | undefined): boolean {
+    if (digest === undefined) {
+      return false;
+    }
+
+    try {
+      return contentDigest(this.parseSessionRequest(session, body as Record<string, unknown>)) !== digest;
+    }
+    catch {
+      return false;
+    }
+  }
+
+  // Sent directly: the refusal queue and the outbox are keyed by the id, which belongs to the first request.
+  private refuseReused(session: RelaySession, messageId: string, requestId: string): void {
+    const response: DappResponse = { requestId, status: DappResponseStatus.FAILURE, error: REUSED_ID_ERROR };
+
+    this.send(session, { type: RelayMessageType.RESPONSE, id: requestId, response }, RelayTtl.RESPONSE)
+      .then(() => {
+        this.remember(messageId);
+        this.client?.ack(session.topic, messageId);
+      })
+      .catch(() => undefined);
   }
 
   // A refusal goes through the outbox like any answer, so the request is acked only once the refusal is sent.

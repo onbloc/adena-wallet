@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
-import { DappRequest } from '../domain/dapp';
+import { DappRequest, EnqueueResult } from '../domain/dapp';
+import { contentDigest } from '../domain/request-content';
 
 // Requests beyond this are dropped so a misbehaving dApp cannot pile up prompts.
 export const MAX_QUEUED_DAPP_REQUESTS = 5;
@@ -20,7 +21,7 @@ interface DappRequestState {
   active: ActiveDappRequest | null;
   // Set while signing/broadcasting; the active request must not be replaced or requeued then.
   inFlight: boolean;
-  enqueue: (item: QueuedDappRequest) => boolean;
+  enqueue: (item: QueuedDappRequest) => EnqueueResult;
   dequeue: () => QueuedDappRequest | null;
   setActive: (active: ActiveDappRequest | null) => void;
   setInFlight: (inFlight: boolean) => void;
@@ -33,25 +34,29 @@ const sameItem = (a: QueuedDappRequest, b: QueuedDappRequest): boolean => (typeo
   ? a === b
   : a.callbackOrigin === b.callbackOrigin && a.requestId === b.requestId && a.callbackUrl === b.callbackUrl);
 
+const sameContent = (a: QueuedDappRequest, b: QueuedDappRequest): boolean =>
+  typeof a === 'string' || typeof b === 'string' || contentDigest(a) === contentDigest(b);
+
 const itemOf = (active: ActiveDappRequest): QueuedDappRequest => active.url ?? active.request;
 
 export const useDappRequestStore = create<DappRequestState>((set, get) => ({
   queue: [],
   active: null,
   inFlight: false,
-  enqueue: (item): boolean => {
+  enqueue: (item): EnqueueResult => {
     const { queue, active } = get();
+    const waiting = [...(active ? [itemOf(active)] : []), ...queue].find(other => sameItem(other, item));
 
-    if ((active && sameItem(itemOf(active), item)) || queue.some(queued => sameItem(queued, item))) {
-      return true;
+    if (waiting !== undefined) {
+      return sameContent(waiting, item) ? 'queued' : 'conflict';
     }
 
     if (queue.length >= MAX_QUEUED_DAPP_REQUESTS) {
-      return false;
+      return 'full';
     }
 
     set({ queue: [...queue, item] });
-    return true;
+    return 'queued';
   },
   dequeue: (): QueuedDappRequest | null => {
     const [head, ...rest] = get().queue;

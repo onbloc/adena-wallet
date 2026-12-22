@@ -63,7 +63,10 @@ describe('RelayService: answers that cannot be sent yet', () => {
     const restarted = new RelayService(repository, restartedClient, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
     const queued: DappRequest[] = [];
 
-    restarted.setRequestHandler(request => queued.push(request) > 0);
+    restarted.setRequestHandler((request) => {
+      queued.push(request);
+      return 'queued';
+    });
     restartedClient.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
     await Promise.resolve();
     await Promise.resolve();
@@ -131,7 +134,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
   it('keeps a queue-full refusal and acks the request only once the refusal is sent', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.failPublish = true;
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
     await flush();
@@ -142,7 +145,10 @@ describe('RelayService: answers that cannot be sent yet', () => {
     // Redelivered in the same run: the stored refusal goes out, the request is not offered to the queue again.
     const offered: DappRequest[] = [];
 
-    service.setRequestHandler(request => offered.push(request) > 0);
+    service.setRequestHandler((request) => {
+      offered.push(request);
+      return 'queued';
+    });
     client.failPublish = false;
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
     await flush();
@@ -199,7 +205,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
     const before = client.published.length;
 
     repository.saveOutbox(results);
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey, 'busy'));
     await flush();
 
@@ -222,7 +228,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
     it('keeps a refusal and sends it again after a growing back-off, acking its request only then', async () => {
       const { sessionKey, sessionTopic } = await connect();
 
-      service.setRequestHandler(() => false);
+      service.setRequestHandler(() => 'full');
       client.failPublish = limited();
       client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
       await flush();
@@ -372,7 +378,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
   it('gives up a refusal and acks its request when the topic is full, so the topic can drain', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.failPublish = new RelayError('topic_full', 'topic is full');
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
     await flush();
@@ -384,7 +390,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
   it('keeps a stored refusal after a restart until its request is delivered again', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.failPublish = true;
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
     await flush();
@@ -393,7 +399,10 @@ describe('RelayService: answers that cannot be sent yet', () => {
     const restarted = new RelayService(repository, restartedClient, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
     const offered: DappRequest[] = [];
 
-    restarted.setRequestHandler(request => offered.push(request) > 0);
+    restarted.setRequestHandler((request) => {
+      offered.push(request);
+      return 'queued';
+    });
     restarted.start();
     await flush();
 

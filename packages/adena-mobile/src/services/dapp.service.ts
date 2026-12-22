@@ -1,6 +1,3 @@
-import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-
 import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
 import { isLedgerError, LedgerError, LedgerErrorKind } from '../crypto/ledger/ledger-errors';
 import {
@@ -20,6 +17,7 @@ import { isLedgerAccount, isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
 import { FeeEstimate, StorageDepositEstimate, storageDepositOf } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
+import { contentDigest, REUSED_ID_ERROR } from '../domain/request-content';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
 import { GnoMessageType } from '../repositories/chain/gno/gno-messages';
@@ -183,24 +181,8 @@ const processedKey = (request: DappRequest): string => {
   return isUnverified(request) ? JSON.stringify([callbackOrigin, requestId, 'unverified']) : `${callbackOrigin}\n${requestId}`;
 };
 
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(canonical);
-  }
-
-  return value !== null && typeof value === 'object'
-    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical((value as Record<string, unknown>)[key])]))
-    : value;
-};
-
-// What a session request asks to sign, whatever the key order; the fee is left out, so a retry with a new
-// estimate is still the same transaction. Requests without a session have none.
-const contentDigest = (request: DappRequest): string | undefined => (request.accountId !== undefined && 'messages' in request
-  ? bytesToHex(sha256(utf8ToBytes(JSON.stringify(canonical([request.method, request.chainId, request.messages, request.memo])))))
-  : undefined);
-
 // Its id was answered for another transaction: neither that answer nor a new prompt (which could broadcast twice) fits.
-const REUSED_ID = failure(AppErrorCode.INVALID_REQUEST, 'This request id was already used for another transaction. Send it with a new id.');
+const REUSED_ID = failure(REUSED_ID_ERROR.code, REUSED_ID_ERROR.message);
 
 const reusedId = (request: DappRequest, record: ProcessedDappRequest | undefined): boolean =>
   record?.digest !== undefined && record.digest !== contentDigest(request);
