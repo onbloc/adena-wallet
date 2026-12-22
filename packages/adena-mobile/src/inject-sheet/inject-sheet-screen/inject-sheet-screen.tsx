@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, TextInputInstance } from 'react-native';
+import { TextInputInstance } from 'react-native';
 
 import { CONNECT_PERMISSIONS, InjectSheetAuthView, InjectSheetPage, SheetAuthMode } from '../../components/pages';
 import { toErrorMessage } from '../../core/error-message';
 import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../core/errors';
 import { deliversPinnedOnly } from '../../deeplink/answer-target';
+import { openByLink } from '../../deeplink/open-dapp-callback';
 import { useContainer } from '../../di/container-provider';
 import { DappMethod, DappRequest, isDappTransactionRequest } from '../../domain/dapp';
 import { describeBiometricFailure } from '../../hooks/use-biometric-password';
@@ -43,7 +44,7 @@ export const finishSheet = async (token: string | undefined, callbackUrl: string
     return true;
   }
 
-  return callbackUrl ? Linking.openURL(callbackUrl).then(() => true, () => false) : true;
+  return callbackUrl ? openByLink(callbackUrl, pinnedOnly) : true;
 };
 
 const setSheetBusy = (token: string | undefined, busy: boolean): void => {

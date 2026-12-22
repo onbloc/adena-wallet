@@ -34,7 +34,7 @@ describe('InjectSheetScreen approval delay', () => {
 
   it('cannot connect during the first second', async () => {
     const { env } = await setupWallet();
-    const url = buildDappRequestUrl({ version: 2, id: 'req-1', method: 'connect', callback: 'exampleapp://cb', dapp: { name: 'Example' } });
+    const url = buildDappRequestUrl({ version: 2, id: 'req-1', method: 'connect', callback: 'https://dapp.example.com/cb', dapp: { name: 'Example' } });
 
     jest.useFakeTimers();
     config.dappApproveDelayMs = 1000;

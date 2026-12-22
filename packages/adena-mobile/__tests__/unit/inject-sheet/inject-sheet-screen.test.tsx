@@ -96,6 +96,15 @@ describe('finishSheet', () => {
     expect(openURL).toHaveBeenCalledTimes(1);
     openURL.mockRestore();
   });
+
+  it('does not send a pinned answer to any app that claims the scheme without the native module', async () => {
+    mockNative.current = null;
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+    expect(await finishSheet('sheet-1', 'cb://x', true)).toBe(false);
+    expect(openURL).not.toHaveBeenCalled();
+    openURL.mockRestore();
+  });
 });
 
 describe('InjectSheetScreen', () => {

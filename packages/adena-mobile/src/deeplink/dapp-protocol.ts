@@ -20,9 +20,10 @@ import { computeRequestMac } from './request-mac';
  * the same origin, and on Android the request must be launched by the same app. A request that cannot be verified
  * is answered NOT_CONNECTED. A new connect replaces the session; disconnecting the app ends it.
  *
- * On Android an https connect is refused (INVALID_REQUEST) without a default browser, or when another app than it
- * launched the request: the answer could not reach the requester. A connect whose answer cannot be opened is undone.
- * With no launching package (QR) it is bound to the default browser; an app-scheme one stays unbound (recipient unknown).
+ * A connect is refused (INVALID_REQUEST) unless its answer, which carries the key, can reach the requester alone:
+ * - https on Android: a default browser is set and no other app launched the request (QR is bound to the browser);
+ * - an app scheme on Android: the launching package opens it itself. It is refused on iOS and from a QR scan.
+ * A connect whose answer cannot be opened is undone.
  *
  * callback may be left out of sign-and-broadcast only: the wallet then answers nobody and opens the transaction in
  * the app. dapp.url is shown as metadata and never stands in as the origin.
@@ -35,12 +36,11 @@ import { computeRequestMac } from './request-mac';
  * into the signed document.
  *
  * Any installed app can register an app scheme, so on Android an app-scheme answer goes to the package that launched
- * the request (the one that connected) when that package opens it. On Android an https connect answer (it carries the
- * session key) and a sign-transaction or sign-arbitrary answer to an https callback open only in the resolved default
- * browser, never in another app (not delivered without one); the signed ones are also warned about, since intent
- * resolution does not verify the recipient. Otherwise (an app scheme on iOS, QR, an Android launcher that does not
- * open the scheme or that Adena cannot see) a signed answer is warned about before approval and then opened by any
- * handler.
+ * the request (the one that connected) when that package opens it. A connect answer is never opened by another handler.
+ * On Android an https connect answer and a sign-transaction or sign-arbitrary answer to an https callback open only in
+ * the resolved default browser, never in another app (not delivered without one); the signed ones are also warned
+ * about, since intent resolution does not verify the recipient. Otherwise (QR, or a launcher that stopped opening the
+ * scheme or that Adena cannot see) a signed answer is warned about before approval and then opened by any handler.
  */
 export const PROTOCOL_VERSION = 2;
 export const REQUEST_HOST = 'request';

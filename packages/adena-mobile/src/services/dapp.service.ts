@@ -9,7 +9,7 @@ import {
   validateArbitraryOrigin,
   validateLedgerArbitraryMessage,
 } from '../crypto/sign-arbitrary';
-import { AnswerTarget, carriesSignature, ConnectRecipient, isPinnedByTransport, PACKAGE_NAME_PATTERN } from '../deeplink/answer-target';
+import { AnswerTarget, carriesSignature, ConnectRecipient, isPinnedByTransport, PACKAGE_NAME_PATTERN, UNVERIFIED_RECIPIENT } from '../deeplink/answer-target';
 import { encodeBytesBase64Url } from '../deeplink/base64url';
 import { buildCallbackUrl, getQueryParam, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { verifyRequestMac } from '../deeplink/request-mac';
@@ -353,7 +353,8 @@ export class DappService {
     private readonly canSignWithLedger: () => boolean = () => false,
     private readonly sessions: DeepLinkSessionRepository = new MemoryDeepLinkSessionRepository(),
     // Who receives a connect's answer, or why it cannot reach the app that asked (platform check).
-    private readonly connectRecipientOf: (target: AnswerTarget) => ConnectRecipient = ({ callerPackage }) => ({ callerPackage }),
+    private readonly connectRecipientOf: (target: AnswerTarget) => ConnectRecipient = target =>
+      (isPinnedByTransport(target) ? { callerPackage: target.callerPackage } : { refusal: UNVERIFIED_RECIPIENT }),
   ) {
     connectedAppService.onRemoved(() => this.pruneSessions());
   }

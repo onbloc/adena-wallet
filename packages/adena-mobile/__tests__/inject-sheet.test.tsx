@@ -41,11 +41,14 @@ const fund = (env: ReturnType<typeof createTestContainer>, address: string): voi
   env.gno.state.balances[address] = '1000000000ugnot';
 };
 
+const CALLBACK = 'https://dapp.example.com/cb';
+const APP_CALLBACK = 'exampleapp://adena';
+
 const request = (overrides: object, session?: TestSession): string => buildDappRequestUrl({
   version: 2,
   id: 'req-1',
   method: 'connect',
-  callback: 'exampleapp://adena',
+  callback: CALLBACK,
   dapp: { name: 'Example' },
   ...overrides,
 }, session);
@@ -66,7 +69,7 @@ describe('Android overlay inject sheet', () => {
     env.container.walletService.lock();
     const network = env.container.networkService.getCurrentNetwork();
 
-    const linked = connectSession(env.container.dappService, 'exampleapp://adena');
+    const linked = connectSession(env.container.dappService, CALLBACK);
     const address = env.container.accountService.getAddress(account, network);
 
     fund(env, address);
@@ -87,7 +90,7 @@ describe('Android overlay inject sheet', () => {
 
     await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
     expect(native.complete.mock.calls[0][0]).toBe('sheet-1');
-    expect(native.complete.mock.calls[0][1]).toMatch(/^exampleapp:\/\/adena#response=/);
+    expect(native.complete.mock.calls[0][1]).toMatch(/^https:\/\/dapp\.example\.com\/cb#response=/);
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(env.container.keyringSession.isUnlocked()).toBe(false);
   });
@@ -98,7 +101,7 @@ describe('Android overlay inject sheet', () => {
     const network = env.container.networkService.getCurrentNetwork();
 
     env.container.walletService.lock();
-    const linked = connectSession(env.container.dappService, 'exampleapp://adena');
+    const linked = connectSession(env.container.dappService, CALLBACK);
 
     fund(env, env.container.accountService.getAddress(account, network));
     jest.spyOn(env.container.transactionService, 'signAndBroadcast')
@@ -136,7 +139,7 @@ describe('Android overlay inject sheet', () => {
       jest.restoreAllMocks();
     });
 
-    const renderSignTx = async (callerPackage?: string, callback = 'exampleapp://adena') => {
+    const renderSignTx = async (callerPackage?: string, callback = APP_CALLBACK) => {
       const env = createTestContainer();
       const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
       const network = env.container.networkService.getCurrentNetwork();
@@ -144,7 +147,13 @@ describe('Android overlay inject sheet', () => {
 
       fund(env, env.container.accountService.getAddress(account, network));
       env.container.walletService.lock();
+      // The launcher opens an app scheme when it connects; each test sets what it does afterwards.
+      const opens = native.canOpenInPackage.getMockImplementation();
+
+      native.canOpenInPackage.mockReturnValue(true);
       const linked = connectSession(env.container.dappService, callback, callerPackage);
+
+      native.canOpenInPackage.mockReset().mockImplementation(opens ?? (() => false));
 
       await renderSheet(env.container, request({
         method: 'sign-transaction',
@@ -177,8 +186,8 @@ describe('Android overlay inject sheet', () => {
       expect(sign).toHaveBeenCalledTimes(1);
     });
 
-    it('warns when a browser launched the request for another app scheme, and lets it reach any handler once approved', async () => {
-      const { sign } = await renderSignTx('com.android.chrome');
+    it('warns when the launching package no longer opens the callback scheme, and lets it reach any handler once approved', async () => {
+      const { sign } = await renderSignTx('com.example.dapp');
 
       expect(screen.getByText(WARNING)).toBeTruthy();
       expect(sign).not.toHaveBeenCalled();
@@ -187,14 +196,6 @@ describe('Android overlay inject sheet', () => {
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
       expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.any(String), false);
       expect(responseOf(native.complete.mock.calls[0][1]).data.signedTx).toEqual(expect.any(String));
-    });
-
-    it('warns when Android did not report the launching package', async () => {
-      await renderSignTx();
-
-      expect(screen.getByText(WARNING)).toBeTruthy();
-      expect(screen.getByText(/another installed app could also open/)).toBeTruthy();
-      expect(native.canOpenInPackage).not.toHaveBeenCalled();
     });
 
     it('warns about an https callback, and still completes it pinned so it reaches no fallback app', async () => {
@@ -263,7 +264,7 @@ describe('Android overlay inject sheet', () => {
     });
 
     it('answers Cancel on a warned request without signing', async () => {
-      const { sign } = await renderSignTx();
+      const { sign } = await renderSignTx('com.example.dapp');
 
       await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -336,7 +337,7 @@ describe('Android overlay inject sheet', () => {
     await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
     await renderSheet(env.container, request({}));
     await fireEvent.press(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena#response=/), false);
+    expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), false);
   });
 
   it('answers a reopened request with a duplicate error instead of prompting again', async () => {
@@ -349,7 +350,7 @@ describe('Android overlay inject sheet', () => {
     expect(await screen.findByText('Request already handled')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(native.complete).toHaveBeenCalledTimes(2);
-    expect(native.complete.mock.calls[1][1]).toMatch(/^exampleapp:\/\/adena#response=/);
+    expect(native.complete.mock.calls[1][1]).toMatch(/^https:\/\/dapp\.example\.com\/cb#response=/);
   });
 
   it('connects only after the wallet password is entered', async () => {
@@ -375,7 +376,7 @@ describe('Android overlay inject sheet', () => {
 
     fund(env, address);
     env.container.walletService.lock();
-    const linked = connectSession(env.container.dappService, 'exampleapp://adena');
+    const linked = connectSession(env.container.dappService, CALLBACK);
 
     await renderSheet(env.container, request({
       method: 'sign-and-broadcast',

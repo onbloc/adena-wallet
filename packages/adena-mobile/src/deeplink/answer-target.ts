@@ -15,13 +15,14 @@ export const carriesSignature = (method: DappMethod): boolean =>
   method === DappMethod.SIGN_TRANSACTION || method === DappMethod.SIGN_ARBITRARY;
 
 // Delivery limited to one target (the launcher for an Android app scheme, the resolved browser for Android https) with
-// no fallback: a signed answer reviewed without a warning, any signed https answer, warned or not, and an https
-// connect answer, which carries the session key.
-export const deliversPinnedOnly = ({ method, callbackUrl }: Pick<DappRequest, 'method' | 'callbackUrl'>, unprotectedCallback?: string): boolean => {
-  const https = /^https:/i.test(callbackUrl ?? '');
+// no fallback: every connect answer, which carries the session key, a signed answer reviewed without a warning, and
+// any signed https answer, warned or not.
+export const deliversPinnedOnly = ({ method, callbackUrl }: Pick<DappRequest, 'method' | 'callbackUrl'>, unprotectedCallback?: string): boolean =>
+  method === DappMethod.CONNECT
+  || (carriesSignature(method) && (!unprotectedCallback || /^https:/i.test(callbackUrl ?? '')));
 
-  return method === DappMethod.CONNECT ? https : carriesSignature(method) && (!unprotectedCallback || https);
-};
+// A connect is refused when its session key could reach another app than the one that asked.
+export const UNVERIFIED_RECIPIENT = 'Adena cannot verify the app behind this link. Connect with an https callback or scan its pairing code.';
 
 // Without a platform check only the relay and https are taken as reaching the requester alone.
 export const isPinnedByTransport = ({ callbackUrl }: AnswerTarget): boolean =>

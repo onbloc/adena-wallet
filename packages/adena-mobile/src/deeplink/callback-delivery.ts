@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 import NativeAdenaInjectSheet from '../native/NativeAdenaInjectSheet';
 import { isRelayCallbackUrl } from '../relay/relay-protocol';
-import { AnswerTarget, ConnectRecipient, isPinnedByTransport } from './answer-target';
+import { AnswerTarget, ConnectRecipient, isPinnedByTransport, UNVERIFIED_RECIPIENT } from './answer-target';
 
 export { PACKAGE_NAME_PATTERN } from './answer-target';
 
@@ -50,10 +50,14 @@ const defaultBrowser = (): string | null => {
   }
 };
 
-// An Android https connect answer opens only in the default browser, so that is who receives it.
-export const connectRecipientOf = ({ callbackUrl, callerPackage }: AnswerTarget): ConnectRecipient => {
-  if (Platform.OS !== 'android' || !callbackUrl || isRelayCallbackUrl(callbackUrl) || !/^https:/i.test(callbackUrl)) {
-    return { callerPackage };
+// The session key is issued only when the answer reaches the requester alone: a relay pairing, an https callback (on
+// Android it opens only in the default browser, so that is who receives it), or an Android app scheme the launching
+// package opens itself.
+export const connectRecipientOf = (target: AnswerTarget): ConnectRecipient => {
+  const { callbackUrl, callerPackage } = target;
+
+  if (Platform.OS !== 'android' || !callbackUrl || !/^https:/i.test(callbackUrl)) {
+    return isAnswerPinned(target) ? { callerPackage } : { refusal: UNVERIFIED_RECIPIENT };
   }
 
   const browser = defaultBrowser();

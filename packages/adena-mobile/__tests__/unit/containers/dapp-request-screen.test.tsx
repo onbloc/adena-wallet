@@ -391,27 +391,6 @@ describe('DappRequestScreen', () => {
   describe('sign-transaction answer target', () => {
     const WARNING = 'Unprotected return link';
 
-    it('warns that an app-scheme answer could reach another app, and signs only once approved', async () => {
-      const { env, address } = await setupWallet();
-      const sign = jest.spyOn(env.container.transactionService, 'sign');
-
-      env.gno.state.balances[address] = '1000000000ugnot';
-      connect(env, 'exampleapp://cb');
-      activate({ ...callRequest(address), method: 'sign-transaction', callback: 'exampleapp://cb' });
-      await renderScreen(DappRequestScreen, { env, client: client() });
-
-      expect(await screen.findByText('Network fee', {}, { timeout: 10_000 })).toBeTruthy();
-      expect(screen.getByText(WARNING)).toBeTruthy();
-      expect(screen.getByText(/another installed app could also open/)).toBeTruthy();
-      expect(sign).not.toHaveBeenCalled();
-      await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
-
-      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
-      expect(openURL.mock.calls[0][0]).toMatch(/^exampleapp:\/\/cb#response=/);
-      expect(readResponse(openURL.mock.calls[0][0]).data.signedTx).toEqual(expect.any(String));
-      expect(sign).toHaveBeenCalledTimes(1);
-    });
-
     it('warns about a signed https answer from a QR request on Android and opens it only in the default browser', async () => {
       const os = Platform.OS;
       const openBrowsable = jest.mocked(NativeAdenaInjectSheet!.openBrowsable).mockClear();
@@ -426,6 +405,8 @@ describe('DappRequestScreen', () => {
         await renderScreen(DappRequestScreen, { env, client: client() });
 
         expect(screen.getByText(WARNING)).toBeTruthy();
+        expect(screen.getByText(/another installed app could also open/)).toBeTruthy();
+        expect(openBrowsable).not.toHaveBeenCalled();
         await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
         await waitFor(() => expect(openBrowsable).toHaveBeenCalledTimes(1));
         expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true);

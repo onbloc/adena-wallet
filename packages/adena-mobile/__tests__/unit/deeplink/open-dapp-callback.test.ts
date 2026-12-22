@@ -49,6 +49,16 @@ describe('openDappCallback', () => {
     expect(native.openBrowsable).toHaveBeenLastCalledWith(CALLBACK, true);
   });
 
+  it('does not hand a pinned answer to whatever app claims a scheme on iOS', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+    Platform.OS = 'ios';
+    expect(await openDappCallback('exampleapp://cb#response=x', true)).toBe(false);
+    expect(openURL).not.toHaveBeenCalled();
+    expect(await openDappCallback(CALLBACK, true)).toBe(true);
+    expect(openURL).toHaveBeenCalledWith(CALLBACK);
+  });
+
   it('opens the URL directly on iOS and reports a missing handler', async () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
 

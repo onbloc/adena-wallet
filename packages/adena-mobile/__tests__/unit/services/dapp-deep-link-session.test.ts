@@ -16,9 +16,9 @@ import { connectSession, readAnswer, TestSession } from '../../helpers/dapp-sess
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
-jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({ __esModule: true, default: { getDefaultBrowser: jest.fn() } }));
+jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({ __esModule: true, default: { getDefaultBrowser: jest.fn(), canOpenInPackage: jest.fn() } }));
 
-const native = NativeAdenaInjectSheet as unknown as { getDefaultBrowser: jest.Mock };
+const native = NativeAdenaInjectSheet as unknown as { getDefaultBrowser: jest.Mock; canOpenInPackage: jest.Mock };
 
 const ORIGIN = 'https://dapp.example.com';
 const CALLBACK = `${ORIGIN}/cb`;
@@ -88,10 +88,10 @@ describe('request MAC', () => {
 });
 
 describe('connect answer delivery', () => {
-  it('pins an https connect answer only, since it carries the session key', () => {
-    expect(deliversPinnedOnly({ method: DappMethod.CONNECT, callbackUrl: CALLBACK })).toBe(true);
-    expect(deliversPinnedOnly({ method: DappMethod.CONNECT, callbackUrl: 'exampleapp://adena' })).toBe(false);
-    expect(deliversPinnedOnly({ method: DappMethod.CONNECT, callbackUrl: relayCallbackUrl('a'.repeat(64)) })).toBe(false);
+  it('pins every connect answer, since it carries the session key', () => {
+    for (const callbackUrl of [CALLBACK, 'exampleapp://adena']) {
+      expect(deliversPinnedOnly({ method: DappMethod.CONNECT, callbackUrl })).toBe(true);
+    }
   });
 });
 
@@ -511,7 +511,6 @@ describe('https connect on Android', () => {
   it.each([
     ['the default browser', BROWSER, CALLBACK],
     ['a QR scan', undefined, CALLBACK],
-    ['an app-scheme callback from any app', 'org.mozilla.firefox', 'exampleapp://cb'],
   ])('is not needed or passes for %s', async (_, callerPackage, callback) => {
     const { service, request } = await parseConnect(callerPackage, callback);
 
@@ -624,16 +623,80 @@ describe('https connect without a reported launcher on Android', () => {
     expect(await env.refusal(env.txUrl(session), BROWSER)).toEqual(NOT_CONNECTED);
   });
 
-  it.each([
-    ['an app-scheme callback', 'android', 'exampleapp://cb'],
-    ['iOS', 'ios', CALLBACK],
-  ] as const)('leaves %s unbound', async (_, platform, callback) => {
-    Platform.OS = platform;
+  it('leaves iOS unbound', async () => {
+    Platform.OS = 'ios';
     const env = await setup();
 
-    connectSession(env.service, callback);
+    connectSession(env.service, CALLBACK);
 
     expect(env.store.getAll()[0].callerPackage).toBeUndefined();
     expect(apps(env)[0].callerPackage).toBeUndefined();
+  });
+});
+
+describe('app-scheme connect', () => {
+  const os = Platform.OS;
+  const APP = 'com.example.dapp';
+  const SCHEME = 'exampleapp://cb';
+  const UNVERIFIED = 'Adena cannot verify the app behind this link. Connect with an https callback or scan its pairing code.';
+
+  beforeEach(() => {
+    Platform.OS = 'android';
+    native.canOpenInPackage.mockReset().mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    Platform.OS = os;
+  });
+
+  const parseConnect = async (callerPackage?: string) => {
+    const env = await setup();
+    const request = env.service.parseRequestUrl(buildDappRequestUrl(payload({ callback: SCHEME })), callerPackage);
+
+    return { ...env, request };
+  };
+
+  const expectNothingSaved = ({ service, request, store, container }: Awaited<ReturnType<typeof parseConnect>>) => {
+    expect(store.getAll()).toEqual([]);
+    expect(container.connectedAppService.getConnectedApps()).toEqual([]);
+    expect(service.isProcessed(request)).toBe(false);
+  };
+
+  it.each<[string, 'android' | 'ios', string | undefined, boolean | Error]>([
+    ['on iOS, where any app can register the scheme', 'ios', APP, true],
+    ['without a launching app', 'android', undefined, true],
+    ['from an app that does not open the scheme', 'android', APP, false],
+    ['when the native check fails', 'android', APP, new Error('native')],
+  ])('is refused %s, before a session key is issued', async (_, platform, callerPackage, opens) => {
+    Platform.OS = platform;
+    native.canOpenInPackage.mockImplementation(() => {
+      if (opens instanceof Error) {
+        throw opens;
+      }
+
+      return opens;
+    });
+    const env = await parseConnect(callerPackage);
+
+    expect(await catchError(() => env.service.resolveContext(env.request))).toMatchObject({ code: 'INVALID_REQUEST', message: UNVERIFIED });
+    expectNothingSaved(env);
+  });
+
+  it('is bound to the launching app that opens the scheme', async () => {
+    const env = await parseConnect(APP);
+
+    env.service.approveConnect(env.request, env.service.resolveContext(env.request));
+
+    expect(env.store.getAll()).toMatchObject([{ origin: 'exampleapp:', callerPackage: APP }]);
+  });
+
+  it('is checked again before anything is saved', async () => {
+    const env = await parseConnect(APP);
+    const context = env.service.resolveContext(env.request);
+
+    native.canOpenInPackage.mockReturnValue(false);
+
+    expect(() => env.service.approveConnect(env.request, context)).toThrow(UNVERIFIED);
+    expectNothingSaved(env);
   });
 });

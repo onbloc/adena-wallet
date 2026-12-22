@@ -10,6 +10,15 @@ export const setRelayCallbackHandler = (handler: typeof relayCallbackHandler): v
   relayCallbackHandler = handler;
 };
 
+// Linking cannot choose who opens a link, so a pinned answer goes through it only as an iOS universal link.
+export const openByLink = (callbackUrl: string, pinnedOnly: boolean): Promise<boolean> => {
+  if (pinnedOnly && !(Platform.OS === 'ios' && /^https:/i.test(callbackUrl))) {
+    return Promise.resolve(false);
+  }
+
+  return Linking.openURL(callbackUrl).then(() => true, () => false);
+};
+
 // Answers a request presented in the main app; false when nothing could open the callback. On Android these come
 // only from a QR scan, so there is no verified caller: the callback may open only a BROWSABLE target, and a
 // pinnedOnly https answer only the default browser.
@@ -24,5 +33,5 @@ export const openDappCallback = async (callbackUrl: string, pinnedOnly = false):
     return (await Promise.resolve(NativeAdenaInjectSheet?.openBrowsable(callbackUrl, pinnedOnly)).catch(() => false)) === true;
   }
 
-  return Linking.openURL(callbackUrl).then(() => true, () => false);
+  return openByLink(callbackUrl, pinnedOnly);
 };

@@ -11,7 +11,7 @@ import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chai
 import { NetworkRepository } from '../../../src/repositories/network.repository';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
-import { connectSession, TestSession } from '../../helpers/dapp-session';
+import { connectSession, seedSession, TestSession } from '../../helpers/dapp-session';
 import { HOSTILE_TEXT } from '../../helpers/hostile-text';
 import { catchError, untilCalled } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
@@ -325,8 +325,10 @@ describe('DappService', () => {
     });
 
     it('refuses an app without a web origin even once connected', async () => {
-      const { service, signRequest } = await setup();
-      const appSession = connectSession(service, 'exampleapp://cb');
+      const { container, service, signRequest, keyValueStore, account, network } = await setup();
+
+      container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
+      const appSession = seedSession(keyValueStore, 'exampleapp:', account.id);
       const error = await catchError(() => service.resolveContext(signRequest({}, { callback: 'exampleapp://cb' }, appSession)));
 
       expect(isAppError(error, AppErrorCode.INVALID_REQUEST)).toBe(true);
@@ -714,7 +716,7 @@ describe('DappService', () => {
     it('remembers answered requests per origin and answers duplicates with an error', async () => {
       const { service } = await setup();
       const request = service.parseRequestUrl(buildDappRequestUrl(payload()));
-      const otherOrigin = service.parseRequestUrl(buildDappRequestUrl(payload({ callback: 'exampleapp://cb' })));
+      const otherOrigin = service.parseRequestUrl(buildDappRequestUrl(payload({ callback: 'https://other.example.com/cb' })));
 
       expect(service.isProcessed(request)).toBe(false);
       // The user's rejection is final for this request.
@@ -935,7 +937,9 @@ describe('DappService', () => {
       const pinned = jest.fn((_target: AnswerTarget) => false);
       const service = new DappService(
         env.container.networkService, env.container.accountService, env.container.transactionService, env.container.connectedAppService,
-        undefined, Date.now, () => undefined, undefined, pinned,
+        undefined, Date.now, () => undefined, undefined, pinned, undefined, undefined,
+        // The launcher opened the scheme when it connected.
+        ({ callerPackage }) => ({ callerPackage }),
       );
 
       let session = connectSession(service, APP_CALLBACK, callerPackage);
@@ -1065,7 +1069,12 @@ describe('DappService', () => {
     });
 
     it('pins only https and relay answers without a platform check', async () => {
-      const { container, txRequest, account, call, service: connecting } = await setup();
+      const { container, txRequest, account, call } = await setup();
+      const connecting = new DappService(
+        container.networkService, container.accountService, container.transactionService, container.connectedAppService,
+        undefined, Date.now, () => undefined, undefined, undefined, undefined, undefined,
+        ({ callerPackage }) => ({ callerPackage }),
+      );
       const appSession = connectSession(connecting, APP_CALLBACK, 'com.example.dapp');
       const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
       const https = txRequest({ method: 'sign-transaction', callback: 'HTTPS://dapp.example.com/cb' });
