@@ -21,10 +21,11 @@ import { useSendDraftPin } from '../../../hooks/use-send-draft-pin';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
-import { previousTransfersLabel } from '../../../presenters/activity.presenter';
+import { activityNetworkLabel, previousTransfersLabel } from '../../../presenters/activity.presenter';
 import { toAssetView } from '../../../presenters/asset.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
 import { useTokenBalancesQuery, useTokenPricesQuery } from '../../../queries/token.queries';
+import { parseRegistryKey } from '../../../repositories/chain/gno/gno-token-key';
 import { PriceService } from '../../../services/price.service';
 import { ReplacementTarget } from '../../../services/transaction.service';
 import { useToastStore } from '../../../stores/toast.store';
@@ -50,6 +51,9 @@ interface PreparedTransfer {
 
 // Total fee in the fee token's smallest unit: the gas fee plus any Gno storage deposit.
 const totalFee = (gasFee: string, storageDeposit?: string): string => addAmount(parseCoin(gasFee)?.amount ?? '0', storageDeposit ?? '0');
+
+// What the transfer calls is the registry key in the id; pkgPath comes from the account API and may differ.
+const tokenIdentityOf = (token: Token): string => (parseRegistryKey(token.id) ? token.id : token.pkgPath ?? token.id);
 
 // What the latest broadcast sent: the toast text, the hash once known, and who it went to.
 interface SentTransfer {
@@ -268,12 +272,17 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     }
 
     const { token: sent, amount: sentAmount, network: sentNetwork, toAddress: recipient } = prepared;
+    // Follows the current list, not the one at Review time; the chain's copy of the token has no curated flag.
+    const uncurated = !sent.isNative && !wallet.allTokens.some(item => item.id === sent.id && item.networkId === sentNetwork.id && item.listed);
     const fee = totalFee(feeSelection.fee.gasFee, prepared.estimate.storageDeposit);
 
     return {
       amountLabel: `${formatTokenAmount(sentAmount, sent.decimals)} ${sent.symbol}`,
       amountParts: { value: formatTokenAmount(sentAmount, sent.decimals), symbol: sent.symbol },
       amountFiatLabel: fiatOf(sentAmount, sent),
+      networkLabel: activityNetworkLabel(sentNetwork),
+      customChainId: sentNetwork.isCustom ? sentNetwork.chainId : undefined,
+      tokenPath: uncurated ? tokenIdentityOf(sent) : undefined,
       recipientName: recipientNameOf(recipient, sentNetwork),
       recipientAddress: recipient,
       fromName: prepared.account.name,
@@ -282,7 +291,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       storageDepositUnknown: prepared.estimate.storageDepositUnknown,
       fee: feeSelection.selectorProps,
     };
-  }, [feeSelection.fee, feeSelection.selectorProps, prepared, recipientNameOf, fiatOf, feeLabelOf]);
+  }, [feeSelection.fee, feeSelection.selectorProps, prepared, recipientNameOf, fiatOf, feeLabelOf, wallet.allTokens]);
 
   const reviewing = prepared !== null;
 

@@ -1101,4 +1101,152 @@ describe('SendAmountScreen', () => {
     expect(navigation.replace).toHaveBeenCalledWith('SendRecipient', undefined);
     expect(navigation.goBack).not.toHaveBeenCalled();
   });
+
+  const LONG_PATH = 'gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/usdc';
+  const GRC20 = { id: `${LONG_PATH}.USDC`, networkId: NETWORK.id, family: NETWORK.family, type: TokenType.GRC20, name: 'USD Coin', symbol: 'USDC', decimals: 6, pkgPath: LONG_PATH, isNative: false };
+
+  // The chain's copy of a token never carries the wallet list's flags.
+  const reviewToken = async (listEntry: Record<string, unknown>) => {
+    const context = await setup(undefined, { tokenId: listEntry.id });
+    const { listed: _listed, source: _source, visible: _visible, ...chainToken } = listEntry;
+
+    context.transactionService.prepareTransfer.mockImplementation(async input => ({ draft: await context.transactionService.createTransferDraft(input), token: chainToken as unknown as Token }));
+    jest.mocked(useWalletAssets).mockReturnValue({
+      ...walletAssets(),
+      allTokens: [listEntry],
+      assets: [{ token: listEntry, amount: '100000000', quantityLabel: '100', trend: 'neutral', usdValue: null, loading: false }],
+    } as unknown as ReturnType<typeof useWalletAssets>);
+    await context.rerender();
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await screen.findByTestId('review-confirm');
+  };
+
+  // The whole text is on screen: the label says the same and nothing truncates it.
+  const expectIdentity = (identity: string): void => {
+    const text = screen.getByText(identity);
+
+    expect(text.props.numberOfLines).toBeUndefined();
+    expect(text.props.ellipsizeMode).toBeUndefined();
+    expect(screen.getByLabelText(`Token path, ${identity}, Unverified`)).toBeTruthy();
+  };
+
+  it.each(['discovered', 'custom'])('names the network and warns about a %s token outside the curated list', async (source) => {
+    await reviewToken({ ...GRC20, source, visible: true });
+
+    expect(screen.getByLabelText(`Network, ${NETWORK.chainName} ${NETWORK.networkName}`)).toBeTruthy();
+    expectIdentity(GRC20.id);
+    expect(screen.getByText('Unverified')).toBeTruthy();
+  });
+
+  it.each(['gno.land/r/gnoswap/test_token/usdc', 'gno.land/r/evil/test_token/usdc'])('tells the look-alike %s apart by its full key', async (pkgPath) => {
+    await reviewToken({ ...GRC20, id: `${pkgPath}.USDC`, pkgPath, source: 'discovered', visible: true });
+
+    expectIdentity(`${pkgPath}.USDC`);
+  });
+
+  it('keeps the key suffix of a factory token', async () => {
+    const pkgPath = 'gno.land/r/demo/defi/grc20factory';
+
+    await reviewToken({ ...GRC20, id: `${pkgPath}.padv3.GNOMI`, pkgPath, source: 'discovered', visible: true });
+
+    expectIdentity(`${pkgPath}.padv3.GNOMI`);
+  });
+
+  // The transfer is built from the id; pkgPath comes from the account API.
+  it('shows the key the transfer calls when pkgPath names another realm', async () => {
+    await reviewToken({ ...GRC20, id: 'gno.land/r/evil/usdc.USDC', pkgPath: 'gno.land/r/gnoswap/usdc', source: 'discovered', visible: true });
+
+    expectIdentity('gno.land/r/evil/usdc.USDC');
+    expect(screen.queryByText(/r\/gnoswap/)).toBeNull();
+  });
+
+  it('falls back to pkgPath when the id is not a registry key', async () => {
+    await reviewToken({ ...GRC20, id: 'weird', source: 'discovered', visible: true });
+
+    expectIdentity(LONG_PATH);
+  });
+
+  it.each([
+    ['a curated token', { ...GRC20, source: 'discovered', visible: true, listed: true }],
+    ['the native coin', GNOT as unknown as Record<string, unknown>],
+  ])('shows the network but no token path for %s', async (_label, listEntry) => {
+    await reviewToken(listEntry);
+
+    expect(screen.getByLabelText(`Network, ${NETWORK.chainName} ${NETWORK.networkName}`)).toBeTruthy();
+    expect(screen.queryByText('Token path')).toBeNull();
+    expect(screen.queryByText('Unverified')).toBeNull();
+  });
+
+  const reviewOn = async (network: typeof NETWORK) => {
+    const context = await setup();
+
+    jest.mocked(useWalletAssets).mockReturnValue(walletAssets(network));
+    await context.rerender();
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await screen.findByTestId('review-confirm');
+  };
+
+  it('tells a custom network apart from a built-in one with the same name', async () => {
+    await reviewOn({ ...NETWORK, isCustom: true, chainId: 'other-chain' });
+
+    const name = `${NETWORK.chainName} ${NETWORK.networkName}`;
+
+    expect(screen.getByLabelText(`Network, ${name}, Custom, chain ID other-chain`)).toBeTruthy();
+    expect(screen.getByText('Custom · other-chain')).toBeTruthy();
+  });
+
+  it('shows a built-in network by name only', async () => {
+    await reviewOn(NETWORK);
+
+    expect(screen.getByLabelText(`Network, ${NETWORK.chainName} ${NETWORK.networkName}`)).toBeTruthy();
+    expect(screen.queryByText(/^Custom · /)).toBeNull();
+  });
+
+  const listWith = (entry: Record<string, unknown>) => ({
+    ...walletAssets(),
+    allTokens: [entry],
+    assets: [{ token: entry, amount: '100000000', quantityLabel: '100', trend: 'neutral', usdValue: null, loading: false }],
+  } as unknown as ReturnType<typeof useWalletAssets>);
+
+  it.each([
+    ['delisted', true, false],
+    ['listed', false, true],
+  ])('follows the token list when the token is %s while the review is open', async (_label, before, after) => {
+    const entry = { ...GRC20, source: 'discovered', visible: true };
+
+    const context = await setup(undefined, { tokenId: GRC20.id });
+
+    jest.mocked(useWalletAssets).mockReturnValue(listWith({ ...entry, listed: before }));
+    await context.rerender();
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await screen.findByTestId('review-confirm');
+    expect(screen.queryByText('Unverified') === null).toBe(before);
+
+    jest.mocked(useWalletAssets).mockReturnValue(listWith({ ...entry, listed: after }));
+    await context.rerender();
+
+    expect(screen.queryByText('Unverified') === null).toBe(after);
+    expect(screen.queryByText(GRC20.id) === null).toBe(after);
+  });
+
+  it('uses the list as it is when a fee estimate finishes after a delisting', async () => {
+    const entry = { ...GRC20, source: 'discovered', visible: true };
+    const context = await setup(undefined, { tokenId: GRC20.id });
+    const slow = deferred<FeeEstimate>();
+
+    context.transactionService.estimateFee.mockImplementationOnce(() => slow.promise);
+    jest.mocked(useWalletAssets).mockReturnValue(listWith({ ...entry, listed: true }));
+    await context.rerender();
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    jest.mocked(useWalletAssets).mockReturnValue(listWith(entry));
+    await context.rerender();
+    await act(async () => slow.resolve(ESTIMATE));
+    await screen.findByTestId('review-confirm');
+
+    expect(screen.getByText('Unverified')).toBeTruthy();
+  });
 });
