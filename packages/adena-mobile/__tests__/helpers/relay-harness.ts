@@ -82,10 +82,17 @@ export class FakeRelayClient implements RelayClient {
 
     return openRelayMessage(key, last!.message) as Record<string, unknown>;
   }
+
+  // TTLs of the messages of one type published on a topic.
+  ttlsOn(topic: string, key: Uint8Array, type: string): number[] {
+    return this.published
+      .filter(item => item.topic === topic && (openRelayMessage(key, item.message) as { type?: unknown }).type === type)
+      .map(item => item.options.ttl);
+  }
 }
 
-// The web app's side of the protocol.
-export const createDapp = () => {
+// The web app's side of the protocol, with a QR code made at `now`.
+export const createDapp = (now = NOW) => {
   const pairingKey = randomBytes(32);
   const keys = createRelayKeyPair();
 
@@ -93,14 +100,14 @@ export const createDapp = () => {
     pairingKey,
     keys,
     pairingTopic: relayTopicOf(pairingKey),
-    url: `adena://pair?v=1&key=${Buffer.from(pairingKey).toString('base64url')}&pub=${Buffer.from(keys.publicKey).toString('base64url')}&expiresAt=${NOW + 60_000}`,
+    url: `adena://pair?v=1&key=${Buffer.from(pairingKey).toString('base64url')}&pub=${Buffer.from(keys.publicKey).toString('base64url')}&expiresAt=${now + 60_000}`,
     proposal: (overrides: Record<string, unknown> = {}) => sealRelayMessage(pairingKey, {
       type: 'pair_proposal',
       id: 'p1',
       publicKey: Buffer.from(keys.publicKey).toString('base64url'),
       dapp: DAPP,
       chainId: 'test',
-      expiresAt: NOW + 60_000,
+      expiresAt: now + 60_000,
       ...overrides,
     }),
   };
@@ -108,8 +115,10 @@ export const createDapp = () => {
 
 export const createRelayHarness = (repository: RelaySessionRepository = new MemoryRelaySessionRepository()) => {
   const client = new FakeRelayClient();
+  // Tests move clock.now forward to let time pass.
+  const clock = { now: NOW };
   const connectedApps = new ConnectedAppService(new StorageConnectedAppRepository(new MemoryKeyValueStore()));
-  const service = new RelayService(repository, client, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
+  const service = new RelayService(repository, client, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => clock.now);
   const received: DappRequest[] = [];
 
   service.setRequestHandler((request) => {
@@ -118,7 +127,7 @@ export const createRelayHarness = (repository: RelaySessionRepository = new Memo
   });
 
   // Scans, receives the proposal and approves it like DappService.approveConnect does.
-  const connect = async (dapp = createDapp()) => {
+  const connect = async (dapp = createDapp(clock.now)) => {
     const pending = service.pair(dapp.url);
 
     // Relay message ids are unique per message.
@@ -134,7 +143,7 @@ export const createRelayHarness = (repository: RelaySessionRepository = new Memo
     return { dapp, request, response, sessionKey, sessionTopic: relayTopicOf(sessionKey) };
   };
 
-  return { client, connectedApps, repository, service, received, connect };
+  return { client, clock, connectedApps, repository, service, received, connect };
 };
 
 export type RelayHarness = ReturnType<typeof createRelayHarness>;

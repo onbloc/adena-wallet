@@ -20,11 +20,11 @@ describe('RelayService: an id reused for other content before it is answered', (
 
   afterEach(() => harness.service.stop());
 
-  const request = (params: Record<string, unknown> = {}) => sealRelayMessage(sessionKey, {
-    type: 'request', id: 'r1', method: 'sign-transaction', chainId: 'test', expiresAt: NOW + 60_000, params: { messages: [], memo: 'first', ...params },
+  const request = (params: Record<string, unknown> = {}, expiresAt = NOW + 60_000) => sealRelayMessage(sessionKey, {
+    type: 'request', id: 'r1', method: 'sign-transaction', chainId: 'test', expiresAt, params: { messages: [], memo: 'first', ...params },
   });
-  const deliver = async (messageId: string, params?: Record<string, unknown>) => {
-    harness.client.deliver(sessionTopic, messageId, request(params));
+  const deliver = async (messageId: string, params?: Record<string, unknown>, expiresAt?: number) => {
+    harness.client.deliver(sessionTopic, messageId, request(params, expiresAt));
     await new Promise(resolve => setImmediate(resolve));
   };
   const queued = (): DappRequest[] => useDappRequestStore.getState().queue as DappRequest[];
@@ -112,6 +112,22 @@ describe('RelayService: an id reused for other content before it is answered', (
 
       expect(answers()).toEqual([expect.objectContaining({ status: 'success', data: { signedTx: 'FIRST' } })]);
     });
+  });
+
+  it.each(['while it waits', 'once its answer is stored'])('keeps the refusal as long as the refused request, %s', async (state) => {
+    await deliver('m1');
+
+    if (state === 'once its answer is stored') {
+      harness.client.failPublish = true;
+      await expect(answer()).rejects.toThrow('offline');
+      harness.client.failPublish = false;
+    }
+
+    await deliver('m2', { memo: 'second' }, NOW + 30 * 60_000);
+
+    const refusal = sent().findIndex(message => (message.response?.error as { code?: string } | undefined)?.code === 'INVALID_REQUEST');
+
+    expect(harness.client.ttlsOn(sessionTopic, sessionKey, 'response')[refusal]).toBeGreaterThanOrEqual(1800);
   });
 
   it('refuses the same id with another method', async () => {

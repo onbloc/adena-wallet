@@ -10,6 +10,7 @@ import { HOSTILE_TEXT } from '../../helpers/hostile-text';
 import { createRelayHarness, FakeRelayClient, NOW, RelayHarness } from '../../helpers/relay-harness';
 
 let client: RelayHarness['client'];
+let clock: RelayHarness['clock'];
 let connectedApps: RelayHarness['connectedApps'];
 let repository: RelayHarness['repository'];
 let service: RelayHarness['service'];
@@ -17,7 +18,7 @@ let received: RelayHarness['received'];
 let connect: RelayHarness['connect'];
 
 beforeEach(() => {
-  ({ client, connectedApps, repository, service, received, connect } = createRelayHarness());
+  ({ client, clock, connectedApps, repository, service, received, connect } = createRelayHarness());
 });
 
 // Clears a pending rate-limit retry.
@@ -49,6 +50,68 @@ describe('RelayService: answers that cannot be sent yet', () => {
     expect(client.lastOn(sessionTopic, sessionKey)).toEqual({ type: 'response', id: 'r1', response: { requestId: 'r1', status: 'success', data: { signedTx: 'SIGNED' } } });
     expect(client.acked).toContain('m-req');
     expect(repository.getOutbox()).toEqual([]);
+  });
+
+  it('keeps an answer on the relay until its request expires, also when it is sent later', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+    const HOUR = 60 * 60_000;
+    const request = (id: string) => sealRelayMessage(sessionKey, {
+      type: 'request', id, method: 'sign-and-broadcast', chainId: 'test', expiresAt: NOW + HOUR, params: { messages: [] },
+    });
+    // The first one answers the pairing.
+    const ttls = () => client.ttlsOn(sessionTopic, sessionKey, 'response').slice(1);
+
+    client.deliver(sessionTopic, 'm1', request('r1'));
+    clock.now = NOW + 10 * 60_000;
+    await service.handleCallback(answer(received[0]));
+    expect(ttls()).toEqual([3300]);
+
+    client.deliver(sessionTopic, 'm2', request('r2'));
+    client.failPublish = true;
+    await expect(service.handleCallback(answer(received[1]))).rejects.toThrow('offline');
+    expect(repository.getOutbox()).toEqual([expect.objectContaining({ expiresAt: NOW + HOUR })]);
+
+    // Sent after a restart, from the stored entry alone.
+    const restartedClient = new FakeRelayClient();
+    const restarted = new RelayService(repository, restartedClient, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW + 30 * 60_000);
+
+    restarted.start();
+    await Promise.resolve();
+    await Promise.resolve();
+    restarted.stop();
+    expect(restartedClient.ttlsOn(sessionTopic, sessionKey, 'response')).toEqual([2100]);
+  });
+
+  it.each([
+    ['4 minutes', 4 * 60_000],
+    ['5 minutes', 5 * 60_000],
+  ])('still answers a dApp %s behind that reconnects before its own request deadline', async (_, behind) => {
+    const { sessionKey, sessionTopic } = await connect();
+    const lifetime = 10 * 60_000;
+
+    // Made at NOW with the dApp's slow clock, so its deadline really passes at NOW + lifetime.
+    client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, {
+      type: 'request', id: 'r1', method: 'sign-and-broadcast', chainId: 'test', expiresAt: NOW - behind + lifetime, params: { messages: [] },
+    }));
+    await service.handleCallback(answer(received[0]));
+
+    const ttl = client.ttlsOn(sessionTopic, sessionKey, 'response').at(-1)!;
+
+    expect(NOW + ttl * 1000).toBeGreaterThan(NOW + 8 * 60_000);
+    expect(NOW + ttl * 1000).toBeGreaterThanOrEqual(NOW + lifetime);
+  });
+
+  it('keeps a queue-full refusal until its request expires, and an invalid request\'s for 5 minutes', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+    const request = (id: string, method: string) => sealRelayMessage(sessionKey, {
+      type: 'request', id, method, chainId: 'test', expiresAt: NOW + 3_600_000, params: { messages: [] },
+    });
+
+    service.setRequestHandler(() => 'full');
+    client.deliver(sessionTopic, 'm1', request('r1', 'sign-transaction'));
+    client.deliver(sessionTopic, 'm2', request('r2', 'connect'));
+    await Promise.resolve();
+    expect(client.ttlsOn(sessionTopic, sessionKey, 'response').slice(1)).toEqual([3900, 300]);
   });
 
   it('sends a stored answer after a restart instead of queueing the request again', async () => {

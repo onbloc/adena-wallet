@@ -14,17 +14,27 @@ export const PAIR_HOST = 'pair';
 export const RELAY_CALLBACK_HOST = 'relay';
 
 // A pairing QR is valid for at most this long after it was made.
-export const PAIRING_MAX_AGE_MS = 10 * 60 * 1000;
-// How far the dApp's clock may run ahead of the phone's when it sets the QR deadline.
-export const PAIRING_CLOCK_SKEW_MS = 2 * 60 * 1000;
+export const PAIRING_MAX_AGE_MS = 5 * 60 * 1000;
+// How far apart the dApp's and the phone's clocks may be.
+export const RELAY_CLOCK_SKEW_MS = 5 * 60 * 1000;
 export const RELAY_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-// Seconds the relay keeps each message for a peer that is offline.
+// Seconds the relay keeps each message for a peer that is offline, as in WalletConnect Sign v2.
 export const RelayTtl = {
-  PAIR_RESPONSE: 600,
-  RESPONSE: 3600,
-  SESSION_DELETE: 7 * 24 * 60 * 60,
+  PAIR_RESPONSE: 5 * 60,
+  RESPONSE: 5 * 60,
 } as const;
+
+// Seconds until a deadline has passed on the peer's clock too, which may run behind; the relay keeps at most 7 days.
+const ttlThrough = (expiresAt: number, now: number): number =>
+  Math.ceil(Math.min(RELAY_SESSION_TTL_MS, expiresAt - now + RELAY_CLOCK_SKEW_MS) / 1000);
+
+// session_delete lives as long as the session it ends.
+export const sessionDeleteTtl = ttlThrough;
+
+// An answer lives as long as the request it answers: a dApp that missed it could send the same transaction again.
+export const responseTtl = (expiresAt: number | undefined, now: number): number =>
+  expiresAt === undefined ? RelayTtl.RESPONSE : Math.max(RelayTtl.RESPONSE, ttlThrough(expiresAt, now));
 
 export const RelayMessageType = {
   PAIR_PROPOSAL: 'pair_proposal',
@@ -104,8 +114,8 @@ export const parseRelayPairingUrl = (url: string, now: number = Date.now()): Rel
   const peerPublicKey = decodePublicKey(getQueryParam(url, 'pub') ?? invalid('pub is missing'), 'pub');
   const expiresAt = Number(getQueryParam(url, 'expiresAt') ?? Number.NaN);
 
-  if (!Number.isSafeInteger(expiresAt) || expiresAt > now + PAIRING_MAX_AGE_MS + PAIRING_CLOCK_SKEW_MS) {
-    invalid('expiresAt must be within 10 minutes');
+  if (!Number.isSafeInteger(expiresAt) || expiresAt > now + PAIRING_MAX_AGE_MS + RELAY_CLOCK_SKEW_MS) {
+    invalid('expiresAt must be within 5 minutes');
   }
 
   if (expiresAt < now) {
