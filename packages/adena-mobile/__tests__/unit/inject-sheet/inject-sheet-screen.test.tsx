@@ -53,7 +53,7 @@ const flow = (overrides: object = {}) => ({
   riskAcknowledged: false,
   acknowledgeRisk: jest.fn(),
   feeLabel: '0.1 GNOT',
-  feeWarning: undefined,
+  feeWarnings: [],
   expandedCode: [],
   toggleCode: jest.fn(),
   codeReviewPending: false,

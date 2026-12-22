@@ -40,6 +40,19 @@ const insideScroll = (element: { type: unknown; parent: unknown }): boolean => {
 };
 
 describe('DappRequestPage', () => {
+  it('lists every fee warning without blocking approval', async () => {
+    const feeWarnings = [{ title: 'High network fee', description: 'first' }, { title: 'Network fee not estimated', description: 'second' }];
+
+    await renderPage(<DappRequestPage {...props({ feeWarnings })} />);
+
+    for (const { title, description } of feeWarnings) {
+      expect(screen.getByText(title)).toBeTruthy();
+      expect(screen.getByText(description)).toBeTruthy();
+    }
+
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
+
   it('keeps the return-link warning beside the actions, outside the scrolling details', async () => {
     await renderPage(<DappRequestPage {...props({ callbackWarning: 'Another app could open it.' })} />);
 

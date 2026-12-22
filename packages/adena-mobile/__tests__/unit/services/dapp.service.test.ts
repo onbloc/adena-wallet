@@ -367,6 +367,7 @@ describe('DappService', () => {
       const prepared = await service.prepareTransaction(request, service.resolveContext(request));
 
       expect(prepared.draft.fee).toEqual({ gasWanted: '110253', gasFee: '111ugnot' });
+      expect(prepared.estimateFailed).toBeUndefined();
       expect(prepared.summaries.map(summary => summary.title)).toEqual(['Call']);
     });
 
@@ -414,6 +415,7 @@ describe('DappService', () => {
 
       expect(prepared.draft.fee.gasFee).toBe('600000ugnot');
       expect(prepared.estimatedFee).toBeUndefined();
+      expect(prepared.estimateFailed).toBe(true);
     });
 
     it.each([

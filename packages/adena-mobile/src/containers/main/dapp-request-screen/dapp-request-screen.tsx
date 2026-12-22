@@ -207,7 +207,7 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
         memo={isDappTransactionRequest(request) ? request.memo : undefined}
         fee={flow.feeLabel}
         storageDeposit={flow.storageDeposit}
-        feeWarning={flow.feeWarning}
+        feeWarnings={flow.feeWarnings}
         callbackWarning={flow.callbackWarning}
         expandedCode={flow.expandedCode}
         onToggleCode={flow.toggleCode}

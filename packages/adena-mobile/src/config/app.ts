@@ -9,4 +9,6 @@ export const APP_CONFIG = {
   dappRequestTtlMs: 24 * 60 * 60 * 1000,
   // How long reviewed dApp content must be on screen before it can be approved.
   dappApproveDelayMs: 1000,
+  // A dApp request paying more than this in ugnot (1 GNOT) is pointed out.
+  dappHighFeeUgnot: 1_000_000,
 } as const;

@@ -276,6 +276,8 @@ export interface PreparedDappTransaction extends StorageDepositEstimate {
   summaries: MessageSummary[];
   // Set when the dApp's fee exceeds DAPP_FEE_WARNING_MULTIPLIER x the estimate.
   estimatedFee?: TransactionFee;
+  // The dApp's fee is kept but the simulation failed.
+  estimateFailed?: true;
 }
 
 export type ReviewedDappTransaction = Pick<PreparedDappTransaction, 'draft' | 'storageDeposit' | 'storageDepositUnknown'>;
@@ -627,6 +629,7 @@ export class DappService {
       draft: priced,
       summaries: summaries(priced),
       ...(estimatedFee && exceedsEstimate(requestedFee, estimatedFee) ? { estimatedFee } : {}),
+      ...(estimated ? {} : { estimateFailed: true as const }),
       ...depositOf(estimated),
     };
   }

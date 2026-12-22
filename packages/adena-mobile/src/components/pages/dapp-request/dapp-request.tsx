@@ -15,6 +15,11 @@ import { DappRequester, hostOf } from './dapp-requester';
 import { DappRiskNotice, DappRiskSubject, DappRiskView } from './dapp-risk-notice';
 import { DappSignMessage, DappSignMessageProps } from './dapp-sign-message';
 
+export interface DappFeeWarning {
+  title: string;
+  description: string;
+}
+
 export interface DappRequestBodyProps {
   origin?: string;
   callerPackage?: string;
@@ -37,7 +42,7 @@ export interface DappRequestBodyProps {
   fee?: string;
   // Storage deposit locked on top of the fee, or a notice when it could not be estimated.
   storageDeposit?: string;
-  feeWarning?: string;
+  feeWarnings?: DappFeeWarning[];
   // The answer goes back through a link another installed app could open; shown beside the actions, not in the body.
   callbackWarning?: string;
   memo?: string;
@@ -74,7 +79,7 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
       danger={props.risk?.level === DappRisk.MALICIOUS}
     />
     <DappRequestRows memo={props.memo} network={props.network} fee={props.fee} storageDeposit={props.storageDeposit} accountName={props.accountName} />
-    {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
+    {props.feeWarnings?.map(warning => <InlineAlert key={warning.description} tone='warning' title={warning.title} description={warning.description} />)}
   </>
 );
 

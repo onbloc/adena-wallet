@@ -10,6 +10,7 @@ describe('APP_CONFIG', () => {
       dappRequestMaxBytes: 65_536,
       dappRequestTtlMs: 86_400_000,
       dappApproveDelayMs: 1_000,
+      dappHighFeeUgnot: 1_000_000,
     });
   });
 });
