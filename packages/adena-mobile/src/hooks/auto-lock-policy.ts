@@ -1,4 +1,4 @@
-// A clock moved backwards also locks, so changing the time cannot extend a session.
+// Readings come from one clock. One that went backwards also locks.
 export const shouldAutoLock = (since: number, now: number, windowMs: number): boolean => {
   const elapsed = now - since;
 

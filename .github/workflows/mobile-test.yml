@@ -33,7 +33,7 @@ jobs:
           pnpm test:ci
           pnpm build:storybook
       # Build-number rules for the QA/RC uploads; plain Ruby, no bundle needed.
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '4.0'
       - working-directory: packages/adena-mobile

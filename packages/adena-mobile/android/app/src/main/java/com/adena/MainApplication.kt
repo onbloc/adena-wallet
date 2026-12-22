@@ -3,6 +3,7 @@ package com.adena
 import android.app.Application
 import com.adena.biometric.AdenaBiometricVaultPackage
 import com.adena.clipboard.AdenaSecureClipboardPackage
+import com.adena.clock.AdenaMonotonicClockPackage
 import com.adena.cloudbackup.AdenaCloudBackupPackage
 import com.adena.injectsheet.AdenaInjectSheetPackage
 import com.adena.network.AdenaStrictHttpPackage
@@ -28,6 +29,7 @@ class MainApplication : Application(), ReactApplication {
           add(AdenaBiometricVaultPackage())
           add(AdenaCloudBackupPackage())
           add(AdenaSecureClipboardPackage())
+          add(AdenaMonotonicClockPackage())
           add(AdenaStrictHttpPackage())
         },
     )

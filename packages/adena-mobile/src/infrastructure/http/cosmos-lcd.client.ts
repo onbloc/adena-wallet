@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '../../core/errors';
+import { assertSecureRpcUrl } from '../../utils/rpc-url';
 import { HttpClient, HttpStatusError } from './http-client';
 
 export interface CosmosCoin {
@@ -69,6 +70,7 @@ export class CosmosLcdClient {
   constructor(private readonly http: HttpClient) {}
 
   private url(restUrl: string, path: string): string {
+    assertSecureRpcUrl(restUrl);
     return `${restUrl.replace(/\/+$/, '')}${path}`;
   }
 

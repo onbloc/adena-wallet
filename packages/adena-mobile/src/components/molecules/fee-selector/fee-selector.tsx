@@ -19,11 +19,13 @@ export interface FeeSelectorProps {
   onSelect: (tier: FeeTier) => void;
   customAdjustment: string;
   onChangeCustomAdjustment: (value: string) => void;
+  // Set while the Custom multiplier cannot be used; confirming is blocked.
+  customError?: string;
   tooLow: boolean;
 }
 
 // Slow / Average / Fast tiers from one simulation, plus a custom gas multiplier.
-export const FeeSelector = ({ options, selected, onSelect, customAdjustment, onChangeCustomAdjustment, tooLow }: FeeSelectorProps): ReactElement => {
+export const FeeSelector = ({ options, selected, onSelect, customAdjustment, onChangeCustomAdjustment, customError, tooLow }: FeeSelectorProps): ReactElement => {
   const current = options.find(option => option.tier === selected);
 
   return (
@@ -50,6 +52,7 @@ export const FeeSelector = ({ options, selected, onSelect, customAdjustment, onC
           returnKeyType='done'
           submitBehavior='blurAndSubmit'
           helper='Applied to the simulated gas usage, e.g. 1.5'
+          error={customError}
         />
       )}
       {tooLow && <InlineAlert tone='warning' title='Network fee too low' description='The gas budget is below the simulated usage.' />}

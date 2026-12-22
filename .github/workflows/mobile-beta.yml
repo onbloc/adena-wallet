@@ -82,7 +82,7 @@ jobs:
           REF: ${{ github.ref }}
         run: node scripts/select-server-env.mjs "$REF"
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '4.0'
           bundler-cache: true
@@ -190,7 +190,7 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '4.0'
           bundler-cache: true

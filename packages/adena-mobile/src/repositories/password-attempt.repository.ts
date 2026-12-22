@@ -3,7 +3,11 @@ import { SecureStore } from '../security/secure-store';
 
 export interface PasswordAttemptState {
   failures: number;
-  lockedUntil: number;
+  // Monotonic clock reading when the wait began; null when unknown, which restarts the wait.
+  lockedAtElapsed: number | null;
+  bootId: string;
+  // Set once the wait was seen to run out, so a later reboot does not restart it.
+  expired?: true;
 }
 
 export interface PasswordAttemptRepository {
@@ -12,7 +16,7 @@ export interface PasswordAttemptRepository {
   clear(): Promise<void>;
 }
 
-const EMPTY: PasswordAttemptState = { failures: 0, lockedUntil: 0 };
+const EMPTY: PasswordAttemptState = { failures: 0, lockedAtElapsed: null, bootId: '' };
 
 // Kept in the keychain so wiping general storage does not reset the counter.
 export class SecurePasswordAttemptRepository implements PasswordAttemptRepository {
@@ -31,9 +35,13 @@ export class SecurePasswordAttemptRepository implements PasswordAttemptRepositor
     try {
       const parsed = JSON.parse(raw) as Partial<PasswordAttemptState>;
 
+      const anchored = typeof parsed.bootId === 'string' && typeof parsed.lockedAtElapsed === 'number';
+
       return {
         failures: Number.isInteger(parsed.failures) && parsed.failures! > 0 ? parsed.failures! : 0,
-        lockedUntil: typeof parsed.lockedUntil === 'number' ? parsed.lockedUntil : 0,
+        lockedAtElapsed: anchored ? parsed.lockedAtElapsed! : null,
+        bootId: anchored ? parsed.bootId! : '',
+        ...(parsed.expired === true && { expired: true as const }),
       };
     }
     catch {

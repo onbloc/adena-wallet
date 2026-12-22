@@ -21,6 +21,7 @@ import { HttpStatusError } from '../../../infrastructure/http/http-client';
 import { isValidAddress, normalizeAddress } from '../../../utils/address';
 import { formatTokenAmount, parseCoin } from '../../../utils/amount';
 import { BigNumber } from '../../../utils/big-number';
+import { assertSecureRpcUrl } from '../../../utils/rpc-url';
 import { ChainRepository, SigningKey, SimulationSigner } from '../chain-repository';
 import { COSMOS_MSG_SEND_AMINO_TYPE, CosmosMessage } from './cosmos-messages';
 import { encodeAuthInfo, encodeSignDoc, encodeTxBody, encodeTxRaw } from './cosmos-tx-encoder';
@@ -194,6 +195,9 @@ export class CosmosChainRepository implements ChainRepository<CosmosMessage> {
   async broadcastTransaction(signed: SignedTransaction, network: Network): Promise<BroadcastResult> {
     const restUrl = restUrlOf(network);
     const hash = cosmosTxHash(signed);
+
+    // Outside the try: nothing is sent, so this is not an unknown outcome.
+    assertSecureRpcUrl(restUrl);
 
     try {
       const result = await this.lcd.broadcastSync(restUrl, signed.encoded);

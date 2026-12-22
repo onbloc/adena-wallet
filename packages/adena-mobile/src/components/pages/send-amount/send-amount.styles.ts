@@ -44,4 +44,8 @@ export const useStyles = makeStyles(colors => ({
   },
   reviewRowWrap: { paddingVertical: spacing.space8 },
   reviewRowText: { flexShrink: 1 },
+  reviewRowNetwork: { flexGrow: 1, flexShrink: 1 },
+  // A value that no longer fits beside its label (long key, large text) moves to its own line.
+  reviewRowBreakable: { flexWrap: 'wrap', alignContent: 'center', rowGap: spacing.space4, paddingVertical: spacing.space8 },
+  reviewRowValue: { flex: 1, minWidth: 200, alignItems: 'flex-end', gap: spacing.space4 },
 }));
