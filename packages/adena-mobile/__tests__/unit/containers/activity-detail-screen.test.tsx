@@ -4,12 +4,13 @@ import { Linking } from 'react-native';
 
 import { ActivityDetailScreen } from '../../../src/containers/main/activity-detail-screen';
 import { Activity } from '../../../src/domain/activity';
+import { queryKeys } from '../../../src/queries/query-keys';
 import { mapApiHistoryItem } from '../../../src/repositories/chain/gno/history/gno-api-history.mapper';
 import { DEFAULT_NETWORK_ID } from '../../../src/resources';
 import { useSessionStore } from '../../../src/stores/session.store';
 import { transactionExplorerUrl } from '../../../src/utils/explorer';
 import { anchorPopovers } from '../../helpers/popover';
-import { renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
+import { createQueryClient, renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
 
 jest.setTimeout(20_000);
 
@@ -185,6 +186,31 @@ describe('ActivityDetailScreen', () => {
     expect(screen.queryByText(current.networkName)).toBeNull();
     await settle();
     expect(getSwap).not.toHaveBeenCalled();
+  });
+
+  it('never shows a swap amount cached for the active network when the source network is gone', async () => {
+    const { env } = await setupWallet();
+    const currentNetwork = env.container.networkService.getCurrentNetwork();
+
+    jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
+    const getSwap = jest.spyOn(env.container.activityService, 'getSwap');
+    const swap: Activity = { ...full, type: 'SWAP', direction: 'none' };
+    const client = createQueryClient();
+
+    // The active network already cached a swap for this same hash (e.g. from the Activity list).
+    client.setQueryData(queryKeys.activitySwap(currentNetwork.id, swap.hash), {
+      sent: { value: '1000000', denom: 'ugnot' },
+      received: { value: '4550753', denom: 'gno.land/r/gnoswap/gns.GNS' },
+    });
+
+    await renderScreen(ActivityDetailScreen, { env, client, params: { activity: swap, networkId: 'missing' } });
+    await settle();
+
+    expect(getSwap).not.toHaveBeenCalled();
+    expect(screen.queryByText('1000000 ugnot (raw)')).toBeNull();
+    expect(screen.queryByText('4550753 gns.GNS (raw)')).toBeNull();
+    expect(screen.queryByText('Sent')).toBeNull();
+    expect(screen.queryByText('Received')).toBeNull();
   });
 
   it('leads a received NFT with its sender', async () => {

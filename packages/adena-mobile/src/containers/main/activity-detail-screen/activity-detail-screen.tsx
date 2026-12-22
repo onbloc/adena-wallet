@@ -41,7 +41,9 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
   const isSwap = isExchangeActivity(activity.type);
   const isNft = activity.type === ActivityType.TRANSFER_GRC721;
   const swapQuery = useActivitySwapQuery(activity, network ?? currentNetwork, Boolean(listed));
-  const swap = activity.swap ?? swapQuery.data ?? undefined;
+  // Keyed by the active network while the source cannot be resolved; a disabled query still reads
+  // whatever is cached under that key, so its result is unusable then, not just unfetched.
+  const swap = activity.swap ?? (network ? swapQuery.data : undefined) ?? undefined;
 
   // USD of a history amount when its token and price are known.
   const fiatOf = (amount: ActivityAmount): string | undefined => {
