@@ -142,11 +142,8 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
     }
 
     if (grc20Keys.length > 0) {
-      const grc20 = await this.registry.getBalances(network, address, grc20Keys);
-
-      grc20Keys.forEach((key) => {
-        balances[key] = grc20[key] ?? '0';
-      });
+      // A token the registry does not know stays out: its balance is unknown, not zero.
+      Object.assign(balances, await this.registry.getBalances(network, address, grc20Keys));
     }
 
     return balances;

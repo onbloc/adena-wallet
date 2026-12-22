@@ -47,6 +47,19 @@ describe('TokenService', () => {
     });
   });
 
+  it('getHoldingsOf keeps a held token whose balance is unknown', async () => {
+    const { service, assets } = setup();
+    const foo = makeToken({ id: 'gno.land/r/demo/foo.FOO', symbol: 'FOO' });
+
+    assets.discoverHeldTokens.mockResolvedValue([foo]);
+    assets.getBalances.mockResolvedValue({ [gnot.id]: '1' });
+
+    const { tokens, balances } = await service.getHoldingsOf('g1other', GNO_NETWORK);
+
+    expect(tokens.map(token => token.id)).toEqual([gnot.id, foo.id]);
+    expect(balances[foo.id]).toBeUndefined();
+  });
+
   describe('getCachedTokenList', () => {
     it('lists the network coins and the saved tokens without network calls', () => {
       const { service, repository, assets } = setup();
