@@ -50,9 +50,9 @@ const defaultBrowser = (): string | null => {
   }
 };
 
-// The session key is issued only when the answer reaches the requester alone: a relay pairing, an https callback (on
-// Android it opens only in the default browser, so that is who receives it), or an Android app scheme the launching
-// package opens itself.
+// The session key is issued only when the answer reaches the requester alone: a relay pairing, an https callback (only
+// the callback's origin gets it: on Android in the default browser, on iOS in its associated app or the browser), or an
+// Android app scheme the launching package opens itself.
 export const connectRecipientOf = (target: AnswerTarget): ConnectRecipient => {
   const { callbackUrl, callerPackage } = target;
 

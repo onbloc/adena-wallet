@@ -22,6 +22,8 @@ import { computeRequestMac } from './request-mac';
  *
  * A connect is refused (INVALID_REQUEST) unless its answer, which carries the key, can reach the requester alone:
  * - https on Android: a default browser is set and no other app launched the request (QR is bound to the browser);
+ * - https on iOS: always accepted. The answer goes to the app associated with the callback's domain, else to that site
+ *   in the browser: the domain's owner gets it either way, but a native app cannot count on receiving it;
  * - an app scheme on Android: the launching package opens it itself. It is refused on iOS and from a QR scan.
  * A connect whose answer cannot be opened is undone, also when the default browser is no longer the one it was bound to.
  *

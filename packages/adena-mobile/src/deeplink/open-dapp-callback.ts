@@ -10,7 +10,8 @@ export const setRelayCallbackHandler = (handler: typeof relayCallbackHandler): v
   relayCallbackHandler = handler;
 };
 
-// Linking cannot choose who opens a link, so a pinned answer goes through it only as an iOS universal link.
+// Linking cannot choose who opens a link, so a pinned answer goes through it only as https on iOS: to the app associated
+// with the callback's domain, else to that site in the browser. Success does not show that an app received it.
 export const openByLink = (callbackUrl: string, pinnedOnly: boolean): Promise<boolean> => {
   if (pinnedOnly && !(Platform.OS === 'ios' && /^https:/i.test(callbackUrl))) {
     return Promise.resolve(false);

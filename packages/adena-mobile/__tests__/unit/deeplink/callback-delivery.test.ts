@@ -38,7 +38,7 @@ describe('isAnswerPinned', () => {
     expect(isAnswerPinned({ callbackUrl: relayCallbackUrl('a'.repeat(64)) })).toBe(true);
   });
 
-  it('pins https on iOS, where only the domain\'s app or a browser opens a universal link', () => {
+  it('pins https on iOS, where only the domain\'s app or a browser opens the link', () => {
     expect(isAnswerPinned({ callbackUrl: HTTPS })).toBe(true);
     expect(mockNative.current!.canOpenInPackage).not.toHaveBeenCalled();
   });
