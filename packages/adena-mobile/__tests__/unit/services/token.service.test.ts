@@ -73,6 +73,22 @@ describe('TokenService', () => {
   });
 
   describe('getTokenList', () => {
+    it('keeps a token hidden under its old sequence id hidden, without a second entry', async () => {
+      const { service, repository, assets } = setup();
+      const id = 'gno.land/r/demo/ponzi.PONZI';
+
+      repository.save(account.id, GNO_NETWORK.id, [managed({ id: `${id}.000000a`, visible: false, source: TokenSource.DISCOVERED })]);
+      assets.discoverHeldTokens.mockResolvedValue([makeToken({ id })]);
+
+      const list = await service.getTokenList(account, GNO_NETWORK);
+
+      expect(list.filter(token => token.id.startsWith(id))).toEqual([expect.objectContaining({ id, visible: false })]);
+      expect(repository.get(account.id, GNO_NETWORK.id)?.filter(token => token.id.startsWith(id))).toHaveLength(1);
+
+      service.setVisibility(account, GNO_NETWORK, id, true);
+      expect(service.getStoredToken(account, GNO_NETWORK, id)?.visible).toBe(true);
+    });
+
     it('does not write back the list of an account removed during the refresh', async () => {
       const { service, repository, assets, accounts } = setup();
       let finish!: (tokens: Token[]) => void;

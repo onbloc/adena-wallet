@@ -1,5 +1,6 @@
 import { StorageKey } from '../migration/storage-keys';
 import { KeyValueStore, readJson, writeJson } from '../storage/key-value-store';
+import { stripTokenSequence } from './chain/gno/gno-token-key';
 
 export interface Favorites {
   // Token ids.
@@ -9,6 +10,9 @@ export interface Favorites {
 }
 
 const EMPTY: Favorites = { tokens: [], collections: [] };
+
+// Tokens may be starred under an id that still ends in its sequence.
+const canonicalIds = (ids: string[]): string[] => [...new Set(ids.map(stripTokenSequence))];
 
 type Document = Record<string, Favorites>;
 
@@ -29,7 +33,7 @@ export class StorageFavoriteRepository implements FavoriteRepository {
     const stored = this.read()[networkId];
 
     return {
-      tokens: Array.isArray(stored?.tokens) ? stored.tokens : EMPTY.tokens,
+      tokens: Array.isArray(stored?.tokens) ? canonicalIds(stored.tokens) : EMPTY.tokens,
       collections: Array.isArray(stored?.collections) ? stored.collections : EMPTY.collections,
     };
   }
