@@ -137,7 +137,7 @@ export const usePendingBroadcast = (
   onCommitted: (hash: string) => void,
   onSettled?: (status: SettledPending['status']) => void,
 ): PendingBroadcastGuard => {
-  const { transactionService, pendingBroadcastRepository: repository } = useContainer();
+  const { transactionService, pendingBroadcastRepository: repository, networkService } = useContainer();
   const showToast = useToastStore(state => state.show);
   const queryClient = useQueryClient();
   const accountId = account?.id;
@@ -320,6 +320,11 @@ export const usePendingBroadcast = (
 
     claimed?.[1].inFlight.delete(hash);
 
+    // A result can arrive after the RPC was switched: it must not move polling back to the one it was sent on.
+    const selected = networkService.getCurrentNetwork();
+    const network = usePendingBroadcastStore.getState().entries[key]?.network
+      ?? (selected.chainId === sentNetwork.chainId ? selected : sentNetwork);
+
     // signAndBroadcast journals every tx before sending, so one missing from the journal was settled by a reconcile,
     // whether or not it has published the outcome yet. It is never written again; a claimed one's outcome reaches
     // this screen when it is (or was) published.
@@ -329,7 +334,7 @@ export const usePendingBroadcast = (
       }
 
       if (!usePendingBroadcastStore.getState().entries[key] && repository.list(sender.id, sentNetwork.chainId).length > 0) {
-        setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++ });
+        setEntry(key, { accountId: sender.id, network, phase: 'checking', round: nextRound++ });
       }
 
       return;
@@ -349,9 +354,9 @@ export const usePendingBroadcast = (
       claims.set(record.id, owned);
     }
 
-    setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++ });
+    setEntry(key, { accountId: sender.id, network, phase: 'checking', round: nextRound++ });
     showToast('Transaction sent. Waiting for confirmation.', 'info');
-  }, [ownerId, repository, setEntry, settleLanded, showToast]);
+  }, [networkService, ownerId, repository, setEntry, settleLanded, showToast]);
 
   // A send rejected outright (or stopped before signing) is no longer awaited; an earlier tx it would have
   // replaced keeps its owner and gets any outcome that waited for it.
