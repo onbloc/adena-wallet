@@ -116,6 +116,8 @@ interface StoredRequest {
   method: RequestMethod;
   expiresAt: number;
   sent: boolean;
+  // The encrypted message, until the relay confirmed it: a reloaded page sends it again.
+  sealed?: string;
 }
 
 interface Deferred<T> {
@@ -135,6 +137,16 @@ const defer = <T>(): Deferred<T> => {
   // The caller awaits it only after the message is sent; a rejection before that is not unhandled.
   promise.catch(() => undefined);
   return { promise, resolve, reject };
+};
+
+// An error in the page's own code must not cost it a session or an answer.
+const callPage = (call: () => void): void => {
+  try {
+    call();
+  }
+  catch (error) {
+    console.error(error);
+  }
 };
 
 const DISCONNECTED: MobileState = { status: 'disconnected', account: null, pairing: null, requests: [], walletLink: null };
@@ -198,6 +210,7 @@ export class AdenaMobile {
     this.stopListening = this.listen();
     this.update();
     this.sendEndings().catch(() => undefined);
+    this.requests.forEach(request => this.sendRequest(request, true).catch(() => undefined));
   }
 
   /** Closes the connection to the relay and forgets nothing: `start` picks the session up again. */
@@ -306,7 +319,7 @@ export class AdenaMobile {
       this.update();
 
       if (pairing.sameDevice) {
-        this.open(pairing.uri);
+        callPage(() => this.open(pairing.uri));
       }
     }
 
@@ -405,11 +418,13 @@ export class AdenaMobile {
     const { id, expiresAt } = message;
 
     this.waiting.set(id, answer);
-    this.requests = [...this.requests, { id, topic: session.topic, method, expiresAt, sent: false }];
+    const request: StoredRequest = { id, topic: session.topic, method, expiresAt, sent: false, sealed };
+
+    this.requests = [...this.requests, request];
     this.update();
 
     // Not awaited: the wallet's answer may come although the relay's did not.
-    this.sendRequest(id, session, sealed, expiresAt).catch(() => undefined);
+    this.sendRequest(request).catch(() => undefined);
 
     const response = await answer.promise;
 
@@ -421,26 +436,21 @@ export class AdenaMobile {
   }
 
   // Fails the request only when the relay surely does not hold it. Otherwise the wallet may still answer, so it waits
-  // until its deadline and is sent again; the wallet asks once per request id.
-  private async sendRequest(id: string, { topic, sameDevice }: StoredSession, sealed: string, expiresAt: number): Promise<void> {
+  // until its deadline and is sent again; the wallet asks once per request id. A resumed one may have been sent before.
+  private async sendRequest({ id, topic, sealed, expiresAt }: StoredRequest, resumed = false): Promise<void> {
+    if (!sealed) {
+      return;
+    }
+
     const { relay } = this;
+    const sameDevice = this.session?.sameDevice === true;
     const isWaiting = (): boolean => this.relay === relay && this.requests.some(request => request.id === id);
-    let maybeStored = false;
+    let maybeStored = resumed;
 
     for (let delay = MIN_RETRY_MS; isWaiting() && Date.now() < expiresAt; delay = Math.min(delay * 2, MAX_RETRY_MS)) {
       try {
         await this.publish(topic, sealed, ttlUntil(expiresAt, Date.now()), !sameDevice);
-
-        if (isWaiting()) {
-          this.requests = this.requests.map(request => (request.id === id ? { ...request, sent: true } : request));
-          this.update();
-
-          if (sameDevice) {
-            this.open(OPEN_WALLET_URI);
-          }
-        }
-
-        return;
+        break;
       }
       catch (error) {
         maybeStored ||= error instanceof RelayError && error.maybeStored;
@@ -455,6 +465,18 @@ export class AdenaMobile {
       }
 
       await new Promise(resolve => setTimeout(resolve, delay));
+    }
+
+    if (!isWaiting() || Date.now() >= expiresAt) {
+      return;
+    }
+
+    this.requests = this.requests.map(request => (request.id === id ? { ...request, sent: true, sealed: undefined } : request));
+    this.update();
+
+    // After a reload the user may be done in the wallet already, so only `walletLink` is offered.
+    if (sameDevice && !resumed) {
+      callPage(() => this.open(OPEN_WALLET_URI));
     }
   }
 
@@ -629,7 +651,7 @@ export class AdenaMobile {
     else {
       const { id, method, expiresAt, sent } = request;
 
-      this.resumedListeners.forEach(listener => listener({ request: { id, method, expiresAt, sent }, response: message.response }));
+      this.resumedListeners.forEach(listener => callPage(() => listener({ request: { id, method, expiresAt, sent }, response: message.response })));
     }
 
     return true;
@@ -801,6 +823,18 @@ export class AdenaMobile {
     this.relay?.reconnect();
   }
 
+  private saveRequests(): void {
+    const { requests } = this;
+
+    try {
+      writeJson(this.tab, StorageKey.REQUESTS, requests.length > 0 ? requests : null);
+    }
+    catch {
+      // Out of space: without the messages an answer still finds its request after a reload.
+      writeJson(this.tab, StorageKey.REQUESTS, requests.map(request => ({ ...request, sealed: undefined })));
+    }
+  }
+
   // Ends what is past its deadline and returns the next one.
   private expire(now: number): number | null {
     if (this.session && this.session.expiresAt <= now) {
@@ -859,7 +893,7 @@ export class AdenaMobile {
 
     writeJson(this.tab, StorageKey.PAIRING, pairing);
     writeJson(this.tab, StorageKey.CANCELED, this.canceled.length > 0 ? this.canceled : null);
-    writeJson(this.tab, StorageKey.REQUESTS, requests.length > 0 ? requests : null);
+    this.saveRequests();
 
     const topics = [pairing?.session?.topic ?? pairing?.topic, session?.topic, ...this.canceled.map(({ topic }) => topic)].filter((topic): topic is string => topic !== undefined);
 
@@ -877,7 +911,7 @@ export class AdenaMobile {
       requests: requests.map(({ id, method, expiresAt, sent }) => ({ id, method, expiresAt, sent })),
       walletLink,
     };
-    [...this.listeners].forEach(listener => listener(this.state));
+    [...this.listeners].forEach(listener => callPage(() => listener(this.state)));
   }
 
   private listen(): () => void {

@@ -367,6 +367,28 @@ describe('AdenaMobile', () => {
       await expect(unsent).resolves.toBe('RELAY_ERROR');
     });
 
+    it('keeps the connection and the request when the page fails to open the wallet or to show a change', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const failing = (): never => {
+        throw new Error('page error');
+      };
+      const client = create({ isSameDevice: () => true, openLink: failing });
+
+      client.subscribe(failing);
+      await connect(client);
+
+      const sent = client.signAndBroadcast({ messages: MESSAGES });
+
+      await flush();
+      expect(client.getState()).toMatchObject({ requests: [{ sent: true }], walletLink: 'adena://open' });
+      wallet.answer(lastRequest().id, { status: 'success', data: { hash: 'h' } });
+      await flush();
+      await expect(sent).resolves.toEqual({ hash: 'h' });
+      expect(client.getState().requests).toEqual([]);
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
+    });
+
     it('needs a session and a request that fits', async () => {
       const client = create();
 
@@ -500,6 +522,85 @@ describe('AdenaMobile', () => {
       await flush();
       expect(answers).toMatchObject([{ request: { method: 'sign-and-broadcast' }, response: { status: 'success', data: { hash: 'h' } } }]);
       expect(after.getState().requests).toEqual([]);
+    });
+
+    it('sends a request that never reached the relay again after a reload, under its id', async () => {
+      const tabStorage = createMemoryStorage();
+      const before = create({ tabStorage, isSameDevice: () => true });
+
+      await connect(before);
+      last(relay.sockets).dead = true;
+      before.signAndBroadcast({ messages: MESSAGES }).catch(() => undefined);
+      await flush();
+
+      const [{ id }] = before.getState().requests;
+
+      before.stop();
+      expect(wallet.requests()).toEqual([]);
+      opened.length = 0;
+
+      // The relay is still away when the page comes back.
+      relay.offline = true;
+
+      const after = create({ tabStorage });
+      const answers: unknown[] = [];
+
+      after.onResumedAnswer(answer => answers.push(answer));
+      after.start();
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(after.getState()).toMatchObject({ requests: [{ id, sent: false }], walletLink: null });
+
+      relay.offline = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(wallet.requests()).toMatchObject([{ id, type: 'request' }]);
+      expect(after.getState()).toMatchObject({ requests: [{ id, sent: true }], walletLink: 'adena://open' });
+      expect(opened).toEqual([]);
+      expect(tabStorage.getItem('adena:mobile:v1:requests')).not.toContain('sealed');
+
+      wallet.answer(id, { status: 'success', data: { hash: 'h' } });
+      await flush();
+      expect(answers).toMatchObject([{ request: { id }, response: { data: { hash: 'h' } } }]);
+    });
+
+    it('sends nothing again after a reload once the relay confirmed it or its deadline passed', async () => {
+      const tabStorage = createMemoryStorage();
+      const before = create({ tabStorage });
+
+      await connect(before);
+      before.signTransaction({ messages: MESSAGES }).catch(() => undefined);
+      await flush();
+      last(relay.sockets).dead = true;
+      before.signTransaction({ messages: MESSAGES }, { expiresInMs: 60_000 }).catch(() => undefined);
+      await flush();
+      before.stop();
+      await vi.advanceTimersByTimeAsync(61_000);
+      create({ tabStorage }).start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(wallet.requests()).toHaveLength(1);
+    });
+
+    it('still sends when the browser has no room to keep the message', async () => {
+      const memory = createMemoryStorage();
+      const tabStorage: MobileStorage = {
+        ...memory,
+        setItem: (key, value) => {
+          if (value.includes('"sealed"')) {
+            throw new Error('QuotaExceededError');
+          }
+
+          memory.setItem(key, value);
+        },
+      };
+      const client = create({ tabStorage });
+
+      await connect(client);
+
+      const sent = client.signAndBroadcast({ messages: MESSAGES });
+
+      expect(memory.getItem('adena:mobile:v1:requests')).toContain('sign-and-broadcast');
+      await flush();
+      wallet.answer(lastRequest().id, { status: 'success', data: { hash: 'h' } });
+      await expect(sent).resolves.toEqual({ hash: 'h' });
     });
 
     it('finishes a pairing the browser reloaded the page during, also between its two answers', async () => {
