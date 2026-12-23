@@ -227,6 +227,30 @@ describe('ChatSession', () => {
     expect(session.getSnapshot().canStop).toBe(false);
   });
 
+  it('cancels the stored run of a chat discarded while it loads', async () => {
+    const { ai, session } = setup();
+    await aiLastChatStore.setRun(key, 't1', 'r1');
+    ai.threads.getMessages.mockImplementation(() => new Promise(() => undefined));
+    session.open('t1').catch(() => undefined);
+    const discarded = session.discard();
+    expect(session.getSnapshot()).toMatchObject({ threadId: null, status: 'idle' });
+    await discarded;
+    expect(ai.chat.cancel).toHaveBeenCalledWith(identity, { threadId: 't1', runId: 'r1' });
+    expect(await aiLastChatStore.getRun(key, 't1')).toBeNull();
+  });
+
+  it('leaves a chat opened while the discarded one is still being cancelled', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, run, new Promise(() => undefined)));
+    session.send('hi');
+    await vi.waitFor(() => expect(session.getSnapshot().canStop).toBe(true));
+    const discarded = session.discard();
+    session.open('t2').catch(() => undefined);
+    await discarded;
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({ threadId: 't2', messages: [user, answer] });
+  });
+
   it('forgets a chat that no longer exists', async () => {
     const { ai, session } = setup();
     await aiLastChatStore.setThread(key, 't1');

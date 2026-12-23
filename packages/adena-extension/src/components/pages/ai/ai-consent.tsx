@@ -33,12 +33,12 @@ export const AiConsent = ({ networkName }: { networkName: string }): ReactElemen
   const { giveConsent, setMode } = useAi();
   const [error, setError] = useState<string | null>(null);
   // Known before the click: Firefox only shows its prompt inside the gesture.
-  const [needsBrowserConsent, setNeedsBrowserConsent] = useState(false);
+  const [needsBrowserConsent, setNeedsBrowserConsent] = useState<boolean | null>(null);
 
   useEffect(() => {
     hasDataConsent()
       .then(granted => setNeedsBrowserConsent(granted === false))
-      .catch(console.warn);
+      .catch(() => setNeedsBrowserConsent(true));
   }, []);
 
   const onAgree = async (): Promise<void> => {
@@ -91,6 +91,7 @@ export const AiConsent = ({ networkName }: { networkName: string }): ReactElemen
           <AiButton
             $primary
             $fill
+            disabled={needsBrowserConsent === null}
             onClick={(): void => {
               onAgree().catch(console.warn);
             }}

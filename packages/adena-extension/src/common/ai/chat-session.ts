@@ -166,15 +166,19 @@ export class ChatSession {
     }
   };
 
-  /** Cancels the running answer and lets go of the chat; it stays in the history. */
+  /** Lets go of the chat at once and cancels its running answer; it stays in the history. */
   public discard = async (): Promise<void> => {
     const { threadId } = this.snapshot;
-    if (this.runId) await this.stop();
-    // Another chat may have been opened while the service answered.
-    if (this.snapshot.threadId !== threadId) return;
-    if (threadId) this.storeRun(threadId, null);
+    const { runId } = this;
     this.startNew();
+    if (!threadId) return;
+    const { ai, identity, lastChats } = this.options;
     await this.storing;
+    // While the chat is still loading its run is only known from storage.
+    const running = runId ?? await lastChats.getRun(this.key, threadId).catch(() => null);
+    this.storeRun(threadId, null);
+    await this.storing;
+    if (running) await ai.chat.cancel(identity, { threadId, runId: running });
   };
 
   private sendMessage = async (text: string): Promise<void> => {
