@@ -220,7 +220,8 @@ describe('AiTransactions', () => {
       const { transactions, executor } = startWorker();
       await transactions.request(requestOf(), OWNER);
       await transactions.markSubmitted(executor.key(), HASH);
-      executor.answers[0]({ outcome: 'failure' });
+      // Even an answer that calls it refused by the chain settles nothing.
+      executor.answers[0]({ outcome: 'failure', rejectedByChain: true } as TransactionAnswer);
       await stateBecomes('unknown');
       expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'already_started' });
 
