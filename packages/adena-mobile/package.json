@@ -1,6 +1,6 @@
 {
   "name": "adena-mobile",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "private": true,
   "description": "Adena mobile wallet for iOS and Android.",
   "scripts": {

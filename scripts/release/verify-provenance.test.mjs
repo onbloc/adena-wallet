@@ -9,12 +9,12 @@ const expected = {
   tarballSha512: SHA,
   repository: 'https://github.com/onbloc/adena-wallet',
   ref: 'refs/heads/main',
-  workflows: ['.github/workflows/sdk-tag.yml', '.github/workflows/_sdk-publish.yml'],
+  workflows: ['.github/workflows/sdk-rc.yml', '.github/workflows/_sdk-publish.yml'],
   commit: COMMIT,
 };
 
 // The shape the registry serves, as for @adena-wallet/mcp@0.1.0.
-const attestations = ({ sha = SHA, ref = 'refs/heads/main', path = '.github/workflows/sdk-tag.yml', commit = COMMIT } = {}) => ({
+const attestations = ({ sha = SHA, ref = 'refs/heads/main', path = '.github/workflows/sdk-rc.yml', commit = COMMIT } = {}) => ({
   attestations: [
     {
       predicateType: 'https://slsa.dev/provenance/v1',

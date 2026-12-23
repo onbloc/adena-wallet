@@ -1,0 +1,92 @@
+name: '[Mobile] RC Build'
+
+# Uploads adena-mobile to TestFlight and the Play internal testing track, built
+# for the prd servers. Runs only from an adena-wallet/mobile-vX.Y.Z-rc.<label> tag
+# on main. Once both stores have the build, a GitHub prerelease records its build
+# numbers for [Mobile] Release and [Mobile] Publish.
+# Setup and secrets: packages/adena-mobile/README.md, "QA/RC uploads".
+on:
+  push:
+    tags:
+      # Exact X.Y.Z, so a label such as qa.x-rc.1 starts only one channel.
+      - 'adena-wallet/mobile-v[0-9]+.[0-9]+.[0-9]+-rc.*'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which store to upload to
+        type: choice
+        default: both
+        options:
+          - both
+          - ios
+          - android
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/_mobile-build.yml
+    with:
+      channel: rc
+      platform: ${{ inputs.platform || 'both' }}
+    secrets: inherit
+
+  # Last, so a prerelease means both stores have the rc. A run for one store
+  # makes none.
+  prerelease:
+    needs: build
+    if: needs.build.outputs.ios != '' && needs.build.outputs.android != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Full history and tags, for the release notes.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the release notes
+        id: notes
+        uses: ./.github/actions/release-notes
+        with:
+          tag: ${{ github.ref_name }}
+          release-tags: '^adena-wallet/mobile-v[0-9]+\.[0-9]+\.[0-9]+$'
+          paths: |
+            packages/adena-mobile/
+
+      - name: Create the GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          IOS: ${{ needs.build.outputs.ios }}
+          ANDROID: ${{ needs.build.outputs.android }}
+          NOTES: ${{ steps.notes.outputs.notes-file }}
+        run: |
+          record="$RUNNER_TEMP/mobile-build.json"
+          version=$(jq -r .version packages/adena-mobile/package.json)
+          jq -n --arg version "$version" --arg commit "$GITHUB_SHA" --arg rcTag "$TAG" \
+            --argjson runId "$GITHUB_RUN_ID" --argjson ios "$IOS" --argjson android "$ANDROID" \
+            '{version: $version, commit: $commit, rcTag: $rcTag, runId: $runId, ios: $ios, android: $android}' | tee "$record"
+          # An interrupted attempt can leave a draft: a re-run finishes it. A
+          # published one keeps the builds it names.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [ "$draft" = "false" ]; then
+              gh release download "$TAG" --pattern mobile-build.json --dir "$RUNNER_TEMP/published"
+              if ! cmp "$record" "$RUNNER_TEMP/published/mobile-build.json"; then
+                echo "::error::$TAG already names other builds; push a new rc tag instead"
+                exit 1
+              fi
+              exit 0
+            fi
+            gh release upload "$TAG" "$record" --clobber
+            gh release edit "$TAG" --draft=false --prerelease
+            exit 0
+          fi
+          gh release create "$TAG" --verify-tag --title "Adena Mobile ${TAG#adena-wallet/mobile-}" \
+            --notes-file "$NOTES" --prerelease "$record"

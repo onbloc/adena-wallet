@@ -350,8 +350,8 @@ make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in dist/
 
 | Area | Automated | Where |
 |---|---|---|
-| adena-mcp and the host: vet, unit tests, build | Linux, macOS, Windows (`-race` except on Windows) | `adena-mcp CI` workflow |
-| adena-mcp lint | Linux | `adena-mcp CI` workflow |
+| adena-mcp and the host: vet, unit tests, build | Linux, macOS, Windows (`-race` except on Windows) | `[MCP] Test` workflow |
+| adena-mcp lint | Linux | `[MCP] Test` workflow |
 | Session keys: locked memory, masking, destruction | Unit tests on all three OSes | `internal/sessionkey` |
 | Process hardening and the Windows DACL | Unit tests on each OS | `internal/hardening` |
 | Host install, extension detection, registry, agent home ACL | Unit tests on all three OSes | `pkg/hostinstall`, `pkg/agentpath` |
@@ -360,7 +360,7 @@ make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in dist/
 | Tools against a fake Adena and chain | Unit tests | `internal/tools` |
 | Adena: request parsing, policy, encrypted storage, popups, setup page | vitest (jsdom), Linux | `Pull Request Test` workflow |
 | Adena bundle loads (every entry, including `agent-setup.html`) | Smoke test, Linux | `Pull Request Test` workflow |
-| npm release build | macOS, with `-race` | `_mcp-publish.yml`, called by `adena-mcp QA/RC Build` and `adena-mcp Release` |
+| npm release build | macOS, with `-race` | `_mcp-publish.yml`, called by `[MCP] QA Build`, `[MCP] RC Build` and `[MCP] Release` |
 
 Not automated: the end-to-end flow in a real browser (installing the host,
 the permission prompt, the restart, approving popups, signing on a network).
@@ -369,17 +369,18 @@ Chromium, Firefox) before a release.
 
 ## Releasing to npm
 
-Three workflows, run by hand from the Actions tab:
+Four workflows, run by hand from the Actions tab:
 
 | Workflow | Inputs | Does |
 |---|---|---|
-| **adena-mcp Version Bump** (`mcp-bump.yml`) | `bump` (patch, minor, major) or `version` (X.Y.Z) | Commits the next version to `package.json` on `main` |
-| **adena-mcp QA/RC Build** (`mcp-tag.yml`) | `channel` (qa, rc) | Publishes a qa or rc build of that version; qa also runs on a pushed request tag (below) |
-| **adena-mcp Release** (`mcp-release.yml`) | `rc_tag` | Publishes an rc's X.Y.Z as the release |
+| **[MCP] Version Bump** (`mcp-bump.yml`) | `bump` (patch, minor, major) or `version` (X.Y.Z) | Commits the next version to `package.json` on `main` |
+| **[MCP] QA Build** (`mcp-qa.yml`) | none | Publishes a qa build of that version; also runs on a pushed request tag (below) |
+| **[MCP] RC Build** (`mcp-rc.yml`) | none | Publishes an rc build of that version, from `main` only |
+| **[MCP] Release** (`mcp-release.yml`) | `rc_tag` | Publishes an rc's X.Y.Z as the release |
 
-The last two plan the version from `package.json` and the
+The last three plan the version from `package.json` and the
 `adena-wallet/mcp-v*` tags, then `_mcp-publish.yml` builds the platform
-packages (in parallel; tests, vet and lint run in the `adena-mcp CI` workflow,
+packages (in parallel; tests, vet and lint run in the `[MCP] Test` workflow,
 not here) and the `@adena-wallet/mcp` launcher on macOS (signing the macOS
 binaries with the hardened runtime), tags the commit (reserving the version for
 it) and publishes them to npm.

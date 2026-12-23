@@ -1,25 +1,12 @@
-name: adena-mcp QA/RC Build
+name: '[MCP] RC Build'
 
-# Publishes the run's commit as X.Y.Z-qa.<unix seconds> or X.Y.Z-rc.<unix
-# seconds>, X.Y.Z from packages/mcp/package.json, which must be above
-# the latest release (start each cycle with adena-mcp Version Bump). qa runs
-# from any branch; rc runs from main only and is also a GitHub prerelease.
-# Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:
-# workflow_dispatch needs this file on the default branch, a pushed tag does
-# not. <label> is any name; the request tag is deleted after a successful run.
+# Publishes the run's commit, from main only, as X.Y.Z-rc.<unix seconds> and a
+# GitHub prerelease, X.Y.Z from packages/mcp/package.json, which must be above
+# the latest release (start each cycle with [MCP] Version Bump).
 # See packages/mcp/README.md for the full release flow.
 
 on:
-  push:
-    tags:
-      - adena-wallet/mcp-qa/*
   workflow_dispatch:
-    inputs:
-      channel:
-        description: What to publish
-        type: choice
-        options: [qa, rc]
-        default: qa
 
 permissions:
   contents: read
@@ -31,7 +18,7 @@ jobs:
       contents: read
       actions: read # the run's creation time
     env:
-      CHANNEL: ${{ inputs.channel || 'qa' }}
+      CHANNEL: rc
     outputs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -40,6 +27,13 @@ jobs:
       ref: ${{ github.sha }}
       pin_needed: ${{ steps.pins.outputs.pin_needed }}
     steps:
+      - name: Check the branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::rc runs from main only"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,13 +44,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-
-      - name: Check the branch
-        run: |
-          if [ "$CHANNEL" != "qa" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "$CHANNEL runs from main only" >&2
-            exit 1
-          fi
 
       # shell: bash adds pipefail, so a failed plan stops here instead of
       # passing empty outputs.
@@ -71,14 +58,14 @@ jobs:
           timestamp=$(date -u -d "$created" +%s)
           node packages/mcp/scripts/release.mjs plan --channel "$CHANNEL" --timestamp "$timestamp" | tee -a "$GITHUB_OUTPUT"
 
-      # qa builds follow their dist-tag. An rc must ship plugin files that pin
-      # X.Y.Z; one that needs a new pin gets it in the pin job.
+      # An rc must ship plugin files that pin X.Y.Z; one that needs a new pin
+      # gets it in the pin job.
       - name: Check the plugin version
         id: pins
         env:
           CORE: ${{ steps.plan.outputs.core }}
         run: |
-          if [ "$CHANNEL" = "qa" ] || node packages/mcp/scripts/release.mjs pinned --version "$CORE"; then
+          if node packages/mcp/scripts/release.mjs pinned --version "$CORE"; then
             exit 0
           fi
           echo "pin_needed=true" >> "$GITHUB_OUTPUT"
@@ -143,7 +130,6 @@ jobs:
           git push origin "refs/tags/$PIN_TAG"
           echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-
   publish:
     needs: [plan, pin]
     # pin runs only when an rc needs a new pin.
@@ -160,36 +146,3 @@ jobs:
       # Empty unless an rc needed a pin commit: the run's own commit is built.
       ref: ${{ needs.pin.outputs.ref }}
     secrets: inherit
-
-  # Pushed request tags are always qa, so the workflow token deletes them.
-  delete-request-tag:
-    needs: publish
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      # A git push of the full ref, not an API path: a tag name may hold
-      # characters such as # that would cut the URL short and hit another ref.
-      # Leased on the object that triggered this run, so a request tag pushed
-      # again meanwhile stays for its own run.
-      - name: Delete the qa request tag
-        env:
-          PUSH_TOKEN: ${{ github.token }}
-          ORIGINAL: ${{ github.event.after }}
-        run: |
-          git init --quiet "$RUNNER_TEMP/request-tag"
-          cd "$RUNNER_TEMP/request-tag"
-          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
-          echo "::add-mask::$basic"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
-          origin="https://github.com/$GITHUB_REPOSITORY.git"
-          if git push --force-with-lease="$GITHUB_REF:$ORIGINAL" "$origin" ":$GITHUB_REF"; then
-            exit 0
-          fi
-          current=$(git ls-remote "$origin" "$GITHUB_REF" | cut -f1)
-          if [ "$current" = "$ORIGINAL" ]; then
-            exit 1
-          fi
-          echo "$GITHUB_REF is gone or was pushed again (${current:-none}); left as is"

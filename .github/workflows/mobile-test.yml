@@ -1,4 +1,4 @@
-name: Mobile Test
+name: '[Mobile] Test'
 
 # packages/adena-mobile is a standalone pnpm project (own lockfile), so the root
 # workflow does not install or test it.

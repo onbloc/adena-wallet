@@ -1,4 +1,5 @@
-# QA/RC uploads run from .github/workflows/mobile-beta.yml; secrets come from the environment.
+# The upload lanes run from .github/workflows/_mobile-build.yml, the submit lanes from mobile-publish.yml; secrets come from the environment.
+require_relative 'lib/app_version'
 require_relative 'lib/store_build_number'
 
 default_platform(:ios)
@@ -18,7 +19,46 @@ def build_number
   value
 end
 
-# Uploads are serialized per store (job concurrency in mobile-beta.yml), so a run
+# manual holds a store release for a person; anything else but automatic is refused.
+def automatic_release?
+  mode = ENV['RELEASE_MODE'].to_s
+  UI.user_error!("RELEASE_MODE must be manual or automatic, got #{mode}") unless %w[manual automatic].include?(mode)
+  mode == 'automatic'
+end
+
+# Creates the App Store version if needed and sets how it is released and its What's New text. Not left to
+# upload_to_app_store: its metadata step also deletes review attachments, phased releases and rating resets.
+def prepare_app_store_version(release_type, whats_new)
+  require 'spaceship'
+  app = Spaceship::ConnectAPI::App.find(IOS_APP_ID)
+  UI.user_error!("#{IOS_APP_ID} is not on App Store Connect") unless app
+  # Checked before any change: a version in review can still be edited.
+  UI.user_error!('A version is already in review; wait for it or cancel it in App Store Connect') if app.get_in_progress_review_submission(platform: 'IOS')
+  unsent = app.get_ready_review_submission(platform: 'IOS', includes: 'items')
+  if unsent && !unsent.items.to_a.empty?
+    UI.user_error!('An unsent review submission holds items, maybe from a failed run; submit it or remove them in App Store Connect')
+  end
+
+  app.ensure_version!(AppVersion.read, platform: 'IOS')
+  version = nil
+  # A version that was just created takes a moment to be listed.
+  6.times do |attempt|
+    sleep(10) if attempt.positive?
+    version = app.get_edit_app_store_version(platform: 'IOS')
+    break if version&.version_string == AppVersion.read
+  end
+  UI.user_error!("Version #{AppVersion.read} is not editable on App Store Connect") unless version&.version_string == AppVersion.read
+  version.update(attributes: { releaseType: release_type })
+  return if whats_new.empty?
+  version.get_app_store_version_localizations.each { |localization| localization.update(attributes: { whats_new: whats_new }) }
+end
+
+# Runs scripts/check-tag-open.sh; sh starts in the fastlane folder.
+def ensure_tag_open
+  sh('../scripts/check-tag-open.sh')
+end
+
+# Uploads are serialized per store (job concurrency in _mobile-build.yml), so a run
 # that is not above the store's latest build is stale: a later run already shipped.
 def ensure_newer_than(store, latest)
   return if StoreBuildNumber.newer?(build_number, latest)
@@ -53,6 +93,7 @@ platform :ios do
       issuer_id: ENV['ASC_ISSUER_ID'],
       key_filepath: ENV['ASC_KEY_PATH']
     )
+    ensure_tag_open
     ensure_newer_than('TestFlight', latest_ios_build)
 
     # Xcode cloud signing: the API key lets xcodebuild fetch certificates and profiles.
@@ -71,7 +112,7 @@ platform :ios do
       export_method: 'app-store',
       export_team_id: ENV['APPLE_TEAM_ID'],
       export_options: { signingStyle: 'automatic', teamID: ENV['APPLE_TEAM_ID'] },
-      xcargs: "#{auth} DEVELOPMENT_TEAM=#{ENV['APPLE_TEAM_ID']} CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION=#{build_number}",
+      xcargs: "#{auth} DEVELOPMENT_TEAM=#{ENV['APPLE_TEAM_ID']} CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION=#{build_number} MARKETING_VERSION=#{AppVersion.read}",
       output_directory: 'build/ios',
       output_name: 'AdenaMobile.ipa'
     )
@@ -84,10 +125,36 @@ platform :ios do
 
     # Checked again in case a build was uploaded outside this workflow meanwhile.
     ensure_newer_than('TestFlight', latest_ios_build)
+    ensure_tag_open
     upload_to_testflight(
       api_key: api_key,
       ipa: 'build/ios/AdenaMobile.ipa',
       skip_waiting_for_build_processing: true
+    )
+  end
+
+  desc 'Submit an rc build already on TestFlight for App Store review'
+  lane :submit do
+    require_env('ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_KEY_P8')
+    api_key = app_store_connect_api_key(
+      key_id: ENV['ASC_KEY_ID'],
+      issuer_id: ENV['ASC_ISSUER_ID'],
+      key_content: ENV['ASC_KEY_P8']
+    )
+    prepare_app_store_version(automatic_release? ? 'AFTER_APPROVAL' : 'MANUAL', ENV['WHATS_NEW'].to_s.strip)
+    upload_to_app_store(
+      api_key: api_key,
+      app_identifier: IOS_APP_ID,
+      app_version: AppVersion.read,
+      build_number: build_number,
+      submit_for_review: true,
+      skip_app_version_update: true,
+      skip_metadata: true,
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      force: true,
+      # A precheck violation would skip the submission without failing the lane.
+      run_precheck_before_submit: false
     )
   end
 end
@@ -96,6 +163,7 @@ platform :android do
   desc 'Build a signed AAB and upload it to the Play internal testing track'
   lane :upload do
     require_env('PLAY_SERVICE_ACCOUNT_JSON', 'ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_FILE')
+    ensure_tag_open
     ensure_newer_than('Play internal track', latest_android_build)
 
     gradle(
@@ -106,6 +174,7 @@ platform :android do
     )
 
     ensure_newer_than('Play internal track', latest_android_build)
+    ensure_tag_open
     upload_to_play_store(
       package_name: ANDROID_APP_ID,
       track: 'internal',
@@ -113,6 +182,28 @@ platform :android do
       release_status: ENV.fetch('PLAY_RELEASE_STATUS', 'completed'),
       aab: lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH],
       json_key_data: ENV['PLAY_SERVICE_ACCOUNT_JSON'],
+      skip_upload_metadata: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+  end
+
+  desc 'Promote an rc build already on the internal track to production'
+  lane :submit do
+    require_env('PLAY_SERVICE_ACCOUNT_JSON')
+    upload_to_play_store(
+      package_name: ANDROID_APP_ID,
+      track: 'internal',
+      track_promote_to: 'production',
+      # A later qa upload hides the rc from the internal track, so it is named directly.
+      track_promote_force: true,
+      version_code: build_number.to_i,
+      version_name: AppVersion.read,
+      track_promote_release_status: automatic_release? ? 'completed' : 'draft',
+      json_key_data: ENV['PLAY_SERVICE_ACCOUNT_JSON'],
+      skip_upload_apk: true,
+      skip_upload_aab: true,
       skip_upload_metadata: true,
       skip_upload_changelogs: true,
       skip_upload_images: true,
