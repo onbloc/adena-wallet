@@ -2,6 +2,7 @@ import { fromBase64 } from '@cosmjs/encoding';
 import { MsgCall } from '@gnolang/gno-js-client';
 import { Tx } from '@gnolang/tm2-js-client';
 
+import { FEATURES } from '../../../src/config/features';
 import { AppErrorCode, isAppError } from '../../../src/core/errors';
 import { SWAP_MAX_ROUTES, SwapToken } from '../../../src/domain/swap';
 import { MAX_POOL_PAGES } from '../../../src/repositories/chain/gno/gno-swap.repository';
@@ -14,6 +15,11 @@ const expectCode = async (promise: Promise<unknown>, code: AppErrorCode): Promis
 
   expect(isAppError(error, code)).toBe(true);
 };
+
+// The feature is off on iOS, the Jest default.
+beforeEach(() => {
+  jest.replaceProperty(FEATURES, 'swap', true);
+});
 
 describe('SwapService route search when the suggested route does not fill on chain', () => {
   const setup = async (options: Parameters<typeof installGnoswapFakes>[1] = {}) => {

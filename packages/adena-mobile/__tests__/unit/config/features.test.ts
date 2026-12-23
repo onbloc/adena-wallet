@@ -1,6 +1,6 @@
 import { FEATURES } from '../../../src/config/features';
 
-const loadFeatures = (os: 'ios' | 'android'): typeof FEATURES => {
+const loadFeatures = (os: 'ios' | 'android' | 'web'): typeof FEATURES => {
   let features = FEATURES;
 
   jest.isolateModules(() => {
@@ -16,8 +16,9 @@ describe('FEATURES', () => {
     expect(FEATURES.atomone).toBe(false);
   });
 
-  it('turns swap off on iOS only', () => {
+  it('turns swap on for Android only', () => {
     expect(loadFeatures('ios').swap).toBe(false);
+    expect(loadFeatures('web').swap).toBe(false);
     expect(loadFeatures('android').swap).toBe(true);
   });
 });

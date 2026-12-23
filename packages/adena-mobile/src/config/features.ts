@@ -10,6 +10,7 @@ export const FEATURES = {
   pushNotifications: true,
   // Ledger over Bluetooth: the Hardware rows on Add wallet and onboarding, and Ledger signing.
   ledger: true,
-  // In-app swap: the tab bar action, the Swap screen, its notification category and the copy that mentions it.
-  swap: Platform.OS !== 'ios',
+  // In-app swap, on Android only: the tab bar action, the Swap screen, its notification category, the copy that
+  // mentions it, and quoting and submitting in SwapService.
+  swap: Platform.OS === 'android',
 } as const;
