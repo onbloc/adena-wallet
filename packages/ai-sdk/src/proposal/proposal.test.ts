@@ -24,8 +24,6 @@ describe('readProposal', () => {
   it('reads an ordered send and call', () => {
     expect(readProposal(toolMessage, identity)).toStrictEqual({
       status: 'valid',
-      kind: 'transaction',
-      knownTool: true,
       request: {
         proposalId: artifact.id,
         chainId: 'onyx-1',
@@ -36,25 +34,8 @@ describe('readProposal', () => {
     });
   });
 
-  it.each([
-    ['gnoswap_swap', 'swap'],
-    ['gnoswap_limit', 'limit'],
-    ['gnoswap_dca', 'dca'],
-    ['wrap-gnot', 'wrap'],
-  ])('reads the same request from %s', (name, kind) => {
-    const expected = readProposal(toolMessage, identity);
-    expect(readProposal({ ...toolMessage, name }, identity)).toStrictEqual({ ...expected, kind });
-  });
-
-  it.each(['gnoswap_withdraw', 'constructor', undefined])('labels the tool %s as a transaction', (name) => {
-    expect(readProposal({ ...toolMessage, name }, identity))
-      .toStrictEqual({ ...readProposal(toolMessage, identity), knownTool: false });
-  });
-
-  it('checks the messages of an unknown tool like any other', () => {
-    const { artifact: changed } = withSend({ memo: 'x' }) as typeof toolMessage;
-    expect(readProposal({ ...toolMessage, name: 'gnoswap_withdraw', artifact: changed }, identity))
-      .toEqual({ status: 'invalid', reason: 'malformed' });
+  it.each(['gnoswap_dca', 'wrap-gnot', 'a_later_tool', 'constructor', undefined])('reads the same from the tool %s', (name) => {
+    expect(readProposal({ ...toolMessage, name }, identity)).toStrictEqual(readProposal(toolMessage, identity));
   });
 
   it('reads version 1 like an artifact without a version', () => {
@@ -121,23 +102,21 @@ describe('readProposal', () => {
 
   it.each([
     ['an AI message', { type: 'ai', content: 'CONFIRM', artifact }],
-    ['another tool', { ...toolMessage, name: 'gno_read', artifact: { ...artifact, kind: 'source' } }],
+    ['an artifact of another kind', { ...toolMessage, artifact: { ...artifact, kind: 'source' } }],
     ['a failed tool', { ...toolMessage, status: 'error' }],
     [
       'a nested artifact of another server',
-      { ...toolMessage, name: 'gno_read', artifact: { structured_content: artifact } },
+      { ...toolMessage, artifact: { structured_content: artifact } },
     ],
     ['the text of a tool', { ...toolMessage, artifact: null, content: JSON.stringify(artifact) }],
-    ['a list', { ...toolMessage, name: 'gno_read', artifact: [artifact] }],
+    ['a list', { ...toolMessage, artifact: [artifact] }],
+    ['an artifact without a kind', withArtifact({ kind: undefined })],
     ['a tool result without an artifact', { ...toolMessage, artifact: null }],
   ])('finds no proposal in %s', (_, message) => {
     expect(readProposal(message, identity)).toBeNull();
   });
 
   it.each([
-    ['another kind', withArtifact({ kind: 'signed_transaction' }), 'malformed'],
-    ['no kind', withArtifact({ kind: undefined }), 'malformed'],
-    ['a nested proposal from a proposal tool', { ...toolMessage, artifact: { structured_content: artifact } }, 'malformed'],
     ['no id', withArtifact({ id: undefined }), 'malformed'],
     ['no chain', withArtifact({ chain_id: undefined }), 'malformed'],
     ['no account', withArtifact({ from_address: undefined }), 'malformed'],
