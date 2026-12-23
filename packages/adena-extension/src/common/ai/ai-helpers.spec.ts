@@ -178,5 +178,12 @@ describe('checkRecipients', () => {
     } as AiActivity;
     const row = { hash: activity.hash, type: 'MULTI_CONTRACT_CALL', status: 'SUCCESS' } as TransactionInfo;
     expect(checkRecipients(request, { transactions: [row], complete: true }, [activity])[0].sentCount).toBe(1);
+
+    // A send to the account itself makes no earlier recipient, even one that looks alike.
+    const own = 'g1axxxxb';
+    const toSelf = { ...activity, items: [{ kind: 'send', to: own, amount: '1ugnot' }] } as AiActivity;
+    const [message] = request.messages;
+    const lookAlike = { owner: own, messages: [{ ...message, value: { ...message.value, to_address: 'g1axyyxxxb' } }] };
+    expect(checkRecipients(lookAlike, { transactions: [], complete: true }, [toSelf])[0].lookAlike).toBeNull();
   });
 });

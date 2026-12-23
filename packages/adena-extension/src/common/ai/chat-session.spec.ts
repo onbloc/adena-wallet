@@ -382,6 +382,21 @@ describe('ChatSession', () => {
     expect(session.getSnapshot()).toMatchObject({ status: 'idle', error: null, messages: [user, answer] });
   });
 
+  it('keeps a dismissed chat that was opened again while it was being cancelled', async () => {
+    const { ai, session } = setup();
+    let cancelled = (): void => undefined;
+    ai.chat.cancel.mockImplementation(() => new Promise<undefined>(resolve => (cancelled = () => resolve(undefined))));
+    ai.chat.send.mockImplementation(events(thread, run, new Promise(() => undefined)));
+    session.send('hi');
+    await vi.waitFor(() => expect(session.getSnapshot().canStop).toBe(true));
+    const discarded = session.discard();
+    await vi.waitFor(() => expect(ai.chat.cancel).toHaveBeenCalled());
+    await session.open('t1');
+    cancelled();
+    await discarded;
+    expect(session.getSnapshot().threadId).toBe('t1');
+  });
+
   it('forgets a chat that no longer exists', async () => {
     const { ai, session } = setup();
     await aiLastChatStore.setThread(key, 't1');

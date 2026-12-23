@@ -59,7 +59,9 @@ export const checkRecipients = (
     // A row that names no recipient, e.g. of several messages, leaves the record to count it.
     if (state !== 'confirmed' || !hash || counted.has(toHexHash(hash))) continue;
     for (const item of items) {
-      if (item.kind === 'send' && /(^|,)[1-9]\d*ugnot(,|$)/.test(item.amount)) counts.set(item.to, (counts.get(item.to) ?? 0) + 1);
+      if (item.kind === 'send' && item.to !== owner && /(^|,)[1-9]\d*ugnot(,|$)/.test(item.amount)) {
+        counts.set(item.to, (counts.get(item.to) ?? 0) + 1);
+      }
     }
   }
   // A transaction with several messages does not say who each one paid.
