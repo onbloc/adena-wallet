@@ -3,7 +3,7 @@ import { aiLastChatStore } from '@common/ai/ai-last-chat';
 import { shortenAddress, singleSend } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAi } from './use-ai';
 import { useAiActivities } from './use-ai-activities';
@@ -52,11 +52,21 @@ export const useAiResume = (account: AiAccount | null): AiResume | null => {
     if (working) seenRef.current = threadId;
   }, [working, threadId]);
 
+  // The chat whose answer could not be cancelled, so that the card says so.
+  const [notStopped, setNotStopped] = useState<string | null>(null);
+  // The card stays until the answer is cancelled: letting go earlier would look like it was.
   const dismiss = useCallback((): void => {
-    seenRef.current = null;
-    queryClient.setQueryData(['ai', account?.key, 'running-chat'], null);
-    session?.discard().catch(console.warn);
-  }, [queryClient, account?.key, session]);
+    setNotStopped(null);
+    session?.discard()
+      .then(() => {
+        seenRef.current = null;
+        queryClient.setQueryData(['ai', account?.key, 'running-chat'], null);
+      })
+      .catch((reason) => {
+        console.warn(reason);
+        setNotStopped(threadId);
+      });
+  }, [queryClient, account?.key, session, threadId]);
 
   if (threadId === null) return null;
 
@@ -80,7 +90,9 @@ export const useAiResume = (account: AiAccount | null): AiResume | null => {
   const request = [...messages].reverse().find(({ kind }) => kind === 'user');
   return {
     threadId,
-    state: working ? 'Working' : error !== null || incomplete ? 'Not finished' : 'Answer ready',
+    state: working
+      ? notStopped === threadId ? 'Couldn’t stop' : 'Working'
+      : error !== null || incomplete ? 'Not finished' : 'Answer ready',
     request: request?.kind === 'user' ? request.text : 'Your last request',
     dismiss,
   };

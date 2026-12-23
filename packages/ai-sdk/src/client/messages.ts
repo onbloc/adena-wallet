@@ -61,10 +61,16 @@ export class MessageAccumulator {
     this.identity = identity;
   }
 
-  /** The server restarted the run, so text streamed by the last attempt is void. */
-  public restart(): void {
+  /**
+   * The server restarted the run, so what the last attempt sent is not final.
+   * Returns whether text on screen was dropped.
+   */
+  public restart(): boolean {
+    const dropped = this.streaming.size > 0;
     this.streaming.clear();
     this.omitted.clear();
+    this.hasState = false;
+    return dropped;
   }
 
   /** Events were lost: further deltas would join the wrong text, so wait for a full state. */

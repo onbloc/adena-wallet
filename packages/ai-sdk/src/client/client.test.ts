@@ -329,6 +329,31 @@ describe('AI service client over HTTP', () => {
     expect(lastMessages(events)).toEqual([{ kind: 'assistant', id: 'a1', text: 'fresh' }]);
   });
 
+  it('drops the text of a restarted attempt at once and asks for a reload', async () => {
+    routes[RESUME_STREAM] = [stream([
+      sse('values', { messages: [human] }, 1),
+      sse('messages', delta('discarded'), 2),
+      sse('metadata', { run_id: 'run-1', attempt: 2 }, 3),
+      sse('end', { status: 'success' }, 4),
+    ])];
+    const events = await collect(ai.chat.resume(identity, run));
+    expect(lastMessages(events)).toEqual([{ kind: 'user', id: 'h1', text: human.content }]);
+    expect(events[events.length - 1]).toEqual({ type: 'end', status: 'success', needsReload: true });
+  });
+
+  it.each([
+    ['a running run', [{ run_id: 'run-2', status: 'running' }, { run_id: 'run-1', status: 'success' }], 'run-2'],
+    ['a queued run', [{ run_id: 'run-3', status: 'pending' }], 'run-3'],
+    ['only ended runs', [{ run_id: 'run-1', status: 'interrupted' }], null],
+    ['no runs', [], null],
+  ])('finds the unfinished run among %s', async (_, runs, runId) => {
+    const route = 'GET /threads/thread-1/runs?limit=10&select=run_id&select=status';
+    routes[route] = [json(runs)];
+    await expect(ai.chat.findActiveRun(identity, 'thread-1'))
+      .resolves.toEqual(runId && { threadId: 'thread-1', runId });
+    expect(count(route)).toBe(1);
+  });
+
   it('stops listening on abort without cancelling the run', async () => {
     routes[RUN_STREAM] = [stream([
       sse('metadata', { run_id: 'run-1' }, 1),
