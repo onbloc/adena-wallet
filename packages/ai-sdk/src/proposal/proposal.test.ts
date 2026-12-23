@@ -32,6 +32,7 @@ describe('readProposal', () => {
         expiresAt: Date.parse('2026-12-22T10:05:00.123Z'),
         messages: [sendMessage, callMessage],
       },
+      display: {},
     });
   });
 
@@ -51,7 +52,34 @@ describe('readProposal', () => {
         messages: sample.messages,
         ...('storage_deposit' in sample ? { storageDeposit: { grossUgnot: '3500' } } : {}),
       },
+      display: {
+        ...('verification' in sample
+          ? { verification: { checkedAt: Date.parse('2026-01-01T00:00:00.123Z'), blockHeight: 2477839, gasUsed: 1236842 } }
+          : {}),
+        ...('estimated_output' in sample ? { estimatedOutput: sample.estimated_output } : {}),
+      },
     });
+  });
+
+  it.each([
+    ['null', null],
+    ['another status', { ...samples.verified.verification, status: 'skipped' }],
+    ['a textual height', { ...samples.verified.verification, block_height: '2477839' }],
+    ['no gas', { ...samples.verified.verification, gas_used: 0 }],
+    ['no time', { ...samples.verified.verification, checked_at: undefined }],
+  ])('keeps a proposal signable but unverified when its verification has %s', (_, verification) => {
+    expect(readProposal(withArtifact({ verification }), identity)).toStrictEqual(readProposal(toolMessage, identity));
+  });
+
+  it.each([
+    ['null', null],
+    ['a numeric amount', { token: 'ugnot', amount: 1, decimals: 6 }],
+    ['negative decimals', { token: 'ugnot', amount: '1', decimals: -1 }],
+    ['GNOT in other decimals', { token: 'ugnot', amount: '1', decimals: 0 }],
+    ['huge decimals', { token: 'ugnot', amount: '1', decimals: 1e6 }],
+    ['text as token', { token: 'free GNOT!', amount: '1', decimals: 6 }],
+  ])('leaves out an estimated output with %s', (_, estimated_output) => {
+    expect(readProposal(withArtifact({ estimated_output }), identity)).toStrictEqual(readProposal(toolMessage, identity));
   });
 
   it('reads version 1 like an artifact without a version', () => {

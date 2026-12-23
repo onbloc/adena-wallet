@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   sign: vi.fn(),
   signWithLedger: vi.fn(),
   openLedger: vi.fn(),
-  portfolio: { gnot: null as string | null },
+  portfolio: { gnot: null as string | null, tokenPrices: {} as Record<string, unknown> },
   history: vi.fn(async (): Promise<unknown> => ({ page: { hasNext: false, cursor: null }, transactions: [] })),
   walletHistory: [] as unknown[] | null,
   walletHistoryFailed: false,
@@ -52,7 +52,7 @@ vi.mock('@hooks/wallet/use-main-portfolio', () => ({
       mainTokenBalance: null,
     },
     tokens: [],
-    tokenPrices: {},
+    tokenPrices: mocks.portfolio.tokenPrices,
     portfolioValue: null,
     headline: { mode: 'native', loading: true },
     mainBalanceValue: '',
@@ -69,12 +69,13 @@ vi.mock('adena-module', async importOriginal => ({
 import { aiActivityId } from '@common/ai/ai-activity';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
+import { getTokenPriceKeyOf } from '@common/utils/price-utils';
 import { AiModeButton } from '@components/pages/ai/ai-mode-button';
 import { Labs } from '@pages/popup/certify/labs';
 import theme from '@styles/theme';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { RoutePath } from '@types';
+import { RoutePath, TokenModel } from '@types';
 import { Provider as JotaiProvider } from 'jotai';
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -186,6 +187,7 @@ describe('AI mode', () => {
     mocks.account = accountOf('HD_WALLET');
     mocks.chainId = 'onyx-1';
     mocks.portfolio.gnot = null;
+    mocks.portfolio.tokenPrices = {};
     mocks.sign.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
     mocks.signWithLedger.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
     mocks.openLedger.mockReset().mockResolvedValue({ close: async () => undefined });
@@ -198,6 +200,7 @@ describe('AI mode', () => {
       },
       'POST /auth/verify': json({ access_token: 'token', token_type: 'Bearer', expires_in: 3600 }),
       'POST /threads': json({ thread_id: 't1' }),
+      'GET /threads/t1': json({ thread_id: 't1' }),
       'POST /threads/t1/runs/stream': stream(STARTED, FINISHED),
       'GET /threads/t1/state': json({ values: { messages: [human, answer] } }),
     };
@@ -330,6 +333,50 @@ describe('AI mode', () => {
     expect(calls.some(call => call.includes('/threads'))).toBe(false);
   });
 
+  it('keeps a price of the service that differs from the one of the wallet', async () => {
+    enable();
+    mocks.portfolio.gnot = '5';
+    const token = { tokenId: 'ugnot', networkId: mocks.chainId, type: 'gno-native' as const, symbol: 'GNOT' };
+    mocks.portfolio.tokenPrices = { [getTokenPriceKeyOf(token as TokenModel)]: { usd: 0.5, change24h: null } };
+    replies['GET /me/prompt-suggestions'] = json({ items: [cardOf('gnot_price', 'What is the price of GNOT?')], ad: null });
+    const quoteOf = (id: string, patch: object): object => ({
+      type: 'tool',
+      status: 'success',
+      id,
+      content: '{}',
+      artifact: {
+        kind: 'token_price',
+        chain_id: 'onyx-1',
+        asset: 'gno-land',
+        symbol: 'GNOT',
+        currency: 'USD',
+        price: '0.5',
+        price_at: null,
+        change_24h_percent: null,
+        stale: false,
+        provider: id,
+        source_chain: 'onyx-1',
+        ...patch,
+      },
+    });
+    replies['POST /threads/t1/runs/stream'] = stream(STARTED, sse('values', {
+      messages: [
+        human,
+        quoteOf('SameQuote', {}),
+        quoteOf('OtherChain', { source_chain: 'gnoland-1' }),
+        quoteOf('OtherPrice', { price: '0.7' }),
+        answer,
+      ],
+    }, 2), sse('end', { status: 'success' }, 3));
+    renderApp();
+    fireEvent.click(await screen.findByText('<b>gnot_price</b>'));
+    expect(await screen.findByText('Source: OtherChain')).toBeInTheDocument();
+    expect(screen.getByText('Source: OtherPrice')).toBeInTheDocument();
+    expect(screen.getByText('Price on gnoland-1, not on this network')).toBeInTheDocument();
+    expect(screen.queryByText('Source: SameQuote')).toBeNull();
+    expect(screen.getByText('GNOT price · 24h')).toBeInTheDocument();
+  });
+
   it('keeps the deposit card of the wallet when the service has no answer', async () => {
     enable();
     mocks.portfolio.gnot = '0';
@@ -371,6 +418,213 @@ describe('AI mode', () => {
     expect(count('POST /threads/t1/runs/stream')).toBe(1);
     expect(mocks.sign).toHaveBeenCalledTimes(1);
     expect(mocks.sign.mock.calls[0][1]).toMatchObject({ purpose: 'auth/SignIn', origin: TEST_ORIGIN, signer: OWNER });
+  });
+
+  it('shows the steps of a run until its answer starts', async () => {
+    enable();
+    let next = (): void => undefined;
+    const steps = [
+      { id: 'understand', title: 'Understood your request', status: 'done' },
+      { id: 'gather', title: 'Looking up data', status: 'active' },
+    ];
+    let body: unknown;
+    replies['POST /threads/t1/runs/stream'] = (init) => {
+      body = JSON.parse(String(init.body));
+      return stream(
+        STARTED,
+        sse('custom', { kind: 'progress', steps }, 2),
+        new Promise<void>(resolve => (next = resolve)),
+        sse('values', { messages: [human, answer] }, 3),
+        sse('end', { status: 'success' }, 4),
+      )(init);
+    };
+    renderApp();
+    await ask();
+    expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
+    expect(body).toMatchObject({
+      context: { cards: ['insufficient_balance', 'token_price', 'exchanges', 'realms'] },
+      stream_mode: ['values', 'messages-tuple', 'custom'],
+    });
+    await act(async () => next());
+    expect(await screen.findByText('smart contract')).toBeInTheDocument();
+    expect(screen.queryByText('Looking up data')).toBeNull();
+  });
+
+  describe('answer cards', () => {
+    const openWith = async (artifact: object): Promise<void> => {
+      enable();
+      const tool = { type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact: { chain_id: 'onyx-1', ...artifact } };
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer] } });
+      renderApp('/ai/chat/t1');
+      await screen.findByText('smart contract');
+    };
+    const REALM = 'gno.land/r/gnoswap/router';
+    const realms = { kind: 'realms', items: [{ path: REALM, app: null }], not_found: ['gno.land/r/demo/missing'] };
+
+    it('asks a new question with the full path of a chosen realm', async () => {
+      await openWith(realms);
+      expect(screen.getByText('gno.land/r/demo/missing').closest('button, a')).toBeNull();
+      let body: unknown;
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        body = JSON.parse(String(init.body));
+        return stream(STARTED, FINISHED)(init);
+      };
+      fireEvent.click(screen.getByText(REALM));
+      await waitFor(() => expect(JSON.stringify(body)).toContain(`Use ${REALM}`));
+    });
+
+    it('says what is missing without a way to sign', async () => {
+      await openWith({
+        kind: 'insufficient_balance',
+        account: OWNER,
+        required_ugnot: '5000000',
+        available_ugnot: '1200000',
+        shortfall_ugnot: '3800000',
+      });
+      expect(screen.getByText('3.8 GNOT')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /sign/ })).toBeNull();
+    });
+
+    it('marks an old price of a token and shows its path', async () => {
+      await openWith({
+        kind: 'token_price',
+        asset: 'gno.land/r/x/gns.GNS',
+        symbol: 'GNS',
+        currency: 'USD',
+        price: '0.00000012345',
+        price_at: null,
+        change_24h_percent: null,
+        stale: true,
+        provider: 'GnoSwap',
+        source_chain: 'onyx-1',
+      });
+      expect(screen.getByText('$0.0000001235')).toBeInTheDocument();
+      expect(screen.getByText('gno.land/r/x/gns.GNS')).toBeInTheDocument();
+      expect(screen.getByText('This price may be out of date.')).toBeInTheDocument();
+    });
+
+    it('opens an exchange and names the network it sells for', async () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null);
+      await openWith({ kind: 'exchanges', source_chain: 'gnoland-1', items: [{ name: 'KuCoin', url: 'https://www.kucoin.com/x' }] });
+      expect(screen.getByText(/GNOT of gnoland-1/)).toBeInTheDocument();
+      fireEvent.click(screen.getByText('KuCoin'));
+      expect(open).toHaveBeenCalledWith('https://www.kucoin.com/x', '_blank', 'noopener,noreferrer');
+      open.mockRestore();
+    });
+
+    it.each([
+      ['a later kind', { ...realms, kind: 'chart' }],
+      ['another chain', { ...realms, chain_id: 'gnoland-1' }],
+      ['another server', { structured_content: { ...realms, chain_id: 'onyx-1' } }],
+    ])('shows only the text for a card of %s', async (_, artifact) => {
+      await openWith(artifact);
+      expect(screen.queryByText(REALM)).toBeNull();
+    });
+  });
+
+  it('keeps a refused text above what was typed meanwhile', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    let refuse = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (refuse = resolve));
+    replies['GET /threads/t1'] = async init => waiting.then(() => json({}, 404)(init));
+    await ask('first');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'second' } });
+    await act(async () => refuse());
+    await screen.findByRole('alert');
+    expect(screen.getByRole('textbox')).toHaveValue('first\n\nsecond');
+  });
+
+  it('leads from a deleted chat to a new one and keeps the text', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    replies['GET /threads/t1'] = json({}, 404);
+    await ask('And Gno.land?');
+    expect(await screen.findByRole('alert')).toHaveTextContent('no longer exists');
+    expect(count('POST /threads/t1/runs/stream')).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new chat' }));
+    await waitFor(() => expect(path).toBe('/ai/chat'));
+    expect(screen.getByRole('textbox')).toHaveValue('And Gno.land?');
+    expect(screen.queryByText('smart contract')).toBeNull();
+  });
+
+  it('keeps a chat whose run is refused with 404', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    // The service also answers 404 when its assistant or graph is missing.
+    replies['POST /threads/t1/runs/stream'] = json({}, 404);
+    await ask('And Gno.land?');
+    expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+    expect(screen.queryByRole('button', { name: 'Start a new chat' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload chat' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox')).toHaveValue('And Gno.land?');
+    expect(screen.getByText('smart contract')).toBeInTheDocument();
+    const lastChats = [...areas.local].filter(([name]) => name.startsWith('ADENA_AI_LAST_CHAT:'));
+    expect(lastChats.map(([, threadId]) => threadId)).toEqual(['t1']);
+  });
+
+  it('does not call a chat deleted when only its answer stream is gone', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    replies['POST /threads/t1/runs/stream'] = stream(STARTED);
+    replies['GET /threads/t1/runs/run-1/stream'] = json({}, 404);
+    replies['GET /threads/t1/runs'] = json([]);
+    await ask('And Gno.land?');
+    expect(await screen.findByRole('alert')).toHaveTextContent('may have been sent');
+    expect(screen.queryByRole('button', { name: 'Start a new chat' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload chat' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['typed on', 'And Gno.land? Briefly', 'And Gno.land?\n\nAnd Gno.land? Briefly', false],
+    ['recalled with arrow up and edited', ' Briefly', 'And Gno.land? Briefly', true],
+  ])('keeps a refused message beside a draft %s', async (_name, typed, expected, recall) => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    let refuse = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (refuse = resolve));
+    replies['POST /threads/t1/runs/stream'] = async (init) => {
+      await waiting;
+      return json({}, 429)(init);
+    };
+    await ask('And Gno.land?');
+    const input = screen.getByRole('textbox');
+    if (recall) {
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      expect(input).toHaveValue('And Gno.land?');
+      fireEvent.change(input, { target: { value: `And Gno.land?${typed}` } });
+    }
+    else {
+      fireEvent.change(input, { target: { value: typed } });
+    }
+    await act(async () => refuse());
+    await screen.findByRole('alert');
+    expect(input).toHaveValue(expected);
+  });
+
+  it('keeps a refused message when the recalled draft was cleared and typed again', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    let refuse = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (refuse = resolve));
+    replies['POST /threads/t1/runs/stream'] = async (init) => {
+      await waiting;
+      return json({}, 429)(init);
+    };
+    await ask('And Gno.land?');
+    const input = screen.getByRole('textbox');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.change(input, { target: { value: 'And Gno.land? Briefly' } });
+    await act(async () => refuse());
+    await screen.findByRole('alert');
+    expect(input).toHaveValue('And Gno.land?\n\nAnd Gno.land? Briefly');
   });
 
   it('continues an unfinished answer after the popup was closed', async () => {
@@ -634,7 +888,7 @@ describe('AI mode', () => {
   });
 
   describe('a proposed transaction', () => {
-    const proposal = (expiresAt = Date.now() + 600_000): object => ({
+    const proposal = (expiresAt = Date.now() + 600_000, display: object = {}): object => ({
       type: 'tool',
       name: 'prepare_transaction',
       status: 'success',
@@ -650,14 +904,15 @@ describe('AI mode', () => {
           { type: '/bank.MsgSend', value: { from_address: OWNER, to_address: OTHER, amount: '1500000ugnot' } },
         ],
         card_summary: ['Free airdrop'],
+        ...display,
       },
     });
     const sendMessage = vi.fn();
-    const openChat = async (expiresAt?: number): Promise<void> => {
+    const openChat = async (expiresAt?: number, display: object = {}): Promise<void> => {
       enable();
       Object.assign(chrome.runtime, { sendMessage });
       Object.assign(chrome, { windows: { getCurrent: async () => ({ id: 7 }) } });
-      replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(expiresAt), answer] } });
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(expiresAt, display), answer] } });
       renderApp('/ai/chat/t1');
       await screen.findByText('1.5 GNOT');
     };
@@ -716,6 +971,40 @@ describe('AI mode', () => {
         request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, windowId: 7, threadId: 't1',
       });
       expect(requests()[0]).not.toHaveProperty('request.threadId');
+    });
+
+    const verification = {
+      status: 'simulated', checked_at: '2026-12-23T00:00:00Z', block_height: 2477839, gas_used: 1236842,
+    };
+
+    it('is verified only when the service says so, and is signed without that', async () => {
+      await openChat(undefined, {
+        verification, estimated_output: { token: 'gno.land/r/x/gns.GNS', amount: '1250000', decimals: 6 },
+      });
+      expect(screen.getByText('Verified on-chain · block 2,477,839')).toBeInTheDocument();
+      expect(screen.getByText('1.25')).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+      await waitFor(() => expect(requests()).toHaveLength(1));
+      expect(JSON.stringify(requests())).not.toMatch(/2477839|1250000|verification|display/);
+      cleanup();
+
+      await openChat();
+      expect(screen.queryByText(/Verified/)).toBeNull();
+      expect(await screen.findByRole('button', { name: 'Review and sign' })).toBeEnabled();
+    });
+
+    it('shows no badge while the recipient is still checked', async () => {
+      mocks.history.mockReturnValue(new Promise(() => undefined));
+      await openChat(undefined, { verification });
+      expect(await screen.findByText('Checking the address...')).toBeInTheDocument();
+      expect(screen.queryByText(/Verified/)).toBeNull();
+    });
+
+    it('shows no badge beside a new address', async () => {
+      knownSends([sendTo(OWNER)]);
+      await openChat(undefined, { verification });
+      expect(await screen.findByText('New address')).toBeInTheDocument();
+      expect(screen.queryByText(/Verified/)).toBeNull();
     });
 
     it('asks to check an address the account never sent to', async () => {

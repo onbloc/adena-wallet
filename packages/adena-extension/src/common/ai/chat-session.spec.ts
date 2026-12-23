@@ -228,6 +228,14 @@ describe('ChatSession', () => {
     expect(session.getSnapshot()).toMatchObject({ status: 'idle', messages: [user, answer], incomplete: false });
   });
 
+  it('still waits for the text of an answer that only has a card so far', async () => {
+    const { ai, session } = setup();
+    const card: ChatMessage = { kind: 'card', id: 'c1', card: { kind: 'realms', items: [], notFound: ['gno.land/r/x'] } };
+    ai.threads.getMessages.mockResolvedValue([user, card]);
+    await session.open('t1');
+    expect(session.getSnapshot()).toMatchObject({ status: 'idle', incomplete: true });
+  });
+
   it('reloads the chat when part of the answer is missing', async () => {
     const { ai, session, settled } = setup();
     ai.chat.send.mockImplementation(events(thread, run, end({ status: 'error', needsReload: true })));
@@ -342,6 +350,68 @@ describe('ChatSession', () => {
     await discarded;
     await settled();
     expect(session.getSnapshot()).toMatchObject({ threadId: 't2', messages: [user, answer] });
+  });
+
+  it('replaces the steps of a run and drops them however it ends', async () => {
+    const { ai, session, settled } = setup();
+    const seen: unknown[] = [];
+    session.subscribe(() => seen.push(session.getSnapshot().progress[0]?.status));
+    const step = (status: 'active' | 'done'): ChatEvent => ({ type: 'progress', steps: [{ id: 'a', title: 'A', status }] });
+    ai.chat.send.mockImplementation(events(
+      thread, run, step('active'), step('done'), { type: 'reconnecting', attempt: 1 }, step('active'),
+      new AiServiceError('rejected', 'x'),
+    ));
+    session.send('hi');
+    await settled();
+    expect(seen.filter((status, index) => status !== seen[index - 1]))
+      .toEqual(['active', 'done', undefined, 'active', undefined]);
+  });
+
+  it('offers the text again when the chat was deleted during its answer', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, new AiServiceError('not_found', 'gone', { runMayExist: true })));
+    ai.threads.getMessages.mockRejectedValue(new AiServiceError('not_found', 'gone'));
+    session.send('hi');
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({
+      messages: [], unsentText: 'hi', maybeSent: false, error: { kind: 'not_found' },
+    });
+  });
+
+  it('offers a lost message again when the chat turns out to be deleted on reload', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, lost()));
+    ai.chat.findActiveRun.mockRejectedValueOnce(lost());
+    session.send('hi');
+    await settled();
+
+    ai.threads.getMessages.mockRejectedValue(new AiServiceError('not_found', 'gone'));
+    await session.open('t1', true);
+    expect(session.getSnapshot()).toMatchObject({ unsentText: 'hi', error: { kind: 'not_found' } });
+  });
+
+  it('forgets a chat that was deleted before a follow-up and offers the text again', async () => {
+    const { ai, session, settled } = setup();
+    await session.open('t1');
+    ai.chat.send.mockImplementation(events(new AiServiceError('not_found', 'gone')));
+    session.send('more');
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({ messages: [user, answer], unsentText: 'more', error: { kind: 'not_found' } });
+    await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
+  });
+
+  it('keeps a chat that was left while a refused message was looked into', async () => {
+    const { ai, session, settled } = setup();
+    await session.open('t1');
+    let refuse = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (refuse = resolve));
+    ai.chat.send.mockImplementation(events(waiting, new AiServiceError('not_found', 'gone')));
+    session.send('more');
+    await session.open('t2');
+    refuse();
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({ threadId: 't2', unsentText: null, error: null });
+    await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBe('t2'));
   });
 
   it('reads the chat again when the answer finished before the run was looked for', async () => {

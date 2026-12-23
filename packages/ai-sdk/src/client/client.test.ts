@@ -1,6 +1,7 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 
+import answerCards from '../testing/answer-cards.json';
 import {
   artifact,
   challengeFor,
@@ -12,8 +13,9 @@ import {
   sse,
   toolMessage,
 } from '../testing/fixtures';
+import progressEvents from '../testing/progress-events.json';
 import { ChatEvent } from './chat';
-import { AdenaAi, createAdenaAi } from './create-adena-ai';
+import { AdenaAi, AdenaAiOptions, createAdenaAi } from './create-adena-ai';
 import { contentText } from './messages';
 
 interface Call {
@@ -54,12 +56,13 @@ describe('AI service client over HTTP', () => {
   let routes: Record<string, Route[]>;
   let ai: AdenaAi;
 
-  beforeEach(async () => {
+  const start = async (): Promise<void> => {
     calls = [];
     routes = {
       'POST /auth/challenge': [json(challengeFor(OWNER))],
       'POST /auth/verify': [json({ access_token: 'token', token_type: 'Bearer', expires_in: 3600 })],
       'POST /threads': [json({ thread_id: 'thread-1' })],
+      'GET /threads/thread-1': [json({ thread_id: 'thread-1' })],
     };
     server = createServer(async (request, response) => {
       let text = '';
@@ -76,7 +79,11 @@ describe('AI service client over HTTP', () => {
       (queue.length > 1 ? queue.shift() as Route : queue[0])(response, call);
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    ai = createAdenaAi({
+    ai = createClient();
+  };
+
+  const createClient = (options: Partial<AdenaAiOptions> = {}): AdenaAi =>
+    createAdenaAi({
       baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
       origin: ORIGIN,
       tokenStore: new MemoryTokenStore(),
@@ -86,8 +93,10 @@ describe('AI service client over HTTP', () => {
       requestTimeoutMs: 1_000,
       streamIdleTimeoutMs: 100,
       reconnectDelaysMs: [1, 1, 1],
+      ...options,
     });
-  });
+
+  beforeEach(start);
 
   afterEach(async () => {
     server.closeAllConnections();
@@ -148,7 +157,7 @@ describe('AI service client over HTTP', () => {
       assistant_id: 'gnoland',
       input: { messages: [{ type: 'human', content: ' 잔액\n알려줘 ' }] },
       context: { account: OWNER, chain_id: 'onyx-1', locale: 'ko', timezone: 'Asia/Seoul' },
-      stream_mode: ['values', 'messages-tuple'],
+      stream_mode: ['values', 'messages-tuple', 'custom'],
       on_disconnect: 'continue',
     });
   });
@@ -327,6 +336,172 @@ describe('AI service client over HTTP', () => {
     ])];
     const events = await collect(ai.chat.resume(identity, run));
     expect(lastMessages(events)).toEqual([{ kind: 'assistant', id: 'a1', text: 'fresh' }]);
+  });
+
+  it('names the cards of the host and reads the one it gets', async () => {
+    const card = { ...answerCards.realms, chain_id: 'onyx-1' };
+    routes[RUN_STREAM] = [stream([
+      sse('metadata', { run_id: 'run-1' }, 1),
+      sse('values', { messages: [human, { ...toolMessage, artifact: card }, answer] }, 2),
+      sse('end', { status: 'success' }, 3),
+    ])];
+    const events = await collect(createClient({ cards: ['realms'] }).chat.send(identity, { text: 'hi' }));
+    expect(lastMessages(events)).toMatchObject([
+      { kind: 'user' }, { kind: 'card', id: 'tool-1', card: { kind: 'realms' } }, { kind: 'assistant' },
+    ]);
+    expect(calls.find(({ path }) => path.endsWith('/runs/stream'))?.body).toMatchObject({ context: { cards: ['realms'] } });
+  });
+
+  it.each([
+    ['another kind', ['token_price' as const]],
+    ['no cards', undefined],
+  ])('leaves out a card of the chat for a host that draws %s, and keeps the text', async (_name, cards) => {
+    const card = { ...answerCards.realms, chain_id: 'onyx-1' };
+    const state = { messages: [human, { ...toolMessage, artifact: card }, answer] };
+    routes[RUN_STREAM] = [stream([
+      sse('metadata', { run_id: 'run-1' }, 1),
+      sse('values', state, 2),
+      sse('end', { status: 'success' }, 3),
+    ])];
+    routes['GET /threads/thread-1/state'] = [json({ values: state })];
+    const client = createClient({ cards });
+    const kinds = [{ kind: 'user' }, { kind: 'assistant' }];
+    expect(lastMessages(await collect(client.chat.send(identity, { text: 'hi' })))).toMatchObject(kinds);
+    await expect(client.threads.getMessages(identity, 'thread-1')).resolves.toMatchObject(kinds);
+  });
+
+  it('sends nothing to a chat the service has deleted', async () => {
+    routes['GET /threads/thread-1'] = [json({}, 404)];
+    routes[RUN_STREAM] = [stream([])];
+    await expect(collect(ai.chat.send(identity, { text: 'hi', threadId: 'thread-1' })))
+      .rejects.toMatchObject({ kind: 'not_found', runMayExist: false });
+    expect(count(RUN_STREAM)).toBe(0);
+  });
+
+  // The service also answers 404 when its assistant or graph is missing.
+  it.each([
+    ['the chat was deleted after the check', json({}, 404), 'not_found'],
+    ['the chat is still there', json({ thread_id: 'thread-1' }), 'unavailable'],
+    ['the chat cannot be read again', json({}, 503), 'unavailable'],
+  ])('takes a run refused with 404 as not sent: %s', async (_name, recheck, kind) => {
+    routes['GET /threads/thread-1'] = [json({ thread_id: 'thread-1' }), recheck];
+    routes[RUN_STREAM] = [json({}, 404)];
+    await expect(collect(ai.chat.send(identity, { text: 'hi', threadId: 'thread-1' })))
+      .rejects.toMatchObject({ kind, runMayExist: false });
+    expect(count(RUN_STREAM)).toBe(1);
+    expect(count('GET /threads/thread-1')).toBe(2);
+  });
+
+  it('does not take a run refused for a new chat as the chat being gone', async () => {
+    routes[RUN_STREAM] = [json({}, 404)];
+    await expect(collect(ai.chat.send(identity, { text: 'hi' })))
+      .rejects.toMatchObject({ kind: 'unavailable', runMayExist: false });
+  });
+
+  it('stops quietly when aborted while the refused run is looked into', async () => {
+    const controller = new AbortController();
+    routes['GET /threads/thread-1'] = [json({ thread_id: 'thread-1' }), () => controller.abort()];
+    routes[RUN_STREAM] = [json({}, 404)];
+    await expect(collect(ai.chat.send(identity, { text: 'hi', threadId: 'thread-1' }, controller.signal)))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(count('GET /threads/thread-1')).toBe(2);
+  });
+
+  describe('progress', () => {
+    const { read, trade_verifying, trade_failed } = progressEvents;
+    const metadata = sse('metadata', { run_id: 'run-1' }, 1);
+    const old = [{ ...human, id: 'h0' }, { ...answer, id: 'a0' }];
+    const follow = async (...events: string[]): Promise<unknown[]> => {
+      routes[RESUME_STREAM] = [stream([metadata, ...events])];
+      routes[RUN] = [json({ status: 'success' })];
+      return (await collect(ai.chat.resume(identity, run))).flatMap((event) => {
+        if (event.type === 'progress') return [event.steps.map(({ status }) => status).join()];
+        return event.type === 'messages' ? ['messages'] : event.type === 'run' ? [] : [event.type];
+      });
+    };
+
+    it('replaces the steps and keeps them while the state only has earlier answers', async () => {
+      expect(await follow(
+        sse('values', { messages: [...old, human] }, 2),
+        sse('custom', read, 3),
+        sse('values', { messages: [...old, human] }, 4),
+        sse('custom', trade_verifying, 5),
+        sse('custom', read, 6),
+        sse('custom', trade_failed, 7),
+        sse('messages', delta('No'), 8),
+        sse('messages', delta('pe'), 9),
+        sse('end', { status: 'success' }, 10),
+      )).toEqual([
+        'messages', 'done,active', 'messages', 'done,done,active', 'done,active', 'done,done,failed',
+        '', 'messages', 'messages', 'end',
+      ]);
+    });
+
+    it('shows steps again after a text between them', async () => {
+      expect(await follow(
+        sse('custom', read, 2),
+        sse('messages', delta('Let me look.'), 3),
+        sse('custom', trade_verifying, 4),
+        sse('values', { messages: [human, { ...answer, content: 'Let me look.' }] }, 5),
+        sse('end', { status: 'error' }, 6),
+      )).toEqual(['done,active', '', 'messages', 'done,done,active', 'messages', '', 'end']);
+    });
+
+    it('keeps them when a state leaves out text that was streaming', async () => {
+      expect(await follow(
+        sse('messages', delta('Let me '), 2),
+        sse('custom', read, 3),
+        sse('values', { messages: [human] }, 4),
+        sse('messages', delta('look.'), 5),
+        sse('end', { status: 'success' }, 6),
+      )).toEqual(['messages', 'done,active', 'messages', '', 'messages', 'end']);
+    });
+
+    it('shows them again after a reconnect that brings no new steps', async () => {
+      routes[RESUME_STREAM] = [
+        stream([metadata, sse('custom', read, 2)]),
+        stream([sse('end', { status: 'success' }, 3)]),
+      ];
+      const seen = (await collect(ai.chat.resume(identity, run))).map(event =>
+        (event.type === 'progress' ? `${event.steps.length} steps` : event.type));
+      expect(seen).toEqual(['2 steps', '0 steps', 'reconnecting', '2 steps', '0 steps', 'end']);
+    });
+
+    it('ends them on an error, a new attempt and a lost connection', async () => {
+      expect(await follow(
+        sse('custom', read, 2),
+        sse('error', { error: 'E' }, 3),
+        sse('custom', read, 4),
+        sse('metadata', { run_id: 'run-1', attempt: 2 }, 5),
+        sse('custom', read, 6),
+      )).toEqual(['done,active', '', 'done,active', '', 'done,active', '', 'reconnecting', 'done,active', '', 'end']);
+    });
+
+    it('ends them before it fails on a broken event', async () => {
+      routes[RESUME_STREAM] = [stream([metadata, sse('custom', read, 2), 'event: values\ndata: {\n\n'])];
+      const seen: number[] = [];
+      await expect(collect(ai.chat.resume(identity, run), (event) => {
+        if (event.type === 'progress') seen.push(event.steps.length);
+      })).rejects.toMatchObject({ kind: 'invalid_response', runMayExist: true });
+      expect(seen).toEqual([2, 0]);
+    });
+
+    it.each([
+      ['another kind', { ...read, kind: 'log' }],
+      ['an unknown status', { kind: 'progress', steps: [{ id: 'a', title: 'A', status: 'maybe' }] }],
+      ['no title', { kind: 'progress', steps: [{ id: 'a', status: 'done' }] }],
+      ['no steps', { kind: 'progress' }],
+      ['null', null],
+    ])('ignores an event with %s', async (_, data) => {
+      expect(await follow(sse('custom', data, 2), sse('end', { status: 'success' }, 3))).toEqual(['end']);
+    });
+
+    it('shows a step with an id it does not know', async () => {
+      expect(await follow(
+        sse('custom', { kind: 'progress', steps: [{ id: 'later', title: 'Later', status: 'skipped', extra: 1 }] }, 2),
+        sse('end', { status: 'success' }, 3),
+      )).toEqual(['skipped', '', 'end']);
+    });
   });
 
   it('drops the text of a restarted attempt at once and asks for a reload', async () => {

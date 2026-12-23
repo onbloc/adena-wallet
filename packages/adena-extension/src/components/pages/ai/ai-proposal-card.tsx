@@ -1,10 +1,11 @@
-import type { TransactionMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
+import type { ProposalDisplay, TransactionMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity } from '@common/ai/ai-activity';
 import { RecipientCheck } from '@common/ai/recipient-check';
 import { formatCoins, singleSend, transactionErrorText } from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
+import BigNumber from 'bignumber.js';
 import React, { ReactElement, ReactNode, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 
@@ -13,6 +14,8 @@ import { AiIcon, AiIconName } from './ai-icons';
 
 export interface AiProposalCardProps {
   request: TransactionRequest;
+  /** What the service adds for display; nothing here decides whether the user can sign. */
+  display?: ProposalDisplay;
   activity?: AiActivity;
   /** Reading the activity has ended. Without one, this device does not know of an approval. */
   ready: boolean;
@@ -181,6 +184,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
 
 const OpenProposal = ({
   request,
+  display: { verification, estimatedOutput } = {},
   recipients,
   onEdit,
   note,
@@ -199,7 +203,16 @@ const OpenProposal = ({
               <Lead title={newRecipientTitle(newRecipients)} text='Check every character.' />
             </>
           )
-        : <Lead title='Ready to review.' text='Adena never touches your keys. You approve.' />}
+        : (
+            <>
+              {recipients !== undefined && verification && (
+                <Badge icon='shield' tone='good'>
+                  {`Verified on-chain · block ${formatBlock(verification.blockHeight)}`}
+                </Badge>
+              )}
+              <Lead title='Ready to review.' text='Adena never touches your keys. You approve.' />
+            </>
+          )}
       {newRecipients.some(({ lookAlike }) => lookAlike) && (
         <Warning role='alert'>
           <AiIcon name='warning' />
@@ -218,6 +231,11 @@ const OpenProposal = ({
           <Note>The approval screen shows the final storage deposit.</Note>
         </>
       )}
+      {newRecipients.length > 0 && verification && (
+        // Says nothing about who the recipient is, so it does not get the badge here.
+        <Note>{`The transaction was simulated at block ${formatBlock(verification.blockHeight)}.`}</Note>
+      )}
+      {estimatedOutput && <EstimatedOutput output={estimatedOutput} />}
       <Note>{rejected ? `Not sent yet. ${note}` : note}</Note>
       {error && (
         <Warning role='alert'>
@@ -248,6 +266,24 @@ const OpenProposal = ({
         <AiButton onClick={onEdit}>Edit</AiButton>
       </AiButtonRow>
     </Section>
+  );
+};
+
+const formatBlock = (height: number): string => height.toLocaleString('en-US');
+
+const EstimatedOutput = (
+  { output: { token, amount, decimals } }: { output: NonNullable<ProposalDisplay['estimatedOutput']> },
+): ReactElement => {
+  const isGnot = token === GNOT_TOKEN.denom;
+  const value = BigNumber(amount).shiftedBy(-decimals).toFormat();
+  return (
+    <>
+      <Card>
+        <Row name='You get (estimate)' value={isGnot ? `${value} ${GNOT_TOKEN.symbol}` : value} />
+        {!isGnot && <LongRow name='Token' value={token} />}
+      </Card>
+      <Note>The amount can change. The minimum is in the transaction above.</Note>
+    </>
   );
 };
 

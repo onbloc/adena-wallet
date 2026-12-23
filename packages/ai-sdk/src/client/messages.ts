@@ -1,9 +1,11 @@
+import { AnswerCard, AnswerCardKind, readAnswerCard } from '../cards/registry';
 import { asRecord } from '../guards';
 import { ProposalReading, readProposal } from '../proposal/read-proposal';
 
 export type ChatMessage
   = | { kind: 'user' | 'assistant'; id: string; text: string }
-    | { kind: 'proposal'; id: string; proposal: ProposalReading };
+    | { kind: 'proposal'; id: string; proposal: ProposalReading }
+    | { kind: 'card'; id: string; card: AnswerCard };
 
 interface ProposalOwner {
   chainId: string;
@@ -22,7 +24,12 @@ export const contentText = (content: unknown): string => {
     .join('');
 };
 
-const toChatMessage = (raw: unknown, index: number, identity: ProposalOwner): ChatMessage | null => {
+const toChatMessage = (
+  raw: unknown,
+  index: number,
+  identity: ProposalOwner,
+  cards: readonly AnswerCardKind[],
+): ChatMessage | null => {
   const message = asRecord(raw);
   if (!message) return null;
   const id = typeof message.id === 'string' && message.id ? message.id : `message-${index}`;
@@ -32,21 +39,28 @@ const toChatMessage = (raw: unknown, index: number, identity: ProposalOwner): Ch
     return text ? { kind: message.type === 'human' ? 'user' : 'assistant', id, text } : null;
   }
   const proposal = readProposal(message, identity);
-  return proposal ? { kind: 'proposal', id, proposal } : null;
+  if (proposal) return { kind: 'proposal', id, proposal };
+  // A thread can hold cards made for another host.
+  const card = readAnswerCard(message, identity);
+  return card && cards.includes(card.kind) ? { kind: 'card', id, card } : null;
 };
 
 /** Reads `values.messages` of a thread state or a `values` event; null when there is none. */
-export const readMessages = (values: unknown, identity: ProposalOwner): ChatMessage[] | null => {
+export const readMessages = (
+  values: unknown,
+  identity: ProposalOwner,
+  cards: readonly AnswerCardKind[],
+): ChatMessage[] | null => {
   const messages = asRecord(values)?.messages;
   if (!Array.isArray(messages)) return null;
   return messages
-    .map((message, index) => toChatMessage(message, index, identity))
+    .map((message, index) => toChatMessage(message, index, identity, cards))
     .filter((message): message is ChatMessage => message !== null);
 };
 
 /**
  * Builds the visible conversation during a run. Text deltas are shown until the
- * next full state, which always wins; proposals only ever come from full states.
+ * next full state, which always wins; proposals and cards only ever come from full states.
  */
 export class MessageAccumulator {
   private settled: ChatMessage[] = [];
@@ -56,9 +70,11 @@ export class MessageAccumulator {
   private hasState = false;
   private hasGap = false;
   private readonly identity: ProposalOwner;
+  private readonly cards: readonly AnswerCardKind[];
 
-  constructor(identity: ProposalOwner) {
+  constructor(identity: ProposalOwner, cards: readonly AnswerCardKind[]) {
     this.identity = identity;
+    this.cards = cards;
   }
 
   /**
@@ -84,7 +100,7 @@ export class MessageAccumulator {
   }
 
   public applyValues(values: unknown): boolean {
-    const messages = readMessages(values, this.identity);
+    const messages = readMessages(values, this.identity, this.cards);
     if (!messages) return false;
     this.settled = messages;
     this.streaming.forEach((text, id) => this.omitted.set(id, text));

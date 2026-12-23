@@ -1,6 +1,7 @@
 import { ActionRequest, executeAction } from '../actions/execute';
 import { ActionName, ActionResult, WalletActionHandlers } from '../actions/registry';
 import { createWalletAuth, SignLogin, TokenStore, WalletAuth } from '../auth/wallet-auth';
+import { AnswerCardKind } from '../cards/registry';
 import { WalletIdentity } from '../identity';
 import { createHttpTransport, FetchLike } from '../transport/http';
 import { ChatClient, createChatClient } from './chat';
@@ -18,6 +19,8 @@ export interface AdenaAiOptions {
   signLogin: SignLogin;
   /** The wallet functions this host implements; a missing one is refused. */
   handlers: WalletActionHandlers;
+  /** The answer cards this host draws. Without any, answers are text and proposals only. */
+  cards?: readonly AnswerCardKind[];
   /** Must support streamed response bodies. */
   fetch?: FetchLike;
   now?: () => number;
@@ -68,14 +71,16 @@ export const createAdenaAi = (options: AdenaAiOptions): AdenaAi => {
     now,
   });
 
+  const cards = options.cards ?? [];
   const ai: AdenaAi = {
     chat: createChatClient({
       http,
       auth,
       assistantId: options.assistantId ?? 'gnoland',
+      cards,
       reconnectDelaysMs: options.reconnectDelaysMs ?? [500, 1_000, 2_000, 4_000, 8_000],
     }),
-    threads: createThreadsClient(http, auth),
+    threads: createThreadsClient(http, auth, cards),
     signIn: auth.signIn,
     signOut: auth.signOut,
     getRunLimits: (identity, signal) => getRunLimits(http, auth, identity, signal),

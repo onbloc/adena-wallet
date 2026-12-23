@@ -1,0 +1,57 @@
+{
+  "read": {
+    "kind": "progress",
+    "steps": [
+      {
+        "id": "understand",
+        "title": "Understood your request",
+        "status": "done"
+      },
+      {
+        "id": "gather",
+        "title": "Looking up data",
+        "status": "active"
+      }
+    ]
+  },
+  "trade_verifying": {
+    "kind": "progress",
+    "steps": [
+      {
+        "id": "understand",
+        "title": "Understood your request",
+        "status": "done"
+      },
+      {
+        "id": "gather",
+        "title": "Looking up data",
+        "status": "done"
+      },
+      {
+        "id": "verify",
+        "title": "Verifying the transaction",
+        "status": "active"
+      }
+    ]
+  },
+  "trade_failed": {
+    "kind": "progress",
+    "steps": [
+      {
+        "id": "understand",
+        "title": "Understood your request",
+        "status": "done"
+      },
+      {
+        "id": "gather",
+        "title": "Looking up data",
+        "status": "done"
+      },
+      {
+        "id": "verify",
+        "title": "Verifying the transaction",
+        "status": "failed"
+      }
+    ]
+  }
+}

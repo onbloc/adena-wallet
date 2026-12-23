@@ -4,6 +4,7 @@ import {
   type ChatEvent,
   type ChatMessage,
   identityKey,
+  type ProgressStep,
   type RunReference,
   type WalletIdentity,
 } from '@adena-wallet/ai-sdk';
@@ -16,6 +17,8 @@ export interface ChatSnapshot {
   threadId: string | null;
   messages: ChatMessage[];
   status: ChatStatus;
+  /** The steps of the running answer; empty unless the service sends them. */
+  progress: ProgressStep[];
   /** The run can be stopped once the service has confirmed it. */
   canStop: boolean;
   error: unknown;
@@ -31,6 +34,7 @@ export const EMPTY_CHAT: ChatSnapshot = {
   threadId: null,
   messages: [],
   status: 'idle',
+  progress: [],
   canStop: false,
   error: null,
   incomplete: false,
@@ -43,8 +47,9 @@ const LOCAL_MESSAGE_ID = 'local-user-message';
 const RUNNING_CHECK_MS = 3_000;
 const MAX_RUNNING_CHECKS = 200;
 
+// A card comes beside an answer, so a chat that ends with one still waits for its text.
 const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
-  messages[messages.length - 1]?.kind === 'user';
+  [...messages].reverse().find(({ kind }) => kind !== 'card')?.kind === 'user';
 
 /** A message whose response was lost, with the ids the chat had before it. */
 interface UncheckedMessage {
@@ -152,7 +157,14 @@ export class ChatSession {
     }
     catch (error) {
       if (!this.owns(controller)) return;
-      if (error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
+      if (error instanceof AiServiceError && error.kind === 'not_found') {
+        this.forget(threadId);
+        // The chat is gone, so a message lost on the way to it can be sent to a new one.
+        if (this.unchecked?.threadId === threadId) {
+          this.update({ unsentText: this.unchecked.text });
+          this.unchecked = null;
+        }
+      }
       if (this.unchecked?.threadId === threadId) this.keepUnchecked(this.unchecked);
       this.fail(error);
     }
@@ -253,6 +265,7 @@ export class ChatSession {
       ...this.snapshot,
       messages: [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }],
       status: 'answering',
+      progress: [],
       canStop: false,
       error: null,
       incomplete: false,
@@ -273,6 +286,8 @@ export class ChatSession {
       }
       // A confirmed run has the message: offering the text again would send it twice.
       if (!this.runId) this.update({ messages: previous, unsentText: text });
+      // The service deletes chats after a while.
+      if (threadId && error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
       this.fail(error);
     }
   };
@@ -302,8 +317,15 @@ export class ChatSession {
       }
       this.update({ messages: [...messages, ...local] });
     }
-    catch {
+    catch (reason) {
       if (!this.owns(controller)) return;
+      if (threadId && reason instanceof AiServiceError && reason.kind === 'not_found') {
+        // The chat is gone together with whatever answered it.
+        this.forget(threadId);
+        this.update({ messages: [...previous], unsentText: text });
+        this.fail(reason);
+        return;
+      }
     }
     if (threadId) this.unchecked = { threadId, ...sent, error };
     this.update({ maybeSent: true });
@@ -369,6 +391,11 @@ export class ChatSession {
           break;
         case 'messages':
           this.update({ messages: event.messages, status: 'answering' });
+          break;
+        case 'progress':
+          this.update(event.steps.length > 0
+            ? { progress: event.steps, status: 'answering' }
+            : { progress: [] });
           break;
         case 'reconnecting':
           this.update({ status: 'reconnecting' });
@@ -444,6 +471,10 @@ export class ChatSession {
   private update = (patch: Partial<ChatSnapshot>): void => {
     if (this.disposed) return;
     this.snapshot = { ...this.snapshot, ...patch };
+    // However a run ends, its steps go with it.
+    if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
+      this.snapshot = { ...this.snapshot, progress: [] };
+    }
     this.listeners.forEach(listener => listener());
   };
 }

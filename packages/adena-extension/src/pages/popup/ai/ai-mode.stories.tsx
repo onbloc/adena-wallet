@@ -1,4 +1,4 @@
-import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+import type { AnswerCard, ProgressStep, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity, AiActivityState } from '@common/ai/ai-activity';
 import { AiContext, AiContextProps } from '@common/provider/ai/ai-context';
 import { AiActivityList } from '@components/pages/ai/ai-activity-list';
@@ -12,6 +12,7 @@ import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiPortfolio } from '@components/pages/ai/ai-portfolio';
 import { AiPriceCard } from '@components/pages/ai/ai-price-card';
 import { AiRow } from '@components/pages/ai/ai-row';
+import { AiAnswerCard } from '@components/pages/ai/cards';
 import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from '@components/pages/ai/ai-run-limits';
@@ -109,6 +110,7 @@ const chatHeader = (title: string): ReactElement => (
 );
 
 const noProposal = (): null => null;
+const noCard = (): null => null;
 
 const question = { kind: 'user', id: '1', text: 'GNOT is up 0.72% today. Check the price?' } as const;
 
@@ -165,7 +167,7 @@ export const Chat: StoryObj = {
       footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
     >
       <div style={column(10)}>
-        <AiTurn messages={[question]} renderProposal={noProposal} />
+        <AiTurn messages={[question]} renderProposal={noProposal} renderCard={noCard} />
         <AiPriceCard
           price={0.14091}
           change24h={0.72}
@@ -176,7 +178,7 @@ export const Chat: StoryObj = {
           onClickScan={noop}
         />
         <AiTurn
-          renderProposal={noProposal}
+          renderProposal={noProposal} renderCard={noCard}
           messages={[
             { kind: 'assistant', id: '2', text: answer },
             { kind: 'proposal', id: '3', proposal: { status: 'invalid', reason: 'malformed' } },
@@ -195,10 +197,97 @@ export const ChatWorking: StoryObj = {
       footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} />}
     >
       <div style={column(10)}>
-        <AiTurn messages={[question]} renderProposal={noProposal} />
+        <AiTurn messages={[question]} renderProposal={noProposal} renderCard={noCard} />
         <AiWorkingCard reconnecting={false} />
       </div>
     </AiLayout>
+  ),
+};
+
+const WorkingStory = ({ steps }: { steps: ProgressStep[] }): ReactElement => (
+  <AiThread
+    networkName='Mainnet'
+    header={chatHeader('Send GNOT')}
+    footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} />}
+    turns={[<AiTurn key='1' messages={[question]} renderProposal={noProposal} renderCard={noCard} />]}
+  >
+    <AiWorkingCard reconnecting={false} steps={steps} />
+  </AiThread>
+);
+const stepsOf = (...statuses: ProgressStep['status'][]): ProgressStep[] =>
+  ['Understood your request', 'Looking up data', 'Verifying the transaction']
+    .map((title, index) => ({ id: title, title, status: statuses[index] }));
+
+export const ProgressActive: StoryObj = { render: () => <WorkingStory steps={stepsOf('done', 'active', 'pending')} /> };
+export const ProgressFailed: StoryObj = { render: () => <WorkingStory steps={stepsOf('done', 'done', 'failed')} /> };
+export const ProgressSkipped: StoryObj = { render: () => <WorkingStory steps={stepsOf('done', 'done', 'skipped')} /> };
+
+const CardStory = ({ text, card, chainId = 'gnoland-1' }: { text: string; card: AnswerCard; chainId?: string }): ReactElement => (
+  <AiThread
+    networkName='Mainnet'
+    header={chatHeader(text)}
+    footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
+    turns={[
+      <AiTurn
+        key='1'
+        messages={[{ ...question, text }, { kind: 'card', id: '2', card }, { kind: 'assistant', id: '3', text: 'Here is what I found.' }]}
+        renderProposal={noProposal}
+        renderCard={(value): ReactElement => <AiAnswerCard card={value} chainId={chainId} onAsk={noop} onOpenLink={noop} />}
+      />,
+    ]}
+  />
+);
+const price = {
+  kind: 'token_price', asset: 'gno-land', symbol: 'GNOT', currency: 'USD', price: '0.0336', priceAt: 1_798_000_000_000,
+  change24hPercent: -6.75, stale: false, provider: 'CMC', sourceChain: 'gnoland-1',
+} as const;
+
+export const CardBalance: StoryObj = {
+  render: () => (
+    <CardStory
+      text='Send 5 GNOT'
+      card={{ kind: 'insufficient_balance', requiredUgnot: '5000000', availableUgnot: '1200000', shortfallUgnot: '3800000' }}
+    />
+  ),
+};
+export const CardPrice: StoryObj = { render: () => <CardStory text='GNOT price?' card={price} chainId='onyx-1' /> };
+export const CardPriceToken: StoryObj = {
+  render: () => (
+    <CardStory
+      text='GNS price?'
+      card={{
+        ...price, asset: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', price: '0.00000012345', priceAt: null,
+        change24hPercent: null, stale: true, provider: 'GnoSwap',
+      }}
+    />
+  ),
+};
+export const CardExchanges: StoryObj = {
+  render: () => (
+    <CardStory
+      text='Where can I buy GNOT?'
+      chainId='onyx-1'
+      card={{
+        kind: 'exchanges',
+        sourceChain: 'gnoland-1',
+        items: [
+          { name: 'KuCoin', url: 'https://www.kucoin.com/trade/GNOT-USDT' },
+          { name: 'GnoSwap', url: 'https://gnoswap.io/' },
+        ],
+      }}
+    />
+  ),
+};
+export const CardRealms: StoryObj = {
+  render: () => (
+    <CardStory
+      text='Open the router'
+      card={{
+        kind: 'realms',
+        items: [{ path: 'gno.land/r/gnoswap/router', app: 'GnoSwap' }, { path: 'gno.land/r/demo/a_rather_long/path/of/a/router', app: null }],
+        notFound: ['gno.land/r/demo/missing'],
+      }}
+    />
   ),
 };
 
@@ -210,7 +299,7 @@ export const ChatDeposit: StoryObj = {
       footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
     >
       <div style={column(10)}>
-        <AiTurn messages={[{ kind: 'user', id: '1', text: 'I want to deposit GNOT' }]} renderProposal={noProposal} />
+        <AiTurn messages={[{ kind: 'user', id: '1', text: 'I want to deposit GNOT' }]} renderProposal={noProposal} renderCard={noCard} />
         <AiDepositCard
           accountName='Account 7'
           address='g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5'
@@ -231,7 +320,7 @@ export const ChatLongAnswer: StoryObj = {
       turns={[1, 2, 3].map(id => (
         <AiTurn
           key={id}
-          renderProposal={noProposal}
+          renderProposal={noProposal} renderCard={noCard}
           messages={[
             { ...question, text: `Question ${id}` },
             { kind: 'assistant', id: '2', text: `${answer}\n\n${answer}` },
@@ -249,8 +338,8 @@ export const ChatFollowUp: StoryObj = {
       header={chatHeader('GNOT price')}
       footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} />}
       turns={[
-        <AiTurn key='1' messages={[question, { kind: 'assistant', id: '2', text: answer }]} renderProposal={noProposal} />,
-        <AiTurn key='2' messages={[{ ...question, text: 'Now swap 50 GNOT for GNS on GnoSwap' }]} renderProposal={noProposal} />,
+        <AiTurn key='1' messages={[question, { kind: 'assistant', id: '2', text: answer }]} renderProposal={noProposal} renderCard={noCard} />,
+        <AiTurn key='2' messages={[{ ...question, text: 'Now swap 50 GNOT for GNS on GnoSwap' }]} renderProposal={noProposal} renderCard={noCard} />,
       ]}
     >
       <AiWorkingCard reconnecting={false} />
@@ -294,7 +383,7 @@ const ProposalStory = (
     footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
     turns={[
       <React.Fragment key='1'>
-        <AiTurn messages={[{ ...question, text: 'Send 1.5 GNOT to g1pp...pppp' }]} renderProposal={noProposal} />
+        <AiTurn messages={[{ ...question, text: 'Send 1.5 GNOT to g1pp...pppp' }]} renderProposal={noProposal} renderCard={noCard} />
         <AiProposalCard
           ready
           request={sendRequest}
@@ -311,12 +400,18 @@ const ProposalStory = (
 );
 
 export const ProposalReady: StoryObj = { render: () => <ProposalStory /> };
+const verification = { checkedAt: 1, blockHeight: 2477839, gasUsed: 1236842 };
+export const ProposalVerified: StoryObj = { render: () => <ProposalStory display={{ verification }} /> };
+export const ProposalVerifiedNewAddress: StoryObj = {
+  render: () => <ProposalStory display={{ verification }} recipients={[{ ...known, sentCount: 0, lookAlike: null }]} />,
+};
 export const ProposalNewAddress: StoryObj = {
   render: () => <ProposalStory recipients={[{ ...known, sentCount: 0, lookAlike: OWNER }]} />,
 };
 export const ProposalCall: StoryObj = {
   render: () => (
     <ProposalStory
+      display={{ verification, estimatedOutput: { token: 'gno.land/r/gnoswap/gns.GNS', amount: '1250000', decimals: 6 } }}
       recipients={[]}
       request={proposal([{
         type: '/vm.m_call',
@@ -349,7 +444,7 @@ export const ProposalNeedsUpdate: StoryObj = {
   render: () => (
     <AiTurn
       messages={[{ kind: 'proposal', id: '1', proposal: { status: 'invalid', reason: 'unsupported_version' } }]}
-      renderProposal={noProposal}
+      renderProposal={noProposal} renderCard={noCard}
     />
   ),
 };

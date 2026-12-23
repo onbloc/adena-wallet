@@ -90,5 +90,78 @@
       "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
       "gno.land/r/gnoland/wugnot.Deposit(); send=7ugnot"
     ]
+  },
+  "verified": {
+    "id": "00000000000000000000000000000001",
+    "kind": "unsigned_transaction",
+    "chain_id": "gnoland-1",
+    "from_address": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "expires_at": "2026-01-01T00:05:00.123456Z",
+    "messages": [
+      {
+        "type": "/bank.MsgSend",
+        "value": {
+          "from_address": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+          "to_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+          "amount": "5ugnot"
+        }
+      }
+    ],
+    "verification": {
+      "status": "simulated",
+      "checked_at": "2026-01-01T00:00:00.123456Z",
+      "block_height": 2477839,
+      "gas_used": 1236842
+    },
+    "card_summary": [
+      "gnoland-1",
+      "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+      "5ugnot → g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+    ]
+  },
+  "estimated_output": {
+    "id": "00000000000000000000000000000001",
+    "kind": "unsigned_transaction",
+    "chain_id": "gnoland-1",
+    "from_address": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "expires_at": "2026-01-01T00:05:00.123456Z",
+    "messages": [
+      {
+        "type": "/vm.m_call",
+        "value": {
+          "caller": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+          "pkg_path": "gno.land/r/gnoland/wugnot",
+          "func": "Deposit",
+          "args": null,
+          "send": "7ugnot",
+          "max_deposit": ""
+        }
+      },
+      {
+        "type": "/vm.m_call",
+        "value": {
+          "caller": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+          "pkg_path": "gno.land/r/gnoland/wugnot",
+          "func": "Approve",
+          "args": [
+            "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+            "7"
+          ],
+          "send": "",
+          "max_deposit": ""
+        }
+      }
+    ],
+    "estimated_output": {
+      "token": "gno.land/r/gnoswap/gns.GNS",
+      "amount": "1250000",
+      "decimals": 6
+    },
+    "card_summary": [
+      "gnoland-1",
+      "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+      "gno.land/r/gnoland/wugnot.Deposit(); send=7ugnot",
+      "gno.land/r/gnoland/wugnot.Approve(\"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\", \"7\"); send=0"
+    ]
   }
 }

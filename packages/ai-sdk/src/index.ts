@@ -8,6 +8,16 @@ export {
   type StoredToken,
   type TokenStore,
 } from './auth/wallet-auth';
+export { type ExchangesCard } from './cards/exchanges';
+export { type InsufficientBalanceCard } from './cards/insufficient-balance';
+export { type RealmsCard } from './cards/realms';
+export {
+  ANSWER_CARD_KINDS,
+  type AnswerCard,
+  type AnswerCardKind,
+  type AnswerCardOf,
+} from './cards/registry';
+export { type TokenPriceCard } from './cards/token-price';
 export {
   type ChatClient,
   type ChatEvent,
@@ -17,11 +27,12 @@ export {
 } from './client/chat';
 export * from './client/create-adena-ai';
 export { type ChatMessage } from './client/messages';
+export { type ProgressStatus, type ProgressStep } from './client/progress';
 export { type ProposalReference, type ProposalResult } from './client/proposal-result';
 export { type PromptSuggestion } from './client/suggestions';
 export { type ChatThread, type RunLimits, type ThreadsClient } from './client/threads';
 export { identityKey, type WalletIdentity } from './identity';
-export { type ProposalReading, readProposal } from './proposal/read-proposal';
+export { type ProposalDisplay, type ProposalReading, readProposal } from './proposal/read-proposal';
 export * from './proposal/transaction';
 export { AiServiceError, type AiServiceErrorKind } from './transport/errors';
 export { type FetchLike } from './transport/http';

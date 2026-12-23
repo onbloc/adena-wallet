@@ -1,4 +1,10 @@
-import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
+import {
+  AiServiceError,
+  type AnswerCard,
+  type ChatMessage,
+  type ProposalDisplay,
+  type TransactionRequest,
+} from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
@@ -13,11 +19,13 @@ import { AiIconButton, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiTurn, AiUserBubble } from '@components/pages/ai/ai-messages';
 import { AiNotice } from '@components/pages/ai/ai-notice';
-import { AiPriceCard } from '@components/pages/ai/ai-price-card';
+import { AiPriceCard, formatUnitPrice } from '@components/pages/ai/ai-price-card';
 import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiOutOfRunsInput, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
 import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
+import { AiAnswerCard } from '@components/pages/ai/cards';
+import { NATIVE_ASSET } from '@components/pages/ai/cards/ai-token-price-card';
 import { useAi } from '@hooks/ai/use-ai';
 import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useAiHistory } from '@hooks/ai/use-ai-history';
@@ -34,9 +42,23 @@ import { useNetwork } from '@hooks/use-network';
 import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import { getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
-import React, { ReactElement, useEffect, useState } from 'react';
+import React, { ReactElement, useEffect, useRef, useState } from 'react';
 import { generatePath, useNavigate, useParams } from 'react-router';
 import styled from 'styled-components';
+
+/** For addresses the AI service names: the page must not reach the wallet's window. */
+const openExternalLink = (url: string): void => {
+  window.open(url, '_blank', 'noopener,noreferrer');
+};
+
+const isGnotPrice = (message: ChatMessage): boolean =>
+  message.kind === 'card' && message.card.kind === 'token_price' && message.card.asset === NATIVE_ASSET;
+
+/** Whether a quote of the service says nothing the wallet's own GNOT price does not. */
+const repeatsPrice = (message: ChatMessage, chainId: string, usd: number): boolean =>
+  message.kind === 'card' && message.card.kind === 'token_price'
+  && message.card.sourceChain === chainId && !message.card.stale
+  && formatUnitPrice(Number(message.card.price)) === formatUnitPrice(usd);
 
 export const AiChat = (): ReactElement => (
   <AiAccountRoute>{account => <AiChatView account={account} />}</AiAccountRoute>
@@ -50,12 +72,14 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { currentNetwork } = useNetwork();
   const { login } = useAi();
   const limits = useAiRunLimits(account);
-  const { threadId, messages, status, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
+  const { threadId, messages, status, progress, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
   const { openScannerLink } = useLink();
   const activities = useAiActivities(identity);
   const { transactionHistoryService } = useAdenaContext();
   const history = useAiHistory();
   const [text, setText] = useState('');
+  // What arrow up put into the input, while the input still starts with it.
+  const recalledRef = useRef<string | null>(null);
   // Changing it moves the focus into the input.
   const [edits, setEdits] = useState(0);
   const answering = status === 'answering' || status === 'reconnecting';
@@ -64,8 +88,16 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   const onSend = (message: string): boolean => {
     const sent = session.send(message);
-    if (sent) setText('');
+    if (sent) {
+      recalledRef.current = null;
+      setText('');
+    }
     return sent;
+  };
+
+  const onChange = (value: string): void => {
+    if (recalledRef.current !== null && !value.startsWith(recalledRef.current)) recalledRef.current = null;
+    setText(value);
   };
 
   /** Offers the text in the input, unless something was typed there. */
@@ -93,7 +125,10 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     complete: transactionHistoryService.supportedApi && history.isSuccess && !history.isFetching
       && transactions.length > 0 && !history.data?.page.hasNext,
   };
-  const renderProposal = (turn: ChatMessage[]) => (request: TransactionRequest): ReactElement => {
+  const renderProposal = (turn: ChatMessage[]) => (
+    request: TransactionRequest,
+    display: ProposalDisplay,
+  ): ReactElement => {
     const question = turn.find(message => message.kind === 'user');
     const questionText = question?.kind === 'user' ? question.text : '';
     // Calls hold arguments the AI worked out, which may be out of date: ask in the user's words.
@@ -106,6 +141,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     return (
       <AiProposalCard
         request={request}
+        display={display}
         activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
         ready={activities !== undefined}
         recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
@@ -116,15 +152,26 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       />
     );
   };
-  const turns = toChatTurns(messages).map((turn, index) => (showPrice && index === 0
-    ? (
-        <React.Fragment key={index}>
-          <AiTurn messages={turn.slice(0, 1)} renderProposal={renderProposal(turn)} />
-          <GnotPriceCard onClickSwap={(): void => onAsk(SWAP_GNOT_MESSAGE)} />
-          <AiTurn messages={turn.slice(1)} renderProposal={renderProposal(turn)} />
-        </React.Fragment>
-      )
-    : <AiTurn key={index} messages={turn} renderProposal={renderProposal(turn)} />));
+  const renderCard = (card: AnswerCard): ReactElement =>
+    <AiAnswerCard card={card} chainId={identity.chainId} onAsk={onAsk} onOpenLink={openExternalLink} />;
+  const turns = toChatTurns(messages).map((turn, index) => {
+    const part = (part: ChatMessage[]): ReactElement =>
+      <AiTurn messages={part} renderProposal={renderProposal(turn)} renderCard={renderCard} />;
+    if (!showPrice || index > 0) return <React.Fragment key={index}>{part(turn)}</React.Fragment>;
+    // The wallet shows the GNOT price itself here, beside what the service says differently.
+    return (
+      <React.Fragment key={index}>
+        {part(turn.slice(0, 1))}
+        <GnotPriceCard
+          chainId={identity.chainId}
+          quotes={turn.filter(isGnotPrice)}
+          renderQuotes={part}
+          onClickSwap={(): void => onAsk(SWAP_GNOT_MESSAGE)}
+        />
+        {part(turn.slice(1).filter(message => !isGnotPrice(message)))}
+      </React.Fragment>
+    );
+  });
   if (deposit) turns.unshift(<DepositAnswer key='deposit' chain={deposit.chain} symbols={deposit.symbols} />);
 
   useEffect(() => {
@@ -140,7 +187,13 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   useEffect(() => {
     if (unsentText === null) return;
-    setText(current => current || unsentText);
+    // A draft that arrow up started already holds it; anything typed stays below it.
+    const inDraft = recalledRef.current === unsentText;
+    recalledRef.current = null;
+    setText((current) => {
+      if (!current || current === unsentText) return unsentText;
+      return inDraft ? current : `${unsentText}\n\n${current}`;
+    });
     session.clearUnsentText();
   }, [unsentText, session]);
 
@@ -160,15 +213,22 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [answering, canStop, session]);
 
-  const onNew = (): void => {
+  const startOver = (): void => {
     session.startNew();
-    setText('');
     navigatePath(generatePath(RoutePath.AiChat, {}), { replace: true, state: null });
+  };
+
+  const onNew = (): void => {
+    startOver();
+    recalledRef.current = null;
+    setText('');
   };
 
   const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : requests[0] ?? 'New chat';
   const lastMessage = messages[messages.length - 1];
   const reconnecting = status === 'reconnecting';
+  // An unchecked message can carry the 404 of its run while the chat is still there.
+  const deleted = status === 'idle' && !maybeSent && error instanceof AiServiceError && error.kind === 'not_found';
 
   const placeholder = answering
     ? 'Adena is working...'
@@ -197,7 +257,10 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
                   canStop={canStop}
                   focusKey={edits}
                   lastRequest={requests[requests.length - 1]}
-                  onChange={setText}
+                  onChange={onChange}
+                  onRecall={(request): void => {
+                    recalledRef.current = request;
+                  }}
                   onSend={onSend}
                   onStop={onStop}
                 />
@@ -206,8 +269,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       )}
     >
       {status === 'loading' && <Hint role='status'>Loading chat...</Hint>}
-      {answering && (lastMessage?.kind === 'user'
-        ? <AiWorkingCard reconnecting={reconnecting} />
+      {answering && (lastMessage?.kind === 'user' || progress.length > 0
+        ? <AiWorkingCard reconnecting={reconnecting} steps={progress} />
         : <AiWorkingLine reconnecting={reconnecting} />)}
       {incomplete && !error && <Hint>This answer is not complete.</Hint>}
       {error !== null && (
@@ -216,36 +279,48 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
           text={maybeSent
             ? 'Your message may have been sent. Reload the chat before you send it again.'
             : aiErrorText(error)}
-          action={threadId
-            ? {
-                text: 'Reload chat',
-                onClick: (): void => {
-                  session.open(threadId, true).catch(console.warn);
-                },
-              }
-            : undefined}
+          action={deleted
+            // Unsent text stays in the input.
+            ? { text: 'Start a new chat', onClick: startOver }
+            : threadId
+              ? {
+                  text: 'Reload chat',
+                  onClick: (): void => {
+                    session.open(threadId, true).catch(console.warn);
+                  },
+                }
+              : undefined}
         />
       )}
     </AiThread>
   );
 };
 
-const GnotPriceCard = ({ onClickSwap }: { onClickSwap: () => void }): ReactElement | null => {
+const GnotPriceCard = ({ chainId, quotes, renderQuotes, onClickSwap }: {
+  chainId: string;
+  /** The GNOT price cards of the service in this answer. */
+  quotes: ChatMessage[];
+  renderQuotes: (quotes: ChatMessage[]) => ReactElement;
+  onClickSwap: () => void;
+}): ReactElement => {
   const { navigate } = useAppNavigate();
   const { openScannerLink } = useLink();
   const { token, price, balance, worth } = useGnotQuote(useMainPortfolio());
-  if (!token || !price) return null;
+  if (!token || !price) return renderQuotes(quotes);
   return (
-    <AiPriceCard
-      price={price.usd}
-      change24h={price.change24h}
-      balance={balance}
-      worth={worth}
-      onClickSwap={onClickSwap}
-      onClickSend={(): void =>
-        navigate(RoutePath.TransferInput, { state: { tokenBalance: token } })}
-      onClickScan={(): void => openScannerLink('')}
-    />
+    <>
+      <AiPriceCard
+        price={price.usd}
+        change24h={price.change24h}
+        balance={balance}
+        worth={worth}
+        onClickSwap={onClickSwap}
+        onClickSend={(): void =>
+          navigate(RoutePath.TransferInput, { state: { tokenBalance: token } })}
+        onClickScan={(): void => openScannerLink('')}
+      />
+      {renderQuotes(quotes.filter(quote => !repeatsPrice(quote, chainId, price.usd)))}
+    </>
   );
 };
 
