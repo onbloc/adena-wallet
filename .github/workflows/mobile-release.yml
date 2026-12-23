@@ -1,0 +1,156 @@
+name: '[Mobile] Release'
+
+# Promotes an rc: tags its commit adena-wallet/mobile-v<X.Y.Z> and publishes a
+# GitHub release that names the rc's store builds. Nothing is rebuilt: [Mobile]
+# Publish submits those same builds. Run it from the rc tag, not a branch: in the
+# Actions tab choose the tag under "Use workflow from", or
+#   gh workflow run mobile-release.yml --ref adena-wallet/mobile-v1.0.0-rc.1
+# The onbloc-release app pushes the tag, so the mobile tag ruleset must let it;
+# otherwise a maintainer pushes the tag and re-runs this.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read # the rc's run
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check release authorization
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+          CHANNEL: rc
+          ORG: ${{ github.repository_owner }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+        run: packages/adena-mobile/scripts/check-mobile-tag.sh
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check the rc
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Fully qualified: a tag named origin/main would win over the branch.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::$TAG points at $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+          dir="$RUNNER_TEMP/record"
+          if ! gh release download "$TAG" --pattern mobile-build.json --dir "$dir"; then
+            echo "::error::$TAG has no GitHub release with mobile-build.json; re-run its build for both stores first"
+            exit 1
+          fi
+          run=$(jq -r '.runId | numbers' "$dir/mobile-build.json")
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/${run:?no run id in mobile-build.json}" > "$RUNNER_TEMP/run.json"
+          version=$(jq -r .version packages/adena-mobile/package.json)
+          node packages/adena-mobile/scripts/check-rc-build.mjs "$dir/mobile-build.json" "$RUNNER_TEMP/run.json" "$GITHUB_SHA" "$version" > "$RUNNER_TEMP/build"
+          # Another rc's record on this release would name builds nobody tested as this rc.
+          if [ "$(jq -r .rcTag "$dir/mobile-build.json")" != "$TAG" ]; then
+            echo "::error::the build record is not for $TAG"
+            exit 1
+          fi
+
+          # A re-run may finish a release of the same commit; otherwise the
+          # version must be above every release.
+          release="adena-wallet/mobile-v$version"
+          existing=$(git rev-parse -q --verify "refs/tags/$release^{commit}" || true)
+          if [ -n "$existing" ]; then
+            if [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "::error::$release is already released from $existing"
+              exit 1
+            fi
+          else
+            latest=$(git tag -l 'adena-wallet/mobile-v*' | sed -nE 's#^adena-wallet/mobile-v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -1)
+            if [ -n "$latest" ] && [ "$(printf '%s\n' "$latest" "$version" | sort -V | tail -1)" = "$latest" ]; then
+              echo "::error::$version is not above the latest release $latest"
+              exit 1
+            fi
+          fi
+          {
+            cat "$RUNNER_TEMP/build"
+            echo "tag=$release"
+            echo "exists=${existing:+true}"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Issue the release app token
+        id: app
+        if: steps.plan.outputs.exists != 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Tag the release
+        if: steps.plan.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"; then
+            echo "::error::could not create $TAG. If the mobile tag ruleset refused it, a release maintainer can push it (git push origin $GITHUB_SHA:refs/tags/$TAG) and re-run this"
+            exit 1
+          fi
+          git tag -f "$TAG" "$GITHUB_SHA"
+
+      - name: Write the release notes
+        id: notes
+        uses: ./.github/actions/release-notes
+        with:
+          tag: ${{ steps.plan.outputs.tag }}
+          release-tags: '^adena-wallet/mobile-v[0-9]+\.[0-9]+\.[0-9]+$'
+          paths: |
+            packages/adena-mobile/
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          RC_TAG: ${{ github.ref_name }}
+          IOS: ${{ steps.plan.outputs.ios }}
+          ANDROID: ${{ steps.plan.outputs.android }}
+          NOTES: ${{ steps.notes.outputs.notes-file }}
+        run: |
+          printf '\nStore builds from %s: iOS %s, Android %s\n' "$RC_TAG" "$IOS" "$ANDROID" | tee -a "$NOTES" "$GITHUB_STEP_SUMMARY"
+          record="$RUNNER_TEMP/record/mobile-build.json"
+          # An interrupted attempt can leave a draft: a re-run finishes it. A
+          # published one keeps the builds it names.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [ "$draft" = "false" ]; then
+              gh release download "$TAG" --pattern mobile-build.json --dir "$RUNNER_TEMP/published"
+              if ! cmp "$record" "$RUNNER_TEMP/published/mobile-build.json"; then
+                echo "::error::$TAG already names other builds; it was released from another rc"
+                exit 1
+              fi
+              exit 0
+            fi
+            gh release upload "$TAG" "$record" --clobber
+            gh release edit "$TAG" --draft=false --latest=false
+            exit 0
+          fi
+          # The extension release keeps the Latest badge.
+          gh release create "$TAG" --verify-tag --title "Adena Mobile ${TAG#adena-wallet/mobile-}" \
+            --notes-file "$NOTES" --latest=false "$record"

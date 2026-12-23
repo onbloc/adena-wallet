@@ -18,6 +18,13 @@ on:
         description: both, ios or android
         type: string
         required: true
+    outputs:
+      ios:
+        description: Build number uploaded to TestFlight (empty if it was not)
+        value: ${{ jobs.ios.outputs.build }}
+      android:
+        description: Build number uploaded to Play (empty if it was not)
+        value: ${{ jobs.android.outputs.build }}
 
 permissions:
   contents: read
@@ -28,20 +35,57 @@ jobs:
   build-number:
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       actions: read # the run's creation time
     outputs:
       base: ${{ steps.base.outputs.value }}
     steps:
-      # Minutes, not run_number: that counts per workflow file, and qa and rc
-      # share one build number sequence in the stores.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the version
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r .version packages/adena-mobile/package.json)
+          if [[ "$GITHUB_REF" != "refs/tags/adena-wallet/mobile-v$version-$CHANNEL."* ]]; then
+            echo "::error::$GITHUB_REF is not a $CHANNEL tag of $version, the version in packages/adena-mobile/package.json"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/adena-wallet/mobile-v$version" > /dev/null; then
+            echo "::error::$version is already released; run [Mobile] Version Bump first"
+            exit 1
+          fi
+          # Fully qualified: a tag named origin/main would win over the branch.
+          if [ "$CHANNEL" = "rc" ] && ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::an rc must be on main; $GITHUB_SHA is not"
+            exit 1
+          fi
+          # Its prerelease names the builds testers got; another build needs a new rc.
+          if [ "$CHANNEL" = "rc" ] && [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null)" = "false" ]; then
+            echo "::error::$TAG is already built for both stores; push a new rc tag instead"
+            exit 1
+          fi
+
+      # The run's creation time, not run_number: that counts per workflow file,
+      # and qa and rc share one build number sequence in the stores. Each minute
+      # has 20 numbers, the first ten for qa and the rest for rc, so a number
+      # tells its channel. scripts/check-rc-build.mjs repeats this rule.
       - name: Compute build number base
         id: base
         env:
+          CHANNEL: ${{ inputs.channel }}
           GH_TOKEN: ${{ github.token }}
         run: |
           created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           minutes=$(( $(date -u -d "$created" +%s) / 60 ))
-          value=$(( minutes * 10 ))
+          value=$(( minutes * 20 ))
+          [ "$CHANNEL" != "rc" ] || value=$(( value + 10 ))
           echo "build number base $value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
 
@@ -52,6 +96,8 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     environment: mobile-release
+    outputs:
+      build: ${{ steps.upload.outputs.build }}
     # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
     concurrency:
       group: mobile-beta-ios
@@ -125,6 +171,7 @@ jobs:
           echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
 
       - name: Build and upload to TestFlight
+        id: upload
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -144,6 +191,7 @@ jobs:
           echo "build number $BUILD_NUMBER"
           xcodebuild -version
           bundle exec fastlane ios upload
+          echo "build=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Remove API key
         if: always()
@@ -155,6 +203,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: mobile-release
+    outputs:
+      build: ${{ steps.upload.outputs.build }}
     # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
     concurrency:
       group: mobile-beta-android
@@ -225,6 +275,7 @@ jobs:
           echo "ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_FILE=$keystore" >> "$GITHUB_ENV"
 
       - name: Build and upload to the internal track
+        id: upload
         env:
           ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
           ORG_GRADLE_PROJECT_ADENA_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
@@ -245,6 +296,7 @@ jobs:
           export BUILD_NUMBER=$(( BUILD_BASE + RUN_ATTEMPT ))
           echo "build number $BUILD_NUMBER"
           bundle exec fastlane android upload
+          echo "build=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Remove keystore
         if: always()

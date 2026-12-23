@@ -71,6 +71,8 @@ def enableProguardInReleaseBuilds = true
 def releaseSigningProps = ['ADENA_UPLOAD_STORE_FILE', 'ADENA_UPLOAD_STORE_PASSWORD', 'ADENA_UPLOAD_KEY_ALIAS', 'ADENA_UPLOAD_KEY_PASSWORD']
 def hasReleaseSigning = releaseSigningProps.every { project.hasProperty(it) && project.property(it) }
 
+// package.json holds the app version; [Mobile] Version Bump changes only that file.
+def adenaVersionName = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
 // CI passes -PADENA_VERSION_CODE so every store upload gets a higher versionCode.
 def adenaVersionCode = (project.findProperty('ADENA_VERSION_CODE') ?: '1').toString().toInteger()
 
@@ -98,7 +100,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode adenaVersionCode
-        versionName "1.0"
+        versionName adenaVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // MainApplication leaves out Firebase modules that need the default app when this is false.
         buildConfigField "boolean", "HAS_FIREBASE_CONFIG", hasFirebaseConfig.toString()

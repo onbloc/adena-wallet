@@ -62,6 +62,13 @@ describe('mobile QA/RC tag rule', () => {
     expect(check.stdout).toContain(`run this from a mobile ${other} tag`);
   });
 
+  it('accepts only a plain version tag for a release', () => {
+    expect(runCheck('refs/tags/adena-wallet/mobile-v1.0.0', 'release').status).toBe(0);
+    expect(runCheck('refs/tags/adena-wallet/mobile-v1.0.0-rc.1', 'release').status).toBe(1);
+    expect(runCheck('refs/tags/adena-wallet/mobile-v1.0', 'release').status).toBe(1);
+    expect(runCheck('refs/heads/main', 'release').status).toBe(1);
+  });
+
   it.each(['', 'beta'])('refuses the channel %p', (channel) => {
     const check = runCheck(ACCEPTED[0], channel);
 

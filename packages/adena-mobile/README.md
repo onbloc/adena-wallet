@@ -199,7 +199,27 @@ The push registration server and the relay come from `src/config/servers.json`:
 
 Every upload job runs `scripts/check-mobile-tag.sh` before it touches store credentials, so a re-run (including *Re-run failed jobs*) is checked again. It fails unless the person who started or re-ran the attempt is in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `extension-publish.yml`), and the ref is a mobile tag of the workflow's channel. Any commit can be tagged, and the workflow runs from the tagged commit; the tag ruleset below limits who may create the tags, not which commit they point to. The `mobile-release` approval is therefore the check before the job gets signing credentials: the approver must check the exact tagged commit before approving. Self-approval is allowed, so a release maintainer can tag and approve their own upload.
 
-Both stores get the same build number, the run's creation time in unix minutes × 10 + run attempt (about 300 million; Play allows up to 2.1 billion), so a re-run (including *Re-run failed jobs*) never reuses a number; a run stops at attempt 9. Uploads to each store run one at a time across refs, and the lane fails before building and again before uploading if the store already has the same or a higher build (TestFlight: the highest upload that is processing or processed, failed ones excluded; Play: the internal track), so an older run or retry, qa or rc, never lands after a newer one. Start a new run in that case; a tag on a commit from before `mobile-qa.yml` and `mobile-rc.yml` still computes the old, lower numbers, so merge `main` into that branch first. Runs created in the same minute share a number, so the second one fails the same way. A store job waiting for its turn is cancelled when another one queues behind it (GitHub keeps one pending job per group); re-run it if it was the newer one. The app version (`MARKETING_VERSION` / `versionName`) stays as committed.
+Both stores get the same build number, the run's creation time in unix minutes × 20 (+ 10 for an rc) + run attempt (about 600 million; Play allows up to 2.1 billion), so a re-run (including *Re-run failed jobs*) never reuses a number; a run stops at attempt 9. Uploads to each store run one at a time across refs, and the lane fails before building and again before uploading if the store already has the same or a higher build (TestFlight: the highest upload that is processing or processed, failed ones excluded; Play: the internal track), so an older run or retry, qa or rc, never lands after a newer one. Start a new run in that case; a tag on a commit from before `mobile-qa.yml` and `mobile-rc.yml` still computes the old, lower numbers, so merge `main` into that branch first. Two runs of one channel created in the same minute share numbers, so the second one fails the same way. A store job waiting for its turn is cancelled when another one queues behind it (GitHub keeps one pending job per group); re-run it if it was the newer one. The app version (`MARKETING_VERSION` / `versionName`) comes from `package.json`, and a tag for another version, or for one that is already released, is refused. An rc must also be on `main`, and once both stores have it, its tag is not built again: push a new rc tag. (A local Xcode build still shows the `1.0` in the project file.)
+
+### Release and publish
+
+| Workflow | Run from | Does |
+| --- | --- | --- |
+| *[Mobile] Version Bump* (`mobile-bump.yml`) | `main` | Commits the next version to `package.json` |
+| *[Mobile] QA Build*, *[Mobile] RC Build* | a pushed qa or rc tag | Uploads the builds (above). An rc that reached both stores also gets a GitHub prerelease with `mobile-build.json`, its build numbers |
+| *[Mobile] Release* (`mobile-release.yml`) | the rc tag | Tags the rc's commit `adena-wallet/mobile-vX.Y.Z` and creates the GitHub release |
+| *[Mobile] Publish* (`mobile-publish.yml`) | the release tag | Submits the rc's builds to the App Store and Google Play |
+
+Nothing is rebuilt after the rc: Publish submits the builds in `mobile-build.json`, and `scripts/check-rc-build.mjs` checks that record against the rc's workflow run first. Release and Publish use the same allow-list as the uploads, and Publish also needs the `mobile-release` approval; the run's summary shows the build numbers to approve.
+
+Publish holds the release by default (`manual`): the App Store version waits for *Release this version* after approval, and Play gets a production draft that must be sent for review from the Play Console. `automatic` lets both go live once approved, on Play to all users; do not use it for the first Play release, which accepts only a draft. `whats_new` is set for every language of the App Store listing; Apple needs it from the second release on. Play release notes are written in the Play Console.
+
+Publish refuses to run while another App Store version is in review. If an App Store submission fails halfway, App Store Connect can keep an unsent review submission: submit it there, or remove its items and run Publish again.
+
+Before the first release:
+
+- Fill in the store listing, screenshots, privacy and content forms in both consoles, and get production access in the Play Console. Publish does not upload them.
+- Let the release tag through the `adena-wallet/mobile-v*` ruleset: either add the `onbloc-release` app to its bypass list (any workflow in this repository can read that app's key), or have a release maintainer push the tag when Release reports that it was refused, then re-run it.
 
 Secrets on the `mobile-release` environment:
 
