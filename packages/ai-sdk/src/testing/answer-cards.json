@@ -1,0 +1,55 @@
+{
+  "insufficient_balance": {
+    "kind": "insufficient_balance",
+    "chain_id": "gnoland-1",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "required_ugnot": "5000000",
+    "available_ugnot": "1200000",
+    "shortfall_ugnot": "3800000"
+  },
+  "token_price": {
+    "kind": "token_price",
+    "chain_id": "onyx-1",
+    "asset": "gno-land",
+    "symbol": "GNOT",
+    "currency": "USD",
+    "price": "0.0336",
+    "price_at": "2026-12-23T09:54:35.440000Z",
+    "change_24h_percent": -6.75,
+    "stale": false,
+    "provider": "CMC",
+    "source_chain": "gnoland-1"
+  },
+  "exchanges": {
+    "kind": "exchanges",
+    "chain_id": "gnoland-1",
+    "source_chain": "gnoland-1",
+    "items": [
+      {
+        "name": "KuCoin",
+        "url": "https://www.kucoin.com/trade/GNOT-USDT"
+      },
+      {
+        "name": "GnoSwap",
+        "url": "https://gnoswap.io/"
+      }
+    ]
+  },
+  "realms": {
+    "kind": "realms",
+    "chain_id": "gnoland-1",
+    "items": [
+      {
+        "path": "gno.land/r/gnoswap/router",
+        "app": "GnoSwap"
+      },
+      {
+        "path": "gno.land/r/demo/router",
+        "app": null
+      }
+    ],
+    "not_found": [
+      "gno.land/r/demo/missing"
+    ]
+  }
+}

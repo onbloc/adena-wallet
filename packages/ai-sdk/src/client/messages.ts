@@ -1,9 +1,11 @@
+import { AnswerCard, readAnswerCard } from '../cards/registry';
 import { asRecord } from '../guards';
 import { ProposalReading, readProposal } from '../proposal/read-proposal';
 
 export type ChatMessage
   = | { kind: 'user' | 'assistant'; id: string; text: string }
-    | { kind: 'proposal'; id: string; proposal: ProposalReading };
+    | { kind: 'proposal'; id: string; proposal: ProposalReading }
+    | { kind: 'card'; id: string; card: AnswerCard };
 
 interface ProposalOwner {
   chainId: string;
@@ -32,7 +34,9 @@ const toChatMessage = (raw: unknown, index: number, identity: ProposalOwner): Ch
     return text ? { kind: message.type === 'human' ? 'user' : 'assistant', id, text } : null;
   }
   const proposal = readProposal(message, identity);
-  return proposal ? { kind: 'proposal', id, proposal } : null;
+  if (proposal) return { kind: 'proposal', id, proposal };
+  const card = readAnswerCard(message, identity);
+  return card ? { kind: 'card', id, card } : null;
 };
 
 /** Reads `values.messages` of a thread state or a `values` event; null when there is none. */
@@ -46,7 +50,7 @@ export const readMessages = (values: unknown, identity: ProposalOwner): ChatMess
 
 /**
  * Builds the visible conversation during a run. Text deltas are shown until the
- * next full state, which always wins; proposals only ever come from full states.
+ * next full state, which always wins; proposals and cards only ever come from full states.
  */
 export class MessageAccumulator {
   private settled: ChatMessage[] = [];

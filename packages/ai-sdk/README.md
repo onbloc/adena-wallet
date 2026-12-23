@@ -10,7 +10,7 @@ blocks React, browser extension APIs and the GPL packages of this repository.
 ## Usage
 
 ```ts
-import { createAdenaAi } from '@adena-wallet/ai-sdk';
+import { ANSWER_CARD_KINDS, createAdenaAi } from '@adena-wallet/ai-sdk';
 
 const ai = createAdenaAi({
   baseUrl: 'https://aiagent.dev.onbloc.xyz',
@@ -18,6 +18,7 @@ const ai = createAdenaAi({
   tokenStore, // e.g. chrome.storage.session; clear it when the wallet locks
   signLogin, // signs the checked sign/MsgSignData login document
   handlers: { requestTransaction }, // opens the approval screen
+  cards: ANSWER_CARD_KINDS, // the answer cards the wallet draws
 });
 
 // `owner` holds the funds and chats, `signer` is the key's own address.
@@ -38,6 +39,14 @@ against the daily limit. When an `AiServiceError` has `runMayExist`, reload the 
 before offering to send again. After a disconnect the stream continues by itself. Store
 the `run` event to `resume` after the screen was closed. When `end` has `needsReload`, part
 of the answer did not arrive, so load the thread with `getMessages`.
+
+The service deletes a chat some time after it was made, and a run for a deleted id would start
+over in an empty thread. `send` therefore checks an existing `threadId` first and fails with
+`not_found` before anything is sent. Offer a new chat then.
+
+`progress` events carry every step of a run and replace the ones before. Steps can go back,
+and `skipped` means that nothing was verified. An empty list ends them, so never show an
+`active` step as done.
 
 `signOut(identity)` deletes that account's token. `signOut()` stops every login in flight
 but leaves the token store to the host. Both only reach work of the same `AdenaAi`
@@ -66,6 +75,11 @@ that affects what is signed or what a field means. Within a version it may add o
 fields to the artifact or its `storage_deposit`: they are dropped. Messages stay exact, so a
 new message field or type is refused.
 
+`proposal.display` holds what is only shown: `verification`, when the service simulated exactly
+these messages, and `estimatedOutput`. Neither is part of the request. A missing
+`verification` is normal, for example before an account's first transaction, and must not stop
+a signature. The service does not check that the balance covers the network fee; the wallet does.
+
 A `proposal` message only describes a transaction. Call `ai.execute` when the user clicks:
 
 ```ts
@@ -89,6 +103,16 @@ To add an action, add its definition to the registry and its handler to the wall
 
 Session accounts use the same action with a different `signer`. The service cannot sign
 them in yet, so `signIn` refuses them with `unsupported_account`.
+
+## Answer cards
+
+A successful tool result is a card when its own `artifact.kind` is one of `ANSWER_CARD_KINDS`.
+The service makes only the cards named in the `cards` option, and none without it. A card that
+is unknown, invalid or of another account or chain is left out, because the answer's text is
+enough without it.
+
+To add a card, add its type and parser to [`src/cards/registry.ts`](src/cards/registry.ts) and
+its view to the wallet.
 
 ## Development
 

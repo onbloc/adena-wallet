@@ -1,0 +1,32 @@
+import { readArtifact } from '../artifact';
+import { ExchangesCard, parseExchanges } from './exchanges';
+import { InsufficientBalanceCard, parseInsufficientBalance } from './insufficient-balance';
+import { CardOwner, CardParser } from './parser';
+import { parseRealms, RealmsCard } from './realms';
+import { parseTokenPrice, TokenPriceCard } from './token-price';
+
+/** To add a card, add its type here and its parser below. */
+export type AnswerCard = InsufficientBalanceCard | TokenPriceCard | ExchangesCard | RealmsCard;
+export type AnswerCardKind = AnswerCard['kind'];
+export type AnswerCardOf<Kind extends AnswerCardKind> = Extract<AnswerCard, { kind: Kind }>;
+
+const parsers: { [Kind in AnswerCardKind]: CardParser<AnswerCardOf<Kind>> } = {
+  insufficient_balance: parseInsufficientBalance,
+  token_price: parseTokenPrice,
+  exchanges: parseExchanges,
+  realms: parseRealms,
+};
+
+/** Every card this package can read. */
+export const ANSWER_CARD_KINDS = Object.keys(parsers) as readonly AnswerCardKind[];
+
+/**
+ * Reads the card of a tool result. Null for a card that is unknown, invalid or
+ * of another chain or account: the answer's text is enough without it.
+ */
+export const readAnswerCard = (message: unknown, identity: CardOwner): AnswerCard | null => {
+  const artifact = readArtifact(message);
+  const kind = ANSWER_CARD_KINDS.find(known => known === artifact?.kind);
+  if (!artifact || !kind || artifact.chain_id !== identity.chainId) return null;
+  return parsers[kind](artifact, identity);
+};

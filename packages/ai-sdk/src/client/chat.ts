@@ -1,4 +1,5 @@
 import { AuthSession, WalletAuth } from '../auth/wallet-auth';
+import { AnswerCardKind } from '../cards/registry';
 import { asRecord } from '../guards';
 import { WalletIdentity } from '../identity';
 import { sleep, throwIfAborted } from '../transport/abort';
@@ -6,6 +7,7 @@ import { AiServiceError } from '../transport/errors';
 import { HttpTransport, pathSegment } from '../transport/http';
 import { parseSse, SseEvent } from '../transport/sse';
 import { ChatMessage, MessageAccumulator } from './messages';
+import { ProgressStep, ProgressTracker } from './progress';
 
 export type RunEndStatus = 'success' | 'error' | 'interrupted';
 
@@ -15,6 +17,8 @@ export type ChatEvent
     | { type: 'run'; threadId: string; runId: string }
     /** The whole visible conversation so far, not a delta. */
     | { type: 'messages'; messages: ChatMessage[] }
+    /** Replaces every step shown before. Empty once they are over, however far they came. */
+    | { type: 'progress'; steps: ProgressStep[] }
     | { type: 'reconnecting'; attempt: number }
     /** With `needsReload`, part of the answer did not arrive: load the thread's messages. */
     | { type: 'end'; status: RunEndStatus; needsReload: boolean };
@@ -36,7 +40,8 @@ export interface RunReference {
 export interface ChatClient {
   /**
    * Sends one message and streams the answer. It is never repeated after a lost
-   * response, because an accepted run counts against the daily limit. Aborting
+   * response, because an accepted run counts against the daily limit. A thread the
+   * service has deleted fails with `not_found` before anything is sent. Aborting
    * `signal` only stops listening; call `cancel` to stop the run.
    */
   send(
@@ -57,6 +62,8 @@ export interface ChatClientOptions {
   http: HttpTransport;
   auth: WalletAuth;
   assistantId: string;
+  /** The cards the host can draw. The service makes none without them. */
+  cards: readonly AnswerCardKind[];
   /** Waits before each reconnect; its length is the number of attempts in a row. */
   reconnectDelaysMs: readonly number[];
 }
@@ -112,7 +119,7 @@ const withRunMayExist = (error: unknown): unknown => {
 };
 
 export const createChatClient = (options: ChatClientOptions): ChatClient => {
-  const { http, auth, assistantId, reconnectDelaysMs } = options;
+  const { http, auth, assistantId, cards, reconnectDelaysMs } = options;
 
   const createThread = async (
     session: AuthSession,
@@ -127,6 +134,15 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
       throw new AiServiceError('invalid_response', 'The AI service did not create a thread');
     }
     return thread.thread_id;
+  };
+
+  /** A run for a deleted id would start over in an empty thread with the same id. */
+  const assertThreadExists = async (
+    session: AuthSession,
+    threadId: string,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    await session.withToken(token => http.json(`/threads/${pathSegment(threadId)}`, { token, signal }), signal);
   };
 
   const finishedStatus = async (
@@ -149,6 +165,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     signal?: AbortSignal,
   ): AsyncGenerator<ChatEvent, void, undefined> {
     const accumulator = new MessageAccumulator(identity);
+    const progress = new ProgressTracker();
     let body = 'body' in first ? first.body : null;
     let runId = 'runId' in first ? first.runId : null;
     let lastEventId: string | null = null;
@@ -190,17 +207,30 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
               runId = metadata.run_id;
               yield { type: 'run', threadId, runId };
             }
-            if (typeof metadata?.attempt === 'number' && metadata.attempt > 1) accumulator.restart();
+            if (typeof metadata?.attempt === 'number' && metadata.attempt > 1) {
+              accumulator.restart();
+              if (progress.end()) yield { type: 'progress', steps: [] };
+            }
           }
-          else if (event.event === 'values') {
-            if (accumulator.applyValues(data)) yield { type: 'messages', messages: accumulator.snapshot() };
+          else if (event.event === 'values' || event.event === 'messages') {
+            const changed = event.event === 'values' ? accumulator.applyValues(data) : accumulator.applyDelta(data);
+            if (changed) {
+              const messages = accumulator.snapshot();
+              if (progress.isAnswered(messages) && progress.end()) yield { type: 'progress', steps: [] };
+              yield { type: 'messages', messages };
+            }
           }
-          else if (event.event === 'messages') {
-            if (accumulator.applyDelta(data)) yield { type: 'messages', messages: accumulator.snapshot() };
+          else if (event.event === 'custom') {
+            const steps = progress.apply(data, accumulator.snapshot());
+            if (steps) yield { type: 'progress', steps };
+          }
+          else if (event.event === 'error') {
+            if (progress.end()) yield { type: 'progress', steps: [] };
           }
           else if (event.event === 'end') {
             // The server sends an `end` without an id instead of the events it no longer has.
             const needsReload = sequence === null || !accumulator.isSettled;
+            if (progress.end()) yield { type: 'progress', steps: [] };
             yield { type: 'end', status: toEndStatus(asRecord(data)?.status) ?? 'error', needsReload };
             return;
           }
@@ -215,6 +245,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
       // The stream stopped without an `end` event.
       throwIfAborted(signal);
       body = null;
+      if (progress.end()) yield { type: 'progress', steps: [] };
       if (!runId) {
         throw new AiServiceError('network', 'The connection closed before the run was confirmed', {
           runMayExist: true,
@@ -256,6 +287,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     send: async function* (identity, { text, threadId: existingThreadId, locale, timezone }, signal) {
       if (!text.trim()) throw new AiServiceError('rejected', 'The message is empty');
       const session = auth.startSession(identity);
+      if (existingThreadId) await assertThreadExists(session, existingThreadId, signal);
       const threadId = existingThreadId ?? await createThread(session, titleOf(text), signal);
       if (!existingThreadId) yield { type: 'thread', threadId };
 
@@ -268,8 +300,9 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
           chain_id: identity.chainId,
           ...(locale ? { locale } : {}),
           ...(timezone ? { timezone } : {}),
+          ...(cards.length > 0 ? { cards } : {}),
         },
-        stream_mode: ['values', 'messages-tuple'],
+        stream_mode: ['values', 'messages-tuple', 'custom'],
         on_disconnect: 'continue',
       };
       // Only a 401 is sent again: the server refused it before creating a run.
