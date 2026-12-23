@@ -33,7 +33,7 @@ const AiChatView = ({ account: { session } }: { account: AiAccount }): ReactElem
   const navigatePath = useNavigate();
   const { currentNetwork } = useNetwork();
   const { login } = useAi();
-  const { threadId, messages, status, canStop, error, incomplete, unsentText } = useChatSession(session);
+  const { threadId, messages, status, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
   const [text, setText] = useState('');
   const bodyRef = useRef<HTMLDivElement>(null);
   const answering = status === 'answering' || status === 'reconnecting';
@@ -118,7 +118,9 @@ const AiChatView = ({ account: { session } }: { account: AiAccount }): ReactElem
         <Spaced>
           <AiNotice
             tone='error'
-            text={aiErrorText(error)}
+            text={maybeSent
+              ? 'Your message may have been sent. Reload the chat before you send it again.'
+              : aiErrorText(error)}
             action={threadId
               ? {
                   text: 'Reload chat',

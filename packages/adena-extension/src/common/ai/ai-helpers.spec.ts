@@ -68,10 +68,11 @@ describe('makeSuggestions', () => {
     expect(suggest({ transactions: [send(patch), send(patch)] })).toEqual([]);
   });
 
-  it('does not state an exact count while more history exists', () => {
+  it('says recently while more history exists, and only knows GnoSwap realms', () => {
     const swap = send({ type: 'CONTRACT_CALL', typeName: 'Contract Interaction', packagePath: 'gno.land/r/gnoswap/v1/router' });
-    expect(suggest({ transactions: [swap], hasMore: true })).toMatchObject([
-      { kind: 'swap', description: 'You used GnoSwap once recently' },
+    expect(suggest({ transactions: [send(), send(), swap], hasMore: true })).toMatchObject([
+      { kind: 'send', description: 'You have 412.5 GNOT · sent 2 times recently' },
+      { kind: 'swap', description: 'You used GnoSwap recently' },
     ]);
     expect(suggest({ transactions: [{ ...swap, packagePath: 'gno.land/r/gnoswapfake/x' }] })).toEqual([]);
   });
@@ -81,6 +82,7 @@ describe('makeSuggestions', () => {
       { kind: 'price', title: 'GNOT is up 0.72% today', message: 'GNOT is up 0.72% today. Check the price?' },
       { kind: 'deposit', title: 'ATONE and PHOTON are empty' },
     ]);
+    expect(suggest({ gnotChange24h: -0.004 })).toMatchObject([{ title: 'GNOT is flat today' }]);
     expect(suggest({ gnotChange24h: -3 })).toMatchObject([{ title: 'GNOT is down 3.00% today' }]);
   });
 });

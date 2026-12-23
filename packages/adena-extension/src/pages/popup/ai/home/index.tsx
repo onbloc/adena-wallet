@@ -16,7 +16,7 @@ import { useHomeLifecycle } from '@hooks/wallet/use-home-lifecycle';
 import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import { useQuery } from '@tanstack/react-query';
 import { RoutePath } from '@types';
-import React, { ReactElement, useState } from 'react';
+import React, { ReactElement, useRef, useState } from 'react';
 import { generatePath, useNavigate } from 'react-router';
 import styled from 'styled-components';
 
@@ -44,15 +44,22 @@ export const AiHome = (): ReactElement => {
   // Reads this device only; the AI service is not asked before the user does something.
   const { data: lastChat } = useQuery({
     queryKey: ['ai', account?.key, 'last-chat'],
-    queryFn: () => aiLastChatStore.get(account?.key ?? ''),
+    queryFn: async () => {
+      const key = account?.key ?? '';
+      const threadId = await aiLastChatStore.getThread(key);
+      return threadId ? { threadId, runId: await aiLastChatStore.getRun(key, threadId) } : null;
+    },
     enabled: account !== null,
     staleTime: 0,
   });
 
+  // A second click before the chat screen shows must not send again.
+  const startedRef = useRef(false);
   const startChat = (message: string, showPrice = false): void => {
-    if (!account || !canChat) return;
+    if (!account || !canChat || startedRef.current) return;
     account.session.startNew();
     if (account.session.send(message)) {
+      startedRef.current = true;
       navigatePath(generatePath(RoutePath.AiChat, {}), { state: { showPrice } });
     }
   };

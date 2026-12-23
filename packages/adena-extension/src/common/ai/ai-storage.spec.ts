@@ -55,13 +55,12 @@ describe('AI beta storage', () => {
     expect(areas.session.has('ENCRYPTED_PASSWORD')).toBe(true);
   });
 
-  it('reports a lock but not an unlock', async () => {
+  it('reports an unlock and a lock', async () => {
     const listener = vi.fn();
     watchWalletLock(listener);
     await chrome.storage.session.set({ ENCRYPTED_PASSWORD: 'x' });
-    expect(listener).not.toHaveBeenCalled();
     await chrome.storage.session.remove('ENCRYPTED_PASSWORD');
-    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener.mock.calls).toEqual([[false], [true]]);
   });
 
   it('removes everything on a wallet reset and nothing else', async () => {
@@ -70,13 +69,15 @@ describe('AI beta storage', () => {
     await setAiLabsEnabled(true);
     await setAiMode(true);
     await aiTokenStore.set('a', token);
-    await aiLastChatStore.set('a', { threadId: 't', runId: 'r' });
+    await aiLastChatStore.setThread('a', 't');
+    await aiLastChatStore.setRun('a', 't', 'r');
 
     await clearAiStorage();
 
     expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false });
     expect(await aiTokenStore.get('a')).toBeNull();
-    expect(await aiLastChatStore.get('a')).toBeNull();
+    expect(await aiLastChatStore.getThread('a')).toBeNull();
+    expect(await aiLastChatStore.getRun('a', 't')).toBeNull();
     expect(areas.local.get('NETWORKS')).toBe('kept');
   });
 });

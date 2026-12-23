@@ -27,4 +27,12 @@ describe('AiMarkdown', () => {
     expect(screen.getByRole('link')).toHaveAttribute('href', 'https://gno.land');
     expect(screen.getByRole('link')).toHaveAttribute('rel', 'noopener noreferrer');
   });
+
+  it('names the site a link really opens', () => {
+    renderText('[https://gnoswap.io](https://evil.example/a) https://gno.land/r/x');
+    const [disguised, plain] = screen.getAllByRole('link');
+    expect(disguised).toHaveTextContent('https://gnoswap.io (evil.example)');
+    expect(plain).toHaveTextContent('https://gno.land/r/x');
+    expect(plain.textContent).not.toContain('(');
+  });
 });

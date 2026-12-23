@@ -23,6 +23,8 @@ export interface ChatSnapshot {
   incomplete: boolean;
   /** Text that was not accepted; the input offers it again. */
   unsentText: string | null;
+  /** Whether the last message arrived could not be checked. */
+  maybeSent: boolean;
 }
 
 const EMPTY: ChatSnapshot = {
@@ -33,9 +35,17 @@ const EMPTY: ChatSnapshot = {
   error: null,
   incomplete: false,
   unsentText: null,
+  maybeSent: false,
 };
 
 const LOCAL_MESSAGE_ID = 'local-user-message';
+// An answer whose run id is unknown can only be watched through the thread list.
+const RUNNING_CHECK_MS = 3_000;
+const MAX_RUNNING_CHECKS = 200;
+const RUNNING_LIST_SIZE = 50;
+
+const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
+  messages[messages.length - 1]?.kind === 'user';
 
 export interface ChatSessionOptions {
   ai: Pick<AdenaAi, 'chat' | 'threads'>;
@@ -99,16 +109,19 @@ export class ChatSession {
       if (!this.owns(controller)) return;
       this.update({ messages });
       await this.storing;
-      const last = await lastChats.get(this.key).catch(() => null);
+      const runId = await lastChats.getRun(this.key, threadId).catch(() => null);
       if (!this.owns(controller)) return;
-      if (last?.threadId === threadId && last.runId) {
-        this.runId = last.runId;
+      this.storeThread(threadId);
+      if (runId) {
+        this.runId = runId;
         this.update({ status: 'answering', canStop: true });
-        await this.resume({ threadId, runId: last.runId }, controller);
+        await this.resume({ threadId, runId }, controller);
         return;
       }
-      this.store({ threadId });
-      this.update({ status: 'idle' });
+      if (awaitsAnswer(messages)) await this.waitForAnswer(threadId, controller);
+      if (this.owns(controller)) {
+        this.update({ status: 'idle', incomplete: awaitsAnswer(this.snapshot.messages) });
+      }
     }
     catch (error) {
       if (!this.owns(controller)) return;
@@ -126,7 +139,7 @@ export class ChatSession {
       if (!(error instanceof AiServiceError) || error.kind !== 'not_found' || !this.owns(controller)) throw error;
       // The run is gone but the chat is not; the messages say how it ended.
       this.runId = null;
-      this.store({ threadId: run.threadId });
+      this.storeRun(run.threadId, null);
       await this.reload(controller);
       if (this.owns(controller)) this.update({ status: 'idle', canStop: false });
     }
@@ -166,6 +179,7 @@ export class ChatSession {
       error: null,
       incomplete: false,
       unsentText: null,
+      maybeSent: false,
     });
     try {
       await this.follow(
@@ -180,11 +194,53 @@ export class ChatSession {
         this.fail(error);
         return;
       }
-      // The service may have taken the message: look before offering it again.
-      const messages = await this.reload(controller);
+      await this.checkSent(text, previous, error, controller);
+    }
+  };
+
+  /** The service may have taken the message: a second send would cost another request. */
+  private checkSent = async (
+    text: string,
+    previous: readonly ChatMessage[],
+    error: unknown,
+    controller: AbortController,
+  ): Promise<void> => {
+    const { ai, identity } = this.options;
+    const { threadId } = this.snapshot;
+    const known = new Set(previous.map(({ id }) => id));
+    try {
+      if (!threadId) throw error;
+      await this.waitForAnswer(threadId, controller);
+      const messages = await ai.threads.getMessages(identity, threadId, controller.signal);
       if (!this.owns(controller)) return;
-      if (messages && messages.length <= previous.length) this.update({ unsentText: text });
-      this.fail(error);
+      this.update({ messages });
+      if (messages.some(message => message.kind === 'user' && message.text === text && !known.has(message.id))) {
+        this.update({ status: 'idle', canStop: false, incomplete: awaitsAnswer(messages) });
+        this.options.onChanged?.();
+        return;
+      }
+      this.update({ unsentText: text });
+    }
+    catch {
+      if (!this.owns(controller)) return;
+      this.update({ maybeSent: true });
+    }
+    this.fail(error);
+  };
+
+  /** Follows a running answer whose run id is unknown; returns once it is not running. */
+  private waitForAnswer = async (threadId: string, controller: AbortController): Promise<void> => {
+    const { ai, identity } = this.options;
+    for (let check = 0; check < MAX_RUNNING_CHECKS; check++) {
+      const threads = await ai.threads.list(identity, { limit: RUNNING_LIST_SIZE }, controller.signal);
+      if (!this.owns(controller)) return;
+      if (!threads.some(({ id, isRunning }) => id === threadId && isRunning)) {
+        if (check > 0) await this.reload(controller);
+        return;
+      }
+      this.update({ status: 'answering', canStop: false });
+      await new Promise(resolve => setTimeout(resolve, RUNNING_CHECK_MS));
+      if (!this.owns(controller)) return;
     }
   };
 
@@ -197,12 +253,12 @@ export class ChatSession {
       switch (event.type) {
         case 'thread':
           this.update({ threadId: event.threadId });
-          this.store({ threadId: event.threadId });
+          this.storeThread(event.threadId);
           this.options.onChanged?.();
           break;
         case 'run':
           this.runId = event.runId;
-          this.store({ threadId: event.threadId, runId: event.runId });
+          this.storeRun(event.threadId, event.runId);
           this.update({ canStop: true });
           break;
         case 'messages':
@@ -212,7 +268,7 @@ export class ChatSession {
           this.update({ status: 'reconnecting' });
           break;
         case 'end':
-          if (this.snapshot.threadId) this.store({ threadId: this.snapshot.threadId });
+          if (this.snapshot.threadId) this.storeRun(this.snapshot.threadId, null);
           this.runId = null;
           this.update({ canStop: false });
           if (event.needsReload) await this.reload(controller);
@@ -260,20 +316,18 @@ export class ChatSession {
   };
 
   // Written in order, so a late "run started" cannot overwrite its end.
-  private store = (chat: { threadId: string; runId?: string }): void => {
-    this.storing = this.storing
-      .then(() => this.options.lastChats.set(this.key, chat))
-      .catch(() => undefined);
+  private store = (write: (lastChats: AiLastChatStore) => Promise<void>): void => {
+    this.storing = this.storing.then(() => write(this.options.lastChats)).catch(() => undefined);
   };
 
-  private forget = (threadId: string): void => {
-    this.storing = this.storing
-      .then(async () => {
-        const last = await this.options.lastChats.get(this.key);
-        if (last?.threadId === threadId) await this.options.lastChats.delete(this.key);
-      })
-      .catch(() => undefined);
-  };
+  private storeThread = (threadId: string): void =>
+    this.store(lastChats => lastChats.setThread(this.key, threadId));
+
+  private storeRun = (threadId: string, runId: string | null): void =>
+    this.store(lastChats => lastChats.setRun(this.key, threadId, runId));
+
+  private forget = (threadId: string): void =>
+    this.store(lastChats => lastChats.forget(this.key, threadId));
 
   /** Drops a deleted chat. */
   public remove = (threadId: string): void => {

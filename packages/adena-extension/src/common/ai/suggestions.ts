@@ -24,8 +24,6 @@ export interface SuggestionInput {
 
 const shorten = (address: string): string => `${address.slice(0, 4)}...${address.slice(-4)}`;
 
-const times = (count: number): string => (count === 1 ? 'once' : `${count} times`);
-
 /**
  * Only the account's own successful GNOT sends count. Token transfers come from
  * events any realm can emit, so they could plant a look-alike address here.
@@ -52,12 +50,10 @@ const frequentRecipient = (
 export const makeSuggestions = (input: SuggestionInput): AiSuggestion[] => {
   const { owner, transactions, hasMore, gnotBalance, gnotChange24h, emptySymbols } = input;
   const suggestions: AiSuggestion[] = [];
-  const countText = (count: number, verb: string): string =>
-    hasMore ? `${verb} ${times(count)} recently` : `${verb} ${times(count)}`;
 
   const recipient = frequentRecipient(transactions, owner);
   if (recipient) {
-    const sent = countText(recipient.count, 'sent');
+    const sent = `sent ${recipient.count} times${hasMore ? ' recently' : ''}`;
     suggestions.push({
       kind: 'send',
       title: `Send GNOT to ${shorten(recipient.address)}`,
@@ -66,21 +62,23 @@ export const makeSuggestions = (input: SuggestionInput): AiSuggestion[] => {
     });
   }
 
-  const swaps = transactions.filter(
+  // Not counted: for a transaction with several calls only one realm is known.
+  const usedGnoswap = transactions.some(
     ({ status, packagePath }) => status === 'SUCCESS' && packagePath?.startsWith(GNOSWAP_REALM_PREFIX),
-  ).length;
-  if (swaps > 0) {
+  );
+  if (usedGnoswap) {
     suggestions.push({
       kind: 'swap',
       title: 'Swap GNOT on GnoSwap',
-      description: countText(swaps, 'You used GnoSwap'),
+      description: 'You used GnoSwap recently',
       prompt: 'Swap GNOT on GnoSwap for ',
     });
   }
 
   if (gnotChange24h !== null) {
     const rate = formatChangeRate(gnotChange24h);
-    const direction = gnotChange24h > 0 ? 'up' : gnotChange24h < 0 ? 'down' : null;
+    const isFlat = /^[+-]?0(\.0+)?%$/.test(rate);
+    const direction = isFlat ? null : gnotChange24h > 0 ? 'up' : 'down';
     const title = direction
       ? `GNOT is ${direction} ${rate.replace(/^[+-]/, '')} today`
       : 'GNOT is flat today';

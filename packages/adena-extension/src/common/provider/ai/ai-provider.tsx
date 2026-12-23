@@ -23,7 +23,7 @@ import {
   setAiMode,
   watchAiSettings,
 } from '@common/ai/ai-settings';
-import { aiTokenStore, clearAiTokens, watchWalletLock } from '@common/ai/ai-token-store';
+import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '@common/ai/ai-token-store';
 import { ChatSession } from '@common/ai/chat-session';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
@@ -70,8 +70,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const { currentNetwork } = useNetwork();
 
   const [settings, setSettings] = useState<AiSettings | null>(null);
-  // Bumped on lock, so nothing from before it is used again.
-  const [lockCount, setLockCount] = useState(0);
+  // While locked there is no AI account, so nothing calls the service. Null until known.
+  const [locked, setLocked] = useState<boolean | null>(null);
   const [deviceWaiting, setDeviceWaiting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -98,13 +98,31 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     const check = (): void => {
       hasDataConsent()
         .then(async (granted) => {
-          if (granted === false) await setAiLabsEnabled(false);
+          if (granted !== false) return;
+          await setAiLabsEnabled(false);
+          await clearAiTokens();
+          queryClient.removeQueries({ queryKey: [AI_QUERY_KEY] });
         })
         .catch(console.warn);
     };
     check();
     return watchDataConsentRemoved(check);
-  }, [labsEnabled]);
+  }, [labsEnabled, queryClient]);
+
+  useEffect(() => {
+    let changed = false;
+    const unwatch = watchWalletLock((value) => {
+      changed = true;
+      setLocked(value);
+    });
+    isWalletUnlocked()
+      .catch(() => false)
+      .then(unlocked => changed || setLocked(!unlocked));
+    return (): void => {
+      changed = true;
+      unwatch();
+    };
+  }, []);
 
   // Read when a login is signed, which can be long after the client was made.
   const signerRef = useRef({ wallet, currentAccount, transactionService });
@@ -155,12 +173,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
 
   useEffect(() => {
     if (!ai) return;
-    const unwatch = watchWalletLock(() => {
+    const unwatch = watchWalletLock((isLocked) => {
+      if (!isLocked) return;
       ai.signOut()
         .then(clearAiTokens)
         .catch(console.warn);
       queryClient.removeQueries({ queryKey: [AI_QUERY_KEY] });
-      setLockCount(count => count + 1);
     });
     return (): void => {
       unwatch();
@@ -174,7 +192,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const usable = isSupportedNetwork && !unsupportedReason;
 
   const account = useMemo<AiAccount | null>(() => {
-    if (!ai || !usable || !currentAccount || !currentAddress || !currentFundingAddress) return null;
+    if (!ai || locked !== false || !usable || !currentAccount || !currentAddress || !currentFundingAddress) return null;
     const identity: WalletIdentity = {
       chainId,
       owner: currentFundingAddress,
@@ -192,7 +210,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
     });
     return { key, identity, ai, session };
-  }, [ai, usable, currentAccount?.id, chainId, currentAddress, currentFundingAddress, lockCount, queryClient]);
+  }, [ai, usable, currentAccount?.id, chainId, currentAddress, currentFundingAddress, locked, queryClient]);
 
   useEffect(() => () => account?.session.dispose(), [account]);
   useEffect(() => setLoginError(null), [account]);
@@ -257,7 +275,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
 
   const value = useMemo<AiContextProps>(() => ({
     available: true,
-    loaded: settings !== null,
+    loaded: settings !== null && locked !== null,
     labsEnabled,
     active: labsEnabled && aiMode && !unsupportedReason,
     unsupportedReason,
@@ -268,7 +286,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     setLabsEnabled,
     setMode,
     connectDevice,
-  }), [settings, labsEnabled, aiMode, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, connectDevice]);
+  }), [settings, locked, labsEnabled, aiMode, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, connectDevice]);
 
   return <AiContext value={value}>{children}</AiContext>;
 };

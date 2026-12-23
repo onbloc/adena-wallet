@@ -12,11 +12,28 @@ const ALLOWED_ELEMENTS = [
 
 const REMARK_PLUGINS = [remarkGfm];
 
+const hostOf = (href: string | undefined): string | null => {
+  try {
+    const url = new URL(href ?? '');
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.host : null;
+  }
+  catch {
+    return null;
+  }
+};
+
 const COMPONENTS: Components = {
-  a: ({ href, children }) =>
-    href && /^https?:\/\//i.test(href)
-      ? <a href={href} title={href} target='_blank' rel='noopener noreferrer'>{children}</a>
-      : <span>{children}</span>,
+  a: ({ href, children }) => {
+    const host = hostOf(href);
+    if (!host) return <span>{children}</span>;
+    return (
+      <a href={href} title={href} target='_blank' rel='noopener noreferrer'>
+        {children}
+        {/* The text can name another site than the one that opens. */}
+        {children !== href && ` (${host})`}
+      </a>
+    );
+  },
 };
 
 /** Renders an answer. The text is untrusted: no HTML, no images, web links only. */

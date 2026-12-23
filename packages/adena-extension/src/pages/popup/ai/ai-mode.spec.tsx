@@ -286,6 +286,42 @@ describe('AI mode', () => {
     expect(count('POST /threads')).toBe(0);
   });
 
+  it('calls nothing after the wallet was locked with an AI screen open', async () => {
+    enable();
+    replies['POST /threads/search'] = json([]);
+    renderApp(RoutePath.AiHistory);
+    await screen.findByText('No chats yet.');
+    calls.length = 0;
+    await act(() => chrome.storage.session.remove('ENCRYPTED_PASSWORD'));
+    await waitFor(() => expect(path).toBe(RoutePath.Wallet));
+    expect(calls).toEqual([]);
+    expect([...areas.session.keys()]).toEqual([]);
+    await act(() => chrome.storage.session.set({ ENCRYPTED_PASSWORD: 'x' }));
+    await ask();
+    expect(await screen.findByText('smart contract')).toBeInTheDocument();
+  });
+
+  it('forgets the sign-in when Firefox data consent is withdrawn', async () => {
+    enable();
+    let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+    let withdraw = (): void => undefined;
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: async () => ({ data_collection: granted }),
+        onRemoved: { addListener: (listener: () => void) => (withdraw = listener), removeListener: vi.fn() },
+      },
+    });
+    renderApp();
+    await ask();
+    await screen.findByText('smart contract');
+    expect([...areas.session.keys()]).toHaveLength(2);
+    granted = [];
+    await act(async () => withdraw());
+    expect(await screen.findByText('Wallet home')).toBeInTheDocument();
+    await waitFor(() => expect([...areas.session.keys()]).toEqual(['ENCRYPTED_PASSWORD']));
+    vi.unstubAllGlobals();
+  });
+
   it.each(['AIRGAP', 'MULTISIG', 'SESSION'])('shows the wallet for a %s account and keeps the mode', async (type) => {
     enable();
     mocks.account = accountOf(type);

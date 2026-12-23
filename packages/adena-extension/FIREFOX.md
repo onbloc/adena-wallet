@@ -117,9 +117,8 @@ entries to the emitted files.
 - `web-ext lint` reports two `FILE_TOO_LARGE` errors because `popup.js` / `web.js`
   exceed the linter's JS parser size limit. This only stops the linter from reading
   those files; the extension itself runs fine.
-- `MISSING_DATA_COLLECTION_PERMISSIONS` is a lint warning, not an error — the
-  `browser_specific_settings.gecko.data_collection_permissions` key would need to be
-  set before submitting to addons.mozilla.org.
+- `browser_specific_settings.gecko.data_collection_permissions` requires no data. Its
+  optional entries are what the AI beta sends; Labs asks for them when it is turned on.
 
 ## Verification performed
 
