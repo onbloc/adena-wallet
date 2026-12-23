@@ -148,6 +148,39 @@ describe('createWalletAuth', () => {
     expect(store.tokens.size).toBe(0);
   });
 
+  it.each(['the same client', 'another client of the store'])(
+    'keeps the new token of %s while a cancelled login is still being stored',
+    async (by) => {
+      const { auth, json, signLogin, store } = setup();
+      const set = store.set.bind(store);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      store.set = async (key, token): Promise<void> => {
+        await set(key, token);
+        if (token.accessToken === 'token-1') await held;
+      };
+      const first = auth.signIn(identity);
+      await vi.waitFor(() => expect(store.tokens.size).toBe(1));
+      await auth.signOut(identity);
+      const other = createWalletAuth({
+        http: { json } as unknown as HttpTransport,
+        origin: ORIGIN,
+        tokenStore: store,
+        signLogin: signLogin as never,
+        now: () => NOW,
+      });
+      const second = (by === 'the same client' ? auth : other).signIn(identity);
+      // Long enough for the new login to store, unless it waits for the old write.
+      await new Promise(resolve => setTimeout(resolve));
+      release();
+      await expect(first).rejects.toMatchObject({ kind: 'signed_out' });
+      await second;
+      expect(store.tokens.get(identityKey(identity))?.accessToken).toBe('token-2');
+    },
+  );
+
   it.each([
     ['the account', identity],
     ['every account', undefined],
