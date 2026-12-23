@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -40,6 +41,11 @@ func restrictDir(dir string) error {
 
 	if setErr := setPrivateDACL(dir, user, true, !trusted); setErr != nil {
 		return fmt.Errorf("restrict %s: %w", dir, setErr)
+	}
+
+	// Checked again now that no other account can swap the directory.
+	if linkErr := refuseReparsePoint(dir); linkErr != nil {
+		return linkErr
 	}
 
 	if trusted, err = hasTrustedOwner(dir, user); err != nil {
@@ -116,7 +122,14 @@ func setPrivateDACL(path string, user *windows.SID, isDir, takeOwner bool) error
 
 	defer windows.CloseHandle(handle) //nolint:errcheck // nothing to do if closing fails
 
-	return windows.SetKernelObjectSecurity(handle, info, sd)
+	err = windows.SetKernelObjectSecurity(handle, info, sd)
+
+	// The descriptor and the entries hold these where Go does not see them.
+	runtime.KeepAlive(acl)
+	runtime.KeepAlive(user)
+	runtime.KeepAlive(system)
+
+	return err
 }
 
 // refuseReparsePoint keeps a junction or symbolic link from redirecting a
@@ -147,42 +160,54 @@ func refuseReparsePoint(path string) error {
 // stay get the private DACL, since they may still carry a former parent's.
 func secureEntries(dir string, user *windows.SID) error {
 	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
+		if path == dir {
 			return walkErr
 		}
 
-		if path == dir {
-			return nil
+		err := walkErr
+		removed := false
+
+		if err == nil {
+			removed, err = secureEntry(path, entry.IsDir(), user)
 		}
 
-		trusted, err := hasTrustedOwner(path, user)
-		if err != nil {
-			return err
+		// Another server or installer may replace its files meanwhile.
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
 		}
 
-		if trusted {
-			private, err := hasPrivateDACL(path, user)
-			if err != nil || private {
-				return err
-			}
-
-			if err := setPrivateDACL(path, user, entry.IsDir(), false); err != nil {
-				return fmt.Errorf("restrict %s: %w", path, err)
-			}
-
-			return nil
-		}
-
-		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("%s is owned by another account and cannot be removed: %w", path, err)
-		}
-
-		if entry.IsDir() {
+		if err == nil && removed && entry.IsDir() {
 			return filepath.SkipDir
 		}
 
-		return nil
+		return err
 	})
+}
+
+func secureEntry(path string, isDir bool, user *windows.SID) (removed bool, err error) {
+	trusted, err := hasTrustedOwner(path, user)
+	if err != nil {
+		return false, err
+	}
+
+	if !trusted {
+		if removeErr := os.RemoveAll(path); removeErr != nil {
+			return false, fmt.Errorf("%s is owned by another account and cannot be removed: %w", path, removeErr)
+		}
+
+		return true, nil
+	}
+
+	private, err := hasPrivateDACL(path, user)
+	if err != nil || private {
+		return false, err
+	}
+
+	if setErr := setPrivateDACL(path, user, isDir, false); setErr != nil {
+		return false, fmt.Errorf("restrict %s: %w", path, setErr)
+	}
+
+	return false, nil
 }
 
 // hasTrustedOwner reports whether path belongs to user, SYSTEM or the
