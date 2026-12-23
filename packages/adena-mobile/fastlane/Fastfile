@@ -53,6 +53,11 @@ def prepare_app_store_version(release_type, whats_new)
   version.get_app_store_version_localizations.each { |localization| localization.update(attributes: { whats_new: whats_new }) }
 end
 
+# Runs scripts/check-tag-open.sh; sh starts in the fastlane folder.
+def ensure_tag_open
+  sh('../scripts/check-tag-open.sh')
+end
+
 # Uploads are serialized per store (job concurrency in _mobile-build.yml), so a run
 # that is not above the store's latest build is stale: a later run already shipped.
 def ensure_newer_than(store, latest)
@@ -88,6 +93,7 @@ platform :ios do
       issuer_id: ENV['ASC_ISSUER_ID'],
       key_filepath: ENV['ASC_KEY_PATH']
     )
+    ensure_tag_open
     ensure_newer_than('TestFlight', latest_ios_build)
 
     # Xcode cloud signing: the API key lets xcodebuild fetch certificates and profiles.
@@ -119,6 +125,7 @@ platform :ios do
 
     # Checked again in case a build was uploaded outside this workflow meanwhile.
     ensure_newer_than('TestFlight', latest_ios_build)
+    ensure_tag_open
     upload_to_testflight(
       api_key: api_key,
       ipa: 'build/ios/AdenaMobile.ipa',
@@ -156,6 +163,7 @@ platform :android do
   desc 'Build a signed AAB and upload it to the Play internal testing track'
   lane :upload do
     require_env('PLAY_SERVICE_ACCOUNT_JSON', 'ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_FILE')
+    ensure_tag_open
     ensure_newer_than('Play internal track', latest_android_build)
 
     gradle(
@@ -166,6 +174,7 @@ platform :android do
     )
 
     ensure_newer_than('Play internal track', latest_android_build)
+    ensure_tag_open
     upload_to_play_store(
       package_name: ANDROID_APP_ID,
       track: 'internal',

@@ -57,20 +57,13 @@ jobs:
             echo "::error::$GITHUB_REF is not a $CHANNEL tag of $version, the version in packages/adena-mobile/package.json"
             exit 1
           fi
-          if git rev-parse -q --verify "refs/tags/adena-wallet/mobile-v$version" > /dev/null; then
-            echo "::error::$version is already released; run [Mobile] Version Bump first"
-            exit 1
-          fi
           # Fully qualified: a tag named origin/main would win over the branch.
           if [ "$CHANNEL" = "rc" ] && ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
             echo "::error::an rc must be on main; $GITHUB_SHA is not"
             exit 1
           fi
-          # Its prerelease names the builds testers got; another build needs a new rc.
-          if [ "$CHANNEL" = "rc" ] && [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null)" = "false" ]; then
-            echo "::error::$TAG is already built for both stores; push a new rc tag instead"
-            exit 1
-          fi
+          # For early feedback; the upload lanes check again before the build and the upload.
+          packages/adena-mobile/scripts/check-tag-open.sh
 
       # The run's creation time, not run_number: that counts per workflow file,
       # and qa and rc share one build number sequence in the stores. Each minute
@@ -178,6 +171,10 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           BUILD_BASE: ${{ needs.build-number.outputs.base }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          # For scripts/check-tag-open.sh.
+          CHANNEL: ${{ inputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
           if [ -z "$BUILD_BASE" ]; then
             echo "::error::build-number did not output a base"
@@ -284,6 +281,10 @@ jobs:
           PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
           BUILD_BASE: ${{ needs.build-number.outputs.base }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          # For scripts/check-tag-open.sh.
+          CHANNEL: ${{ inputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
           if [ -z "$BUILD_BASE" ]; then
             echo "::error::build-number did not output a base"
