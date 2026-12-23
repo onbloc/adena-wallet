@@ -69,6 +69,8 @@ export class ChatSession {
   private runId: string | null = null;
   // The run a cancellation was asked for, so that it is not offered again.
   private stopping: string | null = null;
+  // Counts the times a chat was asked for, to tell whether one is wanted again.
+  private opens = 0;
   private disposed = false;
   private storing: Promise<void> = Promise.resolve();
 
@@ -102,6 +104,7 @@ export class ChatSession {
 
   /** Loads a chat and follows its answer. The chat already open is left as it is unless `reload` is set. */
   public open = async (threadId: string, reload = false): Promise<void> => {
+    this.opens++;
     if (this.disposed || (this.snapshot.threadId === threadId && !reload)) return;
     this.runId = null;
     const controller = this.begin({ ...EMPTY_CHAT, threadId, status: 'loading' });
@@ -186,7 +189,7 @@ export class ChatSession {
    */
   public discard = async (): Promise<void> => {
     const { threadId, status, messages } = this.snapshot;
-    const { runId, controller } = this;
+    const { runId, controller, opens } = this;
     if (!threadId) {
       this.startNew();
       return;
@@ -211,8 +214,8 @@ export class ChatSession {
       }
     }
     this.storeRun(threadId, null);
-    // Another chat, or a newer message, may have taken the session meanwhile.
-    if (this.controller === controller) this.startNew();
+    // The chat may have been opened again, or a newer message sent, meanwhile.
+    if (this.controller === controller && this.opens === opens) this.startNew();
     await this.storing;
   };
 
