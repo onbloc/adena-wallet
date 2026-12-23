@@ -1,4 +1,5 @@
 import type { StoredToken, TokenStore } from '@adena-wallet/ai-sdk';
+import { runExclusive } from '@common/utils/web-lock';
 
 const TOKEN_PREFIX = 'ADENA_AI_TOKEN:';
 // Set while the wallet is unlocked; see WalletRepository.
@@ -27,7 +28,7 @@ export const aiTokenStore: TokenStore = {
     await chrome.storage.session.remove(TOKEN_PREFIX + key);
   },
   // Every extension page has its own client of this store, so the lock spans the pages.
-  exclusive: (key, task) => navigator.locks.request(TOKEN_PREFIX + key, task),
+  exclusive: (key, task) => runExclusive(TOKEN_PREFIX + key, task),
 };
 
 export const clearAiTokens = async (): Promise<void> => {
