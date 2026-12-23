@@ -367,6 +367,18 @@ describe('ChatSession', () => {
     });
   });
 
+  it('offers a lost message again when the chat turns out to be deleted on reload', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, lost()));
+    ai.chat.findActiveRun.mockRejectedValueOnce(lost());
+    session.send('hi');
+    await settled();
+
+    ai.threads.getMessages.mockRejectedValue(new AiServiceError('not_found', 'gone'));
+    await session.open('t1', true);
+    expect(session.getSnapshot()).toMatchObject({ unsentText: 'hi', error: { kind: 'not_found' } });
+  });
+
   it('forgets a chat that was deleted before a follow-up and offers the text again', async () => {
     const { ai, session, settled } = setup();
     await session.open('t1');

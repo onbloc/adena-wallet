@@ -151,7 +151,14 @@ export class ChatSession {
     }
     catch (error) {
       if (!this.owns(controller)) return;
-      if (error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
+      if (error instanceof AiServiceError && error.kind === 'not_found') {
+        this.forget(threadId);
+        // The chat is gone, so a message lost on the way to it can be sent to a new one.
+        if (this.unchecked?.threadId === threadId) {
+          this.update({ unsentText: this.unchecked.text });
+          this.unchecked = null;
+        }
+      }
       this.fail(error);
     }
   };
