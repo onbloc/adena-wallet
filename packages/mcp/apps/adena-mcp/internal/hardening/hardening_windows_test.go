@@ -271,32 +271,34 @@ func requirePreparedHome(t *testing.T, home string) {
 		t.Fatal(err)
 	}
 
-	stdoutR, stdoutW, err := os.Pipe()
+	// A file, because the restricted default DACL also denies pipes.
+	output, err := os.Create(filepath.Join(t.TempDir(), "output"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	defer func() { _ = stdoutR.Close() }()
+	defer func() { _ = output.Close() }()
 
 	cmd := exec.Command(exe, "-test.run=^$")
-	cmd.Stdout, cmd.Stderr = stdoutW, os.Stderr
+	cmd.Stdout, cmd.Stderr = output, os.Stderr
 	cmd.Env = append(os.Environ(), helperEnv+"=1", childEnv+"=1", helperHomeEnv+"="+home)
 
 	child, err := startProtected(cmd)
-	_ = stdoutW.Close()
-
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	line, readErr := readLine(stdoutR, 30*time.Second)
-
 	code, err := child.wait()
-	if err := errors.Join(readErr, err); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	if line != "ensured full=true" || code != helperExitCode {
+	line, err := os.ReadFile(output.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.TrimSpace(string(line)) != "ensured full=true" || code != helperExitCode {
 		t.Fatalf("the protected child reported %q and exited with %d", line, code)
 	}
 }
