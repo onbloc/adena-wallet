@@ -566,6 +566,21 @@ describe('AI mode', () => {
     expect(mocks.signWithLedger).toHaveBeenCalledTimes(1);
   });
 
+  it('offers the Ledger sign-in again when the service refuses the stored token', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    replies['POST /threads/search'] = json([]);
+    const first = renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByText('Sign in with Ledger'));
+    expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+    first.unmount();
+
+    replies['POST /threads/search'] = json({}, 401);
+    renderApp(RoutePath.AiHistory);
+    expect(await screen.findByText('Sign in with Ledger')).toBeInTheDocument();
+    expect(mocks.signWithLedger).toHaveBeenCalledTimes(1);
+  });
+
   it('lists, opens and deletes chats and shows the requests left', async () => {
     enable();
     const now = new Date().toISOString();

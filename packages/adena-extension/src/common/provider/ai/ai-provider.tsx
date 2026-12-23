@@ -155,7 +155,13 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     if (!isLedgerAccount(account)) {
       return signer.transactionService.signArbitraryDoc(account.id, content);
     }
-    if (!deviceLoginRef.current) throw new DeviceLoginRequiredError();
+    if (!deviceLoginRef.current) {
+      // The stored token expired or was refused; without it the sign-in button shows again.
+      const key = identityKey(identity);
+      await aiTokenStore.delete(key);
+      queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, key, 'login'] });
+      throw new DeviceLoginRequiredError();
+    }
     const transport = await AdenaLedgerConnector.openConnected();
     if (!transport) throw new DeviceLoginRequiredError();
     try {
@@ -168,7 +174,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     finally {
       await transport.close().catch(() => undefined);
     }
-  }, []);
+  }, [queryClient]);
 
   const ai = useMemo<AdenaAi | null>(
     () => labsEnabled
