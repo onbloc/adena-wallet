@@ -7,7 +7,13 @@ import {
 } from './transaction';
 
 export type ProposalReading
-  = | { status: 'valid'; kind: ProposalKind; request: TransactionRequest }
+  = | {
+    status: 'valid';
+    kind: ProposalKind;
+    /** False for a tool newer than this package, whose `kind` is only the general label. */
+    knownTool: boolean;
+    request: TransactionRequest;
+  }
     | { status: 'invalid'; reason: InvalidRequestReason | 'unsupported_version' };
 
 /**
@@ -27,7 +33,7 @@ export const readProposal = (
     // Expired proposals stay readable so an old chat can still show them.
     if (request.chainId !== identity.chainId) return { status: 'invalid', reason: 'chain_mismatch' };
     if (request.owner !== identity.owner) return { status: 'invalid', reason: 'account_mismatch' };
-    return { status: 'valid', kind: proposal.kind, request };
+    return { status: 'valid', kind: proposal.kind, knownTool: proposal.knownTool, request };
   }
   catch (error) {
     if (error instanceof InvalidRequestError) return { status: 'invalid', reason: error.reason };

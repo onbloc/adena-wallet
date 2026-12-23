@@ -25,6 +25,7 @@ describe('readProposal', () => {
     expect(readProposal(toolMessage, identity)).toStrictEqual({
       status: 'valid',
       kind: 'transaction',
+      knownTool: true,
       request: {
         proposalId: artifact.id,
         chainId: 'onyx-1',
@@ -46,7 +47,8 @@ describe('readProposal', () => {
   });
 
   it.each(['gnoswap_withdraw', 'constructor', undefined])('labels the tool %s as a transaction', (name) => {
-    expect(readProposal({ ...toolMessage, name }, identity)).toStrictEqual(readProposal(toolMessage, identity));
+    expect(readProposal({ ...toolMessage, name }, identity))
+      .toStrictEqual({ ...readProposal(toolMessage, identity), knownTool: false });
   });
 
   it('checks the messages of an unknown tool like any other', () => {

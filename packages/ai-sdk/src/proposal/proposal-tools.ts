@@ -18,7 +18,7 @@ const SCHEMA_VERSION = 1;
 const ZONED_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export type NormalizedProposal
-  = | { status: 'found'; kind: ProposalKind; request: JsonRecord }
+  = | { status: 'found'; kind: ProposalKind; knownTool: boolean; request: JsonRecord }
     | { status: 'malformed' }
     /** Made for a newer wallet. */
     | { status: 'unsupported_version' };
@@ -59,6 +59,7 @@ export const normalizeProposal = (message: unknown): NormalizedProposal | null =
   return {
     status: 'found',
     kind: kind ?? 'transaction',
+    knownTool: kind !== undefined,
     request: {
       proposalId: id,
       chainId: chain_id,
