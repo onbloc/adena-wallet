@@ -269,6 +269,7 @@ jobs:
             packages/adena-module/
             packages/sdk/
             packages/ai-sdk/
+            packages/protocol/
             package.json
             pnpm-lock.yaml
             pnpm-workspace.yaml

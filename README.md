@@ -53,6 +53,7 @@ This repository is a pnpm workspace. Each package has its own README:
 | `adena-module` | [packages/adena-module](packages/adena-module/README.md) | Accounts, keyrings, transaction building and signing |
 | `@adena-wallet/sdk` | [packages/sdk](packages/sdk/README.md) | SDK for dApps to connect to Adena and request signatures ([npm](https://www.npmjs.com/package/@adena-wallet/sdk)) |
 | `@adena-wallet/ai-sdk` | [packages/ai-sdk](packages/ai-sdk/README.md) | Client for the Onbloc AI service and the wallet actions it may request (not published) |
+| `@adena-wallet/protocol` | [packages/protocol](packages/protocol/README.md) | Wire protocols shared by Adena and dApps; not published, bundled into the SDK |
 | `@adena-wallet/mcp` | [packages/mcp](packages/mcp/README.md) | MCP server that lets AI agents act on gno.land as an Adena user through session accounts |
 
 `@adena-wallet/sdk` was previously developed in
@@ -149,9 +150,12 @@ Check out our official documentation page for guides and brand assets.
 ## License
 
 The repository is licensed under the GPL-3.0-or-later ([LICENSE](LICENSE)), except
-`packages/sdk` (`@adena-wallet/sdk`, [LICENSE](packages/sdk/LICENSE)) and
-`packages/ai-sdk` (`@adena-wallet/ai-sdk`, [LICENSE](packages/ai-sdk/LICENSE)), which are
-MIT. The SDKs do not import the GPL packages; their lint configs enforce this.
+`packages/sdk` (`@adena-wallet/sdk`), `packages/protocol` (`@adena-wallet/protocol`)
+and `packages/ai-sdk` (`@adena-wallet/ai-sdk`), which are MIT
+([packages/sdk/LICENSE](packages/sdk/LICENSE),
+[packages/protocol/LICENSE](packages/protocol/LICENSE),
+[packages/ai-sdk/LICENSE](packages/ai-sdk/LICENSE)). They do not import the GPL
+packages; their lint configs enforce this.
 
 ## Author
 

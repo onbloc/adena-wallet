@@ -84,7 +84,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter @adena-wallet/sdk test:ci
+          pnpm --filter @adena-wallet/protocol --filter @adena-wallet/sdk test:ci
           (cd packages/sdk && npm pkg set version="$VERSION")
           pnpm build:sdk
           mkdir -p "$RUNNER_TEMP/npm"
@@ -267,7 +267,9 @@ jobs:
         with:
           tag: ${{ inputs.tag }}
           release-tags: '^adena-wallet/sdk-v[0-9]+\.[0-9]+\.[0-9]+$'
-          paths: packages/sdk/
+          paths: |
+            packages/sdk/
+            packages/protocol/
           token: ${{ steps.app.outputs.token }}
 
       - name: Create the GitHub release
