@@ -365,8 +365,7 @@ const ApproveTransactionContainer: React.FC = () => {
   // Extract funcName and pkgPath from the first message for session tracking
   const { funcName, pkgPath } = useMemo(() => {
     const firstMessage = requestData?.data?.messages?.[0];
-    // Web pages feed these updates, so they never reach an AI request.
-    if (!aiApproval && firstMessage?.type === '/vm.m_call') {
+    if (firstMessage?.type === '/vm.m_call') {
       return {
         funcName: firstMessage.value?.func || '',
         pkgPath: firstMessage.value?.pkg_path || '',
@@ -374,7 +373,7 @@ const ApproveTransactionContainer: React.FC = () => {
     }
 
     return { funcName: '', pkgPath: '' };
-  }, [aiApproval, requestData?.data?.messages]);
+  }, [requestData?.data?.messages]);
 
   const handleFinishHold = useCallback((finished: boolean) => {
     if (finished) {
@@ -384,6 +383,8 @@ const ApproveTransactionContainer: React.FC = () => {
 
   // Subscribe to Gno session updates for real-time parameter changes
   useGnoSessionUpdates({
+    // Web pages feed these updates, so they never reach an AI request.
+    enabled: !!requestData && !aiApproval,
     funcName: funcName || undefined,
     pkgPath: pkgPath || undefined,
     onParamsChange: useCallback(
@@ -1002,7 +1003,7 @@ const ApproveTransactionContainer: React.FC = () => {
       contracts={transactionData?.contracts || []}
       memo={memo}
       hasMemo={hasMemo}
-      loading={transactionData === undefined || (!isRequestedNetworkReady && !aiApproval)}
+      loading={aiBlockedMessage === null && (transactionData === undefined || !isRequestedNetworkReady)}
       processing={false}
       done={false}
       logo={aiApproval ? AdenaLogo : favicon}

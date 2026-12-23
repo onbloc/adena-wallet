@@ -57,6 +57,12 @@ export const readAiActivities = async <Activity extends AiActivity>(): Promise<A
   return Array.isArray(value) ? value as Activity[] : [];
 };
 
+/** Popup windows of AI approvals that have not ended. Unlike worker memory, this survives a restart. */
+export const readAiApprovalWindows = async (): Promise<number[]> =>
+  (await readAiActivities<AiActivity & { windowId?: number }>())
+    .filter(({ state }) => state === 'reviewing' || state === 'submitted')
+    .flatMap(({ windowId }) => windowId ?? []);
+
 /** Records the background keeps on this device. Only the background writes them. */
 export const deviceActivitySource: AiActivitySource = {
   list: async ({ chainId, owner }) =>

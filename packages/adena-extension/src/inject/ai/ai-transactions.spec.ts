@@ -246,9 +246,9 @@ describe('AiTransactions', () => {
       expect((await record())?.state).toBe('confirmed');
     });
 
-    it('ends an approval whose screen is gone, and it can no longer send', async () => {
+    it.each([['popup', 7], ['side panel', undefined]])('ends a %s approval that is gone, and it can no longer send', async (_name, windowId) => {
       const first = startWorker();
-      first.executor.windowId = 7;
+      first.executor.windowId = windowId;
       await first.transactions.request(requestOf(), OWNER);
       const second = startWorker();
       await second.transactions.reconcile();
@@ -270,6 +270,14 @@ describe('AiTransactions', () => {
       await second.transactions.reconcile(true);
       await stateBecomes('confirmed');
     });
+  });
+
+  it('leaves nothing behind when a reset meets a write in progress', async () => {
+    const { transactions, executor } = startWorker();
+    await transactions.request(requestOf(), OWNER);
+    executor.answers[0]({ outcome: 'failure' });
+    await transactions.clear();
+    expect(await record()).toBeUndefined();
   });
 
   it('keeps old records in check without forgetting one that could be sent again', async () => {

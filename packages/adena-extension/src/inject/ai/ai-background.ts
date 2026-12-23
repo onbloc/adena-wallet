@@ -1,6 +1,7 @@
 import { AI_CHAIN_IDS, AI_SERVICE_URL, aiUnsupportedReason } from '@common/ai/ai-config';
 import { getAiSettings } from '@common/ai/ai-settings';
 import {
+  AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
   AI_TRANSACTION_REQUEST,
   AI_TRANSACTION_SUBMIT,
@@ -19,7 +20,8 @@ import { lookupTransaction } from './lookup-transaction';
 
 const KEY_PREFIX = 'adena-ai-';
 
-const AI_MESSAGE_TYPES: readonly unknown[] = [AI_TRANSACTION_REQUEST, AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH];
+const AI_MESSAGE_TYPES: readonly unknown[]
+  = [AI_TRANSACTION_REQUEST, AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_CLEAR];
 
 export const isAiBackgroundMessage = (message: unknown): message is AiBackgroundMessage =>
   AI_MESSAGE_TYPES.includes((message as { type?: unknown } | null | undefined)?.type);
@@ -110,6 +112,9 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
         case AI_ACTIVITY_REFRESH:
           if (serviceUrl) reconcile(true);
           sendResponse(undefined);
+          return;
+        case AI_ACTIVITY_CLEAR:
+          transactions.clear().catch(console.warn).then(() => sendResponse(undefined));
       }
     },
 
@@ -117,7 +122,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
       const { key, status } = (message ?? {}) as { key?: unknown; status?: unknown };
       if (
         typeof key !== 'string' || !key.startsWith(KEY_PREFIX) || (status !== 'success' && status !== 'failure')
-        || !isAdenaPage(sender) || transactions.isActive(key)
+        || !isAdenaPage(sender) || transactions.isHandled(key)
       ) {
         return;
       }

@@ -55,7 +55,11 @@ export const approvalExecutor: TransactionExecutor = {
         message,
         InjectionMessageInstance.failure(WalletResponseRejectType.TRANSACTION_REJECTED, {}, requestKey),
         response => finish(toTransactionAnswer(response)),
-        onWindow,
+        (windowId) => {
+          onWindow(windowId);
+          // It may have closed before createPopup started listening for that.
+          chrome.windows.get(windowId).catch(() => finish({ outcome: 'failure' }));
+        },
         undefined,
         requestWindowId,
       );

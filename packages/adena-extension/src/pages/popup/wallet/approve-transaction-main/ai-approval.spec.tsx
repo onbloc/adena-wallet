@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   changeNetwork: vi.fn(),
   send: vi.fn(),
   sign: vi.fn(),
-  sessionUpdates: vi.fn(),
   steps: [] as string[],
 }));
 
@@ -29,7 +28,6 @@ vi.mock('@hooks/use-context', () => ({
 vi.mock('@hooks/use-current-account', () => ({
   useCurrentAccount: (): unknown => ({ currentAccount: mocks.account }),
 }));
-vi.mock('@hooks/use-gno-session-updates', () => ({ useGnoSessionUpdates: mocks.sessionUpdates }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/use-network', () => ({ useNetwork: (): unknown => ({ currentNetwork: mocks.network }) }));
 vi.mock('@hooks/wallet/use-fee-sufficiency', () => ({
@@ -53,13 +51,24 @@ const MESSAGES = [
 
 describe('Approval of an AI proposal', () => {
   let accepted: boolean;
+  const listeners = new Set<(message: unknown) => void>();
+  const changeParamsOnPage = (): void => act(() => {
+    // The screen skips the first update, which only repeats the initial state.
+    for (let count = 0; count < 2; count++) {
+      listeners.forEach(listener => listener({
+        type: 'POPUP_SESSION_UPDATE',
+        updateType: 'params',
+        data: { sessionId: 's', funcName: 'F', pkgPath: 'gno.land/r/demo/x', allParams: { a: '9' } },
+      }));
+    }
+  });
   const sendMessage = vi.fn(async (message: { type?: string }): Promise<unknown> => {
     if (message.type !== AI_TRANSACTION_SUBMIT) return undefined;
     mocks.steps.push('submit');
     return { accepted };
   });
 
-  const show = async (patch: Record<string, unknown> = {}, protocol = 'adena-ai:'): Promise<() => void> => {
+  const show = async (patch: Record<string, unknown> = {}, protocol = 'adena-ai:', messages = 1): Promise<() => void> => {
     const message = {
       key: 'adena-ai-1',
       type: 'DO_CONTRACT',
@@ -79,7 +88,7 @@ describe('Approval of an AI proposal', () => {
       <MemoryRouter initialEntries={[entry]}><ApproveTransactionMain /></MemoryRouter>
     );
     const view = render(app());
-    await waitFor(() => expect((mocks.props?.transactionMessages as unknown[])?.length).toBe(1));
+    await waitFor(() => expect((mocks.props?.transactionMessages as unknown[])?.length).toBe(messages));
     return () => view.rerender(app());
   };
   const confirm = (): Promise<void> => act(async () => (mocks.props?.onClickConfirm as () => void)());
@@ -91,7 +100,6 @@ describe('Approval of an AI proposal', () => {
     mocks.steps = [];
     mocks.network = { chainId: 'onyx-1', rpcUrl: 'https://rpc', networkId: 'onyx-1' };
     mocks.changeNetwork.mockReset();
-    mocks.sessionUpdates.mockReset();
     sendMessage.mockClear();
     mocks.sign.mockReset().mockImplementation(async () => {
       mocks.steps.push('sign');
@@ -119,7 +127,16 @@ describe('Approval of an AI proposal', () => {
         sendTransaction: mocks.send,
       },
     };
-    (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage } };
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: {
+          addListener: (listener: (message: unknown) => void) => listeners.add(listener),
+          removeListener: (listener: (message: unknown) => void) => listeners.delete(listener),
+        },
+      },
+    };
+    listeners.clear();
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')));
   });
 
@@ -132,7 +149,6 @@ describe('Approval of an AI proposal', () => {
   it('names Adena AI, keeps the messages fixed and is recorded before the broadcast', async () => {
     await show();
     expect(mocks.props).toMatchObject({ domain: 'Adena AI', messagesEditable: false });
-    expect(mocks.sessionUpdates).toHaveBeenLastCalledWith(expect.objectContaining({ funcName: undefined }));
     await confirm();
     expect(mocks.steps).toEqual(['sign', 'submit', 'broadcast']);
     expect(await screen.findByText(/SUCCESS/)).toBeInTheDocument();
@@ -166,10 +182,29 @@ describe('Approval of an AI proposal', () => {
     expect(mocks.changeNetwork).not.toHaveBeenCalled();
   });
 
+  it('explains a network change that came before the transaction was read', async () => {
+    mocks.network = { chainId: 'gnoland-1', rpcUrl: 'https://other', networkId: 'gnoland-1' };
+    await show({}, 'adena-ai:', 0);
+    await waitFor(() => expect(mocks.props?.aiProposalBannerMessage).toMatch(/network was changed/));
+    expect(mocks.props?.loading).toBe(false);
+  });
+
+  it('ignores parameters changed on a web page', async () => {
+    await show();
+    changeParamsOnPage();
+    expect(mocks.props?.requiresHoldConfirmation).toBe(false);
+  });
+
   it('leaves a web page’s approval as it was', async () => {
     await show({}, 'https:');
     expect(mocks.props).toMatchObject({ domain: 'adena', messagesEditable: true });
     await confirm();
     expect(mocks.steps).toEqual(['sign', 'broadcast']);
+  });
+
+  it('still follows parameters for a web page’s approval', async () => {
+    await show({}, 'https:');
+    changeParamsOnPage();
+    expect(mocks.props?.requiresHoldConfirmation).toBe(true);
   });
 });

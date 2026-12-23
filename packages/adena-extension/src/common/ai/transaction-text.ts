@@ -26,11 +26,11 @@ export const activityItemTarget = (item: AiActivityItem): string =>
 
 export const ACTIVITY_STATE_TEXT: Record<AiActivityState, string> = {
   reviewing: 'Waiting for your approval',
-  rejected: 'Not approved',
+  rejected: 'Not sent',
   submitted: 'Sent, waiting for the result',
   confirmed: 'Confirmed',
   failed: 'Failed',
-  unknown: 'Sent, but the result was not found',
+  unknown: 'Result not found. It may have been sent.',
 };
 
 export const transactionErrorText = (error: unknown): string => {

@@ -8,6 +8,7 @@ import {
   AI_ACTIVITY_STORAGE_KEY,
   AiActivity,
   aiActivityId,
+  clearAiActivities,
   readAiActivities,
   toActivityItems,
 } from '@common/ai/ai-activity';
@@ -92,6 +93,8 @@ export class AiTransactions {
   private queue: Promise<unknown> = Promise.resolve();
   // Approvals this worker opened and still listens to.
   private readonly active = new Set<string>();
+  // Those and the ones already answered here. A late message of theirs is no answer.
+  private readonly handled = new Set<string>();
   private readonly settling = new Set<string>();
   private readonly now: () => number;
 
@@ -131,6 +134,7 @@ export class AiTransactions {
     const requestKey = this.options.createKey();
     const id = aiActivityId(context, request.proposalId);
     this.active.add(requestKey);
+    this.handled.add(requestKey);
     let previous: TransactionRecord | undefined;
     let claimed = false;
     try {
@@ -214,6 +218,7 @@ export class AiTransactions {
   /** What an answer means depends on how far the transaction got, not on its type. */
   public answer = async (requestKey: string, answer: TransactionAnswer): Promise<void> => {
     this.active.delete(requestKey);
+    this.handled.add(requestKey);
     let sent: TransactionRecord | undefined;
     await this.change(requestKey, (record) => {
       if (record.state === 'reviewing' || (record.state === 'submitted' && answer.notSent)) {
@@ -227,8 +232,11 @@ export class AiTransactions {
     if (sent) await this.settle(sent, answer.rejectedByChain === true);
   };
 
-  /** Whether this worker hears the answer of an approval itself. */
-  public isActive = (requestKey: string): boolean => this.active.has(requestKey);
+  /** Whether this worker hears, or already had, the answer of an approval. */
+  public isHandled = (requestKey: string): boolean => this.handled.has(requestKey);
+
+  /** Queued, so a write in progress cannot bring the records back. */
+  public clear = (): Promise<void> => this.enqueue(clearAiActivities);
 
   public findWindow = async (requestKey: string): Promise<number | undefined> =>
     (await readAiActivities<TransactionRecord>()).find(record => record.requestKey === requestKey)?.windowId;

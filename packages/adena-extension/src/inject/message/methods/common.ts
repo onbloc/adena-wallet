@@ -1,4 +1,5 @@
 import { WalletResponseFailureType } from '@adena-wallet/sdk';
+import { readAiApprovalWindows } from '@common/ai/ai-activity';
 import { takeKeepApprovalOpen } from '@common/utils/approval-response';
 import { encodeParameter, getSiteName } from '@common/utils/client-utils';
 import { isProtectedProtocol, PROTECTED_URL_MARKS } from '@inject/agent-host/agent-host-protocol';
@@ -261,9 +262,11 @@ export const existsPopups = async (): Promise<boolean> => {
 };
 
 export const removePopups = async (): Promise<void> => {
+  // A Ledger screen has no mark in its URL, and a restart forgets protectedPopupIds.
+  const aiWindows = await readAiApprovalWindows().catch((): number[] => []);
   const { windows, settled } = await readPopupInventory();
   windows.forEach((window) => {
-    if (isPendingApprovalPopup(window, settled) && window.id && !isProtectedPopup(window)) {
+    if (isPendingApprovalPopup(window, settled) && window.id && !isProtectedPopup(window) && !aiWindows.includes(window.id)) {
       programmaticallyClosedPopups.add(window.id);
       chrome.windows.remove(window.id);
     }

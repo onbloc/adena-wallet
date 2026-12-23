@@ -19,6 +19,8 @@ interface GnoSessionUpdates {
 }
 
 interface UseGnoSessionUpdatesOptions {
+  /** False ignores every update; without a function name all of them match. */
+  enabled?: boolean;
   sessionId?: string;
   funcName?: string;
   pkgPath?: string;
@@ -96,6 +98,7 @@ export function useGnoSessionUpdates(
   options: UseGnoSessionUpdatesOptions = {},
 ): UseGnoSessionUpdatesResult {
   const {
+    enabled = true,
     sessionId: initialSessionId,
     funcName,
     pkgPath,
@@ -114,7 +117,7 @@ export function useGnoSessionUpdates(
    * Load initial session state from background
    */
   const loadSession = useCallback(async () => {
-    if (!loadInitialSession) {
+    if (!enabled || !loadInitialSession) {
       return;
     }
 
@@ -174,6 +177,7 @@ export function useGnoSessionUpdates(
       setLoading(false);
     }
   }, [
+    enabled,
     activeSessionId,
     funcName,
     pkgPath,
@@ -274,6 +278,9 @@ export function useGnoSessionUpdates(
    * Setup message listener
    */
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     const listener = (message: unknown): void => {
       handleMessage(message);
     };
@@ -285,7 +292,7 @@ export function useGnoSessionUpdates(
       chrome.runtime.onMessage.removeListener(listener);
       setIsConnected(false);
     };
-  }, [handleMessage]);
+  }, [enabled, handleMessage]);
 
   /**
    * Initial registration if sessionId provided

@@ -5,6 +5,7 @@ import type { InvalidRequestReason, RequestTransactionResult } from '@adena-wall
 export const AI_TRANSACTION_REQUEST = 'ADENA_AI_TRANSACTION_REQUEST';
 export const AI_TRANSACTION_SUBMIT = 'ADENA_AI_TRANSACTION_SUBMIT';
 export const AI_ACTIVITY_REFRESH = 'ADENA_AI_ACTIVITY_REFRESH';
+export const AI_ACTIVITY_CLEAR = 'ADENA_AI_ACTIVITY_CLEAR';
 
 export interface AiTransactionRequestMessage {
   type: typeof AI_TRANSACTION_REQUEST;
@@ -24,8 +25,12 @@ export interface AiActivityRefreshMessage {
   type: typeof AI_ACTIVITY_REFRESH;
 }
 
+export interface AiActivityClearMessage {
+  type: typeof AI_ACTIVITY_CLEAR;
+}
+
 export type AiBackgroundMessage
-  = AiTransactionRequestMessage | AiTransactionSubmitMessage | AiActivityRefreshMessage;
+  = AiTransactionRequestMessage | AiTransactionSubmitMessage | AiActivityRefreshMessage | AiActivityClearMessage;
 
 export type AiTransactionRefusal
   = InvalidRequestReason | 'disabled' | 'wallet_locked' | 'unsupported_account' | 'approval_pending' | 'failed';

@@ -88,6 +88,13 @@ describe('AI approvals in the background', () => {
     vi.waitFor(async () => expect((await activity())?.state).toBe(state));
   const requestKey = (): string => /key=([^&]+)/.exec(windows[0].tabs?.[0].url ?? '')?.[1] ?? '';
 
+  // The first load of the modules can take longer than one test may.
+  beforeAll(async () => {
+    installFakeChrome();
+    await import('./ai-background');
+    removeFakeChrome();
+  }, 60_000);
+
   beforeEach(() => {
     areas = installFakeChrome();
     areas.local.set('ADENA_LABS_AI_ENABLED', true);
@@ -178,6 +185,41 @@ describe('AI approvals in the background', () => {
     await send(open);
     await common.removePopups();
     expect(windows).toHaveLength(1);
+  });
+
+  it('stays open on the Ledger screen after a restart when a web page asks for its own approval', async () => {
+    await (await startWorker()).send(open);
+    await vi.waitFor(async () => expect(await activity()).toMatchObject({ windowId: 10 }));
+    // The Ledger screen drops the query that marks the window.
+    windows[0].tabs = [{ id: 1, url: `${TEST_ORIGIN}/popup.html#/approve/wallet/transaction/loading` }] as chrome.tabs.Tab[];
+    const { common } = await startWorker();
+    await common.removePopups();
+    expect(windows).toHaveLength(1);
+  });
+
+  it('keeps the result on screen when a health check fails after the answer', async () => {
+    const { send } = await startWorker();
+    await send(open);
+    const key = requestKey();
+    await send({ type: AI_TRANSACTION_SUBMIT, requestKey: key, hash: HASH }, page(10));
+    await send({ key, status: 'success', type: 'TRANSACTION_SUCCESS', data: {}, keepApprovalOpen: true }, page(10));
+    await stateBecomes('confirmed');
+    await send({ key, status: 'failure', type: 'NETWORK_TIMEOUT', data: {} }, page(10));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(windows).toHaveLength(1);
+  });
+
+  it('frees the slot when the window closed before anyone listened', async () => {
+    const { send, takeApprovalSlot } = await startWorker();
+    const { create } = chrome.windows;
+    chrome.windows.create = ((data: never, callback: (window: unknown) => void) =>
+      create(data, (window) => {
+        windows = [];
+        callback(window);
+      })) as unknown as typeof create;
+    await send(open);
+    await stateBecomes('rejected');
+    expect(await takeApprovalSlot()).not.toBeNull();
   });
 
   it('never opens beside an agent approval, in either order', async () => {
