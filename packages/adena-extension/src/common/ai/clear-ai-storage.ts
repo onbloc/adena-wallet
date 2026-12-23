@@ -1,3 +1,4 @@
+import { clearAiActivities } from './ai-activity';
 import { clearAiLastChats } from './ai-last-chat';
 import { setAiLabsEnabled } from './ai-settings';
 import { clearAiTokens } from './ai-token-store';
@@ -6,5 +7,6 @@ import { clearAiTokens } from './ai-token-store';
 export const clearAiStorage = async (): Promise<void> => {
   await setAiLabsEnabled(false);
   await clearAiLastChats();
+  await clearAiActivities();
   await clearAiTokens();
 };

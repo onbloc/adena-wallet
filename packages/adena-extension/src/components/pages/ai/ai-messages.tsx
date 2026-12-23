@@ -1,13 +1,18 @@
-import type { ChatMessage } from '@adena-wallet/ai-sdk';
+import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
-import React, { ReactElement } from 'react';
+import React, { ReactElement, ReactNode } from 'react';
 import styled from 'styled-components';
 
 import { AiMarkdown } from './ai-markdown';
 import { AiNotice } from './ai-notice';
 
-export const AiMessages = ({ messages }: { messages: ChatMessage[] }): ReactElement => (
+export interface AiMessagesProps {
+  messages: ChatMessage[];
+  renderProposal: (request: TransactionRequest) => ReactNode;
+}
+
+export const AiMessages = ({ messages, renderProposal }: AiMessagesProps): ReactElement => (
   <List>
     {messages.map((message) => {
       switch (message.kind) {
@@ -16,12 +21,9 @@ export const AiMessages = ({ messages }: { messages: ChatMessage[] }): ReactElem
         case 'assistant':
           return <AiMarkdown key={message.id} text={message.text} />;
         case 'proposal':
-          return (
-            <AiNotice
-              key={message.id}
-              text='The AI proposed a transaction. Approving it here is not supported yet.'
-            />
-          );
+          return message.proposal.status === 'valid'
+            ? <React.Fragment key={message.id}>{renderProposal(message.proposal.request)}</React.Fragment>
+            : <AiNotice key={message.id} text='The AI proposed a transaction Adena does not support.' />;
       }
     })}
   </List>

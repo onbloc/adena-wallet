@@ -14,6 +14,7 @@ import { RoutePath } from '@types';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
+const AI_CHAT_PATH = '/ai/chat';
 const RECONNECT_DELAY_MS = 250;
 // The background answers a reservation at once; no answer means it cannot be relied on.
 export const RESERVE_TIMEOUT_MS = 5_000;
@@ -46,6 +47,8 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
   // Route of the active approval, and the key whose screen the router has rendered.
   const activePathRef = useRef<string | null>(null);
   const shownKeyRef = useRef<string | null>(null);
+  // The AI chat an approval interrupted; the panel returns to it.
+  const returnPathRef = useRef<string | null>(null);
   // Key whose screen was already restored once after an earlier navigation landed on top.
   const restoredKeyRef = useRef<string | null>(null);
   // Key of the approval the background reserved for this panel; its side effect
@@ -127,7 +130,8 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
     const goHome = (): void => {
-      navigateTo(RoutePath.Wallet, { replace: true });
+      navigateTo(returnPathRef.current ?? RoutePath.Wallet, { replace: true });
+      returnPathRef.current = null;
     };
 
     const onHostMessage = (message: SidePanelHostMessage): void => {
@@ -135,6 +139,10 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
         failReservations();
         activeKeyRef.current = message.key;
         activePathRef.current = message.path;
+        // A request replacing another keeps the screen the first one interrupted.
+        if (!isApprovalPathname(pathnameRef.current)) {
+          returnPathRef.current = pathnameRef.current.startsWith(AI_CHAT_PATH) ? pathnameRef.current : null;
+        }
         navigateTo(message.path);
       }
       if (message?.type === 'SIDE_PANEL_APPROVAL_RESERVED') {

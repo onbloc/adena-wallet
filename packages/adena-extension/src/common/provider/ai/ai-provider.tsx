@@ -26,6 +26,7 @@ import {
 import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '@common/ai/ai-token-store';
 import { ChatSession } from '@common/ai/chat-session';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
+import { requestAiTransaction } from '@common/ai/request-ai-transaction';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
@@ -164,7 +165,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
           origin: extensionOrigin(),
           tokenStore: aiTokenStore,
           signLogin,
-          handlers: {},
+          handlers: { requestTransaction: requestAiTransaction },
           fetch,
         })
       : null,

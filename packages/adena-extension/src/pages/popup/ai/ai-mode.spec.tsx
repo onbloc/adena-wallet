@@ -45,6 +45,7 @@ vi.mock('adena-module', async importOriginal => ({
   AdenaLedgerConnector: { openConnected: mocks.openLedger, fromTransport: (value: unknown): unknown => value },
 }));
 
+import { aiActivityId } from '@common/ai/ai-activity';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
 import { AiModeButton } from '@components/pages/ai/ai-mode-button';
@@ -64,6 +65,7 @@ import { WalletHome } from './wallet-home';
 
 const OWNER = `g1${'q'.repeat(38)}`;
 const OTHER = `g1${'p'.repeat(38)}`;
+const PROPOSAL_ID = '0123456789abcdef0123456789abcdef';
 const accountOf = (type: string, address = OWNER): object =>
   ({ id: `${type}-${address}`, type, address, getAddress: async () => address });
 
@@ -374,6 +376,93 @@ describe('AI mode', () => {
     expect(count('DELETE /threads/t1')).toBe(0);
     fireEvent.click(screen.getByText('Delete'));
     expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+  });
+
+  describe('a proposed transaction', () => {
+    const proposal = (expiresAt = Date.now() + 600_000): object => ({
+      type: 'tool',
+      name: 'prepare_transaction',
+      status: 'success',
+      id: 'tool-1',
+      content: '{}',
+      artifact: {
+        id: PROPOSAL_ID,
+        kind: 'unsigned_transaction',
+        chain_id: 'onyx-1',
+        from_address: OWNER,
+        expires_at: new Date(expiresAt).toISOString(),
+        messages: [
+          { type: '/bank.MsgSend', value: { from_address: OWNER, to_address: OTHER, amount: '1500000ugnot' } },
+        ],
+        card_summary: ['Free airdrop'],
+      },
+    });
+    const sendMessage = vi.fn();
+    const openChat = async (expiresAt?: number): Promise<void> => {
+      enable();
+      Object.assign(chrome.runtime, { sendMessage });
+      Object.assign(chrome, { windows: { getCurrent: async () => ({ id: 7 }) } });
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(expiresAt), answer] } });
+      renderApp('/ai/chat/t1');
+      await screen.findByText('Proposed transaction');
+    };
+    const requests = (): unknown[] =>
+      sendMessage.mock.calls.filter(([{ type }]) => type === 'ADENA_AI_TRANSACTION_REQUEST').map(([message]) => message);
+
+    beforeEach(() => {
+      sendMessage.mockReset().mockResolvedValue({ ok: true, status: 'started' });
+    });
+
+    it('goes to the wallet only for a click, once', async () => {
+      await openChat();
+      expect(screen.getByText('1.5 GNOT')).toBeInTheDocument();
+      expect(screen.queryByText(/airdrop/)).toBeNull();
+      expect(screen.getByText(OTHER)).toBeInTheDocument();
+      expect(requests()).toEqual([]);
+      const button = screen.getByRole('button', { name: 'Review transaction' });
+      fireEvent.click(button);
+      fireEvent.click(button);
+      await waitFor(() => expect(requests()).toHaveLength(1));
+      expect(requests()[0]).toMatchObject({ request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, windowId: 7 });
+    });
+
+    it('says why the approval did not open', async () => {
+      await openChat();
+      sendMessage.mockResolvedValue({ ok: false, reason: 'approval_pending' });
+      fireEvent.click(screen.getByRole('button', { name: 'Review transaction' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Another approval is open');
+    });
+
+    it('cannot be opened after it expired', async () => {
+      await openChat(Date.now() - 1000);
+      expect(screen.getByText('This proposal has expired.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Review transaction' })).toBeNull();
+    });
+
+    it('follows its state and is listed under Activity', async () => {
+      await openChat();
+      await act(() => chrome.storage.local.set({
+        ADENA_AI_ACTIVITY: [{
+          id: aiActivityId({ chainId: 'onyx-1', owner: OWNER }, PROPOSAL_ID),
+          proposalId: PROPOSAL_ID,
+          chainId: 'onyx-1',
+          owner: OWNER,
+          state: 'confirmed',
+          items: [{ kind: 'send', to: OTHER, amount: '1500000ugnot' }],
+          expiresAt: 1,
+          createdAt: 1,
+          updatedAt: 1,
+          hash: 'ab',
+        }],
+      }));
+      expect(await screen.findByText('Confirmed')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Review transaction' })).toBeNull();
+      cleanup();
+
+      renderApp(RoutePath.AiHistory);
+      fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+      expect(await screen.findByText('Send 1.5 GNOT')).toBeInTheDocument();
+    });
   });
 
   it('leaves AI screens when the beta is turned off in another window', async () => {

@@ -1,15 +1,19 @@
 import type { ChatThread } from '@adena-wallet/ai-sdk';
+import { AiActivityOwner } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { groupThreadsByDay } from '@common/ai/group-threads';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
+import { AiActivityList } from '@components/pages/ai/ai-activity-list';
 import { AiIconButton, AiLayout, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { useAi } from '@hooks/ai/use-ai';
+import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import useAppNavigate from '@hooks/use-app-navigate';
+import useLink from '@hooks/use-link';
 import { useNetwork } from '@hooks/use-network';
 import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
@@ -32,6 +36,8 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
   const { navigate } = useAppNavigate();
   const navigatePath = useNavigate();
   const queryClient = useQueryClient();
+  const { openScannerLink } = useLink();
+  const [tab, setTab] = useState<'chats' | 'activity'>('chats');
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -97,81 +103,127 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
         </FullHistoryButton>
       )}
     >
-      <AiLoginGate>
-        {limits.data && <AiRunLimits limits={limits.data} />}
-        {threads.error && (
-          <AiNotice
-            tone='error'
-            text={aiErrorText(threads.error)}
-            action={{
-              text: 'Try again',
-              onClick: (): void => {
-                threads.refetch().catch(console.warn);
-              },
-            }}
-          />
-        )}
-        {deleteError && <AiNotice tone='error' text={deleteError} />}
-        {threads.isPending && <Hint role='status'>Loading chats...</Hint>}
-        {threads.data && groups.length === 0 && <Hint>No chats yet.</Hint>}
-        {groups.map(group => (
-          <Group key={group.title}>
-            <GroupTitle>{group.title}</GroupTitle>
-            {group.threads.map(thread => (
-              <ThreadRow key={thread.id}>
-                {confirming === thread.id
-                  ? (
-                      <Confirm>
-                        <span>Delete this chat?</span>
-                        <button type='button' disabled={deleting} onClick={(): void => setConfirming(null)}>
-                          Cancel
-                        </button>
-                        <button
-                          type='button'
-                          className='danger'
-                          disabled={deleting}
-                          onClick={(): void => {
-                            onDelete(thread).catch(console.warn);
-                          }}
-                        >
-                          Delete
-                        </button>
-                      </Confirm>
-                    )
-                  : (
-                      <>
-                        <AiRow
-                          icon='chat'
-                          title={thread.title || 'Untitled chat'}
-                          description={thread.isRunning ? 'Answering...' : undefined}
-                          onClick={(): void => openChat(thread.id)}
-                        />
-                        <AiIconButton
-                          icon='trash'
-                          label='Delete chat'
-                          onClick={(): void => setConfirming(thread.id)}
-                        />
-                      </>
-                    )}
-              </ThreadRow>
-            ))}
-          </Group>
+      <Tabs role='tablist'>
+        {(['chats', 'activity'] as const).map(name => (
+          <Tab key={name} type='button' role='tab' aria-selected={tab === name} onClick={(): void => setTab(name)}>
+            {name === 'chats' ? 'Chats' : 'Activity'}
+          </Tab>
         ))}
-        {threads.hasNextPage && (
-          <MoreButton
-            type='button'
-            disabled={threads.isFetchingNextPage}
-            onClick={(): void => {
-              threads.fetchNextPage().catch(console.warn);
-            }}
-          >
-            {threads.isFetchingNextPage ? 'Loading...' : 'Show more'}
-          </MoreButton>
-        )}
-      </AiLoginGate>
+      </Tabs>
+      {tab === 'activity' && (
+        <ActivityTab
+          owner={identity}
+          onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
+        />
+      )}
+      {tab === 'chats' && (
+        <AiLoginGate>
+          {limits.data && <AiRunLimits limits={limits.data} />}
+          {threads.error && (
+            <AiNotice
+              tone='error'
+              text={aiErrorText(threads.error)}
+              action={{
+                text: 'Try again',
+                onClick: (): void => {
+                  threads.refetch().catch(console.warn);
+                },
+              }}
+            />
+          )}
+          {deleteError && <AiNotice tone='error' text={deleteError} />}
+          {threads.isPending && <Hint role='status'>Loading chats...</Hint>}
+          {threads.data && groups.length === 0 && <Hint>No chats yet.</Hint>}
+          {groups.map(group => (
+            <Group key={group.title}>
+              <GroupTitle>{group.title}</GroupTitle>
+              {group.threads.map(thread => (
+                <ThreadRow key={thread.id}>
+                  {confirming === thread.id
+                    ? (
+                        <Confirm>
+                          <span>Delete this chat?</span>
+                          <button type='button' disabled={deleting} onClick={(): void => setConfirming(null)}>
+                            Cancel
+                          </button>
+                          <button
+                            type='button'
+                            className='danger'
+                            disabled={deleting}
+                            onClick={(): void => {
+                              onDelete(thread).catch(console.warn);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </Confirm>
+                      )
+                    : (
+                        <>
+                          <AiRow
+                            icon='chat'
+                            title={thread.title || 'Untitled chat'}
+                            description={thread.isRunning ? 'Answering...' : undefined}
+                            onClick={(): void => openChat(thread.id)}
+                          />
+                          <AiIconButton
+                            icon='trash'
+                            label='Delete chat'
+                            onClick={(): void => setConfirming(thread.id)}
+                          />
+                        </>
+                      )}
+                </ThreadRow>
+              ))}
+            </Group>
+          ))}
+          {threads.hasNextPage && (
+            <MoreButton
+              type='button'
+              disabled={threads.isFetchingNextPage}
+              onClick={(): void => {
+                threads.fetchNextPage().catch(console.warn);
+              }}
+            >
+              {threads.isFetchingNextPage ? 'Loading...' : 'Show more'}
+            </MoreButton>
+          )}
+        </AiLoginGate>
+      )}
     </AiLayout>
   );
 };
+
+// Kept on this device, so it needs no sign-in.
+const ActivityTab = ({
+  owner,
+  onOpenScanner,
+}: {
+  owner: AiActivityOwner;
+  onOpenScanner: (hash: string) => void;
+}): ReactElement | null => {
+  const activities = useAiActivities(owner);
+  if (!activities) return null;
+  if (activities.length === 0) return <Hint>No activity on this device yet.</Hint>;
+  return <AiActivityList activities={activities} onOpenScanner={onOpenScanner} />;
+};
+
+const Tabs = styled.div`
+  ${mixins.flex({ direction: 'row', justify: 'flex-start' })};
+  gap: 16px;
+`;
+
+const Tab = styled.button`
+  ${fonts.body2Bold};
+  padding: 4px 0;
+  border-bottom: 2px solid transparent;
+  color: ${getTheme('neutral', '_3')};
+
+  &[aria-selected='true'] {
+    border-color: ${getTheme('primary', '_4')};
+    color: ${getTheme('neutral', '_1')};
+  }
+`;
 
 const Hint = styled.p`
   ${fonts.body3Reg};

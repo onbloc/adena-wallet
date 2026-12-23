@@ -4,6 +4,13 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
+import AdenaLogo from '@assets/logo-default-v2.svg';
+import {
+  AI_NOT_SENT_MESSAGE,
+  AI_REQUESTER_NAME,
+  readAiApproval,
+  submitAiTransaction,
+} from '@common/ai/ai-approval';
 import { GasToken, GNOT_TOKEN } from '@common/constants/token.constant';
 import { mappedTransactionMessages } from '@common/mapper/transaction-mapper';
 import { getDappVisibleAddress, getWalletFundingAddress } from '@common/utils/account-address';
@@ -139,6 +146,20 @@ const hasSessionAdminMessage = (messages: readonly any[] | undefined): boolean =
   );
 };
 
+const useIsExpired = (expiresAt: number | undefined): boolean => {
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (expiresAt === undefined) {
+      return;
+    }
+    const check = (): void => setExpired(Date.now() >= expiresAt);
+    check();
+    const timer = setInterval(check, 1000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
+  return expired;
+};
+
 const ApproveTransactionContainer: React.FC = () => {
   const { wallet } = useWalletContext();
   const nomarlNavigate = useNavigate();
@@ -168,6 +189,9 @@ const ApproveTransactionContainer: React.FC = () => {
   // waits for that same delivery.
   const answeredResultRef = useRef<Promise<void> | null>(null);
 
+  const aiApproval = useMemo(() => readAiApproval(requestData), [requestData]);
+  const aiExpired = useIsExpired(aiApproval?.expiresAt);
+
   const requestedSignerAccountId = useMemo(() => {
     const value = requestData?.data?.signerAccountId;
     return typeof value === 'string' && value.length > 0 ? value : null;
@@ -194,6 +218,10 @@ const ApproveTransactionContainer: React.FC = () => {
   }, [currentWalletNetwork, requestData]);
 
   useEffect(() => {
+    // An AI request stops when the user changes the network; it does not change it back.
+    if (aiApproval) {
+      return;
+    }
     if (
       currentWalletNetwork?.chainId === currentNetwork.chainId
       && currentWalletNetwork?.rpcUrl === currentNetwork.rpcUrl
@@ -203,6 +231,7 @@ const ApproveTransactionContainer: React.FC = () => {
 
     changeNetwork(currentNetwork);
   }, [
+    aiApproval,
     changeNetwork,
     currentNetwork.chainId,
     currentNetwork.rpcUrl,
@@ -245,8 +274,16 @@ const ApproveTransactionContainer: React.FC = () => {
   const signingAccountMissingMessage = signingAccountMissing
     ? 'Requested signing account was not found.'
     : null;
+  const aiBlockedMessage = !aiApproval
+    ? null
+    : aiExpired
+      ? 'This proposal has expired. Ask the AI for a new one.'
+      : !isRequestedNetworkReady
+          ? 'The network was changed. Switch it back or ask the AI again.'
+          : null;
   const approvalBlocked
     = isSessionAdminNetworkUnsupported
+      || aiBlockedMessage !== null
       || isSessionAdminSigningAccountUnsupported
       || signingAccountMissing;
 
@@ -328,7 +365,8 @@ const ApproveTransactionContainer: React.FC = () => {
   // Extract funcName and pkgPath from the first message for session tracking
   const { funcName, pkgPath } = useMemo(() => {
     const firstMessage = requestData?.data?.messages?.[0];
-    if (firstMessage?.type === '/vm.m_call') {
+    // Web pages feed these updates, so they never reach an AI request.
+    if (!aiApproval && firstMessage?.type === '/vm.m_call') {
       return {
         funcName: firstMessage.value?.func || '',
         pkgPath: firstMessage.value?.pkg_path || '',
@@ -336,7 +374,7 @@ const ApproveTransactionContainer: React.FC = () => {
     }
 
     return { funcName: '', pkgPath: '' };
-  }, [requestData?.data?.messages]);
+  }, [aiApproval, requestData?.data?.messages]);
 
   const handleFinishHold = useCallback((finished: boolean) => {
     if (finished) {
@@ -600,6 +638,16 @@ const ApproveTransactionContainer: React.FC = () => {
       if (!(await beginAnsweringApproval(requestData?.key))) {
         return false;
       }
+      if (aiApproval && !(await submitAiTransaction(requestData?.key, hash))) {
+        setResponse(
+          InjectionMessageInstance.failure(
+            WalletResponseRejectType.TRANSACTION_REJECTED,
+            { error: AI_NOT_SENT_MESSAGE, notSent: true },
+            requestData?.key,
+          ),
+        );
+        return false;
+      }
 
       const response = await new Promise<
         BroadcastTxCommitResult | BroadcastTxSyncResult | TM2Error | null
@@ -645,6 +693,7 @@ const ApproveTransactionContainer: React.FC = () => {
               hash,
               error: response?.toString(),
               log: chainLog,
+              ...(aiApproval ? { rejectedByChain: response instanceof TM2Error } : {}),
             },
             requestData?.key,
             requestData?.withNotification,
@@ -949,14 +998,14 @@ const ApproveTransactionContainer: React.FC = () => {
   return (
     <ApproveTransaction
       title='Approve Transaction'
-      domain={hostname}
+      domain={aiApproval ? AI_REQUESTER_NAME : hostname}
       contracts={transactionData?.contracts || []}
       memo={memo}
       hasMemo={hasMemo}
-      loading={transactionData === undefined || !isRequestedNetworkReady}
+      loading={transactionData === undefined || (!isRequestedNetworkReady && !aiApproval)}
       processing={false}
       done={false}
-      logo={favicon}
+      logo={aiApproval ? AdenaLogo : favicon}
       currentBalance={currentBalance}
       maxDepositAmount={maxDepositAmount}
       isErrorNetworkFee={isErrorNetworkFee || !networkFee}
@@ -966,6 +1015,7 @@ const ApproveTransactionContainer: React.FC = () => {
       useNetworkFeeReturn={useNetworkFeeReturn}
       transactionMessages={transactionMessages}
       changeTransactionMessages={setTransactionMessages}
+      messagesEditable={!aiApproval}
       changeMemo={changeMemo}
       onClickConfirm={onClickConfirm}
       onClickCancel={onClickCancel}
@@ -979,6 +1029,7 @@ const ApproveTransactionContainer: React.FC = () => {
       requiresHoldConfirmation={requiresHoldConfirmation || approvalBlocked}
       onFinishHold={handleFinishHold}
       simulateErrorBannerMessage={parsedSimulateErrors.globalErrorMessage}
+      aiProposalBannerMessage={aiBlockedMessage}
       sessionGuardBannerMessage={
         sessionAdminNetworkUnsupportedMessage
         || signingAccountMissingMessage

@@ -1,3 +1,5 @@
+import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
@@ -7,7 +9,9 @@ import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiMessages } from '@components/pages/ai/ai-messages';
 import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiPriceCard } from '@components/pages/ai/ai-price-card';
+import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { useAi } from '@hooks/ai/use-ai';
+import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useChatSession } from '@hooks/ai/use-chat-session';
 import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -27,13 +31,15 @@ export const AiChat = (): ReactElement => (
   <AiAccountRoute>{account => <AiChatView account={account} />}</AiAccountRoute>
 );
 
-const AiChatView = ({ account: { session } }: { account: AiAccount }): ReactElement => {
+const AiChatView = ({ account: { ai, identity, session } }: { account: AiAccount }): ReactElement => {
   const { threadId: routeThreadId } = useParams<{ threadId: string }>();
   const { navigate, params } = useAppNavigate<RoutePath.AiChat>();
   const navigatePath = useNavigate();
   const { currentNetwork } = useNetwork();
   const { login } = useAi();
   const { threadId, messages, status, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
+  const { openScannerLink } = useLink();
+  const activities = useAiActivities(identity);
   const [text, setText] = useState('');
   const bodyRef = useRef<HTMLDivElement>(null);
   const answering = status === 'answering' || status === 'reconnecting';
@@ -71,6 +77,11 @@ const AiChatView = ({ account: { session } }: { account: AiAccount }): ReactElem
     navigatePath(generatePath(RoutePath.AiChat, {}), { replace: true, state: null });
   };
 
+  // The only place an action runs, and only for the user's click.
+  const onReview = async (request: TransactionRequest): Promise<void> => {
+    await ai.execute(identity, { name: 'requestTransaction', version: 1, params: request });
+  };
+
   const firstMessage = messages.find(message => message.kind === 'user');
   const title = firstMessage?.kind === 'user' ? firstMessage.text : 'New chat';
 
@@ -106,7 +117,18 @@ const AiChatView = ({ account: { session } }: { account: AiAccount }): ReactElem
       {showPrice && (
         <GnotPriceCard onClickSwap={(): void => setText('Swap GNOT on GnoSwap for ')} />
       )}
-      <AiMessages messages={messages} />
+      <AiMessages
+        messages={messages}
+        renderProposal={(request): ReactElement => (
+          <AiProposalCard
+            request={request}
+            activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
+            ready={activities !== undefined}
+            onReview={onReview}
+            onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
+          />
+        )}
+      />
       {status === 'loading' && <Progress role='status'>Loading chat...</Progress>}
       {answering && (
         <Progress role='status'>

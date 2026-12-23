@@ -1,4 +1,7 @@
+import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+import { AiActivity, AiActivityState } from '@common/ai/ai-activity';
 import { AiContext, AiContextProps } from '@common/provider/ai/ai-context';
+import { AiActivityList } from '@components/pages/ai/ai-activity-list';
 import { AiComposer } from '@components/pages/ai/ai-composer';
 import { AiIconButton, AiLayout, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiMessages } from '@components/pages/ai/ai-messages';
@@ -6,6 +9,7 @@ import { AiModeButton } from '@components/pages/ai/ai-mode-button';
 import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiPortfolio } from '@components/pages/ai/ai-portfolio';
 import { AiPriceCard } from '@components/pages/ai/ai-price-card';
+import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { Labs } from '@pages/popup/certify/labs';
@@ -86,7 +90,7 @@ export const Home: StoryObj = {
         <AiComposer value='' placeholder='Ask or tell Adena what to do' onChange={noop} onSend={noop} />
         <AiRow icon='chat' title='Continue your last chat' onClick={noop} />
         <AiRow icon='send' title='Send GNOT to g153...1231' description='You have 412.52334 GNOT · sent 6 times' onClick={noop} />
-        <AiRow icon='swap' title='Swap GNOT on GnoSwap' description='You used GnoSwap 14 times' onClick={noop} />
+        <AiRow icon='swap' title='Swap GNOT on GnoSwap' description='You used GnoSwap recently' onClick={noop} />
         <AiRow icon='chart' title='GNOT is up 0.72% today' description='See the price and what you can do' onClick={noop} />
         <AiRow icon='deposit' title='ATONE and PHOTON are empty' description='Show a deposit address' onClick={noop} />
       </div>
@@ -121,6 +125,67 @@ export const Chat: StoryObj = {
           { kind: 'assistant', id: '2', text: answer },
           { kind: 'proposal', id: '3', proposal: { status: 'invalid', reason: 'malformed' } },
         ]}
+        renderProposal={(): null => null}
+      />
+    </AiLayout>
+  ),
+};
+
+const OWNER = `g1${'q'.repeat(38)}`;
+const now = 1_780_000_000_000;
+const activityOf = (id: string, state: AiActivityState): AiActivity => ({
+  id,
+  proposalId: id,
+  chainId: 'onyx-1',
+  owner: OWNER,
+  state,
+  items: id === 'call'
+    ? [{ kind: 'call', realm: 'gno.land/r/gnoswap/router', func: 'ExactInSwapRoute', amount: '' }]
+    : [{ kind: 'send', to: OWNER, amount: '1500000ugnot' }],
+  expiresAt: now,
+  createdAt: now,
+  updatedAt: now,
+  hash: state === 'reviewing' || state === 'rejected' ? undefined : 'ab'.repeat(32),
+});
+
+const proposal = (messages: TransactionRequest['messages']): TransactionRequest => ({
+  proposalId: 'p1', chainId: 'onyx-1', owner: OWNER, expiresAt: Date.now() + 300_000, messages,
+});
+const sendRequest = proposal([
+  { type: '/bank.MsgSend', value: { from_address: OWNER, to_address: OWNER, amount: '1500000ugnot' } },
+]);
+
+export const Proposals: StoryObj = {
+  render: () => (
+    <AiLayout networkName='Mainnet'>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <AiProposalCard ready request={sendRequest} onReview={noopAsync} onOpenScanner={noop} />
+        <AiProposalCard
+          ready
+          request={proposal([{
+            type: '/vm.m_call',
+            value: {
+              caller: OWNER, pkg_path: 'gno.land/r/gnoswap/router', func: 'ExactInSwapRoute',
+              args: ['ugnot', 'gno.land/r/gnoswap/gns', '1000000'], send: '1000000ugnot', max_deposit: '',
+            },
+          }])}
+          activity={activityOf('call', 'submitted')}
+          onReview={noopAsync}
+          onOpenScanner={noop}
+        />
+      </div>
+    </AiLayout>
+  ),
+};
+
+export const Activity: StoryObj = {
+  render: () => (
+    <AiLayout networkName='Mainnet' header={<AiPageHeader title='History' onBack={noop} />}>
+      <AiActivityList
+        activities={[
+          activityOf('1', 'reviewing'), activityOf('call', 'confirmed'), activityOf('2', 'failed'), activityOf('3', 'unknown'),
+        ]}
+        onOpenScanner={noop}
       />
     </AiLayout>
   ),

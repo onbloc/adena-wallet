@@ -49,6 +49,7 @@ export interface ApproveTransactionProps {
   transactionMessages: ContractMessage[];
   maxDepositAmount?: number;
   changeTransactionMessages: (messages: ContractMessage[]) => void;
+  messagesEditable?: boolean;
   changeMemo: (memo: string) => void;
   openScannerLink: (path: string, parameters?: { [key in string]: string }) => void;
   onToggleTransactionData: (opened: boolean) => void;
@@ -67,6 +68,8 @@ export interface ApproveTransactionProps {
   simulateErrorBannerMessage?: string | null;
   /** Session signing guard rejection banner (Phase 5). Shown when SessionAccount cannot sign this request */
   sessionGuardBannerMessage?: string | null;
+  /** Why an AI proposal can no longer be approved */
+  aiProposalBannerMessage?: string | null;
   /** Per-message validation errors - array aligned with transactionMessages */
   messageErrors?: (string | undefined)[];
   /** Whether argument type validation failed (disables Approve) */
@@ -94,6 +97,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
   argumentInfos,
   maxDepositAmount,
   changeTransactionMessages,
+  messagesEditable = true,
   changeMemo,
   onToggleTransactionData,
   onResponse,
@@ -106,6 +110,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
   onCloseWithResponse,
   simulateErrorBannerMessage,
   sessionGuardBannerMessage,
+  aiProposalBannerMessage,
   messageErrors,
   hasArgumentValidationError = false,
 }) => {
@@ -317,6 +322,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
         messages={transactionMessages}
         argumentInfos={argumentInfos}
         changeMessages={changeTransactionMessages}
+        editable={messagesEditable}
         openScannerLink={openScannerLink}
         messageErrors={messageErrors}
       />
@@ -367,6 +373,12 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
         <div ref={errorBannerRef} className='simulate-error-banner'>
           <span className='error-label'>ERROR:&nbsp;</span>
           <span className='error-text'>{simulateErrorBannerMessage}</span>
+        </div>
+      )}
+
+      {aiProposalBannerMessage && (
+        <div className='simulate-error-banner'>
+          <span className='error-text'>{aiProposalBannerMessage}</span>
         </div>
       )}
 
