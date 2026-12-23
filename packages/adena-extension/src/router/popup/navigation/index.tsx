@@ -1,4 +1,5 @@
 import { Icon, IconName } from '@components/atoms';
+import { useAi } from '@hooks/ai/use-ai';
 import { useWalletContext } from '@hooks/use-context';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
@@ -48,6 +49,7 @@ export const Navigation = (): JSX.Element => {
   const matchedTokenDetails = useMatch(RoutePath.TokenDetails);
 
   const { walletStatus } = useWalletContext();
+  const { active: aiMode } = useAi();
 
   const isActiveWallet = walletStatus === 'FINISH';
 
@@ -84,13 +86,13 @@ export const Navigation = (): JSX.Element => {
   // below so taps are no-ops until the wallet is ready.
   const visibleNavigation = useMemo(() => {
     return (
-      !!matchedWallet
+      (!!matchedWallet && !aiMode)
       || !!matchedExplore
       || !!matchedNft
       || !!matchedHistory
       || !!matchedTokenDetails
     );
-  }, [matchedWallet, matchedExplore, matchedNft, matchedHistory, matchedTokenDetails]);
+  }, [aiMode, matchedWallet, matchedExplore, matchedNft, matchedHistory, matchedTokenDetails]);
 
   const onClickNavigationItem = useCallback(
     (item: { iconName: string; active: boolean; routingAddress: RoutePath }) => {

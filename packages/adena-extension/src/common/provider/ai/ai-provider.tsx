@@ -1,0 +1,274 @@
+import {
+  AdenaAi,
+  createAdenaAi,
+  FetchLike,
+  identityKey,
+  SignLogin,
+  WalletIdentity,
+} from '@adena-wallet/ai-sdk';
+import {
+  AI_CHAIN_IDS,
+  AI_SERVICE_URL,
+  aiUnsupportedReason,
+  needsDeviceLogin,
+} from '@common/ai/ai-config';
+import { aiErrorText } from '@common/ai/ai-error-text';
+import { aiLastChatStore } from '@common/ai/ai-last-chat';
+import { assertLoginContent, DeviceLoginRequiredError, findSigningAccount } from '@common/ai/ai-login';
+import {
+  AiSettings,
+  DEFAULT_AI_SETTINGS,
+  getAiSettings,
+  setAiLabsEnabled,
+  setAiMode,
+  watchAiSettings,
+} from '@common/ai/ai-settings';
+import { aiTokenStore, clearAiTokens, watchWalletLock } from '@common/ai/ai-token-store';
+import { ChatSession } from '@common/ai/chat-session';
+import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
+import { useAdenaContext, useWalletContext } from '@hooks/use-context';
+import { useCurrentAccount } from '@hooks/use-current-account';
+import { useNetwork } from '@hooks/use-network';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AdenaLedgerConnector, isLedgerAccount } from 'adena-module';
+import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { AiAccount, AiContext, AiContextProps, AiLoginState } from './ai-context';
+
+const AI_QUERY_KEY = 'ai';
+// The SDK signs in again when less than this is left.
+const TOKEN_MARGIN_MS = 60_000;
+
+const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
+
+interface AiProviderProps {
+  children: ReactNode;
+  serviceUrl?: string;
+  fetch?: FetchLike;
+}
+
+export const AiProvider: React.FC<AiProviderProps> = ({
+  children,
+  serviceUrl = AI_SERVICE_URL,
+  fetch,
+}) => {
+  // Without a service nothing below mounts, so such a build does no AI work at all.
+  return serviceUrl
+    ? <ActiveAiProvider serviceUrl={serviceUrl} fetch={fetch}>{children}</ActiveAiProvider>
+    : <>{children}</>;
+};
+
+const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
+  children,
+  serviceUrl,
+  fetch,
+}) => {
+  const queryClient = useQueryClient();
+  const { transactionService } = useAdenaContext();
+  const { wallet } = useWalletContext();
+  const { currentAccount, currentAddress, currentFundingAddress } = useCurrentAccount();
+  const { currentNetwork } = useNetwork();
+
+  const [settings, setSettings] = useState<AiSettings | null>(null);
+  // Bumped on lock, so nothing from before it is used again.
+  const [lockCount, setLockCount] = useState(0);
+  const [deviceWaiting, setDeviceWaiting] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const { labsEnabled, aiMode } = settings ?? DEFAULT_AI_SETTINGS;
+
+  useEffect(() => {
+    let mounted = true;
+    const load = (): void => {
+      getAiSettings()
+        .catch(() => DEFAULT_AI_SETTINGS)
+        .then(value => mounted && setSettings(value));
+    };
+    load();
+    const unwatch = watchAiSettings(load);
+    return (): void => {
+      mounted = false;
+      unwatch();
+    };
+  }, []);
+
+  // Consent withdrawn in Firefox's add-on settings turns the beta off.
+  useEffect(() => {
+    if (!labsEnabled) return;
+    const check = (): void => {
+      hasDataConsent()
+        .then(async (granted) => {
+          if (granted === false) await setAiLabsEnabled(false);
+        })
+        .catch(console.warn);
+    };
+    check();
+    return watchDataConsentRemoved(check);
+  }, [labsEnabled]);
+
+  // Read when a login is signed, which can be long after the client was made.
+  const signerRef = useRef({ wallet, currentAccount, transactionService });
+  useEffect(() => {
+    signerRef.current = { wallet, currentAccount, transactionService };
+  });
+  const deviceLoginRef = useRef(false);
+
+  const signLogin = useCallback<SignLogin>(async (content, identity) => {
+    assertLoginContent(content, identity, extensionOrigin());
+    const signer = signerRef.current;
+    const account = await findSigningAccount(
+      signer.wallet?.accounts ?? [],
+      signer.currentAccount,
+      identity.signer,
+    );
+    if (!isLedgerAccount(account)) {
+      return signer.transactionService.signArbitraryDoc(account.id, content);
+    }
+    if (!deviceLoginRef.current) throw new DeviceLoginRequiredError();
+    const transport = await AdenaLedgerConnector.openConnected();
+    if (!transport) throw new DeviceLoginRequiredError();
+    try {
+      return await signer.transactionService.signArbitraryDocWithLedger(
+        AdenaLedgerConnector.fromTransport(transport),
+        account,
+        content,
+      );
+    }
+    finally {
+      await transport.close().catch(() => undefined);
+    }
+  }, []);
+
+  const ai = useMemo<AdenaAi | null>(
+    () => labsEnabled
+      ? createAdenaAi({
+          baseUrl: serviceUrl,
+          origin: extensionOrigin(),
+          tokenStore: aiTokenStore,
+          signLogin,
+          handlers: {},
+          fetch,
+        })
+      : null,
+    [labsEnabled, serviceUrl, signLogin, fetch],
+  );
+
+  useEffect(() => {
+    if (!ai) return;
+    const unwatch = watchWalletLock(() => {
+      ai.signOut()
+        .then(clearAiTokens)
+        .catch(console.warn);
+      queryClient.removeQueries({ queryKey: [AI_QUERY_KEY] });
+      setLockCount(count => count + 1);
+    });
+    return (): void => {
+      unwatch();
+      ai.signOut().catch(() => undefined);
+    };
+  }, [ai, queryClient]);
+
+  const unsupportedReason = aiUnsupportedReason(currentAccount);
+  const chainId = currentNetwork.chainId;
+  const isSupportedNetwork = AI_CHAIN_IDS.includes(chainId);
+  const usable = isSupportedNetwork && !unsupportedReason;
+
+  const account = useMemo<AiAccount | null>(() => {
+    if (!ai || !usable || !currentAccount || !currentAddress || !currentFundingAddress) return null;
+    const identity: WalletIdentity = {
+      chainId,
+      owner: currentFundingAddress,
+      signer: currentAddress,
+    };
+    const key = identityKey(identity);
+    const session = new ChatSession({
+      ai,
+      identity,
+      lastChats: aiLastChatStore,
+      onChanged: () => {
+        queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, key] });
+      },
+      locale: navigator.language || undefined,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
+    });
+    return { key, identity, ai, session };
+  }, [ai, usable, currentAccount?.id, chainId, currentAddress, currentFundingAddress, lockCount, queryClient]);
+
+  useEffect(() => () => account?.session.dispose(), [account]);
+  useEffect(() => setLoginError(null), [account]);
+
+  const usesDevice = needsDeviceLogin(currentAccount);
+  const { data: hasToken } = useQuery({
+    queryKey: [AI_QUERY_KEY, account?.key, 'login'],
+    queryFn: async () => {
+      const token = await aiTokenStore.get(account?.key ?? '');
+      return token !== null && token.expiresAt - TOKEN_MARGIN_MS > Date.now();
+    },
+    enabled: usesDevice && account !== null,
+    staleTime: 0,
+    retry: false,
+  });
+
+  const connectDevice = useCallback(async (): Promise<void> => {
+    if (!account || deviceLoginRef.current) return;
+    deviceLoginRef.current = true;
+    setDeviceWaiting(true);
+    setLoginError(null);
+    try {
+      await account.ai.signIn(account.identity);
+    }
+    catch (error) {
+      setLoginError(
+        error instanceof DeviceLoginRequiredError
+          ? 'Connect your Ledger, open its Gno or Cosmos app and try again.'
+          : error instanceof Error && error.name === 'AiServiceError'
+            ? aiErrorText(error)
+            : 'The sign-in was not confirmed on your Ledger.',
+      );
+    }
+    finally {
+      deviceLoginRef.current = false;
+      setDeviceWaiting(false);
+      await queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, account.key] });
+    }
+  }, [account, queryClient]);
+
+  const setLabsEnabled = useCallback(async (enabled: boolean): Promise<void> => {
+    await setAiLabsEnabled(enabled);
+    setSettings(await getAiSettings());
+    if (!enabled) {
+      await clearAiTokens();
+      queryClient.removeQueries({ queryKey: [AI_QUERY_KEY] });
+    }
+  }, [queryClient]);
+
+  const setMode = useCallback(async (enabled: boolean): Promise<void> => {
+    await setAiMode(enabled);
+    setSettings(await getAiSettings());
+  }, []);
+
+  const login: AiLoginState = !usesDevice || hasToken
+    ? 'ready'
+    : deviceWaiting
+      ? 'device_waiting'
+      : hasToken === undefined
+        ? 'checking'
+        : 'device_required';
+
+  const value = useMemo<AiContextProps>(() => ({
+    available: true,
+    loaded: settings !== null,
+    labsEnabled,
+    active: labsEnabled && aiMode && !unsupportedReason,
+    unsupportedReason,
+    isSupportedNetwork,
+    account,
+    login,
+    loginError,
+    setLabsEnabled,
+    setMode,
+    connectDevice,
+  }), [settings, labsEnabled, aiMode, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, connectDevice]);
+
+  return <AiContext value={value}>{children}</AiContext>;
+};

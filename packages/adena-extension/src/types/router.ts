@@ -99,6 +99,12 @@ export enum RoutePath {
   SettingAutoLockTimer = '/settings/security-privacy/auto-lock-timer',
   SettingAgentConnection = '/settings/agent-connection',
 
+  SettingLabs = '/settings/labs',
+
+  // AI mode
+  AiChat = '/ai/chat/:threadId?',
+  AiHistory = '/ai/history',
+
   // web
   WebNotFound = '/web/not-found',
   WebSelectHardWallet = '/web/select-hard-wallet',
@@ -306,6 +312,12 @@ export type RouteParams = {
   } | null;
   [RoutePath.SettingAutoLockTimer]: null;
   [RoutePath.SettingAgentConnection]: null;
+  [RoutePath.SettingLabs]: null;
+
+  [RoutePath.AiChat]: {
+    showPrice?: boolean;
+  } | null;
+  [RoutePath.AiHistory]: null;
 
   [RoutePath.WebNotFound]: null;
   [RoutePath.WebConnectLedger]: null;

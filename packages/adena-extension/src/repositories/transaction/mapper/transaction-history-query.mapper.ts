@@ -467,6 +467,7 @@ export function mapVMTransaction(
       type: 'CONTRACT_CALL',
       status: tx.success ? 'SUCCESS' : 'FAIL',
       typeName: 'Contract Interaction',
+      packagePath: messageValue.pkg_path,
       title: messageValue.func || '',
       amount: {
         value: messageValue.send ? parseTokenAmount(messageValue.send).toString() : '0',

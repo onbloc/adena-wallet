@@ -1,3 +1,5 @@
+import { clearAiTokens } from '@common/ai/ai-token-store';
+import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
 import {
@@ -315,6 +317,7 @@ export class WalletService {
     catch (e) {
       throw new WalletError('FAILED_TO_LOAD');
     }
+    await clearAiTokens().catch(console.warn);
   };
 
   public equalsPassword = async (password: string): Promise<boolean> => {
@@ -418,6 +421,7 @@ export class WalletService {
     await this.walletRepository.deleteWalletPassword();
     await this.walletRepository.deleteKdfSalt();
     await clearAgentStorage();
+    await clearAiStorage();
     return true;
   };
 }
