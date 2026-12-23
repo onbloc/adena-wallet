@@ -1,6 +1,9 @@
+import { QueryClient } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
+import { SettingsScreen } from '../../../src/containers/main/settings-screen';
 import { CreatePasswordScreen } from '../../../src/containers/onboarding/create-password-screen';
+import { queryKeys } from '../../../src/queries/query-keys';
 import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { SecureKey } from '../../../src/security/secure-keys';
 import { useOnboardingStore } from '../../../src/stores/onboarding.store';
@@ -67,7 +70,7 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('creates the wallet, turns on the biometric unlock chosen earlier and unlocks the session', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const { env } = await renderScreen(CreatePasswordScreen);
 
     expect(screen.queryByRole('switch')).toBeNull();
@@ -90,12 +93,13 @@ describe('CreatePasswordScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(env.container.accountService.getKeyAccounts().map(account => [account.hdIndex, account.name])).toEqual([[0, 'Account 1'], [2, 'Account 3']]);
-    await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(false);
+    await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(true);
+    expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false);
     expect(env.container.cloudBackupService.getLocalStatus().kind).toBe('backedUp');
   });
 
   it('warns but still finishes when biometrics cannot be enabled', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const env = createTestContainer();
 
     jest.spyOn(env.container.walletService, 'enableBiometricUnlock').mockRejectedValue(new Error('denied'));
@@ -109,7 +113,7 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('turns on both App access and transactions without a warning', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const { env } = await renderScreen(CreatePasswordScreen);
 
     await fill(TEST_PASSWORD, TEST_PASSWORD);
@@ -120,8 +124,23 @@ describe('CreatePasswordScreen', () => {
     expect(toastMessage()).toBeUndefined();
   });
 
+  it('shows App access as on in Settings opened right after onboarding', async () => {
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC });
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, gcTime: Infinity } } });
+    const { env, unmount } = await renderScreen(CreatePasswordScreen, { client });
+
+    await waitFor(() => expect(client.getQueryData(queryKeys.biometric())).toMatchObject({ enabled: false }));
+    await fill(TEST_PASSWORD, TEST_PASSWORD);
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    await unmount();
+
+    await renderScreen(SettingsScreen, { env, client });
+    await fireEvent.press(await screen.findByRole('button', { name: /Face ID/ }));
+    expect(await screen.findByRole('switch', { name: 'App access' })).toBeChecked();
+  });
+
   it('keeps App access on and says transactions are off when the transactions prompt is cancelled', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const env = createTestContainer();
 
     // Saving App access does not prompt here; the transactions read-back is the prompt the user cancels.
@@ -136,7 +155,7 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('keeps App access on and says transactions are off when turning on transactions fails', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const env = createTestContainer();
 
     const setItem = env.secureStore.setItem.bind(env.secureStore);
