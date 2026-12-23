@@ -2,6 +2,7 @@ import { AiServiceError, LOGIN_PURPOSE, PromptSuggestion } from '@adena-wallet/a
 import { TransactionInfo } from '@types';
 import { Account } from 'adena-module';
 
+import type { AiActivity } from './ai-activity';
 import { parseAiServiceUrl } from './ai-config';
 import { aiErrorText } from './ai-error-text';
 import { assertLoginContent, findSigningAccount } from './ai-login';
@@ -165,5 +166,17 @@ describe('checkRecipients', () => {
     expect(count({ amount: { value: '0', denom: 'gno.land/r/fake/token' } })).toBe(0);
     expect(count({ originFrom: 'g1other' })).toBe(0);
     expect(count({ status: 'FAIL' })).toBe(0);
+  });
+
+  it('counts the device record of a transaction whose history row names no recipient', () => {
+    const request = {
+      owner: 'g1a',
+      messages: [{ type: '/bank.MsgSend' as const, value: { from_address: 'g1a', to_address: 'g1b', amount: '1ugnot' } }],
+    };
+    const activity = {
+      state: 'confirmed', hash: 'ab'.repeat(32), items: [{ kind: 'send', to: 'g1b', amount: '1ugnot' }],
+    } as AiActivity;
+    const row = { hash: activity.hash, type: 'MULTI_CONTRACT_CALL', status: 'SUCCESS' } as TransactionInfo;
+    expect(checkRecipients(request, { transactions: [row], complete: true }, [activity])[0].sentCount).toBe(1);
   });
 });

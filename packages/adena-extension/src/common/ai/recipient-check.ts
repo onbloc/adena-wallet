@@ -28,9 +28,13 @@ export interface RecipientHistory {
  * Only the account's own successful GNOT sends count. Token transfers come from
  * events any realm can emit, so they could plant a look-alike address here.
  */
-const countGnotSends = (transactions: TransactionInfo[], owner: string): Map<string, number> => {
+const countGnotSends = (
+  transactions: TransactionInfo[],
+  owner: string,
+): { counts: Map<string, number>; counted: Set<string> } => {
   const counts = new Map<string, number>();
-  for (const { type, typeName, status, amount, isTokenTransfer, originFrom, originTo } of transactions) {
+  const counted = new Set<string>();
+  for (const { hash, type, typeName, status, amount, isTokenTransfer, originFrom, originTo } of transactions) {
     if (
       type !== 'TRANSFER' || typeName !== 'Send' || status !== 'SUCCESS' || amount.denom !== GNOT_TOKEN.denom
       || isTokenTransfer || originFrom !== owner || !originTo || originTo === owner
@@ -38,8 +42,9 @@ const countGnotSends = (transactions: TransactionInfo[], owner: string): Map<str
       continue;
     }
     counts.set(originTo, (counts.get(originTo) ?? 0) + 1);
+    counted.add(toHexHash(hash));
   }
-  return counts;
+  return { counts, counted };
 };
 
 /** What the wallet knows about each address a proposal sends to. */
@@ -49,10 +54,10 @@ export const checkRecipients = (
   /** This device's records; the history shows a new transaction only later. */
   activities: readonly AiActivity[] = [],
 ): RecipientCheck[] => {
-  const counts = countGnotSends(history.transactions, owner);
-  const listed = new Set(history.transactions.map(({ hash }) => toHexHash(hash)));
+  const { counts, counted } = countGnotSends(history.transactions, owner);
   for (const { state, hash, items } of activities) {
-    if (state !== 'confirmed' || !hash || listed.has(toHexHash(hash))) continue;
+    // A row that names no recipient, e.g. of several messages, leaves the record to count it.
+    if (state !== 'confirmed' || !hash || counted.has(toHexHash(hash))) continue;
     for (const item of items) {
       if (item.kind === 'send' && /(^|,)[1-9]\d*ugnot(,|$)/.test(item.amount)) counts.set(item.to, (counts.get(item.to) ?? 0) + 1);
     }
