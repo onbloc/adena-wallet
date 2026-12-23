@@ -132,6 +132,22 @@ describe('useSidePanelApprovalHost', () => {
     expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
   });
 
+  it('returns to the AI chat an approval interrupted', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    act(() => result.current.navigate('/ai/chat/t1'));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction' });
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k1', keepScreen: true });
+    act(() => closeApprovalSurface('k1'));
+    expect(result.current.location.pathname).toBe('/ai/chat/t1');
+
+    act(() => result.current.navigate('/history'));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k2', path: '/approve/wallet/sign' });
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k2' });
+    expect(result.current.location.pathname).toBe('/wallet');
+  });
+
   it('goes home once the approval is answered, but ignores finish notices of other requests', async () => {
     const { posted, fromHost } = setupChrome();
     const { result } = renderHost();

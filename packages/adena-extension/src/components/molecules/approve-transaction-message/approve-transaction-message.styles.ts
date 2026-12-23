@@ -42,6 +42,10 @@ export const ApproveTransactionMessageWrapper = styled(View)<{ $hasError?: boole
       text-align: right;
       text-overflow: ellipsis;
       overflow: hidden;
+
+      &.wrap {
+        overflow-wrap: anywhere;
+      }
     }
 
     .realm-wrapper {

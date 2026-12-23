@@ -1,6 +1,10 @@
+import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
+import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
+import { checkRecipients } from '@common/ai/recipient-check';
 import { AiDepositChain, SWAP_GNOT_MESSAGE } from '@common/ai/suggestions';
+import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
 import { AiComposer } from '@components/pages/ai/ai-composer';
@@ -10,16 +14,20 @@ import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiTurn, AiUserBubble } from '@components/pages/ai/ai-messages';
 import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiPriceCard } from '@components/pages/ai/ai-price-card';
+import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiOutOfRunsInput, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
 import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
 import { useAi } from '@hooks/ai/use-ai';
+import { useAiActivities } from '@hooks/ai/use-ai-activities';
+import { useAiHistory } from '@hooks/ai/use-ai-history';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
 import { useChatSession } from '@hooks/ai/use-chat-session';
 import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
 import { useAccountChainAddresses } from '@hooks/use-account-chain-addresses';
 import { useAccountName } from '@hooks/use-account-name';
 import useAppNavigate from '@hooks/use-app-navigate';
+import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import useLink from '@hooks/use-link';
 import { useNetwork } from '@hooks/use-network';
@@ -35,7 +43,7 @@ export const AiChat = (): ReactElement => (
 );
 
 const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
-  const { session } = account;
+  const { ai, identity, session } = account;
   const { threadId: routeThreadId } = useParams<{ threadId: string }>();
   const { navigate, params } = useAppNavigate<RoutePath.AiChat>();
   const navigatePath = useNavigate();
@@ -43,7 +51,13 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { login } = useAi();
   const limits = useAiRunLimits(account);
   const { threadId, messages, status, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
+  const { openScannerLink } = useLink();
+  const activities = useAiActivities(identity);
+  const { transactionHistoryService } = useAdenaContext();
+  const history = useAiHistory();
   const [text, setText] = useState('');
+  // Changing it moves the focus into the input.
+  const [edits, setEdits] = useState(0);
   const answering = status === 'answering' || status === 'reconnecting';
   const showPrice = params?.showPrice === true;
   const deposit = params?.deposit;
@@ -54,18 +68,63 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     return sent;
   };
 
-  const askSwap = (): void => {
-    if (!onSend(SWAP_GNOT_MESSAGE)) setText(SWAP_GNOT_MESSAGE);
+  /** Offers the text in the input, unless something was typed there. */
+  const offer = (message: string): void => {
+    setText(current => current || message);
+    setEdits(count => count + 1);
+  };
+
+  const onAsk = (message: string): void => {
+    if (!session.send(message)) offer(message);
+  };
+
+  // The only place an action runs, and only for the user's click.
+  const onReview = async (request: TransactionRequest): Promise<void> => {
+    await ai.execute(identity, { name: 'requestTransaction', version: 1, params: request }, {
+      threadId: threadId ?? undefined,
+    });
+  };
+
+  const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
+  const transactions = history.data?.transactions ?? [];
+  const sends = {
+    transactions,
+    // The indexer source hides its errors, and an empty answer can be one too.
+    complete: transactionHistoryService.supportedApi && history.isSuccess && !history.isFetching
+      && transactions.length > 0 && !history.data?.page.hasNext,
+  };
+  const renderProposal = (turn: ChatMessage[]) => (request: TransactionRequest): ReactElement => {
+    const question = turn.find(message => message.kind === 'user');
+    const questionText = question?.kind === 'user' ? question.text : '';
+    // Calls hold arguments the AI worked out, which may be out of date: ask in the user's words.
+    const askAgain = (): void => {
+      if (singleSend(request)) onAsk(repeatRequestText(request));
+      // A later question can lean on earlier ones, so the user completes it.
+      else if (questionText && question === messages.find(message => message.kind === 'user')) onAsk(questionText);
+      else offer(questionText);
+    };
+    return (
+      <AiProposalCard
+        request={request}
+        activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
+        ready={activities !== undefined}
+        recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
+        onReview={onReview}
+        onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
+        onAskAgain={askAgain}
+        onEdit={(): void => offer(questionText)}
+      />
+    );
   };
   const turns = toChatTurns(messages).map((turn, index) => (showPrice && index === 0
     ? (
         <React.Fragment key={index}>
-          <AiTurn messages={turn.slice(0, 1)} />
-          <GnotPriceCard onClickSwap={askSwap} />
-          <AiTurn messages={turn.slice(1)} />
+          <AiTurn messages={turn.slice(0, 1)} renderProposal={renderProposal(turn)} />
+          <GnotPriceCard onClickSwap={(): void => onAsk(SWAP_GNOT_MESSAGE)} />
+          <AiTurn messages={turn.slice(1)} renderProposal={renderProposal(turn)} />
         </React.Fragment>
       )
-    : <AiTurn key={index} messages={turn} />));
+    : <AiTurn key={index} messages={turn} renderProposal={renderProposal(turn)} />));
   if (deposit) turns.unshift(<DepositAnswer key='deposit' chain={deposit.chain} symbols={deposit.symbols} />);
 
   useEffect(() => {
@@ -107,7 +166,6 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     navigatePath(generatePath(RoutePath.AiChat, {}), { replace: true, state: null });
   };
 
-  const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
   const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : requests[0] ?? 'New chat';
   const lastMessage = messages[messages.length - 1];
   const reconnecting = status === 'reconnecting';
@@ -137,6 +195,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
                   placeholder={placeholder}
                   answering={answering}
                   canStop={canStop}
+                  focusKey={edits}
                   lastRequest={requests[requests.length - 1]}
                   onChange={setText}
                   onSend={onSend}

@@ -32,7 +32,7 @@ export const PANEL_REGISTER_WAIT_MS = 3_000;
 
 type PendingApproval = {
   key: string;
-  // Agent approvals are never replaced or cancelled by dApp requests.
+  // Agent and AI approvals are never replaced or cancelled by dApp requests.
   agent: boolean;
   // The panel reserved this request before starting its irreversible step
   // (e.g. broadcasting); replacing it now would fail a request that may succeed.
@@ -320,13 +320,17 @@ export const openApprovalInSidePanel = async (options: {
   isResponseSender: (sender: chrome.runtime.MessageSender) => boolean;
   sendResponse: (response: unknown) => void;
   agent?: boolean;
+  // The window an extension page asked from; its panel is used and no other.
+  windowId?: number;
 }): Promise<SidePanelApproval | null> => {
   const agent = options.agent === true;
   const source = agent ? undefined : takeRequestWindow(options.key);
   const port = !options.key
     ? undefined
     : agent
-      ? await resolveAgentPanel()
+      ? await (options.windowId === undefined
+          ? resolveAgentPanel()
+          : resolvePanel({ windowId: options.windowId }))
       : source === undefined
         ? undefined
         : await resolvePanel(source);

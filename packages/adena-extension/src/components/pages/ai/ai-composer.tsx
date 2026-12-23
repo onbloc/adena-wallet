@@ -1,6 +1,6 @@
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
-import React, { KeyboardEvent, ReactElement, useLayoutEffect, useRef, useState } from 'react';
+import React, { KeyboardEvent, ReactElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 
 import { AiIcon } from './ai-icons';
@@ -20,6 +20,8 @@ export interface AiComposerProps {
   onStop?: () => void;
   /** Arrow up puts this into an empty input. */
   lastRequest?: string;
+  /** Changing it moves the focus into the input. */
+  focusKey?: number;
   /** One line until it is expanded. */
   compact?: boolean;
 }
@@ -33,12 +35,17 @@ export const AiComposer = ({
   canStop = false,
   onStop,
   lastRequest,
+  focusKey = 0,
   compact = false,
 }: AiComposerProps): ReactElement => {
   const [expanded, setExpanded] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const inline = compact && !expanded;
   const canSend = !answering && value.trim() !== '';
+
+  useEffect(() => {
+    if (focusKey > 0) inputRef.current?.focus();
+  }, [focusKey]);
 
   // Grows with the text; browsers do not all have `field-sizing` yet.
   useLayoutEffect(() => {

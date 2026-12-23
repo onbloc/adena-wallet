@@ -6,6 +6,7 @@ import {
   resolveSessionAdminGasFee,
   SESSION_ADMIN_GAS_WANTED_FALLBACK,
 } from '@common/utils/session-admin-gas';
+import { takeApprovalSlot } from '@inject/message/approval-slot';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message/message';
 import { createPopup } from '@inject/message/methods/common';
 import { InjectCore } from '@inject/message/methods/core';
@@ -16,7 +17,7 @@ import {
 import { NetworkMetainfo, RoutePath } from '@types';
 import { Account } from 'adena-module';
 
-import { hasSidePanelApprovals, SidePanelApproval } from '../side-panel/side-panel-host';
+import { SidePanelApproval } from '../side-panel/side-panel-host';
 import {
   AGENT_CANCELLED,
   AgentApprovalQueue,
@@ -53,7 +54,7 @@ import {
   hasUnverifiedConnectionToken,
   readAgentPolicy,
 } from './agent-host-settings';
-import { existsAdenaPopups, requirePopupFits } from './agent-popup';
+import { requirePopupFits } from './agent-popup';
 
 interface WalletContext {
   account: Account;
@@ -223,16 +224,29 @@ const showPopup = async (
   signal: AbortSignal,
 ): Promise<InjectionMessage> => {
   // Never close a popup (or side panel approval) that belongs to another request.
-  if (hasSidePanelApprovals() || (await existsAdenaPopups())) {
+  const release = await takeApprovalSlot();
+  if (!release) {
     throw new AgentHostRequestError(
       'approval_pending',
       'another approval is open in Adena; ask the user to finish it, then retry',
     );
   }
-  if (signal.aborted) {
-    throw cancelledError();
+  try {
+    if (signal.aborted) {
+      throw cancelledError();
+    }
+    return await answerFromPopup(agentName, request, signal);
   }
+  finally {
+    release();
+  }
+};
 
+const answerFromPopup = (
+  agentName: string,
+  request: PopupRequest,
+  signal: AbortSignal,
+): Promise<InjectionMessage> => {
   const key = createRequestKey();
   const message: InjectionMessage = {
     code: 0,

@@ -1,7 +1,8 @@
 import { WalletResponseFailureType } from '@adena-wallet/sdk';
+import { readAiApprovalWindows } from '@common/ai/ai-activity';
 import { takeKeepApprovalOpen } from '@common/utils/approval-response';
 import { encodeParameter, getSiteName } from '@common/utils/client-utils';
-import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
+import { isProtectedProtocol, PROTECTED_URL_MARKS } from '@inject/agent-host/agent-host-protocol';
 import { isSafeRequestKey } from '@inject/message/sender-identity';
 import {
   isPendingApprovalPopup,
@@ -19,33 +20,32 @@ import { InjectCore } from './core';
 // and respond with UNEXPECTED_ERROR instead of a user-rejection message.
 const programmaticallyClosedPopups = new Set<number>();
 
-// A web page's request must not close an agent's approval, which may already
-// be approved and waiting for its block. Agent popups are told apart by their
+// A web page's request must not close an agent's or AI approval, which may already
+// be approved and waiting for its block. Protected popups are told apart by their
 // own URL, which is set when the window is created, so a request arriving
 // before Chrome reports the window id still sees it.
 // The window id is the main record: a popup may navigate to a route without
 // its query (Ledger signing), dropping the mark from its URL. The URL covers a
 // window whose id is not known yet. Request keys cannot carry URL syntax
 // (isSafeRequestKey), so no other popup's URL can contain the mark.
-const AGENT_POPUP_MARK = `&protocol=${AGENT_REQUEST_PROTOCOL}&`;
-const agentPopupIds = new Set<number>();
+const protectedPopupIds = new Set<number>();
 
-const isAgentPopup = (window: chrome.windows.Window): boolean => {
-  if (window.id !== undefined && agentPopupIds.has(window.id)) {
+const isProtectedPopup = (window: chrome.windows.Window): boolean => {
+  if (window.id !== undefined && protectedPopupIds.has(window.id)) {
     return true;
   }
   const popupPage = chrome.runtime.getURL('popup.html');
   return !!window.tabs?.some((tab) => {
     const url = tab.url || tab.pendingUrl || '';
-    return url.startsWith(popupPage) && url.includes(AGENT_POPUP_MARK);
+    return url.startsWith(popupPage) && PROTECTED_URL_MARKS.some(mark => url.includes(mark));
   });
 };
 
-const trackAgentPopup = (windowId: number): void => {
-  agentPopupIds.add(windowId);
+const trackProtectedPopup = (windowId: number): void => {
+  protectedPopupIds.add(windowId);
   const forget = (removedId: number): void => {
     if (removedId === windowId) {
-      agentPopupIds.delete(windowId);
+      protectedPopupIds.delete(windowId);
       chrome.windows.onRemoved.removeListener(forget);
     }
   };
@@ -53,10 +53,10 @@ const trackAgentPopup = (windowId: number): void => {
 };
 
 // A failed window lookup only loses the placement, never the request.
-const agentPopupOpen = async (): Promise<boolean> => {
+const protectedPopupOpen = async (): Promise<boolean> => {
   try {
     const windows = await chrome.windows.getAll({ populate: true });
-    return windows.some(window => window.type === 'popup' && isAgentPopup(window));
+    return windows.some(window => window.type === 'popup' && isProtectedPopup(window));
   }
   catch {
     return false;
@@ -88,6 +88,7 @@ export const createPopup = async (
   sendResponse: (response: any) => void,
   onWindowCreated?: (windowId: number) => void,
   onSidePanelApproval?: (approval: SidePanelApproval) => void,
+  requestWindowId?: number,
 ): Promise<void> => {
   if (!isSafeRequestKey(message.key)) {
     sendResponse(
@@ -103,7 +104,7 @@ export const createPopup = async (
       + `&protocol=${message.protocol}`
       + `&data=${encodeParameter(message)}`;
 
-  const isAgent = message.protocol === AGENT_REQUEST_PROTOCOL;
+  const isProtected = isProtectedProtocol(message.protocol);
   const panelApproval = await openApprovalInSidePanel({
     key: message.key,
     path: routePath,
@@ -116,22 +117,23 @@ export const createPopup = async (
     isResponseSender: sender =>
       isPopupResponseSender(sender, chrome.runtime.getURL(''), undefined, false),
     sendResponse,
-    agent: isAgent,
+    agent: isProtected,
+    windowId: requestWindowId,
   });
   if (panelApproval) {
     onSidePanelApproval?.(panelApproval);
     return;
   }
 
-  // A dApp popup opens beside an open agent popup instead of over it, so
+  // A dApp popup opens beside an open protected popup instead of over it, so
   // neither hides the other.
-  const besideAgent = message.protocol !== AGENT_REQUEST_PROTOCOL && (await agentPopupOpen());
+  const besideProtected = !isProtected && (await protectedPopupOpen());
   const popupOption: chrome.windows.CreateData = {
     url: chrome.runtime.getURL(`popup.html#${routePath}`),
     type: 'popup',
     height: 590,
     width: 380,
-    left: besideAgent ? 400 : 800,
+    left: besideProtected ? 400 : 800,
     top: 300,
   };
 
@@ -148,8 +150,8 @@ export const createPopup = async (
       return;
     }
     if (windowResponse.id !== undefined) {
-      if (message.protocol === AGENT_REQUEST_PROTOCOL) {
-        trackAgentPopup(windowResponse.id);
+      if (isProtected) {
+        trackProtectedPopup(windowResponse.id);
       }
       onWindowCreated?.(windowResponse.id);
     }
@@ -199,7 +201,7 @@ export const createPopup = async (
           sender,
           chrome.runtime.getURL(''),
           windowResponse.id,
-          message.protocol === AGENT_REQUEST_PROTOCOL,
+          isProtected,
         )
       ) {
         return;
@@ -260,9 +262,11 @@ export const existsPopups = async (): Promise<boolean> => {
 };
 
 export const removePopups = async (): Promise<void> => {
+  // A Ledger screen has no mark in its URL, and a restart forgets protectedPopupIds.
+  const aiWindows = await readAiApprovalWindows().catch((): number[] => []);
   const { windows, settled } = await readPopupInventory();
   windows.forEach((window) => {
-    if (isPendingApprovalPopup(window, settled) && window.id && !isAgentPopup(window)) {
+    if (isPendingApprovalPopup(window, settled) && window.id && !isProtectedPopup(window) && !aiWindows.includes(window.id)) {
       programmaticallyClosedPopups.add(window.id);
       chrome.windows.remove(window.id);
     }

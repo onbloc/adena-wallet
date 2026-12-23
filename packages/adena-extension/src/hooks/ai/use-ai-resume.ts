@@ -1,9 +1,12 @@
+import { aiActivityId } from '@common/ai/ai-activity';
 import { aiLastChatStore } from '@common/ai/ai-last-chat';
+import { shortenAddress, singleSend } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAi } from './use-ai';
+import { useAiActivities } from './use-ai-activities';
 import { useChatSession } from './use-chat-session';
 
 export interface AiResume {
@@ -19,6 +22,8 @@ export const useAiResume = (account: AiAccount | null): AiResume | null => {
   const queryClient = useQueryClient();
   const session = account?.session ?? null;
   const { threadId, messages, status, error, incomplete } = useChatSession(session);
+
+  const activities = useAiActivities(account?.identity ?? null);
 
   // Reads this device only. Nothing is asked when no answer was left running.
   const { data: running } = useQuery({
@@ -63,7 +68,25 @@ export const useAiResume = (account: AiAccount | null): AiResume | null => {
       });
   }, [queryClient, account?.key, session, threadId]);
 
-  if (threadId === null || (!working && seenRef.current !== threadId)) return null;
+  if (threadId === null) return null;
+
+  // The last thing the AI prepared, while it can still be signed.
+  const last = [...messages].reverse().find(({ kind }) => kind !== 'assistant');
+  const proposal = !working && last?.kind === 'proposal' && last.proposal.status === 'valid' ? last.proposal.request : null;
+  if (proposal && account && activities && proposal.expiresAt > Date.now()) {
+    const state = activities.find(({ id }) => id === aiActivityId(account.identity, proposal.proposalId))?.state;
+    if (state === undefined || state === 'rejected' || state === 'reviewing') {
+      const send = singleSend(proposal);
+      return {
+        threadId,
+        state: 'Awaiting signature',
+        request: send ? `${send.amount} to ${shortenAddress(send.to)}` : 'A transaction the AI prepared',
+        dismiss,
+      };
+    }
+  }
+
+  if (!working && seenRef.current !== threadId) return null;
   const request = [...messages].reverse().find(({ kind }) => kind === 'user');
   const unfinished = error !== null || incomplete;
   const finished = unfinished ? 'Not finished' : 'Answer ready';

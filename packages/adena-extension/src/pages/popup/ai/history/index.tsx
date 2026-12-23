@@ -3,6 +3,7 @@ import { aiErrorText } from '@common/ai/ai-error-text';
 import { groupThreadsByDay } from '@common/ai/group-threads';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
+import { AiActivityTab } from '@components/pages/ai/ai-activity-tab';
 import { AiIcon } from '@components/pages/ai/ai-icons';
 import { AiIconButton, AiLabel, AiLayout, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
@@ -34,6 +35,7 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
   const { navigate } = useAppNavigate();
   const navigatePath = useNavigate();
   const queryClient = useQueryClient();
+  const [tab, setTab] = useState<'chats' | 'activity'>('chats');
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -94,80 +96,90 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
         </FullHistoryButton>
       )}
     >
-      <AiLoginGate>
-        <Stack>
-          {limits && <AiRunLimits limits={limits} />}
-          {threads.error && (
-            <AiNotice
-              tone='error'
-              text={aiErrorText(threads.error)}
-              action={{
-                text: 'Try again',
-                onClick: (): void => {
-                  threads.refetch().catch(console.warn);
-                },
-              }}
-            />
-          )}
-          {deleteError && <AiNotice tone='error' text={deleteError} />}
-          {threads.isPending && <Hint role='status'>Loading chats...</Hint>}
-          {threads.data && groups.length === 0 && <Hint>No chats yet.</Hint>}
-          {groups.map(group => (
-            <Group key={group.title}>
-              <AiLabel as='h2'>{group.title}</AiLabel>
-              {group.threads.map(thread => (
-                <ThreadRow key={thread.id}>
-                  {confirming === thread.id
-                    ? (
-                        <Confirm>
-                          <span>Delete this chat?</span>
-                          <button type='button' disabled={deleting} onClick={(): void => setConfirming(null)}>
-                            Cancel
-                          </button>
-                          <button
-                            type='button'
-                            className='danger'
-                            disabled={deleting}
-                            onClick={(): void => {
-                              onDelete(thread).catch(console.warn);
-                            }}
-                          >
-                            Delete
-                          </button>
-                        </Confirm>
-                      )
-                    : (
-                        <>
-                          <AiRow
-                            icon='chat'
-                            title={thread.title || 'Untitled chat'}
-                            description={thread.isRunning ? 'Answering...' : undefined}
-                            onClick={(): void => openChat(thread.id)}
-                          />
-                          <AiIconButton
-                            icon='trash'
-                            label='Delete chat'
-                            onClick={(): void => setConfirming(thread.id)}
-                          />
-                        </>
-                      )}
-                </ThreadRow>
-              ))}
-            </Group>
+      <Stack>
+        <Tabs role='tablist'>
+          {(['chats', 'activity'] as const).map(name => (
+            <button key={name} type='button' role='tab' aria-selected={tab === name} onClick={(): void => setTab(name)}>
+              {name === 'chats' ? 'Chats' : 'Activity'}
+            </button>
           ))}
-          {threads.hasNextPage && (
-            <MoreButton
-              type='button'
-              disabled={threads.isFetchingNextPage}
-              onClick={(): void => {
-                threads.fetchNextPage().catch(console.warn);
-              }}
-            >
-              {threads.isFetchingNextPage ? 'Loading...' : 'Show more'}
-            </MoreButton>
-          )}
-        </Stack>
-      </AiLoginGate>
+        </Tabs>
+        {limits && <AiRunLimits limits={limits} />}
+        {tab === 'activity' && <AiActivityTab owner={identity} />}
+        {tab === 'chats' && (
+          <AiLoginGate>
+            {threads.error && (
+              <AiNotice
+                tone='error'
+                text={aiErrorText(threads.error)}
+                action={{
+                  text: 'Try again',
+                  onClick: (): void => {
+                    threads.refetch().catch(console.warn);
+                  },
+                }}
+              />
+            )}
+            {deleteError && <AiNotice tone='error' text={deleteError} />}
+            {threads.isPending && <Hint role='status'>Loading chats...</Hint>}
+            {threads.data && groups.length === 0 && <Hint>No chats yet.</Hint>}
+            {groups.map(group => (
+              <Group key={group.title}>
+                <AiLabel as='h2'>{group.title}</AiLabel>
+                {group.threads.map(thread => (
+                  <ThreadRow key={thread.id}>
+                    {confirming === thread.id
+                      ? (
+                          <Confirm>
+                            <span>Delete this chat?</span>
+                            <button type='button' disabled={deleting} onClick={(): void => setConfirming(null)}>
+                              Cancel
+                            </button>
+                            <button
+                              type='button'
+                              className='danger'
+                              disabled={deleting}
+                              onClick={(): void => {
+                                onDelete(thread).catch(console.warn);
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </Confirm>
+                        )
+                      : (
+                          <>
+                            <AiRow
+                              icon='chat'
+                              title={thread.title || 'Untitled chat'}
+                              description={thread.isRunning ? 'Answering...' : undefined}
+                              onClick={(): void => openChat(thread.id)}
+                            />
+                            <AiIconButton
+                              icon='trash'
+                              label='Delete chat'
+                              onClick={(): void => setConfirming(thread.id)}
+                            />
+                          </>
+                        )}
+                  </ThreadRow>
+                ))}
+              </Group>
+            ))}
+            {threads.hasNextPage && (
+              <MoreButton
+                type='button'
+                disabled={threads.isFetchingNextPage}
+                onClick={(): void => {
+                  threads.fetchNextPage().catch(console.warn);
+                }}
+              >
+                {threads.isFetchingNextPage ? 'Loading...' : 'Show more'}
+              </MoreButton>
+            )}
+          </AiLoginGate>
+        )}
+      </Stack>
     </AiLayout>
   );
 };
@@ -177,6 +189,28 @@ const Hint = styled.p`
   padding: 16px 0;
   text-align: center;
   color: ${getTheme('neutral', '_3')};
+`;
+
+const Tabs = styled.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 13px;
+  background-color: ${getTheme('neutral', '_7')};
+
+  button {
+    height: 30px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: ${getTheme('neutral', '_3')};
+  }
+
+  [aria-selected='true'] {
+    color: ${getTheme('neutral', '_1')};
+    background-color: ${getTheme('neutral', 'b')};
+  }
 `;
 
 const Stack = styled.div`

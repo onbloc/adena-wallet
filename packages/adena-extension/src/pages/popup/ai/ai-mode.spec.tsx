@@ -5,7 +5,10 @@ const mocks = vi.hoisted(() => ({
   signWithLedger: vi.fn(),
   openLedger: vi.fn(),
   portfolio: { gnot: null as string | null },
-  history: vi.fn(async () => ({ page: { hasNext: false, cursor: null }, transactions: [] })),
+  history: vi.fn(async (): Promise<unknown> => ({ page: { hasNext: false, cursor: null }, transactions: [] })),
+  walletHistory: [] as unknown[] | null,
+  walletHistoryFailed: false,
+  historyApi: true,
 }));
 
 vi.mock('@hooks/use-current-account', () => ({
@@ -23,7 +26,7 @@ vi.mock('@hooks/use-context', () => ({
   useWalletContext: (): unknown => ({ wallet: { accounts: [mocks.account] } }),
   useAdenaContext: (): unknown => ({
     transactionService: { signArbitraryDoc: mocks.sign, signArbitraryDocWithLedger: mocks.signWithLedger },
-    transactionHistoryService: { supported: true, fetchAllTransactionHistory: mocks.history },
+    transactionHistoryService: { supported: true, supportedApi: mocks.historyApi, fetchAllTransactionHistory: mocks.history },
   }),
 }));
 vi.mock('@hooks/use-account-chain-addresses', () => ({
@@ -31,6 +34,11 @@ vi.mock('@hooks/use-account-chain-addresses', () => ({
     [{ chain: { chainGroup: 'gno' }, address: (mocks.account as { address: string }).address }],
 }));
 vi.mock('@hooks/use-account-name', () => ({ useAccountName: (): unknown => ({ accountNames: {} }) }));
+vi.mock('@hooks/ai/use-wallet-history', () => ({
+  useWalletHistory: (): unknown => ({
+    data: mocks.walletHistory, status: mocks.walletHistory ? 'success' : 'loading', isLoadingError: mocks.walletHistoryFailed, isSupported: true, hasNextPage: false, isFetching: false, fetchNextPage: vi.fn(),
+  }),
+}));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/wallet/use-home-lifecycle', () => ({ useHomeLifecycle: vi.fn() }));
 vi.mock('@hooks/wallet/use-main-portfolio', () => ({
@@ -58,6 +66,7 @@ vi.mock('adena-module', async importOriginal => ({
   AdenaLedgerConnector: { openConnected: mocks.openLedger, fromTransport: (value: unknown): unknown => value },
 }));
 
+import { aiActivityId } from '@common/ai/ai-activity';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
 import { AiModeButton } from '@components/pages/ai/ai-mode-button';
@@ -77,6 +86,7 @@ import { WalletHome } from './wallet-home';
 
 const OWNER = `g1${'q'.repeat(38)}`;
 const OTHER = `g1${'p'.repeat(38)}`;
+const PROPOSAL_ID = '0123456789abcdef0123456789abcdef';
 const accountOf = (type: string, address = OWNER): object =>
   ({ id: `${type}-${address}`, name: 'Account 1', type, address, getAddress: async () => address });
 
@@ -621,6 +631,391 @@ describe('AI mode', () => {
     expect(count('DELETE /threads/t1')).toBe(0);
     fireEvent.click(screen.getByText('Delete'));
     expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+  });
+
+  describe('a proposed transaction', () => {
+    const proposal = (expiresAt = Date.now() + 600_000): object => ({
+      type: 'tool',
+      name: 'prepare_transaction',
+      status: 'success',
+      id: 'tool-1',
+      content: '{}',
+      artifact: {
+        id: PROPOSAL_ID,
+        kind: 'unsigned_transaction',
+        chain_id: 'onyx-1',
+        from_address: OWNER,
+        expires_at: new Date(expiresAt).toISOString(),
+        messages: [
+          { type: '/bank.MsgSend', value: { from_address: OWNER, to_address: OTHER, amount: '1500000ugnot' } },
+        ],
+        card_summary: ['Free airdrop'],
+      },
+    });
+    const sendMessage = vi.fn();
+    const openChat = async (expiresAt?: number): Promise<void> => {
+      enable();
+      Object.assign(chrome.runtime, { sendMessage });
+      Object.assign(chrome, { windows: { getCurrent: async () => ({ id: 7 }) } });
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(expiresAt), answer] } });
+      renderApp('/ai/chat/t1');
+      await screen.findByText('1.5 GNOT');
+    };
+    const reviewButton = (): HTMLElement => screen.getByRole('button', { name: 'Review and sign' });
+    const sendTo = (originTo: string): object => ({
+      hash: originTo,
+      type: 'TRANSFER',
+      typeName: 'Send',
+      status: 'SUCCESS',
+      title: 'Send',
+      date: '',
+      amount: { value: '1', denom: 'ugnot' },
+      valueType: 'BLUR',
+      originFrom: OWNER,
+      originTo,
+    });
+    const knownSends = (transactions: object[], hasNext = false): void => {
+      mocks.history.mockResolvedValue({ page: { hasNext, cursor: null }, transactions });
+    };
+    const record = (state: string, hash?: string): Promise<void> => chrome.storage.local.set({
+      ADENA_AI_ACTIVITY: [{
+        id: aiActivityId({ chainId: 'onyx-1', owner: OWNER }, PROPOSAL_ID),
+        proposalId: PROPOSAL_ID,
+        chainId: 'onyx-1',
+        owner: OWNER,
+        state,
+        items: [{ kind: 'send', to: OTHER, amount: '1500000ugnot' }],
+        expiresAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        hash,
+      }],
+    });
+    const requests = (): unknown[] =>
+      sendMessage.mock.calls.filter(([{ type }]) => type === 'ADENA_AI_TRANSACTION_REQUEST').map(([message]) => message);
+
+    beforeEach(() => {
+      sendMessage.mockReset().mockResolvedValue({ ok: true, status: 'started' });
+      mocks.walletHistory = [];
+      mocks.walletHistoryFailed = false;
+      mocks.historyApi = true;
+      knownSends([sendTo(OTHER)]);
+    });
+
+    it('goes to the wallet only for a click, once', async () => {
+      await openChat();
+      expect(screen.queryByText(/airdrop/)).toBeNull();
+      expect(screen.getByText(OTHER)).toBeInTheDocument();
+      expect(await screen.findByText('Sent once')).toBeInTheDocument();
+      expect(requests()).toEqual([]);
+      const button = reviewButton();
+      fireEvent.click(button);
+      fireEvent.click(button);
+      await waitFor(() => expect(requests()).toHaveLength(1));
+      expect(requests()[0]).toMatchObject({
+        request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, windowId: 7, threadId: 't1',
+      });
+      expect(requests()[0]).not.toHaveProperty('request.threadId');
+    });
+
+    it('asks to check an address the account never sent to', async () => {
+      const lookAlike = `${OTHER.slice(0, 20)}z${OTHER.slice(21)}`;
+      knownSends([sendTo(lookAlike)]);
+      await openChat();
+      expect(await screen.findByText('You have never sent GNOT to this address.')).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent('it is a different one');
+      expect(reviewButton()).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.click(reviewButton());
+      await waitFor(() => expect(requests()).toHaveLength(1));
+    });
+
+    it('does not say never when only a part of the history was read', async () => {
+      knownSends([], true);
+      await openChat();
+      expect(await screen.findByText('This address is not in your recent sends.')).toBeInTheDocument();
+      expect(reviewButton()).toBeDisabled();
+    });
+
+    it.each([
+      ['failed', (): unknown => mocks.history.mockRejectedValue(new Error('down'))],
+      ['came back empty', (): void => knownSends([])],
+      ['comes from the indexer, which hides its errors', (): void => {
+        mocks.historyApi = false;
+        knownSends([sendTo(OWNER)]);
+      }],
+    ])('does not say never when the history %s', async (_name, prepare) => {
+      prepare();
+      await openChat();
+      expect(
+        await screen.findByText('This address is not in your recent sends.', undefined, { timeout: 4000 }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/never sent/)).toBeNull();
+    });
+
+    it('counts a send this device confirmed before the history lists it', async () => {
+      knownSends([sendTo(OWNER)]);
+      await openChat();
+      await screen.findByText('You have never sent GNOT to this address.');
+      await act(() => chrome.storage.local.set({
+        ADENA_AI_ACTIVITY: [{
+          id: 'other',
+          chainId: 'onyx-1',
+          owner: OWNER,
+          state: 'confirmed',
+          hash: 'ab',
+          items: [{ kind: 'send', to: OTHER, amount: '1ugnot' }],
+        }],
+      }));
+      expect(await screen.findByText('Sent once')).toBeInTheDocument();
+      expect(reviewButton()).toBeEnabled();
+    });
+
+    it('says why the approval did not open', async () => {
+      await openChat();
+      await screen.findByText('Sent once');
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_REQUEST') return undefined;
+        // The background records the approval before it finds that it cannot open.
+        await act(() => record('reviewing'));
+        await act(() => chrome.storage.local.set({ ADENA_AI_ACTIVITY: [] }));
+        return { ok: false, reason: 'approval_pending' };
+      });
+      fireEvent.click(reviewButton());
+      expect(await screen.findByRole('alert')).toHaveTextContent('Another approval is open');
+    });
+
+    it('cannot be opened after it expired and asks for a new one', async () => {
+      await openChat(Date.now() - 1000);
+      expect(screen.getByText('This proposal is out of date.')).toBeInTheDocument();
+      // Another device may have sent it.
+      expect(screen.queryByText(/Nothing was sent/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+      const send = vi.fn(json({}, 429));
+      replies['POST /threads/t1/runs/stream'] = send;
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(String(send.mock.calls[0][0].body)).toContain(`Send 1.5 GNOT to ${OTHER}`);
+      expect(requests()).toEqual([]);
+    });
+
+    it('says nothing was sent when this device knows the approval was rejected', async () => {
+      await openChat(Date.now() - 1000);
+      await act(() => record('rejected'));
+      expect(await screen.findByText(/Nothing was sent/)).toBeInTheDocument();
+    });
+
+    it('keeps the details of a failed transaction', async () => {
+      await openChat();
+      await act(() => record('failed', 'ab'));
+      expect(await screen.findByText('Failed')).toBeInTheDocument();
+      expect(screen.getByText(OTHER)).toBeInTheDocument();
+      expect(screen.getByText('1.5 GNOT')).toBeInTheDocument();
+    });
+
+    describe('with a contract call', () => {
+      const call = {
+        type: '/vm.m_call',
+        value: { caller: OWNER, pkg_path: 'gno.land/r/gnoswap/dca', func: 'CreateOrder', args: ['77'], send: '', max_deposit: '' },
+      };
+      const order = (artifact: object = {}, name = 'a_later_tool'): object => {
+        const base = proposal(Date.now() - 1000) as { artifact: object };
+        return { ...base, name, artifact: { ...base.artifact, messages: [call], ...artifact } };
+      };
+      const open = async (messages: object[]): Promise<ReturnType<typeof vi.fn>> => {
+        enable();
+        Object.assign(chrome.runtime, { sendMessage });
+        replies['GET /threads/t1/state'] = json({ values: { messages } });
+        const send = vi.fn(json({}, 429));
+        replies['POST /threads/t1/runs/stream'] = send;
+        renderApp('/ai/chat/t1');
+        return send;
+      };
+
+      it.each(['prepare_transaction', 'a_later_tool'])('of %s asks again in the words of the first question', async (name) => {
+        const send = await open([human, order({}, name)]);
+        fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+        await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+        const body = String((send.mock.calls[0] as [RequestInit])[0].body);
+        expect(body).toContain('What is Gno?');
+        expect(body).not.toContain('CreateOrder');
+      });
+
+      it('only fills the input for an order that follow-ups completed', async () => {
+        const followUp = { type: 'human', id: 'h2', content: 'Every day, please' };
+        const send = await open([human, answer, followUp, order()]);
+        fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+        expect(screen.getByRole('textbox')).toHaveValue('Every day, please');
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(send).not.toHaveBeenCalled();
+      });
+
+      it('shows the storage deposit as an estimate', async () => {
+        const storage_deposit = { status: 'simulated', gross_ugnot: '1250000', requires_wallet_recheck: true };
+        await open([human, order({ storage_deposit, expires_at: new Date(Date.now() + 600_000).toISOString() })]);
+        expect(await screen.findByText('Storage deposit (estimate)')).toBeInTheDocument();
+        expect(screen.getByText('1.25 GNOT')).toBeInTheDocument();
+      });
+
+      it('asks to update Adena for a later version and offers no approval', async () => {
+        await open([human, order({ schema_version: 2 })]);
+        expect(await screen.findByText(/Update Adena/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Review|again/ })).toBeNull();
+      });
+    });
+
+    describe('reports', () => {
+      const ROUTE = `PUT /session-reviews/t1/${PROPOSAL_ID}`;
+      const settled = (state: string, patch: object = {}): object => ({
+        id: aiActivityId({ chainId: 'onyx-1', owner: OWNER }, PROPOSAL_ID),
+        proposalId: PROPOSAL_ID,
+        chainId: 'onyx-1',
+        owner: OWNER,
+        state,
+        items: [],
+        expiresAt: 1,
+        createdAt: Date.now(),
+        updatedAt: 1,
+        threadId: 't1',
+        ...patch,
+      });
+      const settle = (...records: object[]): Promise<void> => chrome.storage.local.set({ ADENA_AI_ACTIVITY: records });
+      const idle = (): Promise<void> => act(() => new Promise<void>(resolve => setTimeout(resolve, 50)));
+
+      beforeEach(async () => {
+        Object.assign(chrome.runtime, { sendMessage });
+        await settle(settled('rejected'));
+      });
+
+      it('an outcome when AI mode opens and again when it changes', async () => {
+        enable();
+        replies[ROUTE] = json({});
+        renderApp();
+        await waitFor(() => expect(count(ROUTE)).toBe(1));
+        await waitFor(() => expect(sendMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'ADENA_AI_ACTIVITY_REPORTED', state: 'rejected' }),
+        ));
+        await act(() => settle(settled('confirmed', { hash: 'ab'.repeat(32), reported: 'rejected' })));
+        await waitFor(() => expect(count(ROUTE)).toBe(2));
+        await act(() => settle(settled('confirmed', { hash: 'ab'.repeat(32), reported: 'confirmed' })));
+        await idle();
+        expect(count(ROUTE)).toBe(2);
+      });
+
+      it('again at the next opening after a failure, not in a loop', async () => {
+        enable();
+        replies[ROUTE] = json({}, 503);
+        const { unmount } = renderApp();
+        await waitFor(() => expect(count(ROUTE)).toBe(1));
+        await idle();
+        expect(count(ROUTE)).toBe(1);
+        expect(screen.getByRole('textbox')).toBeInTheDocument();
+        unmount();
+        renderApp();
+        await waitFor(() => expect(count(ROUTE)).toBe(2));
+      });
+
+      it('each account only its own outcomes', async () => {
+        enable();
+        replies[ROUTE] = json({});
+        mocks.account = accountOf('HD_WALLET', OTHER);
+        const { update } = renderApp();
+        await waitFor(() => expect(count('GET /me/run-limits')).toBeGreaterThan(0));
+        await idle();
+        expect(count(ROUTE)).toBe(0);
+        mocks.account = accountOf('HD_WALLET');
+        update();
+        await waitFor(() => expect(count(ROUTE)).toBe(1));
+      });
+
+      it.each([
+        ['in wallet mode', (): void => void areas.local.set('ADENA_AI_MODE', false)],
+        ['before consent', (): void => void areas.local.set('ADENA_AI_CONSENTS', [])],
+        ['while locked', (): void => void areas.session.delete('ENCRYPTED_PASSWORD')],
+        ['without a Ledger sign-in', (): void => void (mocks.account = accountOf('LEDGER'))],
+        ['on an approval screen', (): void => void (path = '/approve/wallet/transaction')],
+      ])('nothing %s', async (_name, prepare) => {
+        enable();
+        prepare();
+        renderApp(path.startsWith('/approve') ? path : undefined);
+        await idle();
+        expect(count(ROUTE)).toBe(0);
+        expect(mocks.openLedger).not.toHaveBeenCalled();
+      });
+    });
+
+    it('offers the question of the proposal for editing and keeps a typed text', async () => {
+      await openChat();
+      const input = (): HTMLTextAreaElement => screen.getByRole('textbox');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(input().value).toBe('What is Gno?');
+      fireEvent.change(input(), { target: { value: 'My own text' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(input().value).toBe('My own text');
+    });
+
+    it('shows the records of this device while the wallet history is not available', async () => {
+      await openChat();
+      await act(() => record('unknown', 'ab'));
+      cleanup();
+      mocks.walletHistory = null;
+      renderApp(RoutePath.AiHistory);
+      fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+      expect(await screen.findByText('From AI chats')).toBeInTheDocument();
+      expect(screen.getByText('Loading activity...')).toBeInTheDocument();
+      cleanup();
+      mocks.walletHistoryFailed = true;
+      renderApp(RoutePath.AiHistory);
+      fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+      expect(await screen.findByText('The transactions could not be loaded.')).toBeInTheDocument();
+      expect(screen.getByText('From AI chats')).toBeInTheDocument();
+    });
+
+    it('never says nothing was sent while the result is unknown', async () => {
+      await openChat();
+      await act(() => record('unknown', 'ab'));
+      expect(await screen.findByText('It may have been sent.')).toBeInTheDocument();
+      expect(screen.queryByText(/Nothing was sent/)).toBeNull();
+      expect(screen.queryByRole('button', { name: /again|Review/ })).toBeNull();
+    });
+
+    it('waits on the home while it can still be signed', async () => {
+      await openChat();
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(await screen.findByText('Awaiting signature')).toBeInTheDocument();
+      expect(screen.getByText('1.5 GNOT to g1pp...pppp')).toBeInTheDocument();
+      await act(() => record('confirmed', 'ab'));
+      expect(screen.queryByText('Awaiting signature')).toBeNull();
+    });
+
+    it('follows its state and is marked in the activity of the wallet', async () => {
+      const hash = 'ab'.repeat(32);
+      await openChat();
+      await act(() => record('confirmed', hash));
+      expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+      cleanup();
+
+      renderApp(RoutePath.AiHistory);
+      fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+      expect(await screen.findByText('From AI chats')).toBeInTheDocument();
+      cleanup();
+
+      // The history source reports hashes as base64.
+      mocks.walletHistory = [{
+        title: 'Today',
+        transactions: [
+          { ...sendTo(OTHER), hash: btoa(String.fromCharCode(...Array(32).fill(0xab))), amount: { value: '-1.5', denom: 'GNOT' } },
+          { ...sendTo(OWNER), hash: 'cd'.repeat(32), title: 'Receive', amount: { value: '2', denom: 'GNOT' } },
+        ],
+      }];
+      renderApp(RoutePath.AiHistory);
+      fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+      expect(await screen.findByText('Send 1.5 GNOT')).toBeInTheDocument();
+      expect(screen.getByText('Receive 2 GNOT')).toBeInTheDocument();
+      expect(screen.getAllByText('AI', { selector: 'button span' })).toHaveLength(1);
+      expect(screen.queryByText('From AI chats')).toBeNull();
+    });
   });
 
   it('leaves AI screens when the beta is turned off in another window', async () => {

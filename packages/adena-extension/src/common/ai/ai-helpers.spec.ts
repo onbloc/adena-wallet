@@ -1,12 +1,16 @@
 import { AiServiceError, LOGIN_PURPOSE, PromptSuggestion } from '@adena-wallet/ai-sdk';
+import { TransactionInfo } from '@types';
 import { Account } from 'adena-module';
 
+import type { AiActivity } from './ai-activity';
 import { parseAiServiceUrl } from './ai-config';
 import { aiErrorText } from './ai-error-text';
 import { assertLoginContent, findSigningAccount } from './ai-login';
 import { toChatTurns } from './chat-turns';
 import { groupThreadsByDay } from './group-threads';
+import { checkRecipients } from './recipient-check';
 import { makeSuggestions, SuggestionInput } from './suggestions';
+import { repeatRequestText } from './transaction-text';
 
 const owner = 'g1owner';
 
@@ -125,5 +129,61 @@ describe('groupThreadsByDay', () => {
     expect(groups.map(({ title, threads }) => [title, threads.length])).toEqual([
       ['Today', 1], ['Yesterday', 2], ['Dec 1, 2026', 1],
     ]);
+  });
+});
+
+describe('repeatRequestText', () => {
+  it('names the realm, function, arguments and coins of a call', () => {
+    const text = repeatRequestText({
+      messages: [{
+        type: '/vm.m_call',
+        value: { caller: 'g1a', pkg_path: 'gno.land/r/a/b', func: 'Do', args: ['x', '1'], send: '1000000ugnot', max_deposit: '' },
+      }],
+    });
+    expect(text).toBe('Call Do("x", "1") of gno.land/r/a/b, send 1 GNOT with it');
+  });
+});
+
+describe('checkRecipients', () => {
+  it('does not count a token transfer as a GNOT send', () => {
+    const request = {
+      owner: 'g1a',
+      messages: [{ type: '/bank.MsgSend' as const, value: { from_address: 'g1a', to_address: 'g1b', amount: '1ugnot' } }],
+    };
+    const transfer = {
+      hash: 'x',
+      type: 'TRANSFER',
+      typeName: 'Send',
+      status: 'SUCCESS',
+      amount: { value: '5', denom: 'ugnot' },
+      originFrom: 'g1a',
+      originTo: 'g1b',
+    } as TransactionInfo;
+    const count = (patch: Partial<TransactionInfo> = {}): number =>
+      checkRecipients(request, { transactions: [{ ...transfer, ...patch }], complete: true })[0].sentCount;
+    expect(count()).toBe(1);
+    expect(count({ isTokenTransfer: true })).toBe(0);
+    expect(count({ amount: { value: '0', denom: 'gno.land/r/fake/token' } })).toBe(0);
+    expect(count({ originFrom: 'g1other' })).toBe(0);
+    expect(count({ status: 'FAIL' })).toBe(0);
+  });
+
+  it('counts the device record of a transaction whose history row names no recipient', () => {
+    const request = {
+      owner: 'g1a',
+      messages: [{ type: '/bank.MsgSend' as const, value: { from_address: 'g1a', to_address: 'g1b', amount: '1ugnot' } }],
+    };
+    const activity = {
+      state: 'confirmed', hash: 'ab'.repeat(32), items: [{ kind: 'send', to: 'g1b', amount: '1ugnot' }],
+    } as AiActivity;
+    const row = { hash: activity.hash, type: 'MULTI_CONTRACT_CALL', status: 'SUCCESS' } as TransactionInfo;
+    expect(checkRecipients(request, { transactions: [row], complete: true }, [activity])[0].sentCount).toBe(1);
+
+    // A send to the account itself makes no earlier recipient, even one that looks alike.
+    const own = 'g1axxxxb';
+    const toSelf = { ...activity, items: [{ kind: 'send', to: own, amount: '1ugnot' }] } as AiActivity;
+    const [message] = request.messages;
+    const lookAlike = { owner: own, messages: [{ ...message, value: { ...message.value, to_address: 'g1axyyxxxb' } }] };
+    expect(checkRecipients(lookAlike, { transactions: [], complete: true }, [toSelf])[0].lookAlike).toBeNull();
   });
 });

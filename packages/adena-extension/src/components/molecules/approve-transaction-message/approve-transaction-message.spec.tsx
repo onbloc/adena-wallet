@@ -44,6 +44,40 @@ describe('ApproveTransactionMessage Component', () => {
     renderMessage(args);
   });
 
+  it('shows the whole recipient and every coin of a send', () => {
+    const recipient = `g1${'x'.repeat(38)}`;
+    renderMessage({
+      changeMessage: vi.fn(),
+      openScannerLink: vi.fn(),
+      index: 0,
+      editable: false,
+      message: {
+        type: EMessageType.BANK_MSG_SEND,
+        value: { from_address: 'g1from', to_address: recipient, amount: '100000000ugnot,5foo' },
+      },
+    });
+
+    expect(screen.getByText(recipient)).toBeTruthy();
+    expect(screen.getByText('100 GNOT')).toBeTruthy();
+    expect(screen.getByText('5 foo')).toBeTruthy();
+  });
+
+  it('shows an argument that cannot be edited in full and in its own order', () => {
+    const recipient = `g1${'x'.repeat(30)}12345678`;
+    renderMessage({
+      changeMessage: vi.fn(),
+      openScannerLink: vi.fn(),
+      index: 0,
+      editable: false,
+      message: {
+        type: EMessageType.VM_CALL,
+        value: { args: [recipient], caller: '', func: 'Transfer', pkg_path: '', max_deposit: '', send: '' },
+      },
+    });
+
+    expect(screen.getByText(recipient)).toHaveStyle({ whiteSpace: 'pre-wrap' });
+  });
+
   it('renders create session details', async () => {
     const sessionKey = {
       type_url: '/tm.PubKeySecp256k1',

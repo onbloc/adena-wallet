@@ -15,6 +15,7 @@ import {
   isAgentHostReconnectRequest,
   syncAgentHostConnection,
 } from '@inject/agent-host/agent-host-bridge';
+import { initAiBackground, isAiBackgroundMessage } from '@inject/ai/ai-background';
 import { CommandHandler } from '@inject/message/command-handler';
 import {
   CommandMessage,
@@ -52,6 +53,7 @@ const inMemoryProvider = new MemoryProvider();
 inMemoryProvider.init();
 initAgentHostBridge(inMemoryProvider);
 initSidePanelHost();
+const aiBackground = initAiBackground(inMemoryProvider);
 initWalletEventNotifier(inMemoryProvider);
 
 const transactionEventStore = new TransactionEventStore();
@@ -437,6 +439,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (isAiBackgroundMessage(message)) {
+    aiBackground.handleMessage(message, sender, sendResponse);
+    return true;
+  }
+
   // Handle Gno session updates from content script
   if (isGnoSessionUpdateMessage(message)) {
     handleGnoSessionUpdate(message, sender);
@@ -482,6 +489,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  aiBackground.handleAnswer(message, sender);
   keepSettledResultPopupOf(message, sender);
   return MessageHandler.createHandler(inMemoryProvider, message, sender, response =>
     sendResponseWithNotification(response, message, sendResponse),

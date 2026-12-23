@@ -1,13 +1,19 @@
-import type { ChatMessage } from '@adena-wallet/ai-sdk';
+import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { getTheme } from '@styles/theme';
-import React, { ReactElement } from 'react';
+import React, { ReactElement, ReactNode } from 'react';
 import styled from 'styled-components';
 
 import { AiMarkdown } from './ai-markdown';
 import { AiNotice } from './ai-notice';
 
 /** One question and what answers it. */
-export const AiTurn = ({ messages }: { messages: ChatMessage[] }): ReactElement => (
+export const AiTurn = ({
+  messages,
+  renderProposal,
+}: {
+  messages: ChatMessage[];
+  renderProposal: (request: TransactionRequest) => ReactNode;
+}): ReactElement => (
   <>
     {messages.map((message) => {
       switch (message.kind) {
@@ -16,12 +22,16 @@ export const AiTurn = ({ messages }: { messages: ChatMessage[] }): ReactElement 
         case 'assistant':
           return <AiMarkdown key={message.id} text={message.text} />;
         case 'proposal':
-          return (
-            <AiNotice
-              key={message.id}
-              text='The AI proposed a transaction. Approving it here is not supported yet.'
-            />
-          );
+          return message.proposal.status === 'valid'
+            ? <React.Fragment key={message.id}>{renderProposal(message.proposal.request)}</React.Fragment>
+            : (
+                <AiNotice
+                  key={message.id}
+                  text={message.proposal.reason === 'unsupported_version'
+                    ? 'This proposal needs a newer version of Adena. Update Adena, then ask again.'
+                    : 'The AI proposed a transaction Adena does not support.'}
+                />
+              );
       }
     })}
   </>

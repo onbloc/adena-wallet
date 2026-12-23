@@ -35,7 +35,10 @@ export const installFakeChrome = (): {
   const local = new Map<string, unknown>();
   const session = new Map<string, unknown>();
   (globalThis as unknown as { chrome: unknown }).chrome = {
-    runtime: { getURL: (path: string) => `${TEST_ORIGIN}/${path}` },
+    runtime: {
+      getURL: (path: string) => `${TEST_ORIGIN}/${path}`,
+      sendMessage: async () => undefined,
+    },
     storage: {
       local: areaOf('local', local),
       session: areaOf('session', session),

@@ -1,6 +1,7 @@
 import ArrowDownIcon from '@assets/common-arrow-down-gray.svg';
 import ArrowUpIcon from '@assets/common-arrow-up-gray.svg';
 import IconLink from '@assets/icon-link';
+import { formatCoins } from '@common/ai/transaction-text';
 import { formatAddress } from '@common/utils/client-utils';
 import { isBech32Address, reverseString } from '@common/utils/string-utils';
 import InfoTooltip from '@components/atoms/info-tooltip/info-tooltip';
@@ -39,6 +40,7 @@ for storage.`;
 
 const TWO_32 = BigInt('4294967296');
 
+const isMsgSend = (type: string): boolean => type === EMessageType.BANK_MSG_SEND;
 const isMsgCall = (type: string): boolean => type === EMessageType.VM_CALL;
 const isMsgAddPkg = (type: string): boolean => type === EMessageType.VM_ADDPKG;
 const isMsgRun = (type: string): boolean => type === EMessageType.VM_RUN;
@@ -73,6 +75,10 @@ const ApproveTransactionMessage: React.FC<ApproveTransactionMessageProps> = ({
   errorMessage,
 }) => {
   const { type } = message;
+
+  if (isMsgSend(type)) {
+    return <MsgSendTransactionMessage index={index} message={message} errorMessage={errorMessage} />;
+  }
 
   if (isMsgCall(type)) {
     return (
@@ -208,6 +214,37 @@ const DefaultTransactionMessage: React.FC<ApproveTransactionMessageProps> = ({
               <span className='key'>function</span>
               <span className='value'>{functionName}</span>
             </div>
+          </MessageRowWrapper>
+        )}
+      </ApproveTransactionMessageWrapper>
+      {errorMessage && <MessageErrorText>{errorMessage}</MessageErrorText>}
+    </>
+  );
+};
+
+const MsgSendTransactionMessage: React.FC<
+  Pick<ApproveTransactionMessageProps, 'index' | 'message' | 'errorMessage'>
+> = ({ index, message, errorMessage }) => {
+  const [isOpen, setIsOpen] = useState(true);
+  const { type } = message;
+  const { to_address, amount } = message.value as { to_address?: unknown; amount?: unknown };
+  const functionName = FUNCTION_NAME_MAP[type] || 'Unknown';
+  // What a dApp sends is not checked for its shape; show it as it is then.
+  const coins = typeof amount === 'string' ? amount.split(',').map(formatCoins) : [formatUnknownValue(amount)];
+
+  return (
+    <>
+      <ApproveTransactionMessageWrapper $hasError={!!errorMessage}>
+        <MessageBoxArgumentsOpener title={makeTitle(index, functionName)} isOpen={isOpen} setIsOpen={setIsOpen} />
+
+        {isOpen && (
+          <MessageRowWrapper>
+            <SessionMessageRow label='type' value={type} />
+            <SessionMessageRow label='function' value={functionName} />
+            <SessionMessageRow label='to' value={formatUnknownValue(to_address)} wrap />
+            {coins.map((coin, coinIndex) => (
+              <SessionMessageRow key={coinIndex} label='amount' value={coin} wrap />
+            ))}
           </MessageRowWrapper>
         )}
       </ApproveTransactionMessageWrapper>
@@ -355,10 +392,10 @@ const MsgRejectPackageTransactionMessage: React.FC<
   );
 };
 
-const SessionMessageRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
+const SessionMessageRow: React.FC<{ label: string; value: string; wrap?: boolean }> = ({ label, value, wrap }) => (
   <div className='message-row'>
     <span className='key'>{label}</span>
-    <span className='value'>{value}</span>
+    <span className={wrap ? 'value wrap' : 'value'}>{value}</span>
   </div>
 );
 

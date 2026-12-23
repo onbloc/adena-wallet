@@ -30,6 +30,8 @@ export const useTransactionHistory = ({
   status: 'loading' | 'error' | 'success';
   isLoading: boolean;
   isFetching: boolean;
+  /** Nothing could be loaded from the history source. */
+  isLoadingError: boolean;
   isSupported: boolean;
   hasNextPage: boolean;
   fetchNextPage: () => Promise<boolean>;
@@ -43,7 +45,7 @@ export const useTransactionHistory = ({
     CommonState.fetchedHistoryBlockHeight,
   );
 
-  const { data: fetchedTransactions, refetch } = useQuery({
+  const { data: fetchedTransactions, refetch, isLoadingError } = useQuery({
     queryKey: ['history/common/all', currentNetwork.networkId, currentAddress],
 
     queryFn: async () => {
@@ -116,6 +118,7 @@ export const useTransactionHistory = ({
     status,
     isLoading,
     isFetching,
+    isLoadingError,
     hasNextPage: transactions ? transactions.length !== blockIndex : false,
     fetchNextPage,
     refetch: refetchTransactions,

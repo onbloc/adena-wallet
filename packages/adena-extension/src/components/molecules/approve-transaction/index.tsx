@@ -5,6 +5,7 @@ import IconFailed from '@assets/connect-fail-permission.svg';
 import { TransactionErrorDetail as TransactionErrorDetailType } from '@common/utils/transaction-error-detail';
 import { Button, Text } from '@components/atoms';
 import { BottomFixedButton, BottomFixedLoadingButtonGroup } from '@components/molecules';
+import { AiIcon } from '@components/pages/ai/ai-icons';
 import NetworkFeeSetting from '@components/pages/network-fee-setting/network-fee-setting/network-fee-setting';
 import { FeeTokenQuote } from '@hooks/wallet/use-fee-token-price';
 import { UseNetworkFeeReturn } from '@hooks/wallet/use-network-fee';
@@ -27,6 +28,8 @@ export interface ApproveTransactionProps {
   title: string;
   logo: string;
   domain: string;
+  /** Shows that AI mode asked for this, not a web page. */
+  preparedByAi?: boolean;
   contracts: {
     type: string;
     function: string;
@@ -49,6 +52,7 @@ export interface ApproveTransactionProps {
   transactionMessages: ContractMessage[];
   maxDepositAmount?: number;
   changeTransactionMessages: (messages: ContractMessage[]) => void;
+  messagesEditable?: boolean;
   changeMemo: (memo: string) => void;
   openScannerLink: (path: string, parameters?: { [key in string]: string }) => void;
   onToggleTransactionData: (opened: boolean) => void;
@@ -67,6 +71,8 @@ export interface ApproveTransactionProps {
   simulateErrorBannerMessage?: string | null;
   /** Session signing guard rejection banner (Phase 5). Shown when SessionAccount cannot sign this request */
   sessionGuardBannerMessage?: string | null;
+  /** Why an AI proposal can no longer be approved */
+  aiProposalBannerMessage?: string | null;
   /** Per-message validation errors - array aligned with transactionMessages */
   messageErrors?: (string | undefined)[];
   /** Whether argument type validation failed (disables Approve) */
@@ -78,6 +84,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
   title,
   logo,
   domain,
+  preparedByAi = false,
   transactionMessages,
   memo,
   currentBalance,
@@ -94,6 +101,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
   argumentInfos,
   maxDepositAmount,
   changeTransactionMessages,
+  messagesEditable = true,
   changeMemo,
   onToggleTransactionData,
   onResponse,
@@ -106,6 +114,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
   onCloseWithResponse,
   simulateErrorBannerMessage,
   sessionGuardBannerMessage,
+  aiProposalBannerMessage,
   messageErrors,
   hasArgumentValidationError = false,
 }) => {
@@ -117,7 +126,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
   const hasScrolledToFeeError = useRef(false);
 
   const disabledApprove = useMemo(() => {
-    if (requiresHoldConfirmation) {
+    if (requiresHoldConfirmation || aiProposalBannerMessage) {
       return true;
     }
 
@@ -136,6 +145,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
     return Number(networkFee?.amount || 0) <= 0;
   }, [
     requiresHoldConfirmation,
+    aiProposalBannerMessage,
     isErrorNetworkFee,
     isErrorStorageDeposit,
     useNetworkFeeReturn.isLoading,
@@ -308,15 +318,25 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
         {title}
       </Text>
 
-      <div className='domain-wrapper'>
-        <img className='logo' src={logo || UnknownLogo} alt='logo img' />
-        <span>{domain}</span>
-      </div>
+      {preparedByAi
+        ? (
+            <div className='ai-wrapper'>
+              <AiIcon name='sparkle' size={13} />
+              <span>{`Prepared by ${domain}`}</span>
+            </div>
+          )
+        : (
+            <div className='domain-wrapper'>
+              <img className='logo' src={logo || UnknownLogo} alt='logo img' />
+              <span>{domain}</span>
+            </div>
+          )}
 
       <ApproveTransactionMessageBox
         messages={transactionMessages}
         argumentInfos={argumentInfos}
         changeMessages={changeTransactionMessages}
+        editable={messagesEditable}
         openScannerLink={openScannerLink}
         messageErrors={messageErrors}
       />
@@ -367,6 +387,12 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
         <div ref={errorBannerRef} className='simulate-error-banner'>
           <span className='error-label'>ERROR:&nbsp;</span>
           <span className='error-text'>{simulateErrorBannerMessage}</span>
+        </div>
+      )}
+
+      {aiProposalBannerMessage && (
+        <div className='simulate-error-banner'>
+          <span className='error-text'>{aiProposalBannerMessage}</span>
         </div>
       )}
 
