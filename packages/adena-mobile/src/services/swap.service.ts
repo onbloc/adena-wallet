@@ -1,3 +1,4 @@
+import { FEATURES } from '../config/features';
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account } from '../domain/account';
 import { FeeEstimate, storageDepositOf } from '../domain/fee';
@@ -162,6 +163,15 @@ export class SwapService {
     return { config, repository };
   }
 
+  // Quoting, preparing and submitting stop here while the feature is off, whatever screen asks; token data stays readable.
+  private requireSwap(network: Network): { config: SupportedConfig; repository: SwapRepository } {
+    if (!FEATURES.swap) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'Swap is not available on this device');
+    }
+
+    return this.require(network);
+  }
+
   isSupported(network: Network): boolean {
     return this.configFor(network) !== undefined;
   }
@@ -211,7 +221,7 @@ export class SwapService {
   }
 
   async getQuote({ network, input, output, exactType, amount }: SwapQuoteRequest): Promise<SwapQuote> {
-    const { config, repository } = this.require(network);
+    const { config, repository } = this.requireSwap(network);
     const kind = resolveSwapKind(config.swap, input, output);
 
     if (kind === null) {
@@ -429,7 +439,7 @@ export class SwapService {
   }
 
   async prepare({ account, network, input: listedInput, output: listedOutput, quote, settings }: PrepareSwapInput, feeOptions?: EstimateFeeOptions): Promise<PreparedSwap> {
-    const { config, repository } = this.require(network);
+    const { config, repository } = this.requireSwap(network);
 
     if (quote.networkId !== network.id || quote.inputTokenId !== listedInput.id || quote.outputTokenId !== listedOutput.id
       || quote.inputPath !== listedInput.swapPath || quote.outputPath !== listedOutput.swapPath
@@ -480,7 +490,7 @@ export class SwapService {
       return { amount: balance, approximate: false };
     }
 
-    const { config, repository } = this.require(network);
+    const { config, repository } = this.requireSwap(network);
     const { minDeposit } = config.swap.wrappedNative;
     const balanceValue = BigInt(isRawAmount(balance) ? balance : '0');
     const fallbackReserve = BigInt(config.swap.nativeFeeReserve);
@@ -531,7 +541,7 @@ export class SwapService {
 
   // Rejects an expired review, re-quotes the exact signed route, refreshes the deadline, then signs and broadcasts.
   async submit(prepared: PreparedSwap, fee: TransactionFee, options: SignAndBroadcastOptions = {}): Promise<BroadcastResult> {
-    const { config, repository } = this.require(prepared.network);
+    const { config, repository } = this.requireSwap(prepared.network);
     const { quote, network } = prepared;
 
     if (this.now() - prepared.preparedAt > SWAP_REVIEW_TTL_MS) {
@@ -567,7 +577,7 @@ export class SwapService {
   }
 
   private async signReviewed(prepared: PreparedSwap, fee: TransactionFee, options: SignAndBroadcastOptions): Promise<BroadcastResult> {
-    const { repository } = this.require(prepared.network);
+    const { repository } = this.requireSwap(prepared.network);
     const { account, network } = prepared;
     const draft = await this.buildDraft(prepared, fee);
     const reviewed = repository.messageTargets(prepared.draft.messages);

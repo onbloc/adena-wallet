@@ -1,6 +1,7 @@
 import { ripemd160, Secp256k1, Secp256k1Signature, sha256 } from '@cosmjs/crypto';
 import { fromBase64, toBech32, toHex } from '@cosmjs/encoding';
 
+import { FEATURES } from '../../../src/config/features';
 import { buildSubscriptionProofMessage, NotificationPermission } from '../../../src/domain/notification';
 import { HttpStatusError } from '../../../src/infrastructure/http/http-client';
 import { DeviceRegistration, NotificationRegistrationApi } from '../../../src/infrastructure/http/notification-api.client';
@@ -85,6 +86,11 @@ const setup = async (permission?: NotificationPermission, relayTopics: () => str
 };
 
 describe('NotificationService', () => {
+  beforeEach(() => {
+    jest.replaceProperty(FEATURES, 'swap', true);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
   describe('relay topics', () => {
     const TOPIC_A = 'a'.repeat(64);
     const TOPIC_B = 'b'.repeat(64);
@@ -384,6 +390,17 @@ describe('NotificationService', () => {
     expect(registrations).toHaveLength(2);
     expect(registrations[1].registration.topics).toEqual(['received', 'swap']);
     expect(registrations[1].id).toBe(registrations[0].id);
+  });
+
+  it('drops the swap topic from an existing registration once the feature is off, keeping the stored choice', async () => {
+    const { service, registrations } = await setup();
+
+    await service.setEnabled(true);
+    jest.replaceProperty(FEATURES, 'swap', false);
+    await service.sync();
+
+    expect(registrations.map(({ registration }) => registration.topics)).toEqual([['received', 'sent', 'swap'], ['received', 'sent']]);
+    expect(service.getSettings().topics.swap).toBe(true);
   });
 
   it('skips a sync when nothing changed and re-registers on a token refresh', async () => {

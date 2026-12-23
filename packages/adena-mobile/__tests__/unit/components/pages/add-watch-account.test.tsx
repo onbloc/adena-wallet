@@ -2,6 +2,7 @@ import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { AddWatchAccountPage, AddWatchAccountPageProps } from '../../../../src/components/pages';
+import { FEATURES } from '../../../../src/config/features';
 import { renderPage, wrapPage } from './render-page';
 
 const props = (overrides: Partial<AddWatchAccountPageProps> = {}): AddWatchAccountPageProps => ({
@@ -14,7 +15,16 @@ const props = (overrides: Partial<AddWatchAccountPageProps> = {}): AddWatchAccou
 });
 
 describe('AddWatchAccountPage', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('mentions swapping only while the feature is on', async () => {
+    jest.replaceProperty(FEATURES, 'swap', false);
+    await renderPage(<AddWatchAccountPage {...props()} />);
+    expect(screen.getByText(/You will not be able to send funds\./)).toBeTruthy();
+  });
+
   it('keeps Continue disabled until something is entered', async () => {
+    jest.replaceProperty(FEATURES, 'swap', true);
     const page = props();
 
     await renderPage(<AddWatchAccountPage {...page} />);

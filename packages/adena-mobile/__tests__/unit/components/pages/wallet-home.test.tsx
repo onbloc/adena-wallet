@@ -3,6 +3,7 @@ import React from 'react';
 
 import { WalletHomePage, WalletHomePageProps } from '../../../../src/components/pages';
 import { AmountTone, Trend } from '../../../../src/components/view-models';
+import { FEATURES } from '../../../../src/config/features';
 import { darkColors, lightColors } from '../../../../src/theme';
 import { anchorPopovers } from '../../../helpers/popover';
 import { renderPage, wrapPage } from './render-page';
@@ -137,6 +138,14 @@ describe('WalletHomePage', () => {
     expect(screen.queryByLabelText('Portfolio value today')).toBeNull();
   });
 
+  it('mentions swapping on the welcome card while the feature is on', async () => {
+    const swap = jest.replaceProperty(FEATURES, 'swap', true);
+
+    await renderPage(<WalletHomePage {...props({ firstWallet: true })} />);
+    expect(screen.getByText('Finish setting up your wallet to begin swapping in seconds.')).toBeTruthy();
+    swap.restore();
+  });
+
   it('shows setup cards and Explore tokens instead of the tabs for a first wallet', async () => {
     const onBackUpPhrase = jest.fn();
     const onOpenExploreToken = jest.fn();
@@ -151,7 +160,7 @@ describe('WalletHomePage', () => {
     expect(screen.getByTestId('balance-card')).toHaveStyle({ backgroundColor: lightColors.action.primary });
     expect(screen.getByTestId('balance-card-caption')).toHaveStyle({ color: lightColors.text.disabled });
     expect(screen.getByText('Welcome to ADENA')).toBeTruthy();
-    expect(screen.getByText('Finish setting up your wallet to begin swapping in seconds.')).toBeTruthy();
+    expect(screen.getByText('Finish setting up your wallet to get started in seconds.')).toBeTruthy();
     // The first card hints at the swipe; the backup card keeps its status.
     expect(screen.getByText('Swipe')).toBeTruthy();
     expect(screen.getByText('Required')).toBeTruthy();

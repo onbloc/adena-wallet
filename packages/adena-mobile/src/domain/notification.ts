@@ -19,6 +19,10 @@ export const NOTIFICATION_TOPIC_OPTIONS: readonly NotificationTopicOption[] = [
   { topic: NotificationTopic.SWAP, name: 'Swaps', description: 'When a swap you made is confirmed on-chain.' },
 ];
 
+// Builds without in-app swap neither list nor register the swap category; its stored choice is kept.
+export const availableTopicOptions = (swapAvailable: boolean): NotificationTopicOption[] =>
+  NOTIFICATION_TOPIC_OPTIONS.filter(option => swapAvailable || option.topic !== NotificationTopic.SWAP);
+
 export type NotificationTopics = Record<NotificationTopic, boolean>;
 
 export interface NotificationSettings {
@@ -45,8 +49,8 @@ export type NotificationPermission = (typeof NotificationPermission)[keyof typeo
 export const isNotificationTopic = (value: unknown): value is NotificationTopic =>
   NOTIFICATION_TOPIC_OPTIONS.some(option => option.topic === value);
 
-export const enabledTopics = (topics: NotificationTopics): NotificationTopic[] =>
-  NOTIFICATION_TOPIC_OPTIONS.map(option => option.topic).filter(topic => topics[topic]);
+export const enabledTopics = (topics: NotificationTopics, swapAvailable: boolean): NotificationTopic[] =>
+  availableTopicOptions(swapAvailable).map(option => option.topic).filter(topic => topics[topic]);
 
 // Chains the push server follows; must match `chains` in the server config.
 export const PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1'];

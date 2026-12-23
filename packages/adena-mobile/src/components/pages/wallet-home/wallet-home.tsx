@@ -2,6 +2,7 @@ import React, { ReactElement, RefObject, useRef } from 'react';
 import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { FEATURES } from '../../../config/features';
 import { AvatarColor } from '../../../domain/account';
 import { LocalTokenIcon } from '../../../domain/token';
 import { sizes, useRefreshControlColors, useThemeColors } from '../../../theme';
@@ -290,7 +291,12 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
   const firstWallet = Boolean(props.firstWallet) && !props.viewOnly && !props.assetsLoading && !layoutPending;
   const regular = !firstWallet && !layoutPending;
   const setupCards: SetupCard[] = [
-    { key: 'welcome', title: 'Welcome to ADENA', description: 'Finish setting up your wallet to begin swapping in seconds.', testID: 'home-setup-welcome' },
+    {
+      key: 'welcome',
+      title: 'Welcome to ADENA',
+      description: FEATURES.swap ? 'Finish setting up your wallet to begin swapping in seconds.' : 'Finish setting up your wallet to get started in seconds.',
+      testID: 'home-setup-welcome',
+    },
     ...(props.onBackUpPhrase
       ? [{
           key: 'backup',

@@ -3,6 +3,7 @@ import { toHex } from '@cosmjs/encoding';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { APP_ENV, REMOTE_RESOURCES } from '../config/endpoints';
+import { FEATURES } from '../config/features';
 import { isKeyAccount } from '../domain/account';
 import {
   buildSubscriptionProofMessage,
@@ -306,7 +307,7 @@ export class NotificationService {
       token: await this.messaging.getToken(),
       platform: this.messaging.platform,
       subscriptions: settings.enabled ? await this.buildSubscriptions(identity) : [],
-      topics: settings.enabled ? enabledTopics(settings.topics) : [],
+      topics: settings.enabled ? enabledTopics(settings.topics, FEATURES.swap) : [],
       ...(relayTopics.length > 0 ? { relayTopics } : {}),
       locale: this.locale(),
     };

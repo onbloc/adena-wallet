@@ -2,6 +2,7 @@ import { fromBase64 } from '@cosmjs/encoding';
 import { MsgCall } from '@gnolang/gno-js-client';
 import { TM2Error, Tx } from '@gnolang/tm2-js-client';
 
+import { FEATURES } from '../../../src/config/features';
 import { AppErrorCode, isAppError } from '../../../src/core/errors';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../src/domain/fee';
 import { ChainFamily } from '../../../src/domain/network';
@@ -26,6 +27,11 @@ const expectCode = async (promise: Promise<unknown>, code: AppErrorCode): Promis
 
   expect(isAppError(error, code)).toBe(true);
 };
+
+// The feature is off on iOS, the Jest default.
+beforeEach(() => {
+  jest.replaceProperty(FEATURES, 'swap', true);
+});
 
 describe('SwapService', () => {
   let now = Date.parse('2026-11-24T10:00:00Z');
@@ -287,6 +293,24 @@ describe('SwapService', () => {
     // The deadline is refreshed at confirm time: now (+30s) + 20 minutes.
     expect(calls[2].args).toEqual([WUGNOT, GNS, '1000000', quote.routeArr, '50,50', '4109851', String(now / 1000 + 1200), '']);
     expect(calls.every(call => call.caller === address)).toBe(true);
+  });
+
+  it('refuses to quote, prepare, estimate or submit while the feature is off, and signs nothing', async () => {
+    const { service, env, account, network, gnot, gns } = await setup();
+    const quote = await service.getQuote({ network, input: gnot, output: gns, exactType: 'EXACT_IN', amount: '1000000' });
+    const prepared = await service.prepare({ account, network, input: gnot, output: gns, quote, settings: DEFAULT_SWAP_SETTINGS });
+    const signAndBroadcast = jest.spyOn(env.container.transactionService, 'signAndBroadcast');
+    const settings = DEFAULT_SWAP_SETTINGS;
+
+    jest.replaceProperty(FEATURES, 'swap', false);
+
+    await expectCode(service.getQuote({ network, input: gnot, output: gns, exactType: 'EXACT_IN', amount: '1000000' }), AppErrorCode.UNSUPPORTED_NETWORK);
+    await expectCode(service.prepare({ account, network, input: gnot, output: gns, quote, settings }), AppErrorCode.UNSUPPORTED_NETWORK);
+    await expectCode(service.maxInputAmount({ account, network, input: gnot, output: gns, balance: '100000000', settings }), AppErrorCode.UNSUPPORTED_NETWORK);
+    await expectCode(service.submit(prepared, prepared.draft.fee), AppErrorCode.UNSUPPORTED_NETWORK);
+    expect(signAndBroadcast).not.toHaveBeenCalled();
+    // Token lists elsewhere in the app still read the same metadata.
+    expect((await service.getTokens(network)).length).toBeGreaterThan(0);
   });
 
   it('refuses to sign when the fresh dry run falls below the minimum', async () => {

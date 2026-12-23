@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { AccessibilityInfo, StyleSheet } from 'react-native';
 
+import { FEATURES } from '../../../../src/config/features';
 import { percentOfBalance, searchSwapTokens, sortSwapTokens, SwapScreen } from '../../../../src/containers/main/swap-screen';
 import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
 import { KeyringType } from '../../../../src/crypto/keyring';
@@ -82,6 +83,11 @@ const pickGns = async (): Promise<void> => {
   await fireEvent.press(await screen.findByTestId(`swap-token-${GNS}`, undefined, LOOKUP));
   await screen.findByRole('button', { name: 'Token to buy, GNS' }, LOOKUP);
 };
+
+// The feature is off on iOS, the Jest default.
+beforeEach(() => {
+  jest.replaceProperty(FEATURES, 'swap', true);
+});
 
 describe('SwapScreen', () => {
   beforeEach(resetStores);

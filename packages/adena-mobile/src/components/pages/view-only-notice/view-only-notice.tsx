@@ -1,6 +1,7 @@
 import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
+import { FEATURES } from '../../../config/features';
 import { useThemeColors } from '../../../theme';
 import { Button, Icon, Text } from '../../atoms';
 import { Screen, TopBar } from '../../molecules';
@@ -26,7 +27,11 @@ export const ViewOnlyNoticePage = ({ onSwitchWallet, onBack }: ViewOnlyNoticePag
           <Icon name='eye' size={28} color={colors.icon.primary} />
         </View>
         <Text variant='section' align='center'>This is a view-only wallet</Text>
-        <Text variant='body' color='secondary' align='center'>You can’t send, swap or buy with it. Switch to a wallet you own to continue.</Text>
+        <Text variant='body' color='secondary' align='center'>
+          {FEATURES.swap
+            ? 'You can’t send, swap or buy with it. Switch to a wallet you own to continue.'
+            : 'You can’t send with it. Switch to a wallet you own to continue.'}
+        </Text>
       </View>
     </Screen>
   );

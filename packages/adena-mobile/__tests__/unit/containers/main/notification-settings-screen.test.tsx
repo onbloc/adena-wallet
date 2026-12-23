@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
+import { FEATURES } from '../../../../src/config/features';
 import { NotificationSettingsScreen } from '../../../../src/containers/main/notification-settings-screen';
 import { NotificationPermission } from '../../../../src/domain/notification';
 import { NOOP_NOTIFICATION_API } from '../../../../src/infrastructure/http/notification-api.client';
@@ -31,6 +32,20 @@ const createEnv = (granted: boolean) => {
 
 describe('NotificationSettingsScreen', () => {
   beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  it('lists the Swaps category only while the swap feature is on', async () => {
+    jest.replaceProperty(FEATURES, 'swap', true);
+    const { unmount } = await renderScreen(NotificationSettingsScreen, { env: createEnv(true) });
+
+    expect(screen.getByRole('switch', { name: 'Swaps' })).toBeTruthy();
+    await unmount();
+
+    jest.replaceProperty(FEATURES, 'swap', false);
+    await renderScreen(NotificationSettingsScreen, { env: createEnv(true) });
+    expect(screen.getByRole('switch', { name: 'Sent' })).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Swaps' })).toBeNull();
+  });
 
   it('turns notifications on and filters a topic', async () => {
     const env = createEnv(true);
