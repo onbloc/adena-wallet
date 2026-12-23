@@ -33,8 +33,8 @@ pnpm build:firefox    # firefox dist -> packages/adena-extension/dist-firefox
 
 ## Releasing
 
-`.github/workflows/_extension-publish.yml`, run by `extension-tag.yml` (qa, rc) and
-`extension-release.yml` (release), builds Chrome and Firefox side by side:
+`.github/workflows/_extension-build.yml`, run by `extension-qa.yml`, `extension-rc.yml`
+and `extension-release.yml`, builds Chrome and Firefox side by side:
 
 1. builds the Firefox bundle (`pnpm build:firefox`);
 2. packages it into an XPI with `scripts/build-firefox-xpi.sh` (the Firefox
@@ -47,7 +47,7 @@ pnpm build:firefox    # firefox dist -> packages/adena-extension/dist-firefox
 
 The XPI is not signed. AMO accepts a version number only once per add-on, so the
 release version is only uploaded by the listed submission in
-`.github/workflows/submit-store.yml`. Load the unsigned XPI via `about:debugging` or
+`.github/workflows/extension-publish.yml`. Load the unsigned XPI via `about:debugging` or
 in a build with `xpinstall.signatures.required=false`.
 
 ## What differs from the Chrome build

@@ -1,0 +1,47 @@
+name: '[Extension] QA Build'
+
+# Builds the run's commit, from any branch, as
+# adena-wallet/extension-v<version>-qa.<label>, with <version> from package.json.
+# A released version is refused, so each cycle starts with [Extension] Version Bump.
+
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: "Text after qa. in the tag: letters, digits, '.' and '-' (e.g. sidepanel, 1)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-qa-${{ inputs.label }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Plan the tag
+        id: plan
+        uses: ./.github/actions/extension-plan
+        with:
+          channel: qa
+          label: ${{ inputs.label }}
+
+  build:
+    needs: plan
+    permissions:
+      contents: write
+    uses: ./.github/workflows/_extension-build.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      channel: qa
+    secrets: inherit

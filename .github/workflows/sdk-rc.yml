@@ -1,0 +1,60 @@
+name: '[SDK] RC Build'
+
+# Publishes the run's commit of @adena-wallet/sdk, from main only, as
+# X.Y.Z-rc.<unix seconds> and a GitHub prerelease, X.Y.Z from
+# packages/sdk/package.json, which must be above the latest release (start each
+# cycle with [SDK] Version Bump).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the run's creation time
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      npm_tag: ${{ steps.plan.outputs.npm_tag }}
+    steps:
+      - name: Check the branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::rc runs from main only"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Plan the version
+        id: plan
+        uses: ./.github/actions/sdk-plan
+        with:
+          channel: rc
+
+  publish:
+    needs: plan
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_sdk-publish.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      tag: ${{ needs.plan.outputs.tag }}
+      npm_tag: ${{ needs.plan.outputs.npm_tag }}
+    secrets: inherit
