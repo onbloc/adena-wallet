@@ -378,6 +378,14 @@ describe('AI service client over HTTP', () => {
     expect(count(RUN_STREAM)).toBe(0);
   });
 
+  it('takes a run refused for a chat deleted after the check as not sent', async () => {
+    routes['GET /threads/thread-1'] = [json({ thread_id: 'thread-1' })];
+    routes[RUN_STREAM] = [json({}, 404)];
+    await expect(collect(ai.chat.send(identity, { text: 'hi', threadId: 'thread-1' })))
+      .rejects.toMatchObject({ kind: 'not_found', runMayExist: false });
+    expect(count(RUN_STREAM)).toBe(1);
+  });
+
   describe('progress', () => {
     const { read, trade_verifying, trade_failed } = progressEvents;
     const metadata = sse('metadata', { run_id: 'run-1' }, 1);
