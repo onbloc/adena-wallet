@@ -329,6 +329,18 @@ describe('AI service client over HTTP', () => {
     expect(lastMessages(events)).toEqual([{ kind: 'assistant', id: 'a1', text: 'fresh' }]);
   });
 
+  it('drops the text of a restarted attempt at once and asks for a reload', async () => {
+    routes[RESUME_STREAM] = [stream([
+      sse('values', { messages: [human] }, 1),
+      sse('messages', delta('discarded'), 2),
+      sse('metadata', { run_id: 'run-1', attempt: 2 }, 3),
+      sse('end', { status: 'success' }, 4),
+    ])];
+    const events = await collect(ai.chat.resume(identity, run));
+    expect(lastMessages(events)).toEqual([{ kind: 'user', id: 'h1', text: human.content }]);
+    expect(events[events.length - 1]).toEqual({ type: 'end', status: 'success', needsReload: true });
+  });
+
   it('stops listening on abort without cancelling the run', async () => {
     routes[RUN_STREAM] = [stream([
       sse('metadata', { run_id: 'run-1' }, 1),

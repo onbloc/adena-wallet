@@ -62,7 +62,6 @@ export interface ChatClientOptions {
 }
 
 const TITLE_LENGTH = 60;
-
 const titleOf = (text: string): string => {
   const characters = Array.from(text.replace(/\s+/g, ' ').trim());
   return characters.length > TITLE_LENGTH
@@ -190,7 +189,9 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
               runId = metadata.run_id;
               yield { type: 'run', threadId, runId };
             }
-            if (typeof metadata?.attempt === 'number' && metadata.attempt > 1) accumulator.restart();
+            if (typeof metadata?.attempt === 'number' && metadata.attempt > 1 && accumulator.restart()) {
+              yield { type: 'messages', messages: accumulator.snapshot() };
+            }
           }
           else if (event.event === 'values') {
             if (accumulator.applyValues(data)) yield { type: 'messages', messages: accumulator.snapshot() };
