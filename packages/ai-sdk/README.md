@@ -35,8 +35,9 @@ for await (const event of ai.chat.send(identity, { text: 'What is my balance?' }
 - `ai.getRunLimits`, `ai.signIn`, `ai.signOut`, `ai.execute`
 
 A message is never sent twice after a lost response, because an accepted run counts
-against the daily limit. When an `AiServiceError` has `runMayExist`, reload the thread
-before offering to send again. After a disconnect the stream continues by itself. Store
+against the daily limit. When an `AiServiceError` has `runMayExist`, reload the thread.
+The request may still be on its way, so a thread without the message does not show that it
+was refused: do not offer to send it again. After a disconnect the stream continues by itself. Store
 the `run` event to `resume` after the screen was closed. When `end` has `needsReload`, part
 of the answer did not arrive, so load the thread with `getMessages`. When a run id was lost,
 `findActiveRun` tells whether the thread still has an unfinished run.
@@ -55,6 +56,10 @@ a reconnect.
 `signOut(identity)` deletes that account's token. `signOut()` stops every login in flight
 but leaves the token store to the host. Both only reach work of the same `AdenaAi`
 instance, so call them in every page or worker that has one.
+
+Pages can share one token store. `tokenStore.exclusive(key, task)` must lock across all of
+them (in an extension, with `navigator.locks`), so that a cancelled login removes only its
+own token.
 
 ## Wallet actions
 

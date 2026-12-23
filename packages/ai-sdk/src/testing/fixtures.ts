@@ -58,6 +58,14 @@ export class MemoryTokenStore implements TokenStore {
   public async delete(key: string): Promise<void> {
     this.tokens.delete(key);
   }
+
+  private readonly queues = new Map<string, Promise<unknown>>();
+
+  public exclusive<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const next = (this.queues.get(key) ?? Promise.resolve()).then(task);
+    this.queues.set(key, next.catch(() => undefined));
+    return next;
+  }
 }
 
 export const challengeFor = (signer: string, chainId = 'onyx-1'): Record<string, unknown> => ({

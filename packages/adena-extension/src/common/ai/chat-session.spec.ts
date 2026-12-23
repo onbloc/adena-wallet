@@ -108,9 +108,19 @@ describe('ChatSession', () => {
       error: { kind: 'network' },
     });
 
-    // The user read the chat again and it still does not hold the message.
+    // Reading the chat again without the message does not show that it was refused either.
     await session.open('t1', true);
-    expect(session.getSnapshot()).toMatchObject({ messages: reloaded, unsentText: 'hi', maybeSent: false });
+    expect(session.getSnapshot()).toMatchObject({
+      messages: [...reloaded, { kind: 'user', text: 'hi' }],
+      unsentText: null,
+      maybeSent: true,
+      error: { kind: 'network' },
+    });
+
+    // It arrived late.
+    ai.threads.getMessages.mockResolvedValue([user]);
+    await session.open('t1', true);
+    expect(session.getSnapshot()).toMatchObject({ messages: [user], unsentText: null, maybeSent: false, error: null });
     expect(ai.chat.send).toHaveBeenCalledTimes(1);
   });
 
@@ -142,18 +152,19 @@ describe('ChatSession', () => {
     expect(ai.chat.send).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the lost text when the chat cannot be read again at once', async () => {
+  it('keeps a lost message on screen when the chat cannot be read again', async () => {
     const { ai, session, settled } = setup();
     ai.chat.send.mockImplementation(events(thread, lost()));
     ai.chat.findActiveRun.mockRejectedValueOnce(lost());
     session.send('hi');
     await settled();
     ai.threads.getMessages.mockRejectedValueOnce(lost()).mockResolvedValue([]);
+    const unchecked = { messages: [{ kind: 'user', text: 'hi' }], unsentText: null, maybeSent: true, error: { kind: 'network' } };
 
     await session.open('t1', true);
-    expect(session.getSnapshot()).toMatchObject({ unsentText: null, error: { kind: 'network' } });
+    expect(session.getSnapshot()).toMatchObject(unchecked);
     await session.open('t1', true);
-    expect(session.getSnapshot()).toMatchObject({ unsentText: 'hi' });
+    expect(session.getSnapshot()).toMatchObject(unchecked);
   });
 
   it('gives each unchecked message its own place', async () => {

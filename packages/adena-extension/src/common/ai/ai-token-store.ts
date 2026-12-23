@@ -26,6 +26,8 @@ export const aiTokenStore: TokenStore = {
   delete: async (key) => {
     await chrome.storage.session.remove(TOKEN_PREFIX + key);
   },
+  // Every extension page has its own client of this store, so the lock spans the pages.
+  exclusive: (key, task) => navigator.locks.request(TOKEN_PREFIX + key, task),
 };
 
 export const clearAiTokens = async (): Promise<void> => {

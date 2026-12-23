@@ -159,10 +159,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       return signer.transactionService.signArbitraryDoc(account.id, content);
     }
     if (!deviceLoginRef.current) {
-      // The stored token expired or was refused; without it the sign-in button shows again.
-      const key = identityKey(identity);
-      await aiTokenStore.delete(key);
-      queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, key, 'login'] });
+      // An expired or refused token is gone by now, so the sign-in button shows again.
+      queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, identityKey(identity), 'login'] });
       throw new DeviceLoginRequiredError();
     }
     const transport = await AdenaLedgerConnector.openConnected();
