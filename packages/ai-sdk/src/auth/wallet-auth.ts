@@ -82,6 +82,13 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
   const generations = new Map<string, number>();
   let globalGeneration = 0;
   const generationOf = (key: string): number => globalGeneration + (generations.get(key) ?? 0);
+  // One account's logins store in turn, so a cancelled one cannot undo a newer one.
+  const writes = new Map<string, Promise<void>>();
+  const write = (key: string, task: () => Promise<void>): Promise<void> => {
+    const next = (writes.get(key) ?? Promise.resolve()).then(task);
+    writes.set(key, next.catch(() => undefined));
+    return next;
+  };
 
   const assertGeneration = (key: string, generation: number): void => {
     if (generationOf(key) !== generation) {
@@ -135,12 +142,14 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     ) {
       throw invalid('The sign-in response is malformed');
     }
-    assertSignedIn();
-    await tokenStore.set(key, { accessToken, expiresAt: now() + expiresIn * 1000 });
-    if (generationOf(key) !== generation) {
-      await tokenStore.delete(key);
+    await write(key, async () => {
       assertSignedIn();
-    }
+      await tokenStore.set(key, { accessToken, expiresAt: now() + expiresIn * 1000 });
+      if (generationOf(key) === generation) return;
+      // Another client of the same store may have written meanwhile.
+      if ((await tokenStore.get(key))?.accessToken === accessToken) await tokenStore.delete(key);
+    });
+    assertSignedIn();
     return accessToken;
   };
 
@@ -154,6 +163,8 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     const pending = logins.get(key);
     if (pending) return pending;
 
+    // A cancelled login's token is not to be read while it is being removed.
+    await writes.get(key);
     const stored = await tokenStore.get(key);
     assertGeneration(key, generation);
     if (stored && stored.accessToken !== rejected && stored.expiresAt - EXPIRY_MARGIN_MS > now()) {
