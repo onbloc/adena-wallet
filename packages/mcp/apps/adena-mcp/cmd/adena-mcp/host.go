@@ -292,7 +292,25 @@ func binaryVersion(ctx context.Context, path string) string {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, path, "version").Output()
+	// A file, because the protected Windows server may not create pipes.
+	file, err := os.CreateTemp("", "adena-host-version-*")
+	if err != nil {
+		return ""
+	}
+
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+
+	cmd := exec.CommandContext(ctx, path, "version")
+	cmd.Stdout = file
+
+	if runErr := cmd.Run(); runErr != nil {
+		return ""
+	}
+
+	out, err := os.ReadFile(file.Name())
 	if err != nil {
 		return ""
 	}

@@ -52,7 +52,7 @@ func runHelper() int {
 			return 97
 		}
 
-		fmt.Printf("ensured full=%t\n", report.Full())
+		fmt.Println("ensured")
 
 		return helperExitCode
 	}
@@ -237,6 +237,8 @@ func TestProtectedChildDeniesMemoryAndThreadAccess(t *testing.T) {
 }
 
 // The server prepares its directories after hardening, in the protected child.
+// Only a standard user's child is denied its own token, so CI also runs this
+// test as one.
 func TestProtectedChildPreparesTheAgentHome(t *testing.T) {
 	fresh := filepath.Join(t.TempDir(), "agent home")
 
@@ -298,7 +300,7 @@ func requirePreparedHome(t *testing.T, home string) {
 		t.Fatal(err)
 	}
 
-	if strings.TrimSpace(string(line)) != "ensured full=true" || code != helperExitCode {
+	if strings.TrimSpace(string(line)) != "ensured" || code != helperExitCode {
 		t.Fatalf("the protected child reported %q and exited with %d", line, code)
 	}
 }

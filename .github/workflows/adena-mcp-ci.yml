@@ -51,6 +51,40 @@ jobs:
             go test -race ./...
           fi
 
+      # The runner is an administrator, whose processes keep access to their own
+      # token; the protected server of a standard user does not.
+      - name: Test as a standard user
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = 'C:\standard-user'
+          New-Item -ItemType Directory $dir | Out-Null
+          go test -c -o "$dir\agentpath.test.exe" ./pkg/agentpath
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -c -o "$dir\hardening.test.exe" ./apps/adena-mcp/internal/hardening
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+          New-LocalUser standard -Password $password | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member standard
+          icacls $dir /grant 'standard:(OI)(CI)F' | Out-Null
+          # One process per hardening test: hardening stays on once applied.
+          Set-Content "$dir\run.cmd" @"
+          @echo off
+          set TEMP=$dir
+          set TMP=$dir
+          set failed=0
+          agentpath.test.exe -test.v || set failed=1
+          hardening.test.exe -test.v -test.run=TestApply || set failed=1
+          hardening.test.exe -test.v -test.run=TestProtectedChildDenies || set failed=1
+          hardening.test.exe -test.v -test.run=TestProtectedChildPrepares || set failed=1
+          exit %failed%
+          "@
+          $process = Start-Process cmd.exe "/c $dir\run.cmd" -WorkingDirectory $dir -Wait -PassThru `
+            -Credential ([pscredential]::new('standard', $password)) `
+            -RedirectStandardOutput "$dir\out.log" -RedirectStandardError "$dir\err.log"
+          Get-Content "$dir\out.log", "$dir\err.log"
+          exit $process.ExitCode
+
       - name: Build binaries
         run: go build ./apps/...
 

@@ -17,38 +17,36 @@ jobs:
       - shell: pwsh
         run: |
           $d = 'C:\diag'; New-Item -ItemType Directory $d | Out-Null
-          icacls $d /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
-          Push-Location packages/mcp; go build -o "$d\diag.exe" ./apps/adena-mcp/cmd/diag1028; Pop-Location
-          Push-Location $d
-          npm pack @adena-wallet/mcp-win32-x64@0.1.0 --silent; tar -xzf (Get-ChildItem *.tgz).Name
+          Push-Location packages/mcp
+          foreach ($v in '0.1.0','0.2.0') { foreach ($b in 'adena-mcp','adena-agent-host') { go build -ldflags "-X main.version=$v" -o "$d\$v\$b.exe" "./apps/$b/cmd/$b" } }
           Pop-Location
-          $exe = (Get-ChildItem "$d\package" -Recurse -Filter adena-mcp.exe).FullName
-          $pw = 'D1ag!' + [guid]::NewGuid().ToString('N')
-          New-LocalUser diaguser -Password (ConvertTo-SecureString $pw -AsPlainText -Force) | Out-Null
+          $pw = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+          New-LocalUser diaguser -Password $pw | Out-Null
           Add-LocalGroupMember -SID S-1-5-32-545 -Member diaguser
-          $cred = [pscredential]::new('diaguser', (ConvertTo-SecureString $pw -AsPlainText -Force))
+          icacls $d /grant 'diaguser:(OI)(CI)F' | Out-Null
+          Set-Content "$d\init.json" '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}'
           Set-Content "$d\run.cmd" @"
           @echo off
           whoami
-          C:\diag\diag.exe plain %1
-          C:\diag\diag.exe protected %1
-          set ADENA_AGENT_HOME=%1\published
-          echo --- published 0.1.0
-          "$exe" < nul
+          set TEMP=C:\diag
+          set TMP=C:\diag
+          set "ADENA_AGENT_HOME=C:\diag\agent home"
+          echo --- install 0.1.0
+          0.1.0\adena-agent-host.exe install -copy -detect=false 2>&1
+          echo --- start 0.1.0 same version
+          0.1.0\adena-mcp.exe < init.json 2>&1
           echo exit %errorlevel%
-          set ADENA_MCP_PROTECTED_CHILD=1
-          set ADENA_AGENT_HOME=%1\published2
-          echo --- published 0.1.0, relaunch skipped
-          "$exe" < nul
+          dir /b "%ADENA_AGENT_HOME%\bin"
+          echo --- start 0.2.0 upgrades
+          0.2.0\adena-mcp.exe < init.json 2>&1
           echo exit %errorlevel%
+          "%ADENA_AGENT_HOME%\bin\adena-agent-host.exe" version
+          echo --- start 0.1.0 must not downgrade
+          0.1.0\adena-mcp.exe < init.json 2>&1
+          "%ADENA_AGENT_HOME%\bin\adena-agent-host.exe" version
+          icacls "%ADENA_AGENT_HOME%" /t
           "@
-          New-Item -ItemType Directory "$d\admin","$d\std" | Out-Null
-          icacls "$d\std" /grant 'diaguser:(OI)(CI)F' | Out-Null
-          foreach ($who in 'admin','std') {
-            Write-Host "===== $who"
-            $a = @{ FilePath='cmd.exe'; ArgumentList="/c C:\diag\run.cmd C:\diag\$who"; WorkingDirectory=$d; Wait=$true; RedirectStandardOutput="$d\$who.out"; RedirectStandardError="$d\$who.err" }
-            if ($who -eq 'std') { $a.Credential = $cred }
-            Start-Process @a
-            Get-Content "$d\$who.out","$d\$who.err"
-          }
+          Start-Process cmd.exe "/c $d\run.cmd" -WorkingDirectory $d -Wait -LoadUserProfile -Credential ([pscredential]::new('diaguser', $pw)) -RedirectStandardOutput "$d\out" -RedirectStandardError "$d\err"
+          Write-Host "===== std"
+          Get-Content "$d\out","$d\err"
           exit 0
