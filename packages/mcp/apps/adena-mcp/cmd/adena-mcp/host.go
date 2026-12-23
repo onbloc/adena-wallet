@@ -313,7 +313,7 @@ func binaryVersion(ctx context.Context, path string) (string, error) {
 	cmd.Stdout = file
 
 	if runErr := cmd.Run(); runErr != nil {
-		return "", nil //nolint:nilerr // a host that does not run is replaced
+		return "", nil
 	}
 
 	out, err := os.ReadFile(file.Name())
