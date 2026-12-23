@@ -24,7 +24,8 @@ jobs:
           Pop-Location
           $exe = (Get-ChildItem "$d\package" -Recurse -Filter adena-mcp.exe).FullName
           $pw = 'D1ag!' + [guid]::NewGuid().ToString('N')
-          net user diaguser $pw /add | Out-Null
+          New-LocalUser diaguser -Password (ConvertTo-SecureString $pw -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member diaguser
           $cred = [pscredential]::new('diaguser', (ConvertTo-SecureString $pw -AsPlainText -Force))
           Set-Content "$d\run.cmd" @"
           @echo off
