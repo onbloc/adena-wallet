@@ -118,7 +118,12 @@ func (h hostInstaller) Sync(ctx context.Context, log *slog.Logger) {
 // upgrade replaces target with the bundled host when this release is newer,
 // or when this qa or rc build differs from it.
 func (h hostInstaller) upgrade(ctx context.Context, target string) (bool, error) {
-	if !shouldReplaceHost(version, binaryVersion(ctx, target)) {
+	installed, err := binaryVersion(ctx, target)
+	if err != nil {
+		return false, err
+	}
+
+	if !shouldReplaceHost(version, installed) {
 		return false, nil
 	}
 
@@ -288,16 +293,39 @@ func samePath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-func binaryVersion(ctx context.Context, path string) string {
+// binaryVersion is empty for a host that does not run or report a version.
+func binaryVersion(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, path, "version").Output()
+	// A file, because the protected Windows server may not create pipes.
+	file, err := os.CreateTemp("", "adena-host-version-*")
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read the installed host version: %w", err)
 	}
 
-	return strings.TrimSpace(string(out))
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
+
+	cmd := exec.CommandContext(ctx, path, "version")
+	cmd.Stdout = file
+
+	if runErr := cmd.Run(); runErr != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("read the installed host version: %w", ctx.Err())
+		}
+
+		return "", nil
+	}
+
+	out, err := os.ReadFile(file.Name())
+	if err != nil {
+		return "", fmt.Errorf("read the installed host version: %w", err)
+	}
+
+	return strings.TrimSpace(string(out)), nil
 }
 
 // shouldReplaceHost keeps a qa or rc server and its host from the same build,

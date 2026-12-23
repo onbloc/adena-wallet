@@ -96,6 +96,101 @@ func TestEnsureDirRemovesEntriesAnotherAccountOwns(t *testing.T) {
 	}
 }
 
+func TestEnsureDirTakesOverADirectoryAnotherAccountOwns(t *testing.T) {
+	enableRestorePrivilege(t)
+
+	dir := filepath.Join(t.TempDir(), "agent")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if setErr := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil); setErr != nil {
+		t.Skipf("cannot assign another owner here: %v", setErr)
+	}
+
+	if ensureErr := EnsureDir(dir); ensureErr != nil {
+		t.Fatal(ensureErr)
+	}
+
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	owner, err := ownerOf(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !owner.Equals(user.User.Sid) {
+		t.Fatalf("the directory is still owned by %s", owner)
+	}
+
+	if private, err := hasPrivateDACL(dir, user.User.Sid); err != nil || !private {
+		t.Fatalf("the directory is open to other accounts: %v", err)
+	}
+}
+
+// Entries that were there before may carry access the old parent granted.
+func TestEnsureDirClosesExistingEntriesToOthers(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "agent")
+	sub := filepath.Join(dir, "bin")
+
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// *S-1-5-32-545 is BUILTIN\Users.
+	if out, err := exec.Command("icacls", dir, "/grant", "*S-1-5-32-545:(OI)(CI)F").CombinedOutput(); err != nil {
+		t.Fatalf("open the directory to other users: %v %s", err, out)
+	}
+
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join(sub, "host")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if private, privateErr := hasPrivateDACL(file, user.User.Sid); privateErr != nil || private {
+		t.Fatalf("the file must start open to other users: private=%t %v", private, privateErr)
+	}
+
+	if err := EnsureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	created := filepath.Join(sub, "created")
+	if err := os.WriteFile(created, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{dir, sub, file, created} {
+		if private, err := hasPrivateDACL(path, user.User.Sid); err != nil || !private {
+			t.Errorf("%s is open to other accounts: %v", path, err)
+		}
+	}
+
+	if content, err := os.ReadFile(file); err != nil || string(content) != "x" {
+		t.Fatalf("an own file is not readable anymore: %q %v", content, err)
+	}
+}
+
 func enableRestorePrivilege(t *testing.T) {
 	t.Helper()
 

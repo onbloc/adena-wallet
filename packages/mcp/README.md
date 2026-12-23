@@ -281,7 +281,8 @@ Unix domain sockets the two use.
   supported, because the extension id cannot be computed from the path there.
 - The agent home gets a protected ACL that grants access to the current user
   and SYSTEM only, in place of permission bits. Its socket and `sessions.json`
-  inherit it, wherever `ADENA_AGENT_HOME` points. A directory owned by another
+  inherit it, wherever `ADENA_AGENT_HOME` points, and entries already there
+  that are open to anyone else are closed the same way. A directory owned by another
   account is taken over first, because an owner can always rewrite the ACL;
   if that is not possible, adena-mcp refuses to use it. The host's `bin`
   directory gets the same treatment. Anything inside the home that another
