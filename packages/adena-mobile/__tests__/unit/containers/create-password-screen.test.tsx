@@ -1,6 +1,9 @@
+import { QueryClient } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
+import { SettingsScreen } from '../../../src/containers/main/settings-screen';
 import { CreatePasswordScreen } from '../../../src/containers/onboarding/create-password-screen';
+import { queryKeys } from '../../../src/queries/query-keys';
 import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { useOnboardingStore } from '../../../src/stores/onboarding.store';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
@@ -118,6 +121,21 @@ describe('CreatePasswordScreen', () => {
     await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(true);
     expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(true);
     expect(toastMessage()).toBeUndefined();
+  });
+
+  it('shows App access as on in Settings opened right after onboarding', async () => {
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC });
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, gcTime: Infinity } } });
+    const { env, unmount } = await renderScreen(CreatePasswordScreen, { client });
+
+    await waitFor(() => expect(client.getQueryData(queryKeys.biometric())).toMatchObject({ enabled: false }));
+    await fill(TEST_PASSWORD, TEST_PASSWORD);
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    await unmount();
+
+    await renderScreen(SettingsScreen, { env, client });
+    await fireEvent.press(await screen.findByRole('button', { name: /Face ID/ }));
+    expect(await screen.findByRole('switch', { name: 'App access' })).toBeChecked();
   });
 
   it('keeps App access on and says transactions are off when the transactions prompt is cancelled', async () => {

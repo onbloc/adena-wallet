@@ -1,4 +1,5 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useRef, useState } from 'react';
 
 import { BackupCompletePage, CreatePasswordPage, PasswordStrengthView } from '../../../components/pages';
@@ -7,6 +8,7 @@ import { AppErrorCode, isAppError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { cloudProviderName } from '../../../presenters/cloud-backup.presenter';
+import { queryKeys } from '../../../queries/query-keys';
 import { useBiometricStatusQuery } from '../../../queries/wallet.queries';
 import { evaluatePassword, findPasswordIssue, PASSWORD_ISSUE_MESSAGE, PasswordIssue, PasswordStrength } from '../../../security/password-policy';
 import { ENABLE_BIOMETRICS_PROMPT } from '../../../services/wallet.service';
@@ -24,6 +26,7 @@ export const BACKUP_COMPLETE_MS = 2_500;
 
 export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'CreatePassword'>): ReactElement => {
   const { walletService, cloudBackupService, backupReminder } = useContainer();
+  const queryClient = useQueryClient();
   const mnemonic = useOnboardingStore(state => state.mnemonic);
   const ledger = useOnboardingStore(state => state.ledger);
   const restoreBackup = useOnboardingStore(state => state.restoreBackup);
@@ -131,6 +134,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
 
       label = getBiometryLabel(kind) ?? 'Biometrics';
       await walletService.enableBiometricUnlock(password, ENABLE_BIOMETRICS_PROMPT);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
     }
     catch (error) {
       // Android asks to confirm; declining after skipping the protect step is a choice, not a failure.
