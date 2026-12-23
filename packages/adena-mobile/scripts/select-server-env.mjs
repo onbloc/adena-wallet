@@ -3,7 +3,7 @@
 // Usage: node scripts/select-server-env.mjs refs/tags/adena-wallet/mobile-v1.0.0-qa.1
 import { readFileSync, writeFileSync } from 'node:fs';
 
-// Same tag rule as scripts/check-mobile-tag.sh; the label follows Extension QA/RC Build.
+// Same tag rule as scripts/check-mobile-tag.sh; the label follows [Extension] QA/RC Build.
 const TAG = /^refs\/tags\/adena-wallet\/mobile-v\d+\.\d+\.\d+-(qa|rc)\.[0-9A-Za-z]([0-9A-Za-z.-]*[0-9A-Za-z])?$/;
 const ENV_BY_TYPE = { qa: 'dev', rc: 'prd' };
 

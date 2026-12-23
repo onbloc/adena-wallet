@@ -1,4 +1,4 @@
-name: adena-mcp Release
+name: '[MCP] Release'
 
 # Promotes an rc: publishes the X.Y.Z of the named rc tag, rebuilt from its
 # commit, as dist-tag latest, then pins main to the newest release. The rc's

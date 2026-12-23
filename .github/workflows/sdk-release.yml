@@ -1,4 +1,4 @@
-name: SDK Release
+name: '[SDK] Release'
 
 # Promotes an rc: publishes the X.Y.Z of the named rc tag of @adena-wallet/sdk,
 # repacked from the rc on npm with only its version changed, as dist-tag

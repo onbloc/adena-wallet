@@ -159,7 +159,7 @@ test('a pin commit may change only the pin files', () => {
   assert.ok(onlyPinFiles(PIN_PATHS));
   assert.ok(!onlyPinFiles([]));
   assert.ok(!onlyPinFiles(['packages/mcp/plugin/.mcp.json', 'packages/mcp/scripts/release.mjs']));
-  assert.ok(!onlyPinFiles(['.github/workflows/mcp-tag.yml']));
+  assert.ok(!onlyPinFiles(['.github/workflows/mcp-rc.yml']));
 });
 
 test('an rc reaches the version main pins but has not released', () => {

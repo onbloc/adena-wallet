@@ -1,6 +1,6 @@
-name: Extension Build And Publish
+name: '[Extension] Build And Upload (reusable)'
 
-# Called by extension-tag.yml (qa, rc) and extension-release.yml (release).
+# Called by extension-qa.yml, extension-rc.yml and extension-release.yml.
 # Tests and builds both browsers at the run's own commit, then tags it, uploads
 # to S3, posts to Slack and, for rc and release, makes the GitHub release with
 # both binaries. It never checks out another commit, so no code from outside the

@@ -1,0 +1,34 @@
+name: '[Mobile] RC Build'
+
+# Uploads adena-mobile to TestFlight and the Play internal testing track, built
+# for the prd servers. Runs only from an adena-wallet/mobile-vX.Y.Z-rc.<label> tag.
+# Setup and secrets: packages/adena-mobile/README.md, "QA/RC uploads".
+on:
+  push:
+    tags:
+      # Exact X.Y.Z, so a label such as qa.x-rc.1 starts only one channel.
+      - 'adena-wallet/mobile-v[0-9]+.[0-9]+.[0-9]+-rc.*'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which store to upload to
+        type: choice
+        default: both
+        options:
+          - both
+          - ios
+          - android
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/_mobile-build.yml
+    with:
+      channel: rc
+      platform: ${{ inputs.platform || 'both' }}
+    secrets: inherit

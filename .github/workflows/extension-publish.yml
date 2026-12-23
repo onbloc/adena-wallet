@@ -1,4 +1,4 @@
-name: Submit To Stores
+name: '[Extension] Publish'
 
 # Submits a release tag to the Chrome Web Store and addons.mozilla.org (listed)
 # for review. Manual only: a store submission cannot be taken back, so it is

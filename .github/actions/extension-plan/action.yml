@@ -1,0 +1,48 @@
+name: Plan an extension build
+description: Checks a qa or rc build of the checked-out commit and prints its tag
+
+inputs:
+  channel:
+    description: qa or rc
+    required: true
+  label:
+    description: Text after <channel>. in the tag
+    required: true
+
+outputs:
+  tag:
+    description: Full tag, e.g. adena-wallet/extension-v1.24.0-rc.1
+    value: ${{ steps.plan.outputs.tag }}
+
+runs:
+  using: composite
+  steps:
+    # Dispatch inputs reach the shell only through env.
+    - name: Plan the tag
+      id: plan
+      shell: bash
+      env:
+        TYPE: ${{ inputs.channel }}
+        LABEL: ${{ inputs.label }}
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        if ! [[ "$LABEL" =~ ^[0-9A-Za-z]([0-9A-Za-z.-]*[0-9A-Za-z])?$ ]] || [[ "$LABEL" == *..* ]]; then
+          echo "::error::label '$LABEL' may hold only letters, digits, '.' and '-', and must start and end with a letter or digit"
+          exit 1
+        fi
+        version=$(jq -r .version package.json)
+        # Legacy vX.Y.Z tags count too; v1.23.1 was released before the rename.
+        for released in "adena-wallet/extension-v$version" "v$version"; do
+          if gh api "repos/$REPO/git/ref/tags/$released" > /dev/null 2>&1; then
+            echo "::error::$version is already released as $released; run [Extension] Version Bump first (patch by default)"
+            exit 1
+          fi
+        done
+        tag="adena-wallet/extension-v$version-$TYPE.$LABEL"
+        if gh api "repos/$REPO/git/ref/tags/$tag" > /dev/null 2>&1; then
+          echo "::error::$tag already exists; use another label"
+          exit 1
+        fi
+        echo "$tag"
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"

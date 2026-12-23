@@ -1,26 +1,23 @@
-name: Mobile QA/RC Build
+name: '[Mobile] Build And Upload (reusable)'
 
-# Uploads adena-mobile to TestFlight and the Play internal testing track.
-# Runs only from a QA/RC tag (adena-wallet/mobile-vX.Y.Z-<qa|rc>.<label>);
-# scripts/check-mobile-tag.sh enforces it and the STORE_SUBMITTERS /
-# STORE_SUBMITTER_TEAM allow-list in every upload attempt. qa builds use the
-# dev push/relay servers and rc builds the prd ones (scripts/select-server-env.mjs).
+# Called by mobile-qa.yml and mobile-rc.yml. Uploads adena-mobile to TestFlight
+# and the Play internal testing track. Runs only from the channel's tag
+# (adena-wallet/mobile-vX.Y.Z-<qa|rc>.<label>); scripts/check-mobile-tag.sh
+# enforces it and the STORE_SUBMITTERS / STORE_SUBMITTER_TEAM allow-list in every
+# upload attempt. qa builds use the dev push/relay servers and rc builds the prd
+# ones (scripts/select-server-env.mjs).
 # Setup and secrets: packages/adena-mobile/README.md, "QA/RC uploads".
 on:
-  push:
-    tags:
-      - adena-wallet/mobile-v*-qa.*
-      - adena-wallet/mobile-v*-rc.*
-  workflow_dispatch:
+  workflow_call:
     inputs:
+      channel:
+        description: qa or rc
+        type: string
+        required: true
       platform:
-        description: Which store to upload to
-        type: choice
-        default: both
-        options:
-          - both
-          - ios
-          - android
+        description: both, ios or android
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -30,22 +27,27 @@ jobs:
   # authorization runs in each upload job instead, and each adds its own run_attempt.
   build-number:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read # the run's creation time
     outputs:
       base: ${{ steps.base.outputs.value }}
     steps:
+      # Minutes, not run_number: that counts per workflow file, and qa and rc
+      # share one build number sequence in the stores.
       - name: Compute build number base
         id: base
         env:
-          OFFSET: ${{ vars.MOBILE_BUILD_NUMBER_OFFSET || '100' }}
-          RUN_NUMBER: ${{ github.run_number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          value=$(( OFFSET + RUN_NUMBER * 10 ))
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          minutes=$(( $(date -u -d "$created" +%s) / 60 ))
+          value=$(( minutes * 10 ))
           echo "build number base $value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
 
   ios:
     needs: build-number
-    if: inputs.platform == 'both' || inputs.platform == 'ios' || github.event_name == 'push'
+    if: inputs.platform == 'both' || inputs.platform == 'ios'
     # The project is built with Xcode 27 (see ios/Podfile); macos-latest still defaults to Xcode 26.
     runs-on: xcode-27
     timeout-minutes: 90
@@ -67,6 +69,7 @@ jobs:
         env:
           ACTOR: ${{ github.triggering_actor }}
           REF: ${{ github.ref }}
+          CHANNEL: ${{ inputs.channel }}
           ORG: ${{ github.repository_owner }}
           SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
           TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
@@ -148,7 +151,7 @@ jobs:
 
   android:
     needs: build-number
-    if: inputs.platform == 'both' || inputs.platform == 'android' || github.event_name == 'push'
+    if: inputs.platform == 'both' || inputs.platform == 'android'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: mobile-release
@@ -169,6 +172,7 @@ jobs:
         env:
           ACTOR: ${{ github.triggering_actor }}
           REF: ${{ github.ref }}
+          CHANNEL: ${{ inputs.channel }}
           ORG: ${{ github.repository_owner }}
           SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
           TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
