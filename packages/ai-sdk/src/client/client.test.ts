@@ -385,6 +385,43 @@ describe('AI service client over HTTP', () => {
     expect(await ai.getRunLimits(identity)).toEqual({ unlimited: true });
     await expect(ai.getRunLimits(identity)).rejects.toMatchObject({ kind: 'invalid_response' });
   });
+
+  it('reads suggestions, keeps unknown kinds and leaves out broken cards', async () => {
+    const card = { kind: 'send', icon: 'send', title: 'Send', reason: 'Often', prompt: 'Send 1 GNOT' };
+    const later = { ...card, kind: 'lottery', icon: 'dice' };
+    routes['GET /me/prompt-suggestions?locale=en'] = [
+      json({ items: [card, { ...card, prompt: ' ' }, null, { ...later, extra: 1 }], ad: { title: 'x' } }),
+      json({ items: Array.from({ length: 7 }, () => card), ad: null }),
+      json({ items: [], ad: null }),
+      json({ ad: null }),
+    ];
+    expect(await ai.getPromptSuggestions(identity, 'en')).toEqual([card, later]);
+    expect(await ai.getPromptSuggestions(identity, 'en')).toHaveLength(5);
+    expect(await ai.getPromptSuggestions(identity, 'en')).toEqual([]);
+    await expect(ai.getPromptSuggestions(identity, 'en')).rejects.toMatchObject({ kind: 'invalid_response' });
+    expect(calls[calls.length - 1].headers.authorization).toBe('Bearer token');
+  });
+
+  it('reports how a proposal ended', async () => {
+    const path = `/session-reviews/thread-1/${artifact.id}`;
+    routes[`PUT ${path}`] = [json({}), json({}), json({}), json({}), json({}, 409), json({}, 404), json({}, 503)];
+    const proposal = { threadId: 'thread-1', proposalId: artifact.id };
+    const txHash = 'AB'.repeat(32);
+    await ai.reportProposalResult(identity, proposal, { status: 'rejected' });
+    await ai.reportProposalResult(identity, proposal, { status: 'confirmed', txHash });
+    await ai.reportProposalResult(identity, proposal, { status: 'failed' });
+    await ai.reportProposalResult(identity, proposal, { status: 'failed', txHash });
+    expect(calls.filter(({ method }) => method === 'PUT').map(({ body }) => body)).toEqual([
+      { status: 'rejected' },
+      { status: 'confirmed', tx_hash: txHash },
+      { status: 'failed' },
+      { status: 'failed', tx_hash: txHash },
+    ]);
+    for (const status of [409, 404, 503]) {
+      await expect(ai.reportProposalResult(identity, proposal, { status: 'rejected' }))
+        .rejects.toMatchObject({ status });
+    }
+  });
 });
 
 describe('client setup', () => {

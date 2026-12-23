@@ -1,7 +1,7 @@
 import { AiSuggestion } from '@common/ai/suggestions';
 import { OfflineBanner } from '@components/atoms';
 import { AiComposer } from '@components/pages/ai/ai-composer';
-import { AiIconName } from '@components/pages/ai/ai-icons';
+import { suggestionIcon } from '@components/pages/ai/ai-icons';
 import { AiLayout } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiPortfolio } from '@components/pages/ai/ai-portfolio';
@@ -12,7 +12,6 @@ import { useAi } from '@hooks/ai/use-ai';
 import { useAiResume } from '@hooks/ai/use-ai-resume';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
 import { useAiSuggestions } from '@hooks/ai/use-ai-suggestions';
-import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useNetwork } from '@hooks/use-network';
 import { useHomeLifecycle } from '@hooks/wallet/use-home-lifecycle';
@@ -23,12 +22,6 @@ import React, { ReactElement, useRef, useState } from 'react';
 import { generatePath, useNavigate } from 'react-router';
 import styled from 'styled-components';
 
-const SUGGESTION_ICONS: Record<AiSuggestion['kind'], AiIconName> = {
-  send: 'send',
-  swap: 'swap',
-  price: 'chart',
-  deposit: 'deposit',
-};
 const MAX_SUGGESTIONS = 5;
 const MAX_SUGGESTIONS_WITH_RESUME = 3;
 
@@ -39,13 +32,16 @@ export const AiHome = (): ReactElement => {
   const { account, login, setMode } = useAi();
   const { currentNetwork } = useNetwork();
   const portfolio = useMainPortfolio();
-  const gnot = useGnotQuote(portfolio);
-  const suggestions = useAiSuggestions(portfolio, gnot);
   const resume = useAiResume(account);
   const limits = useAiRunLimits(account);
   const [text, setText] = useState('');
   const outOfRuns = isOutOfRuns(limits);
   const canChat = account !== null && login === 'ready' && !outOfRuns;
+  const suggestions = useAiSuggestions(account, {
+    portfolio,
+    canChat,
+    max: resume ? MAX_SUGGESTIONS_WITH_RESUME : MAX_SUGGESTIONS,
+  });
 
   const openChat = (state: RouteParams[RoutePath.AiChat], threadId?: string): void => {
     navigatePath(generatePath(RoutePath.AiChat, { threadId }), { state });
@@ -64,18 +60,13 @@ export const AiHome = (): ReactElement => {
 
   const onClickSuggestion = (suggestion: AiSuggestion): void => {
     if (suggestion.kind !== 'deposit') {
-      startChat(suggestion.message, suggestion.kind === 'price');
+      startChat(suggestion.prompt, suggestion.showPrice);
       return;
     }
     if (!account) return;
     account.session.startNew();
     openChat({ deposit: { chain: suggestion.chain, symbols: suggestion.symbols } });
   };
-
-  const shownSuggestions = suggestions
-    // The wallet answers a deposit by itself; the rest needs the service.
-    .filter(({ kind }) => canChat || (kind === 'deposit' && account !== null))
-    .slice(0, resume ? MAX_SUGGESTIONS_WITH_RESUME : MAX_SUGGESTIONS);
 
   return (
     <AiLayout networkName={currentNetwork.networkName}>
@@ -116,12 +107,12 @@ export const AiHome = (): ReactElement => {
                 </Composer>
               )}
         </AiLoginGate>
-        {shownSuggestions.length > 0 && (
+        {suggestions.length > 0 && (
           <Suggestions aria-label='Suggested for this wallet'>
-            {shownSuggestions.map(suggestion => (
+            {suggestions.map((suggestion, index) => (
               <AiRow
-                key={suggestion.title}
-                icon={SUGGESTION_ICONS[suggestion.kind]}
+                key={index}
+                icon={suggestionIcon(suggestion.icon)}
                 title={suggestion.title}
                 description={suggestion.description}
                 onClick={(): void => onClickSuggestion(suggestion)}

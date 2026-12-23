@@ -1,9 +1,9 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { toHexHash } from '@common/utils/hash-utils';
 import { TransactionInfo } from '@types';
 
 import type { AiActivity } from './ai-activity';
-import { countGnotSends } from './suggestions';
 
 export interface RecipientCheck {
   address: string;
@@ -23,6 +23,24 @@ export interface RecipientHistory {
   /** These are all transactions the account ever made. */
   complete: boolean;
 }
+
+/**
+ * Only the account's own successful GNOT sends count. Token transfers come from
+ * events any realm can emit, so they could plant a look-alike address here.
+ */
+const countGnotSends = (transactions: TransactionInfo[], owner: string): Map<string, number> => {
+  const counts = new Map<string, number>();
+  for (const { type, typeName, status, amount, isTokenTransfer, originFrom, originTo } of transactions) {
+    if (
+      type !== 'TRANSFER' || typeName !== 'Send' || status !== 'SUCCESS' || amount.denom !== GNOT_TOKEN.denom
+      || isTokenTransfer || originFrom !== owner || !originTo || originTo === owner
+    ) {
+      continue;
+    }
+    counts.set(originTo, (counts.get(originTo) ?? 0) + 1);
+  }
+  return counts;
+};
 
 /** What the wallet knows about each address a proposal sends to. */
 export const checkRecipients = (

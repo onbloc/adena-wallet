@@ -30,6 +30,7 @@ for await (const event of ai.chat.send(identity, { text: 'What is my balance?' }
 
 - `ai.chat`: `send`, `resume`, `cancel`
 - `ai.threads`: `list`, `getMessages`, `rename`, `delete`
+- `ai.getPromptSuggestions`, `ai.reportProposalResult`
 - `ai.getRunLimits`, `ai.signIn`, `ai.signOut`, `ai.execute`
 
 A message is never sent twice after a lost response, because an accepted run counts
@@ -52,6 +53,19 @@ not implement.
 | ------ | ------------ |
 | `requestTransaction` | Asks the wallet to approve and send `/bank.MsgSend` and `/vm.m_call` messages |
 
+A successful tool result is a proposal when its own `artifact.kind` is
+`unsigned_transaction`, whatever the tool is called. Fields nested below the artifact, the
+tool's `content` and answer text are never read as one. The tool name only selects the label
+in `proposal.kind`; an unknown tool is a `transaction`. All proposals become the same
+`TransactionRequest`. `request.storageDeposit` is an estimate to show, never a limit to sign.
+
+The artifact carries an integer `schema_version`; without one it is version 1, the only
+version this package reads. Any other version is `invalid` with `unsupported_version`, which
+means that the wallet needs an update. The service must raise the version for every change
+that affects what is signed or what a field means. Within a version it may add optional
+fields to the artifact or its `storage_deposit`: they are dropped. Messages stay exact, so a
+new message field or type is refused.
+
 A `proposal` message only describes a transaction. Call `ai.execute` when the user clicks:
 
 ```ts
@@ -60,12 +74,16 @@ if (message.kind === 'proposal' && message.proposal.status === 'valid') {
     name: 'requestTransaction',
     version: 1,
     params: message.proposal.request,
-  });
+  }, { threadId });
 }
 ```
 
 The handler must check the request again with `parseTransactionRequest` and
 `assertTransactionRequestUsable` where it is received and right before signing.
+
+When a proposal ends as `rejected`, `confirmed` or `failed`, tell the service with
+`ai.reportProposalResult(identity, { threadId, proposalId }, result)`. The handler gets the
+`threadId` in its context.
 
 To add an action, add its definition to the registry and its handler to the wallet.
 

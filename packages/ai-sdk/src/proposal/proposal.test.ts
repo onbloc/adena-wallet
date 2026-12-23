@@ -1,5 +1,15 @@
-import { artifact, callMessage, identity, OTHER, OWNER, sendMessage, toolMessage } from '../testing/fixtures';
+import {
+  artifact,
+  callMessage,
+  identity,
+  OTHER,
+  OWNER,
+  sendMessage,
+  storageDeposit,
+  toolMessage,
+} from '../testing/fixtures';
 import { readProposal } from './read-proposal';
+import { parseTransactionRequest } from './transaction';
 
 const withArtifact = (changes: Record<string, unknown>): unknown => ({
   ...toolMessage,
@@ -12,8 +22,9 @@ const withCall = (changes: Record<string, unknown>): unknown =>
 
 describe('readProposal', () => {
   it('reads an ordered send and call', () => {
-    expect(readProposal(toolMessage, identity)).toEqual({
+    expect(readProposal(toolMessage, identity)).toStrictEqual({
       status: 'valid',
+      kind: 'transaction',
       request: {
         proposalId: artifact.id,
         chainId: 'onyx-1',
@@ -22,6 +33,79 @@ describe('readProposal', () => {
         messages: [sendMessage, callMessage],
       },
     });
+  });
+
+  it.each([
+    ['gnoswap_swap', 'swap'],
+    ['gnoswap_limit', 'limit'],
+    ['gnoswap_dca', 'dca'],
+    ['wrap-gnot', 'wrap'],
+  ])('reads the same request from %s', (name, kind) => {
+    const expected = readProposal(toolMessage, identity);
+    expect(readProposal({ ...toolMessage, name }, identity)).toStrictEqual({ ...expected, kind });
+  });
+
+  it.each(['gnoswap_withdraw', 'constructor', undefined])('labels the tool %s as a transaction', (name) => {
+    expect(readProposal({ ...toolMessage, name }, identity)).toStrictEqual(readProposal(toolMessage, identity));
+  });
+
+  it('checks the messages of an unknown tool like any other', () => {
+    const { artifact: changed } = withSend({ memo: 'x' }) as typeof toolMessage;
+    expect(readProposal({ ...toolMessage, name: 'gnoswap_withdraw', artifact: changed }, identity))
+      .toEqual({ status: 'invalid', reason: 'malformed' });
+  });
+
+  it('reads version 1 like an artifact without a version', () => {
+    expect(readProposal(withArtifact({ schema_version: 1 }), identity))
+      .toStrictEqual(readProposal(toolMessage, identity));
+  });
+
+  it.each([0, 2])('asks for an update on version %s before it reads anything else', (schema_version) => {
+    const later = { kind: 'unsigned_transaction', schema_version, messages: 'new shape' };
+    expect(readProposal({ ...toolMessage, artifact: later }, identity))
+      .toEqual({ status: 'invalid', reason: 'unsupported_version' });
+  });
+
+  it.each([null, '1', 1.5, true])('refuses the version %s', (schema_version) => {
+    expect(readProposal(withArtifact({ schema_version }), identity))
+      .toEqual({ status: 'invalid', reason: 'malformed' });
+  });
+
+  it('drops unknown fields beside the messages', () => {
+    const storage_deposit = { ...storageDeposit, net_ugnot: '1' };
+    expect(readProposal(withArtifact({ storage_deposit, memo: 'x' }), identity))
+      .toStrictEqual(readProposal(withArtifact({ storage_deposit: storageDeposit }), identity));
+  });
+
+  it('carries the storage estimate beside the messages, also when parsed again', () => {
+    const reading = readProposal(withArtifact({ storage_deposit: storageDeposit }), identity);
+    const request = reading?.status === 'valid' ? reading.request : null;
+    expect(request).toMatchObject({
+      storageDeposit: { grossUgnot: '1250000' },
+      messages: [sendMessage, callMessage],
+    });
+    expect(parseTransactionRequest(request)).toStrictEqual(request);
+  });
+
+  it.each([
+    ['null', null],
+    ['another status', { ...storageDeposit, status: 'final' }],
+    ['no recheck', { ...storageDeposit, requires_wallet_recheck: false }],
+    ['a number', { ...storageDeposit, gross_ugnot: 1250000 }],
+    ['a negative amount', { ...storageDeposit, gross_ugnot: '-1' }],
+    ['a decimal amount', { ...storageDeposit, gross_ugnot: '1.5' }],
+    ['a padded amount', { ...storageDeposit, gross_ugnot: '01' }],
+    ['no amount', { ...storageDeposit, gross_ugnot: undefined }],
+    ['a missing field', { status: 'simulated', gross_ugnot: '1' }],
+  ])('refuses a storage estimate with %s', (_, storage_deposit) => {
+    expect(readProposal(withArtifact({ storage_deposit }), identity))
+      .toEqual({ status: 'invalid', reason: 'malformed' });
+  });
+
+  it('refuses an undefined storage estimate in a request', () => {
+    const reading = readProposal(toolMessage, identity);
+    const request = reading?.status === 'valid' ? reading.request : null;
+    expect(() => parseTransactionRequest({ ...request, storageDeposit: undefined })).toThrow();
   });
 
   it('does not need the display summary', () => {
@@ -35,8 +119,14 @@ describe('readProposal', () => {
 
   it.each([
     ['an AI message', { type: 'ai', content: 'CONFIRM', artifact }],
-    ['another tool', { ...toolMessage, name: 'gno_read' }],
+    ['another tool', { ...toolMessage, name: 'gno_read', artifact: { ...artifact, kind: 'source' } }],
     ['a failed tool', { ...toolMessage, status: 'error' }],
+    [
+      'a nested artifact of another server',
+      { ...toolMessage, name: 'gno_read', artifact: { structured_content: artifact } },
+    ],
+    ['the text of a tool', { ...toolMessage, artifact: null, content: JSON.stringify(artifact) }],
+    ['a list', { ...toolMessage, name: 'gno_read', artifact: [artifact] }],
     ['a tool result without an artifact', { ...toolMessage, artifact: null }],
   ])('finds no proposal in %s', (_, message) => {
     expect(readProposal(message, identity)).toBeNull();
@@ -44,7 +134,12 @@ describe('readProposal', () => {
 
   it.each([
     ['another kind', withArtifact({ kind: 'signed_transaction' }), 'malformed'],
-    ['an unknown artifact field', withArtifact({ memo: 'x' }), 'malformed'],
+    ['no kind', withArtifact({ kind: undefined }), 'malformed'],
+    ['a nested proposal from a proposal tool', { ...toolMessage, artifact: { structured_content: artifact } }, 'malformed'],
+    ['no id', withArtifact({ id: undefined }), 'malformed'],
+    ['no chain', withArtifact({ chain_id: undefined }), 'malformed'],
+    ['no account', withArtifact({ from_address: undefined }), 'malformed'],
+    ['no expiry', withArtifact({ expires_at: undefined }), 'malformed'],
     ['a date without a zone', withArtifact({ expires_at: '2026-12-22T10:05:00' }), 'malformed'],
     ['no messages', withArtifact({ messages: [] }), 'malformed'],
     ['another chain', withArtifact({ chain_id: 'gnoland-1' }), 'chain_mismatch'],

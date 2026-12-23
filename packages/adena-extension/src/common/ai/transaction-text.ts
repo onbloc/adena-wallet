@@ -18,6 +18,8 @@ export const formatCoins = (coins: string): string =>
     })
     .join(', ');
 
+export const shortenAddress = (address: string): string => `${address.slice(0, 4)}...${address.slice(-4)}`;
+
 /** The amount and the address when a proposal is a single send. */
 export const singleSend = (
   { messages }: Pick<TransactionRequest, 'messages'>,

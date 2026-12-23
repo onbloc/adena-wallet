@@ -53,7 +53,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { openScannerLink } = useLink();
   const activities = useAiActivities(identity);
   const { transactionHistoryService } = useAdenaContext();
-  const history = useAiHistory({ fresh: true });
+  const history = useAiHistory();
   const [text, setText] = useState('');
   // Changing it moves the focus into the input.
   const [edits, setEdits] = useState(0);

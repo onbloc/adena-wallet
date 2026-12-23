@@ -272,7 +272,8 @@ describe('AI mode', () => {
     replies['GET /me/run-limits'] = limitsOf(4);
     renderApp();
     expect(await screen.findByText('4 of 30')).toBeInTheDocument();
-    expect(calls.filter(call => !call.includes('/auth/'))).toEqual(['GET /me/run-limits']);
+    expect(calls.filter(call => !call.includes('/auth/')).sort())
+      .toEqual(['GET /me/prompt-suggestions', 'GET /me/run-limits']);
   });
 
   it('offers no input once every request is used', async () => {
@@ -293,6 +294,49 @@ describe('AI mode', () => {
     expect(await screen.findByText('I want to deposit GNOT')).toBeInTheDocument();
     expect(screen.getByText(OWNER)).toBeInTheDocument();
     expect(calls.some(call => call.includes('/threads'))).toBe(false);
+  });
+
+  const cardOf = (kind: string, prompt: string): object =>
+    ({ kind, icon: 'dice', title: `<b>${kind}</b>`, reason: 'why', prompt });
+
+  it('sends the prompt of a service card unchanged', async () => {
+    enable();
+    const prompt = 'Send GNOT to g1full  address';
+    replies['GET /me/prompt-suggestions'] = json({ items: [cardOf('lottery', prompt)], ad: null });
+    let body: unknown;
+    const run = replies['POST /threads/t1/runs/stream'];
+    replies['POST /threads/t1/runs/stream'] = (init) => {
+      body = JSON.parse(String(init.body));
+      return run(init);
+    };
+    renderApp();
+    fireEvent.click(await screen.findByText('<b>lottery</b>'));
+    expect(await screen.findByText('smart contract')).toBeInTheDocument();
+    expect(JSON.stringify(body)).toContain(prompt);
+    expect(count('POST /threads/t1/runs/stream')).toBe(1);
+  });
+
+  it('answers a deposit card of the service itself, also without requests left', async () => {
+    enable();
+    replies['GET /me/run-limits'] = limitsOf(0);
+    replies['GET /me/prompt-suggestions'] = json({
+      items: [cardOf('send', 'Send'), cardOf('deposit_fees', 'Deposit')], ad: null,
+    });
+    renderApp();
+    await screen.findByText('0 of 30 left');
+    fireEvent.click(await screen.findByText('<b>deposit_fees</b>'));
+    expect(await screen.findByText(OWNER)).toBeInTheDocument();
+    expect(screen.queryByText('<b>send</b>')).toBeNull();
+    expect(calls.some(call => call.includes('/threads'))).toBe(false);
+  });
+
+  it('keeps the deposit card of the wallet when the service has no answer', async () => {
+    enable();
+    mocks.portfolio.gnot = '0';
+    replies['GET /me/prompt-suggestions'] = json({}, 503);
+    renderApp();
+    await waitFor(() => expect(count('GET /me/prompt-suggestions')).toBe(1));
+    expect(await screen.findByText('Deposit GNOT to get started')).toBeInTheDocument();
   });
 
   it('stops with Escape and recalls the last request with arrow up', async () => {
@@ -504,6 +548,10 @@ describe('AI mode', () => {
   it('signs in with a Ledger only from the button', async () => {
     enable();
     mocks.account = accountOf('LEDGER');
+    mocks.portfolio.gnot = '0';
+    const { unmount } = renderApp();
+    expect(await screen.findByText('Deposit GNOT to get started')).toBeInTheDocument();
+    unmount();
     renderApp(RoutePath.AiHistory);
     const button = await screen.findByText('Sign in with Ledger');
     expect(calls).toEqual([]);

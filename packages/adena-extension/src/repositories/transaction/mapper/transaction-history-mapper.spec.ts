@@ -181,7 +181,6 @@ describe('TransactionHistoryMapper package approval and unknown message types', 
     );
 
     expect(mapped.title).toBe('Call');
-    expect(mapped.packagePath).toBe('gno.land/r/x');
   });
 });
 

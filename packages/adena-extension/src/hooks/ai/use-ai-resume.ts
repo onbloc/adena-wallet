@@ -1,7 +1,6 @@
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiLastChatStore } from '@common/ai/ai-last-chat';
-import { shortenAddress } from '@common/ai/suggestions';
-import { singleSend } from '@common/ai/transaction-text';
+import { shortenAddress, singleSend } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
