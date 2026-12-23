@@ -5,6 +5,7 @@ import { SettingsScreen } from '../../../src/containers/main/settings-screen';
 import { CreatePasswordScreen } from '../../../src/containers/onboarding/create-password-screen';
 import { queryKeys } from '../../../src/queries/query-keys';
 import { BiometricOutcome } from '../../../src/security/memory-secure-store';
+import { SecureKey } from '../../../src/security/secure-keys';
 import { useOnboardingStore } from '../../../src/stores/onboarding.store';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
 import { renderScreen, resetStores, toastMessage } from '../../helpers/render-screen';
@@ -157,7 +158,11 @@ describe('CreatePasswordScreen', () => {
     useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const env = createTestContainer();
 
-    jest.spyOn(env.container.walletService, 'enableTransactionBiometrics').mockRejectedValue(new Error('Keychain write failed'));
+    const setItem = env.secureStore.setItem.bind(env.secureStore);
+
+    jest.spyOn(env.secureStore, 'setItem').mockImplementation((key, ...rest) => key === SecureKey.TRANSACTION_BIOMETRIC
+      ? Promise.reject(new Error('Keychain write failed'))
+      : setItem(key, ...rest));
     await renderScreen(CreatePasswordScreen, { env });
     await fill(TEST_PASSWORD, TEST_PASSWORD);
 

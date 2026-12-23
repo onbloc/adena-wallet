@@ -123,8 +123,6 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   // App access is on by default where the device supports it; Transactions only when chosen on the protect step.
   // A failure or cancel never blocks onboarding; it returns the warning to show once the backup outcome is known too.
   const enableSupportedBiometrics = async (): Promise<string | null> => {
-    let label: string;
-
     try {
       const kind = await walletService.getBiometryKind();
 
@@ -132,26 +130,24 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         return null;
       }
 
-      label = getBiometryLabel(kind) ?? 'Biometrics';
-      await walletService.enableBiometricUnlock(password, ENABLE_BIOMETRICS_PROMPT);
+      let transactionsFailed = false;
+
+      if (protectTransactions) {
+        transactionsFailed = !(await walletService.enableAllBiometrics(password, ENABLE_BIOMETRICS_PROMPT)).transactionsEnabled;
+      }
+      else {
+        await walletService.enableBiometricUnlock(password, ENABLE_BIOMETRICS_PROMPT);
+      }
+
       await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
+
+      return transactionsFailed
+        ? `${getBiometryLabel(kind) ?? 'Biometrics'} is on for unlocking, but not for transactions. You can turn it on in Settings.`
+        : null;
     }
     catch (error) {
       // Android asks to confirm; declining after skipping the protect step is a choice, not a failure.
       return !protectTransactions && isAppError(error, AppErrorCode.BIOMETRICS_CANCELED) ? null : 'Biometric unlock could not be enabled';
-    }
-
-    if (!protectTransactions) {
-      return null;
-    }
-
-    // App access stays on when only this second prompt fails or is cancelled.
-    try {
-      await walletService.enableTransactionBiometrics(ENABLE_BIOMETRICS_PROMPT);
-      return null;
-    }
-    catch {
-      return `${label} is on for unlocking, but not for transactions. You can turn it on in Settings.`;
     }
   };
 

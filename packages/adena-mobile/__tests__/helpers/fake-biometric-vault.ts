@@ -18,6 +18,10 @@ export const createFakeBiometricVault = (): FakeBiometricVault => {
       keys.set(alias, 'valid');
       return `sealed(${plaintext})`;
     }),
+    sealWithoutPrompt: jest.fn(async (alias: string, plaintext: string) => {
+      keys.set(alias, 'valid');
+      return `sealed(${plaintext})`;
+    }),
     unseal: jest.fn(async (alias: string, sealed: string) => {
       if (keys.get(alias) !== 'valid') {
         keys.delete(alias);
