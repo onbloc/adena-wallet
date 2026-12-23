@@ -186,7 +186,7 @@ describe('Approval of an AI proposal', () => {
     mocks.network = { chainId: 'gnoland-1', rpcUrl: 'https://other', networkId: 'gnoland-1' };
     await show({}, 'adena-ai:', 0);
     await waitFor(() => expect(mocks.props?.aiProposalBannerMessage).toMatch(/network was changed/));
-    expect(mocks.props?.loading).toBe(false);
+    expect(mocks.props).toMatchObject({ loading: false, isErrorNetworkFee: false, requiresHoldConfirmation: false });
   });
 
   it('ignores parameters changed on a web page', async () => {

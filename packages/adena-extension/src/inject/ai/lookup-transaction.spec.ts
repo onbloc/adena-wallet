@@ -21,8 +21,11 @@ describe('lookupTransaction', () => {
     expect(fetch).toHaveBeenCalledWith(`https://rpc:443/tx?hash=0x${HASH}`, expect.anything());
   });
 
-  it('does not take another error for a missing transaction', async () => {
-    reply({ error: { message: 'Internal error', data: 'indexing is disabled' } });
+  it.each([
+    { message: 'Internal error', data: 'indexing is disabled' },
+    { message: 'Method not found' },
+  ])('does not take another error for a missing transaction: $message', async (error) => {
+    reply({ error });
     await expect(lookupTransaction('https://rpc', HASH)).rejects.toThrow();
   });
 });

@@ -15,6 +15,6 @@ export const lookupTransaction: TransactionLookup = async (rpcUrl, hash) => {
   if (Number(body.result?.height) > 0 && body.result?.tx_result) {
     return body.result.tx_result.ResponseBase?.Error ? 'failed' : 'confirmed';
   }
-  if (/could not find tx result|not found/i.test(`${body.error?.message ?? ''} ${body.error?.data ?? ''}`)) return 'not_found';
+  if (/could not find tx result/i.test(`${body.error?.message ?? ''} ${body.error?.data ?? ''}`)) return 'not_found';
   throw new Error('The node gave no answer about the transaction');
 };

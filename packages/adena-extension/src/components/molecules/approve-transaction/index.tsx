@@ -122,7 +122,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
   const hasScrolledToFeeError = useRef(false);
 
   const disabledApprove = useMemo(() => {
-    if (requiresHoldConfirmation) {
+    if (requiresHoldConfirmation || aiProposalBannerMessage) {
       return true;
     }
 
@@ -141,6 +141,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
     return Number(networkFee?.amount || 0) <= 0;
   }, [
     requiresHoldConfirmation,
+    aiProposalBannerMessage,
     isErrorNetworkFee,
     isErrorStorageDeposit,
     useNetworkFeeReturn.isLoading,

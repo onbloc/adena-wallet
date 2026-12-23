@@ -1009,7 +1009,7 @@ const ApproveTransactionContainer: React.FC = () => {
       logo={aiApproval ? AdenaLogo : favicon}
       currentBalance={currentBalance}
       maxDepositAmount={maxDepositAmount}
-      isErrorNetworkFee={isErrorNetworkFee || !networkFee}
+      isErrorNetworkFee={isErrorNetworkFee || (!networkFee && aiBlockedMessage === null)}
       isErrorStorageDeposit={isErrorStorageDeposit}
       networkFee={displayNetworkFee}
       feeTokenQuote={feeTokenQuote}
@@ -1027,7 +1027,7 @@ const ApproveTransactionContainer: React.FC = () => {
       opened={visibleTransactionInfo}
       argumentInfos={argumentInfos}
       transactionData={JSON.stringify(document, null, 2)}
-      requiresHoldConfirmation={requiresHoldConfirmation || approvalBlocked}
+      requiresHoldConfirmation={aiBlockedMessage === null && (requiresHoldConfirmation || approvalBlocked)}
       onFinishHold={handleFinishHold}
       simulateErrorBannerMessage={parsedSimulateErrors.globalErrorMessage}
       aiProposalBannerMessage={aiBlockedMessage}
