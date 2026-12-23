@@ -417,17 +417,46 @@ describe('CreatePasswordScreen', () => {
       await expectLocked();
     });
 
-    it('locks once finishing starts when the wallet was still being created', async () => {
-      const pending = deferred();
+    it('locks a wallet still being created once it is saved, without waiting for the backup or asking for biometrics', async () => {
+      const creation = deferred();
+      const backup = deferred();
 
-      walletService.createWallet.mockReturnValue(pending.promise.then(() => ({ keyringId: 'hd-1' })));
+      useOnboardingStore.setState({ backupPassword: 'violet orbit lantern 42', protectTransactions: true });
+      walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
+      walletService.createWallet.mockReturnValue(creation.promise.then(() => ({ keyringId: 'hd-1' })));
+      cloudBackupService.createBackup.mockReturnValue(backup.promise.then(() => ({ kind: 'backedUp' })));
       await renderScreen();
       await typePasswords();
       await pressSubmit();
       await screen.unmount();
       // A lock now would undo the creation.
       expect(walletService.lock).not.toHaveBeenCalled();
-      await act(async () => pending.resolve());
+      await act(async () => creation.resolve());
+      await expectLocked();
+      await waitFor(() => expect(cloudBackupService.createBackup).toHaveBeenCalledTimes(1));
+      expect(walletService.enableAllBiometrics).not.toHaveBeenCalled();
+
+      // Unlocked again meanwhile: the late backup must not touch that session.
+      useSessionStore.setState({ status: SessionStatus.UNLOCKED });
+      walletService.lock.mockClear();
+      await act(async () => backup.resolve());
+      await waitFor(() => expect(useToastStore.getState().toast?.message).toBe('Biometric unlock could not be enabled'));
+      expect(walletService.lock).not.toHaveBeenCalled();
+      expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED);
+    });
+
+    it('locks at once while the biometric prompt is up', async () => {
+      const prompt = deferred();
+
+      walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
+      walletService.enableBiometricUnlock.mockReturnValueOnce(prompt.promise);
+      await renderScreen();
+      await typePasswords();
+      await pressSubmit();
+      await waitFor(() => expect(walletService.enableBiometricUnlock).toHaveBeenCalled());
+      await screen.unmount();
+      await expectLocked();
+      await act(async () => prompt.resolve());
       await expectLocked();
     });
 

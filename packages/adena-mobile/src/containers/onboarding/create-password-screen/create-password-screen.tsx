@@ -21,6 +21,8 @@ import { useFinishOnboarding } from '../use-finish-onboarding';
 // The backup keeps running afterwards; only onboarding stops waiting for it.
 const CLOUD_BACKUP_TIMEOUT_MS = 60_000;
 
+const BIOMETRICS_FAILED_MESSAGE = 'Biometric unlock could not be enabled';
+
 // How long the backup confirmation stays before the wallet opens on its own.
 export const BACKUP_COMPLETE_MS = 2_500;
 
@@ -57,7 +59,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const [backedUpTo, setBackedUpTo] = useState<string | null>(null);
   const finishingRef = useRef(false);
   const mountedRef = useRef(true);
-  // The wallet is stored and set up. A lock before this would undo a creation in progress; a backup goes on after it.
+  // The wallet is stored: a lock before this would undo its creation. Biometric setup and the backup can take a lock.
   const walletReadyRef = useRef(false);
 
   // Follows the full policy (length too), so a label never shows for a password submit would reject.
@@ -149,6 +151,11 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         return null;
       }
 
+      // No prompt over the lock screen of the next root.
+      if (!mountedRef.current) {
+        return BIOMETRICS_FAILED_MESSAGE;
+      }
+
       let transactionsFailed = false;
 
       if (protectTransactions) {
@@ -166,7 +173,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     }
     catch (error) {
       // Android asks to confirm; declining after skipping the protect step is a choice, not a failure.
-      return !protectTransactions && isAppError(error, AppErrorCode.BIOMETRICS_CANCELED) ? null : 'Biometric unlock could not be enabled';
+      return !protectTransactions && isAppError(error, AppErrorCode.BIOMETRICS_CANCELED) ? null : BIOMETRICS_FAILED_MESSAGE;
     }
   };
 
@@ -253,9 +260,15 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         await walletService.createLedgerWallet({ ...source.ledger, password });
       }
 
-      const biometricWarning = await enableSupportedBiometrics();
-
       walletReadyRef.current = true;
+
+      // The screen went away during the creation: onboarding ends now, and only the backup goes on.
+      if (!mountedRef.current) {
+        walletService.lock();
+        await leave();
+      }
+
+      const biometricWarning = await enableSupportedBiometrics();
       const backup = await createCloudBackupIfChosen();
       const provider = cloudProviderName(cloudBackupService.provider);
 
