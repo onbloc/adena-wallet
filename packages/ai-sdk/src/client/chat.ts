@@ -238,6 +238,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
       }
       catch (error) {
         throwIfAborted(signal);
+        if (progress.end()) yield { type: 'progress', steps: [] };
         if (!isRetryable(error)) throw withRunMayExist(error);
         failure = error;
       }

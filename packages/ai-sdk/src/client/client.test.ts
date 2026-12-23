@@ -410,6 +410,15 @@ describe('AI service client over HTTP', () => {
       )).toEqual(['done,active', '', 'done,active', '', 'done,active', '', 'reconnecting', 'end']);
     });
 
+    it('ends them before it fails on a broken event', async () => {
+      routes[RESUME_STREAM] = [stream([metadata, sse('custom', read, 2), 'event: values\ndata: {\n\n'])];
+      const seen: number[] = [];
+      await expect(collect(ai.chat.resume(identity, run), (event) => {
+        if (event.type === 'progress') seen.push(event.steps.length);
+      })).rejects.toMatchObject({ kind: 'invalid_response', runMayExist: true });
+      expect(seen).toEqual([2, 0]);
+    });
+
     it.each([
       ['another kind', { ...read, kind: 'log' }],
       ['an unknown status', { kind: 'progress', steps: [{ id: 'a', title: 'A', status: 'maybe' }] }],
