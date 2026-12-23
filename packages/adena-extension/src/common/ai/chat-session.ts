@@ -51,9 +51,13 @@ interface UncheckedMessage {
   threadId: string;
   text: string;
   known: ReadonlySet<string>;
+  error: unknown;
 }
 
-const holds = (messages: readonly ChatMessage[], { text, known }: UncheckedMessage): boolean =>
+const holds = (
+  messages: readonly ChatMessage[],
+  { text, known }: Pick<UncheckedMessage, 'text' | 'known'>,
+): boolean =>
   messages.some(message => message.kind === 'user' && message.text === text && !known.has(message.id));
 
 export interface ChatSessionOptions {
@@ -79,7 +83,7 @@ export class ChatSession {
   private runId: string | null = null;
   // The run a cancellation was asked for, so that it is not offered again.
   private stopping: string | null = null;
-  // Kept until the chat is read again, which decides whether the text is offered again.
+  // Kept until the chat holds it: a lost request may still be on its way.
   private unchecked: UncheckedMessage | null = null;
   // Counts the times a chat was asked for, to tell whether one is wanted again.
   private opens = 0;
@@ -142,11 +146,14 @@ export class ChatSession {
           this.update({ status: 'idle', incomplete: awaitsAnswer(this.snapshot.messages) });
         }
       }
-      if (unchecked && this.owns(controller)) this.settle(unchecked);
+      if (unchecked && this.owns(controller) && this.keepUnchecked(unchecked)) {
+        this.update({ error: unchecked.error });
+      }
     }
     catch (error) {
       if (!this.owns(controller)) return;
       if (error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
+      if (this.unchecked?.threadId === threadId) this.keepUnchecked(this.unchecked);
       this.fail(error);
     }
   };
@@ -288,7 +295,7 @@ export class ChatSession {
       await this.recover(threadId, controller);
       if (!this.owns(controller)) return;
       const { messages } = this.snapshot;
-      if (holds(messages, { threadId, ...sent })) {
+      if (holds(messages, sent)) {
         this.update({ status: 'idle', canStop: false, incomplete: awaitsAnswer(messages) });
         this.options.onChanged?.();
         return;
@@ -298,15 +305,24 @@ export class ChatSession {
     catch {
       if (!this.owns(controller)) return;
     }
-    if (threadId) this.unchecked = { threadId, ...sent };
+    if (threadId) this.unchecked = { threadId, ...sent, error };
     this.update({ maybeSent: true });
     this.fail(error);
   };
 
-  /** Called once the chat was read again: without the message, its text goes back to the input. */
-  private settle = (unchecked: UncheckedMessage): void => {
-    this.unchecked = null;
-    if (!holds(this.snapshot.messages, unchecked)) this.update({ unsentText: unchecked.text });
+  /**
+   * After the chat was read again: a message it does not hold stays on screen as
+   * unchecked, since nothing shows it was refused. Returns whether that is so.
+   */
+  private keepUnchecked = (unchecked: UncheckedMessage): boolean => {
+    const { messages } = this.snapshot;
+    if (holds(messages, unchecked)) {
+      this.unchecked = null;
+      return false;
+    }
+    const local: ChatMessage = { kind: 'user', id: LOCAL_MESSAGE_ID, text: unchecked.text };
+    this.update({ messages: [...messages, local], maybeSent: true });
+    return true;
   };
 
   /** Watches the thread until no run of it is left, then reads how it ended. */
