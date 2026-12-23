@@ -1,4 +1,4 @@
-name: Extension Release
+name: '[Extension] Release'
 
 # Promotes an rc: builds the rc's commit as adena-wallet/extension-v<X.Y.Z> and
 # publishes a GitHub release with the Chrome zip, the Firefox XPI and generated
@@ -80,7 +80,7 @@ jobs:
     needs: plan
     permissions:
       contents: write
-    uses: ./.github/workflows/_extension-publish.yml
+    uses: ./.github/workflows/_extension-build.yml
     with:
       tag: ${{ needs.plan.outputs.tag }}
       channel: release

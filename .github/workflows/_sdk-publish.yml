@@ -1,6 +1,6 @@
-name: SDK Build And Publish
+name: '[SDK] Build And Publish (reusable)'
 
-# Called by sdk-tag.yml (qa, rc) and sdk-release.yml (release) with a planned
+# Called by sdk-qa.yml, sdk-rc.yml and sdk-release.yml with a planned
 # version. qa and rc test and build @adena-wallet/sdk from the run's own commit.
 # A release repacks the rc it promotes, as published on npm, with only its
 # version changed, so it ships exactly what was tested and never checks out
@@ -96,7 +96,7 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # Only an rc that sdk-tag.yml built on main from the commit being released
+      # Only an rc that sdk-rc.yml built on main from the commit being released
       # is repacked: its npm provenance must name that workflow, branch and
       # commit, and the tarball must be the attested one. The SDK's build output
       # does not embed its version, so only package.json changes.
@@ -117,7 +117,7 @@ jobs:
           node "$GITHUB_WORKSPACE/scripts/release/verify-provenance.mjs" \
             --package @adena-wallet/sdk --version "$FROM_VERSION" --tarball "adena-wallet-sdk-$FROM_VERSION.tgz" \
             --repository "https://github.com/$GITHUB_REPOSITORY" --ref refs/heads/main \
-            --workflows .github/workflows/sdk-tag.yml,.github/workflows/_sdk-publish.yml --commit "$REF" \
+            --workflows .github/workflows/sdk-rc.yml,.github/workflows/_sdk-publish.yml --commit "$REF" \
             | tee -a "$GITHUB_OUTPUT"
           tar -xzf "adena-wallet-sdk-$FROM_VERSION.tgz"
           cd package

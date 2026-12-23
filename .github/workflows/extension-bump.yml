@@ -1,4 +1,4 @@
-name: Extension Version Bump
+name: '[Extension] Version Bump'
 
 # Commits the next extension and module version to main. The commit is pushed by
 # the onbloc-release app, which may bypass main's required pull requests. The

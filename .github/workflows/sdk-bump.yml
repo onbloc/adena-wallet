@@ -1,4 +1,4 @@
-name: SDK Version Bump
+name: '[SDK] Version Bump'
 
 # Commits the next @adena-wallet/sdk version (packages/sdk/package.json) to
 # main; qa and rc build it. The commit is pushed by the onbloc-release app,

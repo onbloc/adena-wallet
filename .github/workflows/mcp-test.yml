@@ -1,11 +1,10 @@
-name: adena-mcp CI
+name: '[MCP] Test'
 
 on:
   pull_request:
     paths:
       - packages/mcp/**
       - scripts/release/**
-      - .github/workflows/adena-mcp-ci.yml
       - .github/workflows/mcp-*.yml
       - .github/workflows/_mcp-publish.yml
   push:
