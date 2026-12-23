@@ -1,0 +1,192 @@
+name: '[Mobile] Publish'
+
+# Submits a release to the App Store and Google Play: the rc's own builds, as
+# recorded by [Mobile] RC Build, never a new one. Manual only: a store submission
+# cannot be taken back. Run it from the release tag, not a branch:
+#   gh workflow run mobile-publish.yml --ref adena-wallet/mobile-v1.0.0
+# The mobile-release approver sees the build numbers in the run's summary first.
+# Setup and secrets: packages/adena-mobile/README.md, "Release and publish".
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Store(s) to submit to
+        type: choice
+        default: both
+        options:
+          - both
+          - ios
+          - android
+      release:
+        description: "manual: App Store waits for you after approval, Play gets a draft to send for review in the Console. automatic: both go live once approved"
+        type: choice
+        default: manual
+        options:
+          - manual
+          - automatic
+      whats_new:
+        description: "App Store \"What's New\" text, set for every language of the listing (needed from the second release on)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the rc's run
+    outputs:
+      ios: ${{ steps.plan.outputs.ios }}
+      android: ${{ steps.plan.outputs.android }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check release authorization
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+          CHANNEL: release
+          ORG: ${{ github.repository_owner }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+        run: packages/adena-mobile/scripts/check-mobile-tag.sh
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check the builds
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PLATFORM: ${{ inputs.platform }}
+          RELEASE_MODE: ${{ inputs.release }}
+        run: |
+          dir="$RUNNER_TEMP/record"
+          if ! gh release download "$TAG" --pattern mobile-build.json --dir "$dir"; then
+            echo "::error::$TAG has no GitHub release with mobile-build.json; run [Mobile] Release first"
+            exit 1
+          fi
+          run=$(jq -r '.runId | numbers' "$dir/mobile-build.json")
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/${run:?no run id in mobile-build.json}" > "$RUNNER_TEMP/run.json"
+          version=$(jq -r .version packages/adena-mobile/package.json)
+          node packages/adena-mobile/scripts/check-rc-build.mjs "$dir/mobile-build.json" "$RUNNER_TEMP/run.json" "$GITHUB_SHA" "$version" > "$RUNNER_TEMP/build"
+          if [ "$TAG" != "adena-wallet/mobile-v$version" ]; then
+            echo "::error::$TAG does not match $version, the version in packages/adena-mobile/package.json"
+            exit 1
+          fi
+          # For early feedback; each store job checks again right before it submits.
+          packages/adena-mobile/scripts/check-latest-release.sh
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/build"
+          {
+            echo "### Submitting $version to $PLATFORM ($RELEASE_MODE release)"
+            echo "Builds of $(jq -r .rcTag "$dir/mobile-build.json"): iOS $(jq .ios "$dir/mobile-build.json"), Android $(jq .android "$dir/mobile-build.json")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ios:
+    needs: plan
+    if: inputs.platform == 'both' || inputs.platform == 'ios'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: mobile-release
+    concurrency:
+      group: mobile-publish-ios
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Again here: "Re-run failed jobs" skips the plan job.
+      - name: Check release authorization
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+          CHANNEL: release
+          ORG: ${{ github.repository_owner }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+        run: packages/adena-mobile/scripts/check-mobile-tag.sh
+
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+          working-directory: packages/adena-mobile
+
+      # After the approval and on every re-run: a newer release may exist by now.
+      - name: Check this is still the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: packages/adena-mobile/scripts/check-latest-release.sh
+
+      - name: Submit to the App Store
+        working-directory: packages/adena-mobile
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          WHATS_NEW: ${{ inputs.whats_new }}
+          BUILD_NUMBER: ${{ needs.plan.outputs.ios }}
+          RELEASE_MODE: ${{ inputs.release }}
+        run: bundle exec fastlane ios submit
+
+  android:
+    needs: plan
+    if: inputs.platform == 'both' || inputs.platform == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: mobile-release
+    concurrency:
+      group: mobile-publish-android
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Again here: "Re-run failed jobs" skips the plan job.
+      - name: Check release authorization
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+          CHANNEL: release
+          ORG: ${{ github.repository_owner }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+        run: packages/adena-mobile/scripts/check-mobile-tag.sh
+
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+          working-directory: packages/adena-mobile
+
+      # After the approval and on every re-run: a newer release may exist by now.
+      - name: Check this is still the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: packages/adena-mobile/scripts/check-latest-release.sh
+
+      - name: Submit to Google Play
+        working-directory: packages/adena-mobile
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          BUILD_NUMBER: ${{ needs.plan.outputs.android }}
+          RELEASE_MODE: ${{ inputs.release }}
+        run: bundle exec fastlane android submit

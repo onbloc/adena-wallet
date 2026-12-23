@@ -1,0 +1,49 @@
+appId: ${APP_ID}
+name: Add a view-only wallet by address
+tags: [wallet, accounts]
+---
+- runFlow: ../subflows/import-wallet.yaml
+- tapOn: Switch account
+- assertVisible: Switch wallet
+- tapOn:
+    id: accounts-add
+- assertVisible: Add wallet
+- tapOn:
+    id: add-wallet-view-only
+- assertVisible: Enter a wallet address
+# An invalid address stays on the page with an inline error.
+- tapOn:
+    id: watch-input
+- inputText: g1notanaddress
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: watch-submit
+- assertVisible:
+    id: watch-error
+- tapOn:
+    id: watch-input
+- eraseText: 40
+- inputText: ${RECIPIENT}
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: watch-submit
+- extendedWaitUntil:
+    visible: This is a view-only wallet
+    timeout: 15000
+- assertNotVisible:
+    id: home-send
+- assertNotVisible:
+    id: home-receive
+# Adding the same address again is refused.
+- tapOn: Switch account
+- tapOn:
+    id: accounts-add
+- tapOn:
+    id: add-wallet-view-only
+- tapOn:
+    id: watch-input
+- inputText: ${RECIPIENT}
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: watch-submit
+- assertVisible: This wallet is already added

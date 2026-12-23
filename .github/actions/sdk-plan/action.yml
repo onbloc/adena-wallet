@@ -1,0 +1,56 @@
+name: Plan an SDK build
+description: Plans the next qa or rc version of @adena-wallet/sdk. Needs a full checkout, Node and actions:read
+
+inputs:
+  channel:
+    description: qa or rc
+    required: true
+
+outputs:
+  version:
+    description: Version to publish
+    value: ${{ steps.plan.outputs.version }}
+  tag:
+    description: Tag reserving the version
+    value: ${{ steps.plan.outputs.tag }}
+  npm_tag:
+    description: npm dist-tag
+    value: ${{ steps.plan.outputs.npm_tag }}
+
+runs:
+  using: composite
+  steps:
+    # shell: bash adds pipefail, so a failed plan stops here instead of
+    # passing empty outputs.
+    - name: Plan the version
+      id: plan
+      shell: bash
+      env:
+        CHANNEL: ${{ inputs.channel }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # The run's creation time survives re-runs, so they plan the same version.
+        created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+        timestamp=$(date -u -d "$created" +%s)
+        node scripts/release/versions.mjs plan --product sdk --channel "$CHANNEL" --timestamp "$timestamp" \
+          | tee "$RUNNER_TEMP/plan"
+        # 0 if published, 1 on a confirmed E404; any other registry error fails.
+        published() {
+          local out
+          if out=$(npm view "$1" version --prefer-online 2>&1); then
+            [ -n "$out" ]
+            return
+          fi
+          grep -q E404 <<< "$out" && return 1
+          echo "$out" >&2
+          echo "::error::could not look up $1 on npm"
+          exit 1
+        }
+        # Releases up to 0.1.3 came from the old adena-wallet-sdk repository and
+        # have no tag here, so npm is checked too.
+        core=$(sed -n 's/^core=//p' "$RUNNER_TEMP/plan")
+        if published "@adena-wallet/sdk@$core"; then
+          echo "::error::@adena-wallet/sdk@$core is already on npm; bump the version first"
+          exit 1
+        fi
+        cat "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"

@@ -4,5 +4,15 @@
     "github>onbloc/renovate-config",
     "github>onbloc/renovate-config:javascript",
     "github>onbloc/renovate-config:go"
+  ],
+  "packageRules": [
+    {
+      "description": "Pin third-party GitHub Actions to commit digests; GitHub's own actions keep their tags.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
+      "matchPackageNames": ["!actions/**"],
+      "pinDigests": true,
+      "minimumReleaseAge": "7 days"
+    }
   ]
 }
