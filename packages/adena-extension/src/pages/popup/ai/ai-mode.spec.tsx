@@ -766,10 +766,14 @@ describe('AI mode', () => {
       expect(screen.getByText('1.5 GNOT')).toBeInTheDocument();
     });
 
-    describe('from a GnoSwap tool', () => {
-      const order = (artifact: object = {}, name = 'gnoswap_dca'): object => {
+    describe('with a contract call', () => {
+      const call = {
+        type: '/vm.m_call',
+        value: { caller: OWNER, pkg_path: 'gno.land/r/gnoswap/dca', func: 'CreateOrder', args: ['77'], send: '', max_deposit: '' },
+      };
+      const order = (artifact: object = {}, name = 'a_later_tool'): object => {
         const base = proposal(Date.now() - 1000) as { artifact: object };
-        return { ...base, name, artifact: { ...base.artifact, ...artifact } };
+        return { ...base, name, artifact: { ...base.artifact, messages: [call], ...artifact } };
       };
       const open = async (messages: object[]): Promise<ReturnType<typeof vi.fn>> => {
         enable();
@@ -781,13 +785,13 @@ describe('AI mode', () => {
         return send;
       };
 
-      it('asks again in the words of the first question', async () => {
-        const send = await open([human, order()]);
+      it.each(['prepare_transaction', 'a_later_tool'])('of %s asks again in the words of the first question', async (name) => {
+        const send = await open([human, order({}, name)]);
         fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
         await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
         const body = String((send.mock.calls[0] as [RequestInit])[0].body);
         expect(body).toContain('What is Gno?');
-        expect(body).not.toContain('1.5 GNOT');
+        expect(body).not.toContain('CreateOrder');
       });
 
       it('only fills the input for an order that follow-ups completed', async () => {
@@ -807,7 +811,7 @@ describe('AI mode', () => {
       });
 
       it('asks to update Adena for a later version and offers no approval', async () => {
-        await open([human, order({ schema_version: 2 }, 'gnoswap_withdraw')]);
+        await open([human, order({ schema_version: 2 })]);
         expect(await screen.findByText(/Update Adena/)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Review|again/ })).toBeNull();
       });

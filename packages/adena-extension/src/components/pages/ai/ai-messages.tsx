@@ -1,4 +1,4 @@
-import type { ChatMessage, ProposalKind, TransactionRequest } from '@adena-wallet/ai-sdk';
+import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { getTheme } from '@styles/theme';
 import React, { ReactElement, ReactNode } from 'react';
 import styled from 'styled-components';
@@ -12,7 +12,7 @@ export const AiTurn = ({
   renderProposal,
 }: {
   messages: ChatMessage[];
-  renderProposal: (request: TransactionRequest, kind: ProposalKind) => ReactNode;
+  renderProposal: (request: TransactionRequest) => ReactNode;
 }): ReactElement => (
   <>
     {messages.map((message) => {
@@ -23,11 +23,7 @@ export const AiTurn = ({
           return <AiMarkdown key={message.id} text={message.text} />;
         case 'proposal':
           return message.proposal.status === 'valid'
-            ? (
-                <React.Fragment key={message.id}>
-                  {renderProposal(message.proposal.request, message.proposal.kind)}
-                </React.Fragment>
-              )
+            ? <React.Fragment key={message.id}>{renderProposal(message.proposal.request)}</React.Fragment>
             : (
                 <AiNotice
                   key={message.id}

@@ -1,10 +1,10 @@
-import type { ChatMessage, ProposalKind, TransactionRequest } from '@adena-wallet/ai-sdk';
+import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
 import { checkRecipients } from '@common/ai/recipient-check';
 import { AiDepositChain, SWAP_GNOT_MESSAGE } from '@common/ai/suggestions';
-import { repeatRequestText } from '@common/ai/transaction-text';
+import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
 import { AiComposer } from '@components/pages/ai/ai-composer';
@@ -93,12 +93,12 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     complete: transactionHistoryService.supportedApi && history.isSuccess && !history.isFetching
       && transactions.length > 0 && !history.data?.page.hasNext,
   };
-  const renderProposal = (turn: ChatMessage[]) => (request: TransactionRequest, kind: ProposalKind): ReactElement => {
+  const renderProposal = (turn: ChatMessage[]) => (request: TransactionRequest): ReactElement => {
     const question = turn.find(message => message.kind === 'user');
     const questionText = question?.kind === 'user' ? question.text : '';
-    // The AI fills in the calls of these kinds itself, so it is asked in the user's words.
+    // Calls hold arguments the AI worked out, which may be out of date: ask in the user's words.
     const askAgain = (): void => {
-      if (kind === 'transaction') onAsk(repeatRequestText(request));
+      if (singleSend(request)) onAsk(repeatRequestText(request));
       // A later question can lean on earlier ones, so the user completes it.
       else if (questionText && question === messages.find(message => message.kind === 'user')) onAsk(questionText);
       else offer(questionText);
