@@ -76,12 +76,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
 
     finishingRef.current = true;
 
-    // The app root is gone (Android destroyed the activity), so the new wallet must not stay open.
-    if (!mountedRef.current) {
-      walletService.lock();
-    }
-
-    if (!(await finishOnboarding(navigation))) {
+    if (!(await finishOnboarding(navigation, () => mountedRef.current))) {
       finishingRef.current = false;
       submittingRef.current = false;
       setSubmitting(false);
@@ -94,18 +89,24 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     latestRef.current = { leave, backedUpTo };
   });
 
-  // The timer below ends with the screen, so an unmount on the backup confirmation finishes onboarding here.
+  // The timer below ends with the screen, so an unmount once the wallet is ready locks it and finishes here.
   useLayoutEffect(() => {
     mountedRef.current = true;
 
     return (): void => {
       mountedRef.current = false;
 
-      if (latestRef.current.backedUpTo) {
-        void latestRef.current.leave();
+      const { backedUpTo: confirmed, leave: finish } = latestRef.current;
+
+      // Any other status means finishing itself replaced this screen.
+      if (useSessionStore.getState().status !== SessionStatus.EMPTY || (!confirmed && !finishingRef.current)) {
+        return;
       }
+
+      walletService.lock();
+      void finish();
     };
-  }, []);
+  }, [walletService]);
 
   // Leaving mid-submit would let the stale phrase still create the wallet behind the user's back.
   // On the backup confirmation, back finishes onboarding instead.
