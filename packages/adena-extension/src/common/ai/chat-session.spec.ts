@@ -1,4 +1,4 @@
-import { AiServiceError, ChatEvent, ChatMessage, ChatThread, identityKey } from '@adena-wallet/ai-sdk';
+import { AiServiceError, ChatEvent, ChatMessage, ChatThread, identityKey, RunReference } from '@adena-wallet/ai-sdk';
 
 import { aiLastChatStore } from './ai-last-chat';
 import { ChatSession } from './chat-session';
@@ -24,12 +24,17 @@ const events = (...items: (ChatEvent | Error | Promise<unknown>)[]) =>
     }
   };
 
-const running = (id: string, isRunning = true): ChatThread =>
-  ({ id, title: '', createdAt: 0, updatedAt: 0, isRunning });
+const active: RunReference = { threadId: 't1', runId: 'r1' };
+const lost = (): AiServiceError => new AiServiceError('network', 'lost', { runMayExist: true });
 
 const setup = () => {
   const ai = {
-    chat: { send: vi.fn(events()), resume: vi.fn(events()), cancel: vi.fn(async () => undefined) },
+    chat: {
+      send: vi.fn(events()),
+      resume: vi.fn(events()),
+      cancel: vi.fn(async () => undefined),
+      findActiveRun: vi.fn(async (): Promise<RunReference | null> => null),
+    },
     threads: {
       list: vi.fn(async (): Promise<ChatThread[]> => []),
       getMessages: vi.fn(async (): Promise<ChatMessage[]> => [user, answer]),
@@ -103,13 +108,13 @@ describe('ChatSession', () => {
     vi.useFakeTimers();
     const { ai, session } = setup();
     ai.chat.send.mockImplementation(events(thread, new AiServiceError('network', 'lost', { runMayExist: true })));
-    ai.threads.list.mockResolvedValueOnce([running('t1')]);
-    // The chat does not hold the message yet when it is first read.
-    ai.threads.getMessages.mockResolvedValue([user, answer]);
+    ai.chat.findActiveRun.mockResolvedValueOnce(active);
     session.send('hi');
     await vi.advanceTimersByTimeAsync(0);
     expect(session.getSnapshot()).toMatchObject({ status: 'answering', unsentText: null });
     expect(session.send('hi')).toBe(false);
+    // The chat is only read once the run is over.
+    expect(ai.threads.getMessages).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(3_000);
     expect(session.getSnapshot()).toMatchObject({ status: 'idle', messages: [user, answer], unsentText: null, error: null });
   });
@@ -117,7 +122,7 @@ describe('ChatSession', () => {
   it('says the message may have been sent when that cannot be checked', async () => {
     const { ai, session, settled } = setup();
     ai.chat.send.mockImplementation(events(thread, new AiServiceError('network', 'lost', { runMayExist: true })));
-    ai.threads.list.mockRejectedValue(new AiServiceError('network', 'lost'));
+    ai.chat.findActiveRun.mockRejectedValue(new AiServiceError('network', 'lost'));
     session.send('hi');
     await settled();
     expect(session.getSnapshot()).toMatchObject({ maybeSent: true, unsentText: null, error: { kind: 'network' } });
@@ -138,11 +143,12 @@ describe('ChatSession', () => {
   it('waits for an answer whose run id was never stored', async () => {
     vi.useFakeTimers();
     const { ai, session } = setup();
-    ai.threads.list.mockResolvedValueOnce([running('t1')]);
+    ai.chat.findActiveRun.mockResolvedValueOnce(active);
     ai.threads.getMessages.mockResolvedValueOnce([user]);
     const opened = session.open('t1');
     await vi.advanceTimersByTimeAsync(0);
-    expect(session.getSnapshot()).toMatchObject({ status: 'answering', canStop: false, messages: [user] });
+    expect(session.getSnapshot()).toMatchObject({ status: 'answering', canStop: true, messages: [user] });
+    expect(await aiLastChatStore.getRun(key, 't1')).toBe('r1');
     await vi.advanceTimersByTimeAsync(3_000);
     await opened;
     expect(session.getSnapshot()).toMatchObject({ status: 'idle', messages: [user, answer], incomplete: false });
@@ -241,8 +247,10 @@ describe('ChatSession', () => {
     ai.threads.getMessages.mockImplementation(() => new Promise(() => undefined));
     session.open('t1').catch(() => undefined);
     const discarded = session.discard();
-    expect(session.getSnapshot()).toMatchObject({ threadId: null, status: 'idle' });
+    // Not let go before the cancellation is confirmed.
+    expect(session.getSnapshot().threadId).toBe('t1');
     await discarded;
+    expect(session.getSnapshot()).toMatchObject({ threadId: null, status: 'idle' });
     expect(ai.chat.cancel).toHaveBeenCalledWith(identity, { threadId: 't1', runId: 'r1' });
     expect(await aiLastChatStore.getRun(key, 't1')).toBeNull();
   });
@@ -254,7 +262,7 @@ describe('ChatSession', () => {
     ai.chat.cancel.mockRejectedValue(new AiServiceError('network', 'lost'));
     session.open('t1').catch(() => undefined);
     await expect(session.discard()).rejects.toMatchObject({ kind: 'network' });
-    expect(session.getSnapshot().threadId).toBeNull();
+    expect(session.getSnapshot().threadId).toBe('t1');
     expect(await aiLastChatStore.getRun(key, 't1')).toBe('r1');
   });
 
@@ -304,6 +312,74 @@ describe('ChatSession', () => {
     await settled();
     expect(session.getSnapshot()).toMatchObject({ messages: [user, answer], unsentText: 'more', error: { kind: 'not_found' } });
     await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
+  });
+
+  it('reads the chat again when the answer finished before the run was looked for', async () => {
+    const { ai, session } = setup();
+    ai.threads.getMessages.mockResolvedValueOnce([user]);
+    await session.open('t1');
+    expect(session.getSnapshot()).toMatchObject({ status: 'idle', messages: [user, answer], incomplete: false });
+  });
+
+  it('cancels a run whose id it never received', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, lost()));
+    ai.chat.findActiveRun.mockRejectedValueOnce(lost());
+    ai.threads.getMessages.mockResolvedValue([user]);
+    session.send('hi');
+    await settled();
+
+    ai.chat.findActiveRun.mockRejectedValueOnce(lost());
+    await expect(session.discard()).rejects.toMatchObject({ kind: 'network' });
+    expect(session.getSnapshot().threadId).toBe('t1');
+
+    ai.chat.findActiveRun.mockResolvedValueOnce(active);
+    await session.discard();
+    expect(ai.chat.cancel).toHaveBeenCalledWith(identity, active);
+    expect(session.getSnapshot().threadId).toBeNull();
+  });
+
+  it('keeps a chat whose message has not started a run yet', async () => {
+    const { ai, session } = setup();
+    ai.chat.send.mockImplementation(events(thread, new Promise(() => undefined)));
+    session.send('hi');
+    await vi.waitFor(() => expect(session.getSnapshot().threadId).toBe('t1'));
+    await expect(session.discard()).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(session.getSnapshot()).toMatchObject({ threadId: 't1', status: 'answering' });
+  });
+
+  it('keeps Stop for a lost stream, and takes it away once it was used', async () => {
+    vi.useFakeTimers();
+    const { ai, session } = setup();
+    ai.chat.send.mockImplementation(events(thread, run, lost()));
+    ai.chat.findActiveRun.mockResolvedValueOnce(active).mockResolvedValueOnce(active);
+    session.send('hi');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.getSnapshot()).toMatchObject({ status: 'answering', canStop: true });
+    await session.stop();
+    expect(ai.chat.cancel).toHaveBeenCalledWith(identity, active);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(session.getSnapshot()).toMatchObject({ status: 'answering', canStop: false });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(session.getSnapshot().status).toBe('idle');
+  });
+
+  it('does not offer the text of a confirmed run again', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, run, new Error('sign in again')));
+    session.send('hi');
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({ unsentText: null, messages: [{ kind: 'user', text: 'hi' }] });
+    expect(await aiLastChatStore.getRun(key, 't1')).toBe('r1');
+  });
+
+  it('watches the run when resuming its stream fails', async () => {
+    const { ai, session } = setup();
+    await aiLastChatStore.setRun(key, 't1', 'r1');
+    ai.chat.resume.mockImplementation(events(lost()));
+    await session.open('t1');
+    expect(ai.chat.findActiveRun).toHaveBeenCalled();
+    expect(session.getSnapshot()).toMatchObject({ status: 'idle', error: null, messages: [user, answer] });
   });
 
   it('forgets a chat that no longer exists', async () => {

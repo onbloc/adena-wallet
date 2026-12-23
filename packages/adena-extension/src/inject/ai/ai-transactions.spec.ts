@@ -206,25 +206,33 @@ describe('AiTransactions', () => {
 
     it('is confirmed when a second node refused what the first one had taken', async () => {
       lookup.mockImplementation(async url => (url === 'https://fallback' ? 'confirmed' : 'not_found'));
-      await send({ outcome: 'failure', rejectedByChain: true });
+      await send({ outcome: 'failure' });
       await stateBecomes('confirmed');
     });
 
     it('failed when its block says so', async () => {
       lookup.mockResolvedValue('failed');
-      await send({ outcome: 'failure', rejectedByChain: true });
+      await send({ outcome: 'failure' });
       await stateBecomes('failed');
     });
 
-    it('failed when the chain refused it and no node ever has it', async () => {
-      await send({ outcome: 'failure', rejectedByChain: true });
-      await stateBecomes('failed');
-      expect(lookup.mock.calls.length).toBeGreaterThan(10);
+    it('stays open to a later result when no node has it yet, and cannot be sent again', async () => {
+      const { transactions, executor } = startWorker();
+      await transactions.request(requestOf(), OWNER);
+      await transactions.markSubmitted(executor.key(), HASH);
+      // Even an answer that calls it refused by the chain settles nothing.
+      executor.answers[0]({ outcome: 'failure', rejectedByChain: true } as TransactionAnswer);
+      await stateBecomes('unknown');
+      expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'already_started' });
+
+      lookup.mockResolvedValue('confirmed');
+      await transactions.reconcile(true);
+      await stateBecomes('confirmed');
     });
 
     it('stays unknown while the nodes cannot be asked', async () => {
       lookup.mockRejectedValue(new Error('offline'));
-      await send({ outcome: 'failure', rejectedByChain: true });
+      await send({ outcome: 'failure' });
       await stateBecomes('unknown');
     });
   });

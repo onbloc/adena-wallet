@@ -230,6 +230,15 @@ describe('AI approvals in the background', () => {
     expect(windows).toHaveLength(1);
   });
 
+  it('reports a window that could not be opened, not a rejection', async () => {
+    const { send, takeApprovalSlot } = await startWorker();
+    chrome.windows.create = ((_data: never, callback: (window: unknown) => void) =>
+      callback(undefined)) as unknown as typeof chrome.windows.create;
+    expect(await send(open)).toEqual({ ok: false, reason: 'failed' });
+    expect(await activity()).toBeUndefined();
+    expect(await takeApprovalSlot()).not.toBeNull();
+  });
+
   it('frees the slot when the window closed before anyone listened', async () => {
     const { send, takeApprovalSlot } = await startWorker();
     const { create } = chrome.windows;

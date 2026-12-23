@@ -542,6 +542,19 @@ describe('AI mode', () => {
     expect(count('GET /threads/t1/state')).toBe(0);
   });
 
+  it('says so when a dismissed answer could not be cancelled', async () => {
+    enable();
+    replies['POST /threads/t1/runs/stream'] = stream(STARTED, new Promise(() => undefined));
+    replies['POST /threads/t1/runs/run-1/cancel'] = json({}, 503);
+    renderApp();
+    await ask();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByText('Couldn’t stop')).toBeInTheDocument();
+    expect(screen.getByText('Resume')).toBeInTheDocument();
+  });
+
   it('keeps the text when the request limit is reached', async () => {
     enable();
     replies['POST /threads/t1/runs/stream'] = json({}, 429);
@@ -691,6 +704,21 @@ describe('AI mode', () => {
     replies['POST /threads/search'] = json([]);
     fireEvent.click(button);
     expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+    expect(mocks.signWithLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the Ledger sign-in again when the service refuses the stored token', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    replies['POST /threads/search'] = json([]);
+    const first = renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByText('Sign in with Ledger'));
+    expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+    first.unmount();
+
+    replies['POST /threads/search'] = json({}, 401);
+    renderApp(RoutePath.AiHistory);
+    expect(await screen.findByText('Sign in with Ledger')).toBeInTheDocument();
     expect(mocks.signWithLedger).toHaveBeenCalledTimes(1);
   });
 

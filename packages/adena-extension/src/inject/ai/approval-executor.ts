@@ -14,7 +14,6 @@ export const toTransactionAnswer = (response: unknown): TransactionAnswer => {
   const { status, data } = (response ?? {}) as { status?: unknown; data?: Record<string, unknown> };
   return {
     outcome: status === 'success' ? 'success' : 'failure',
-    rejectedByChain: data?.rejectedByChain === true,
     notSent: data?.notSent === true,
   };
 };
@@ -50,19 +49,31 @@ export const approvalExecutor: TransactionExecutor = {
         },
       };
       requirePopupFits(message);
-      await createPopup(
-        RoutePath.ApproveTransaction,
-        message,
-        InjectionMessageInstance.failure(WalletResponseRejectType.TRANSACTION_REJECTED, {}, requestKey),
-        response => finish(toTransactionAnswer(response)),
-        (windowId) => {
-          onWindow(windowId);
-          // It may have closed before createPopup started listening for that.
-          chrome.windows.get(windowId).catch(() => finish({ outcome: 'failure' }));
-        },
-        undefined,
-        requestWindowId,
-      );
+      // createPopup resolves before its window exists, and answers in place of
+      // the user when there is none: that is a failure to open.
+      await new Promise<void>((resolve, reject) => {
+        let shown = false;
+        const show = (): void => {
+          shown = true;
+          resolve();
+        };
+        createPopup(
+          RoutePath.ApproveTransaction,
+          message,
+          InjectionMessageInstance.failure(WalletResponseRejectType.TRANSACTION_REJECTED, {}, requestKey),
+          response => (shown
+            ? finish(toTransactionAnswer(response))
+            : reject(new Error('The approval could not be opened'))),
+          (windowId) => {
+            show();
+            onWindow(windowId);
+            // It may have closed before createPopup started listening for that.
+            chrome.windows.get(windowId).catch(() => finish({ outcome: 'failure' }));
+          },
+          show,
+          requestWindowId,
+        ).catch(reject);
+      });
     }
     catch (error) {
       answered = true;

@@ -29,7 +29,7 @@ for await (const event of ai.chat.send(identity, { text: 'What is my balance?' }
 }
 ```
 
-- `ai.chat`: `send`, `resume`, `cancel`
+- `ai.chat`: `send`, `resume`, `cancel`, `findActiveRun`
 - `ai.threads`: `list`, `getMessages`, `rename`, `delete`
 - `ai.getPromptSuggestions`, `ai.reportProposalResult`
 - `ai.getRunLimits`, `ai.signIn`, `ai.signOut`, `ai.execute`
@@ -38,7 +38,8 @@ A message is never sent twice after a lost response, because an accepted run cou
 against the daily limit. When an `AiServiceError` has `runMayExist`, reload the thread
 before offering to send again. After a disconnect the stream continues by itself. Store
 the `run` event to `resume` after the screen was closed. When `end` has `needsReload`, part
-of the answer did not arrive, so load the thread with `getMessages`.
+of the answer did not arrive, so load the thread with `getMessages`. When a run id was lost,
+`findActiveRun` tells whether the thread still has an unfinished run.
 
 The service deletes a chat some time after it was made, and a run for a deleted id would start
 over in an empty thread. `send` therefore checks an existing `threadId` first and fails with
