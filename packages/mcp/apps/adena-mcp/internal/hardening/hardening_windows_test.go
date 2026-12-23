@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,12 +16,15 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/agentpath"
 	"github.com/onbloc/adena-wallet/packages/mcp/pkg/peercred"
 )
 
 const (
 	// helperEnv makes the test binary act as the protected server.
-	helperEnv      = "ADENA_HARDENING_TEST_HELPER"
+	helperEnv = "ADENA_HARDENING_TEST_HELPER"
+	// helperHomeEnv makes the helper prepare this agent home and exit.
+	helperHomeEnv  = "ADENA_HARDENING_TEST_HOME"
 	helperExitCode = 7
 )
 
@@ -40,6 +44,18 @@ func runHelper() int {
 	}
 
 	report := Apply()
+
+	if home := os.Getenv(helperHomeEnv); home != "" {
+		if err := agentpath.EnsureDir(home); err != nil {
+			fmt.Printf("ensure dir: %v\n", err)
+
+			return 97
+		}
+
+		fmt.Printf("ensured full=%t\n", report.Full())
+
+		return helperExitCode
+	}
 
 	var workers sync.WaitGroup
 
@@ -217,6 +233,71 @@ func TestProtectedChildDeniesMemoryAndThreadAccess(t *testing.T) {
 
 	if code != helperExitCode {
 		t.Fatalf("exit code %d, want %d", code, helperExitCode)
+	}
+}
+
+// The server prepares its directories after hardening, in the protected child.
+func TestProtectedChildPreparesTheAgentHome(t *testing.T) {
+	fresh := filepath.Join(t.TempDir(), "agent home")
+
+	existing := filepath.Join(t.TempDir(), "agent home")
+	if err := os.MkdirAll(filepath.Join(existing, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(existing, "bin", "kept"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, home := range map[string]string{"fresh": fresh, "existing": existing} {
+		t.Run(name, func(t *testing.T) {
+			// The second start finds the home already restricted.
+			for range 2 {
+				requirePreparedHome(t, home)
+			}
+		})
+	}
+
+	if _, err := os.Stat(filepath.Join(existing, "bin", "kept")); err != nil {
+		t.Fatalf("an own file is not reachable anymore: %v", err)
+	}
+}
+
+func requirePreparedHome(t *testing.T, home string) {
+	t.Helper()
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = stdoutR.Close() }()
+
+	cmd := exec.Command(exe, "-test.run=^$")
+	cmd.Stdout, cmd.Stderr = stdoutW, os.Stderr
+	cmd.Env = append(os.Environ(), helperEnv+"=1", childEnv+"=1", helperHomeEnv+"="+home)
+
+	child, err := startProtected(cmd)
+	_ = stdoutW.Close()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	line, readErr := readLine(stdoutR, 30*time.Second)
+
+	code, err := child.wait()
+	if err := errors.Join(readErr, err); err != nil {
+		t.Fatal(err)
+	}
+
+	if line != "ensured full=true" || code != helperExitCode {
+		t.Fatalf("the protected child reported %q and exited with %d", line, code)
 	}
 }
 
