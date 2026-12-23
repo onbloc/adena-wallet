@@ -212,7 +212,7 @@ Both stores get the same build number, the run's creation time in unix minutes Ã
 
 Nothing is rebuilt after the rc: Publish submits the builds in `mobile-build.json`, and `scripts/check-rc-build.mjs` checks that record against the rc's workflow run first. Release and Publish use the same allow-list as the uploads, and Publish also needs the `mobile-release` approval; the run's summary shows the build numbers to approve.
 
-Publish holds the release by default (`manual`): the App Store version waits for *Release this version* after approval, and Play gets a production draft that must be sent for review from the Play Console. `automatic` lets both go live once approved, on Play to all users; do not use it for the first Play release, which accepts only a draft. `whats_new` is set for every language of the App Store listing; Apple needs it from the second release on. Play release notes are written in the Play Console.
+Publish holds the release by default (`manual`): the App Store version waits for *Release this version* after approval, and Play gets a production draft that must be sent for review from the Play Console. `automatic` lets both go live once approved, on Play to all users; use `manual` for the first release, since Play accepts only a draft from an app that has never been published. `whats_new` is set for every language of the App Store listing; Apple needs it from the second release on. Play release notes are written in the Play Console.
 
 Publish refuses to run while another App Store version is in review. If an App Store submission fails halfway, App Store Connect can keep an unsent review submission: submit it there, or remove its items and run Publish again.
 
