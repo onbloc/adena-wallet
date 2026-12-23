@@ -184,7 +184,8 @@ func secureEntries(dir string, user *windows.SID) error {
 	})
 }
 
-func secureEntry(path string, isDir bool, user *windows.SID) (removed bool, err error) {
+// secureEntry reports whether it removed the entry.
+func secureEntry(path string, isDir bool, user *windows.SID) (bool, error) {
 	trusted, err := hasTrustedOwner(path, user)
 	if err != nil {
 		return false, err
