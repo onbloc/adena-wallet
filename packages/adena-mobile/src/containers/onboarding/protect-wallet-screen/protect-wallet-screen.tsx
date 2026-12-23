@@ -8,9 +8,9 @@ import { useBiometricStatusQuery } from '../../../queries/wallet.queries';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 import { getBiometryLabel } from '../../../utils/biometry';
 
-// Only records the choice: biometric unlock needs the wallet password, so it is turned on when the wallet is created.
+// Only records the choice for transactions, applied when the wallet is created. App access is turned on either way.
 export const ProtectWalletScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'ProtectWallet'>): ReactElement => {
-  const setEnableBiometrics = useOnboardingStore(state => state.setEnableBiometrics);
+  const setProtectTransactions = useOnboardingStore(state => state.setProtectTransactions);
   const biometric = useBiometricStatusQuery();
   const label = getBiometryLabel(biometric.data?.kind ?? null);
   const unsupported = biometric.isError || (biometric.isSuccess && !label);
@@ -18,17 +18,17 @@ export const ProtectWalletScreen = ({ navigation }: NativeStackScreenProps<Onboa
   // Devices without enrolled biometrics skip this step.
   useEffect(() => {
     if (unsupported) {
-      setEnableBiometrics(false);
+      setProtectTransactions(false);
       navigation.replace('CreatePassword');
     }
-  }, [navigation, setEnableBiometrics, unsupported]);
+  }, [navigation, setProtectTransactions, unsupported]);
 
   if (!label) {
     return <Screen scrollable={false} header={<TopBar onBack={navigation.goBack} />} />;
   }
 
   const choose = (enable: boolean): void => {
-    setEnableBiometrics(enable);
+    setProtectTransactions(enable);
     navigation.navigate('CreatePassword');
   };
 

@@ -16,8 +16,9 @@ interface OnboardingState {
   hdIndexes: number[] | null;
   // Cloud backup password chosen before the wallet exists; the backup is written once it is created.
   backupPassword: string | null;
-  // Biometric unlock picked on the protect step; turned on when the wallet is created.
-  enableBiometrics: boolean;
+  // Biometrics for transactions, picked on the protect step; turned on when the wallet is created.
+  // App access does not depend on it.
+  protectTransactions: boolean;
   // The user already holds the phrase (wrote it down, or imported it); otherwise Home keeps asking for a backup.
   phraseSaved: boolean;
   setMnemonic: (mnemonic: string | null) => void;
@@ -26,12 +27,12 @@ interface OnboardingState {
   setRestoreKeyringIds: (keyringIds: string[] | null) => void;
   setHdIndexes: (hdIndexes: number[] | null) => void;
   setBackupPassword: (backupPassword: string | null) => void;
-  setEnableBiometrics: (enableBiometrics: boolean) => void;
+  setProtectTransactions: (protectTransactions: boolean) => void;
   setPhraseSaved: (phraseSaved: boolean) => void;
   clear: () => void;
 }
 
-const EMPTY = { mnemonic: null, restoreBackup: null, ledger: null, restoreKeyringIds: null, hdIndexes: null, backupPassword: null, enableBiometrics: false, phraseSaved: false };
+const EMPTY = { mnemonic: null, restoreBackup: null, ledger: null, restoreKeyringIds: null, hdIndexes: null, backupPassword: null, protectTransactions: false, phraseSaved: false };
 
 export const useOnboardingStore = create<OnboardingState>(set => ({
   ...EMPTY,
@@ -42,7 +43,7 @@ export const useOnboardingStore = create<OnboardingState>(set => ({
   setRestoreKeyringIds: (restoreKeyringIds): void => set({ restoreKeyringIds }),
   setHdIndexes: (hdIndexes): void => set({ hdIndexes }),
   setBackupPassword: (backupPassword): void => set({ backupPassword }),
-  setEnableBiometrics: (enableBiometrics): void => set({ enableBiometrics }),
+  setProtectTransactions: (protectTransactions): void => set({ protectTransactions }),
   setPhraseSaved: (phraseSaved): void => set({ phraseSaved }),
   clear: (): void => set(EMPTY),
 }));
