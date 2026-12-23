@@ -80,13 +80,16 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
 
+      # The message records this attempt; the upload jobs check who started it.
       - name: Tag the commit
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           TAG: ${{ steps.plan.outputs.tag }}
         run: |
-          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null; then
-            echo "::error::could not create $TAG, see GitHub's answer above. If it exists, use another label. If the mobile tag ruleset refused it, a release maintainer can push it: git push origin $GITHUB_SHA:refs/tags/$TAG"
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$TAG" -f object="$GITHUB_SHA" -f type=commit \
+            -f message="Made by run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" --jq .sha)
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" > /dev/null; then
+            echo "::error::could not create $TAG, see GitHub's answer above. If it exists, use another label. If a tag ruleset refused it, the onbloc-release app must be on that ruleset's bypass list"
             exit 1
           fi
           echo "### Tagged $TAG" >> "$GITHUB_STEP_SUMMARY"

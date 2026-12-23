@@ -23,15 +23,22 @@ if ! [[ "$REF" =~ ^refs/tags/adena-wallet/mobile-v[0-9]+\.[0-9]+\.[0-9]+$suffix$
   fail "run this from a mobile $CHANNEL tag (adena-wallet/mobile-vX.Y.Z$example), not $REF"
 fi
 
-# A tag made by _mobile-tag.yml is pushed by RELEASE_BOT, so the person who asked for it is checked instead: whoever
-# started the run of this commit titled with the tag's label (run-name in mobile-qa.yml and mobile-rc.yml). A re-run
-# does not change .actor. Without RELEASE_BOT the bot is refused like anyone.
+# A tag made by _mobile-tag.yml is pushed by RELEASE_BOT, so the person who asked for it is checked instead. The tag
+# records the run and attempt that made it; GitHub says what that attempt was and who started it. Anything missing or
+# different is refused, and without RELEASE_BOT the bot is refused like anyone.
 if [ -n "${RELEASE_BOT:-}" ] && [ "$ACTOR" = "$RELEASE_BOT" ]; then
-  export TITLE="Tag mobile $CHANNEL.${REF#*-"$CHANNEL".}"
-  ACTOR=$(gh api "repos/${GITHUB_REPOSITORY:?}/actions/workflows/mobile-$CHANNEL.yml/runs?event=workflow_dispatch&head_sha=${GITHUB_SHA:?}&per_page=100" \
-    --jq '[.workflow_runs[] | select(.display_title == env.TITLE)][0].actor.login // ""')
-  [ -n "$ACTOR" ] || fail "no run asked for $REF at $GITHUB_SHA"
-  echo "$REF was asked for by $ACTOR"
+  api="repos/${GITHUB_REPOSITORY:?}"
+  export TAG="${REF#refs/tags/}" SHA="${GITHUB_SHA:?}" WORKFLOW=".github/workflows/mobile-$CHANNEL.yml"
+  export TITLE="Tag mobile $CHANNEL.${TAG#*-"$CHANNEL".}"
+  object=$(gh api "$api/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha')
+  [ -n "$object" ] || fail "$TAG does not record the run that made it"
+  attempt=$(gh api "$api/git/tags/$object" --jq 'select(.tag == env.TAG and .object.sha == env.SHA) | .message' \
+    | sed -nE '1s#^Made by run ([0-9]+) attempt ([0-9]+)$#\1/attempts/\2#p')
+  [ -n "$attempt" ] || fail "$TAG does not record the run that made it for $SHA"
+  ACTOR=$(gh api "$api/actions/runs/$attempt" --jq 'select((.path | split("@")[0]) == env.WORKFLOW and .event == "workflow_dispatch"
+    and .head_sha == env.SHA and .display_title == env.TITLE) | .triggering_actor.login // ""')
+  [ -n "$ACTOR" ] || fail "run $attempt did not ask for $TAG at $SHA"
+  echo "$TAG was asked for by $ACTOR in run $attempt"
 fi
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
