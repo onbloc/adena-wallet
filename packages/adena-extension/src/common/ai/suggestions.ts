@@ -1,129 +1,82 @@
-import { formatChangeRate } from '@common/utils/price-utils';
-import { TransactionInfo } from '@types';
+import type { PromptSuggestion } from '@adena-wallet/ai-sdk';
 
-export const GNOSWAP_REALM_PREFIX = 'gno.land/r/gnoswap/';
 export const SWAP_GNOT_MESSAGE = 'Swap GNOT on GnoSwap';
-const NATIVE_DENOM = 'ugnot';
 
 const GNOT_SYMBOL = 'GNOT';
-const FREQUENT_CALLS = 3;
-const FREQUENT_DAYS = 30;
+const DEPOSIT_KINDS = ['deposit', 'deposit_fees'];
+const PRICE_KIND = 'gnot_price';
 
 export type AiDepositChain = 'gno' | 'atomone';
 
-/** A click sends `message` as it is; a deposit is answered by the wallet itself. */
-export type AiSuggestion
-  = | { kind: 'send' | 'swap' | 'price'; title: string; description: string; message: string }
-    | { kind: 'deposit'; title: string; description: string; chain: AiDepositChain; symbols: string[] };
-
-export interface SuggestionInput {
-  owner: string;
-  transactions: TransactionInfo[];
-  /** More history exists than was loaded, so counts are incomplete. */
-  hasMore: boolean;
-  /** Rendered GNOT balance; null while unknown. */
-  gnotBalance: string | null;
-  gnotChange24h: number | null;
-  /** Shown tokens with a confirmed zero balance. */
-  emptyTokens: { symbol: string; chain: AiDepositChain }[];
-  now: number;
+interface AiSuggestionCard {
+  title: string;
+  description: string;
+  /** Named by the service; unknown names get the default look. */
+  icon: string;
 }
 
-const shorten = (address: string): string => `${address.slice(0, 4)}...${address.slice(-4)}`;
+/** The wallet answers a deposit by itself. A click on any other card sends `prompt` as it is. */
+export type AiSuggestion = AiSuggestionCard & (
+  | { kind: 'prompt'; prompt: string; showPrice: boolean }
+  | { kind: 'deposit'; chain: AiDepositChain; symbols: string[] }
+);
 
-/**
- * Only the account's own successful GNOT sends count. Token transfers come from
- * events any realm can emit, so they could plant a look-alike address here.
- */
-const frequentRecipient = (
-  transactions: TransactionInfo[],
-  owner: string,
-): { address: string; count: number } | null => {
-  const counts = new Map<string, number>();
-  for (const { type, typeName, status, amount, isTokenTransfer, originFrom, originTo } of transactions) {
-    if (
-      type !== 'TRANSFER' || typeName !== 'Send' || status !== 'SUCCESS' || amount.denom !== NATIVE_DENOM
-      || isTokenTransfer || originFrom !== owner || !originTo || originTo === owner
-    ) {
-      continue;
-    }
-    counts.set(originTo, (counts.get(originTo) ?? 0) + 1);
-  }
-  const [top] = [...counts].sort(([, a], [, b]) => b - a);
-  return top && top[1] > 1 ? { address: top[0], count: top[1] } : null;
+export interface SuggestionInput {
+  /** The service's cards; undefined before sign-in, while loading and after a failure. */
+  items: PromptSuggestion[] | undefined;
+  /** Whether GNOT has a confirmed zero balance. */
+  needsGnot: boolean;
+  /** Other shown tokens with a confirmed zero balance. */
+  emptyTokens: { symbol: string; chain: AiDepositChain }[];
+  /** Whether a request can be sent now. */
+  canChat: boolean;
+  max: number;
+}
+
+const fromService = ({ kind, icon, title, reason, prompt }: PromptSuggestion): AiSuggestion => ({
+  icon,
+  title,
+  description: reason,
+  ...(DEPOSIT_KINDS.includes(kind)
+    ? { kind: 'deposit', chain: 'gno', symbols: [GNOT_SYMBOL] }
+    : { kind: 'prompt', prompt, showPrice: kind === PRICE_KIND }),
+});
+
+/** One address per chain, so one card covers the tokens of a single chain. */
+const emptyTokensCard = (chain: AiDepositChain, emptyTokens: SuggestionInput['emptyTokens']): AiSuggestion[] => {
+  const symbols = emptyTokens.filter(token => token.chain === chain).map(({ symbol }) => symbol);
+  if (symbols.length === 0) return [];
+  const names = symbols.length > 2
+    ? `${symbols[0]} and ${symbols.length - 1} more tokens`
+    : symbols.join(' and ');
+  return [{
+    kind: 'deposit',
+    icon: 'deposit',
+    title: `${names} ${symbols.length === 1 ? 'is' : 'are'} empty`,
+    description: 'Show a deposit address in chat',
+    chain,
+    symbols,
+  }];
 };
 
-/** Built from data the wallet already shows; nothing is sent to the AI service. */
+/** The service's cards, or the wallet's own deposit cards without them. */
 export const makeSuggestions = (input: SuggestionInput): AiSuggestion[] => {
-  const { owner, transactions, hasMore, gnotBalance, gnotChange24h, emptyTokens, now } = input;
-  const suggestions: AiSuggestion[] = [];
-
-  const isEmpty = gnotBalance === '0';
-  if (isEmpty) {
-    suggestions.push({
-      kind: 'deposit',
-      title: `Deposit ${GNOT_SYMBOL} to get started`,
-      description: 'Show your address and QR in chat',
-      chain: 'gno',
-      symbols: [GNOT_SYMBOL],
-    });
+  const { items, needsGnot, emptyTokens, canChat, max } = input;
+  // The service only knows Gno.land, so this card is always the wallet's.
+  const atomone = emptyTokensCard('atomone', emptyTokens);
+  if (items && items.length > 0) {
+    const cards = items.map(fromService).filter(({ kind }) => canChat || kind === 'deposit');
+    return [...cards.slice(0, max - atomone.length), ...atomone];
   }
-
-  const recipient = frequentRecipient(transactions, owner);
-  if (recipient && !isEmpty) {
-    const sent = `sent ${recipient.count} times${hasMore ? ' recently' : ''}`;
-    suggestions.push({
-      kind: 'send',
-      title: `Send GNOT to ${shorten(recipient.address)}`,
-      description: gnotBalance === null ? `You ${sent}` : `You have ${gnotBalance} GNOT · ${sent}`,
-      message: `Send GNOT to ${recipient.address}`,
-    });
-  }
-
-  // No number is shown: for a transaction with several calls only one realm is known.
-  const since = now - FREQUENT_DAYS * 24 * 60 * 60 * 1_000;
-  const gnoswapUses = transactions.filter(({ status, packagePath, date }) =>
-    status === 'SUCCESS' && packagePath?.startsWith(GNOSWAP_REALM_PREFIX) && new Date(date).getTime() >= since,
-  ).length;
-  if (gnoswapUses >= FREQUENT_CALLS && !isEmpty) {
-    suggestions.push({
-      kind: 'swap',
-      title: 'Swap GNOT on GnoSwap',
-      description: 'You use GnoSwap often',
-      message: SWAP_GNOT_MESSAGE,
-    });
-  }
-
-  if (gnotChange24h !== null) {
-    const rate = formatChangeRate(gnotChange24h);
-    const isFlat = /^[+-]?0(\.0+)?%$/.test(rate);
-    const direction = isFlat ? null : gnotChange24h > 0 ? 'up' : 'down';
-    const title = direction
-      ? `GNOT is ${direction} ${rate.replace(/^[+-]/, '')} today`
-      : 'GNOT is flat today';
-    suggestions.push({
-      kind: 'price',
-      title,
-      description: 'See the price and what you can do',
-      message: `${title}. Check the price?`,
-    });
-  }
-
-  // One address per chain, so one card covers the tokens of a single chain.
-  const others = emptyTokens.filter(({ symbol }) => symbol !== GNOT_SYMBOL || !isEmpty);
-  if (others.length > 0) {
-    const { chain } = others[0];
-    const symbols = others.filter(token => token.chain === chain).map(({ symbol }) => symbol);
-    const names = symbols.length > 2
-      ? `${symbols[0]} and ${symbols.length - 1} more tokens`
-      : symbols.join(' and ');
-    suggestions.push({
-      kind: 'deposit',
-      title: `${names} ${symbols.length === 1 ? 'is' : 'are'} empty`,
-      description: 'Show a deposit address in chat',
-      chain,
-      symbols,
-    });
-  }
-  return suggestions;
+  const gnot: AiSuggestion[] = needsGnot
+    ? [{
+        kind: 'deposit',
+        icon: 'deposit',
+        title: `Deposit ${GNOT_SYMBOL} to get started`,
+        description: 'Show your address and QR in chat',
+        chain: 'gno',
+        symbols: [GNOT_SYMBOL],
+      }]
+    : [];
+  return [...gnot, ...atomone, ...emptyTokensCard('gno', emptyTokens)].slice(0, max);
 };

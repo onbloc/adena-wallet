@@ -1,5 +1,4 @@
-import { AiServiceError, LOGIN_PURPOSE } from '@adena-wallet/ai-sdk';
-import { TransactionInfo } from '@types';
+import { AiServiceError, LOGIN_PURPOSE, PromptSuggestion } from '@adena-wallet/ai-sdk';
 import { Account } from 'adena-module';
 
 import { parseAiServiceUrl } from './ai-config';
@@ -10,34 +9,12 @@ import { groupThreadsByDay } from './group-threads';
 import { makeSuggestions, SuggestionInput } from './suggestions';
 
 const owner = 'g1owner';
-const friend = `g1${'f'.repeat(38)}`;
 
-const send = (patch: Partial<TransactionInfo> = {}): TransactionInfo => ({
-  hash: 'h',
-  logo: '',
-  type: 'TRANSFER',
-  typeName: 'Send',
-  status: 'SUCCESS',
-  title: 'Send',
-  amount: { value: '1', denom: 'ugnot' },
-  valueType: 'DEFAULT',
-  date: '',
-  originFrom: owner,
-  originTo: friend,
-  ...patch,
-});
+const card = (kind: string): PromptSuggestion =>
+  ({ kind, icon: 'dice', title: `${kind} title`, reason: 'why', prompt: `${kind} prompt` });
 
 const suggest = (patch: Partial<SuggestionInput>): ReturnType<typeof makeSuggestions> =>
-  makeSuggestions({
-    owner,
-    transactions: [],
-    hasMore: false,
-    gnotBalance: '412.5',
-    gnotChange24h: null,
-    emptyTokens: [],
-    now: Date.parse('2026-12-23T00:00:00Z'),
-    ...patch,
-  });
+  makeSuggestions({ items: undefined, needsGnot: false, emptyTokens: [], canChat: true, max: 5, ...patch });
 
 describe('parseAiServiceUrl', () => {
   it.each([
@@ -50,64 +27,42 @@ describe('parseAiServiceUrl', () => {
 });
 
 describe('makeSuggestions', () => {
-  it('suggests the address the account sent GNOT to most, in full', () => {
-    const [suggestion] = suggest({ transactions: [send(), send(), send({ originTo: 'g1once' })] });
-    expect(suggestion).toMatchObject({
-      kind: 'send',
-      description: 'You have 412.5 GNOT · sent 2 times',
-      message: `Send GNOT to ${friend}`,
-    });
-  });
+  const emptyTokens = [
+    { symbol: 'GNS', chain: 'gno' as const },
+    { symbol: 'ATONE', chain: 'atomone' as const },
+    { symbol: 'PHOTON', chain: 'atomone' as const },
+  ];
+  const titles = (patch: Partial<SuggestionInput>): string[] => suggest(patch).map(({ title }) => title);
 
-  it.each([
-    ['incoming', { originFrom: friend, originTo: owner, typeName: 'Receive' }],
-    ['someone else’s', { originFrom: 'g1other' }],
-    ['failed', { status: 'FAIL' as const }],
-    // Any realm can emit a transfer event naming this account as the sender.
-    ['token', { amount: { value: '0', denom: 'gno.land/r/fake/token' } }],
-    ['token without a denom', { isTokenTransfer: true }],
-    ['contract', { typeName: 'Contract Interaction' }],
-  ])('never suggests the address of %s transfers', (_name, patch) => {
-    expect(suggest({ transactions: [send(patch), send(patch)] })).toEqual([]);
-  });
-
-  it('says recently while more history exists', () => {
-    expect(suggest({ transactions: [send(), send()], hasMore: true })).toMatchObject([
-      { kind: 'send', description: 'You have 412.5 GNOT · sent 2 times recently' },
+  it('sends the prompt of a card as it is, also for an unknown kind', () => {
+    expect(suggest({ items: [card('lottery'), card('gnot_price')] })).toEqual([
+      { kind: 'prompt', icon: 'dice', title: 'lottery title', description: 'why', prompt: 'lottery prompt', showPrice: false },
+      { kind: 'prompt', icon: 'dice', title: 'gnot_price title', description: 'why', prompt: 'gnot_price prompt', showPrice: true },
     ]);
   });
 
-  it('suggests GnoSwap after three uses within 30 days', () => {
-    const swap = send({ type: 'CONTRACT_CALL', typeName: 'Contract Interaction', packagePath: 'gno.land/r/gnoswap/v1/router', date: '2026-12-20 10:00:00' });
-    const old = { ...swap, date: '2026-10-01 10:00:00' };
-    const fake = { ...swap, packagePath: 'gno.land/r/gnoswapfake/x' };
-    expect(suggest({ transactions: [swap, swap, swap] })).toMatchObject([{ kind: 'swap', message: 'Swap GNOT on GnoSwap' }]);
-    expect(suggest({ transactions: [swap, swap, old] })).toEqual([]);
-    expect(suggest({ transactions: [fake, fake, fake] })).toEqual([]);
-    expect(suggest({ transactions: [swap, swap, { ...swap, status: 'FAIL' }, { ...swap, date: '' }] })).toEqual([]);
+  it.each(['deposit', 'deposit_fees'])('answers a %s card in the wallet', (kind) => {
+    const [suggestion] = suggest({ items: [card(kind)], canChat: false });
+    expect(suggestion).toMatchObject({ kind: 'deposit', chain: 'gno', symbols: ['GNOT'] });
+    expect(suggestion).not.toHaveProperty('prompt');
   });
 
-  it('describes the price move and empty tokens', () => {
-    expect(suggest({ gnotChange24h: 0.72, emptyTokens: [{ symbol: 'ATONE', chain: 'atomone' }, { symbol: 'PHOTON', chain: 'atomone' }] })).toMatchObject([
-      { kind: 'price', title: 'GNOT is up 0.72% today', message: 'GNOT is up 0.72% today. Check the price?' },
-      { kind: 'deposit', title: 'ATONE and PHOTON are empty', chain: 'atomone', symbols: ['ATONE', 'PHOTON'] },
-    ]);
-    expect(suggest({ gnotChange24h: -0.004 })).toMatchObject([{ title: 'GNOT is flat today' }]);
-    expect(suggest({ gnotChange24h: -3 })).toMatchObject([{ title: 'GNOT is down 3.00% today' }]);
+  it('keeps a place for the AtomOne card and adds no GNOT card of its own', () => {
+    const items = ['deposit', 'send', 'buy_gnot', 'portfolio', 'capabilities'].map(card);
+    const expected = ['deposit title', 'send title', 'buy_gnot title', 'portfolio title', 'ATONE and PHOTON are empty'];
+    expect(titles({ items, needsGnot: true, emptyTokens })).toEqual(expected);
+    expect(titles({ items, needsGnot: true, emptyTokens, max: 3 })).toEqual([expected[0], expected[1], expected[4]]);
   });
-});
 
-describe('makeSuggestions for an empty wallet', () => {
-  it('starts with a GNOT deposit and offers nothing that spends', () => {
-    const emptyTokens = [
-      { symbol: 'GNOT', chain: 'gno' as const },
-      { symbol: 'ATONE', chain: 'atomone' as const },
-      { symbol: 'GNS', chain: 'gno' as const },
-    ];
-    expect(suggest({ gnotBalance: '0', transactions: [send(), send()], emptyTokens })).toMatchObject([
-      { kind: 'deposit', title: 'Deposit GNOT to get started', chain: 'gno', symbols: ['GNOT'] },
-      { kind: 'deposit', title: 'ATONE is empty', chain: 'atomone', symbols: ['ATONE'] },
-    ]);
+  it('offers only deposits while no request can be sent', () => {
+    expect(titles({ items: [card('send'), card('deposit')], emptyTokens, canChat: false }))
+      .toEqual(['deposit title', 'ATONE and PHOTON are empty']);
+  });
+
+  it.each([undefined, []])('offers the deposit cards of the wallet without cards of the service', (items) => {
+    expect(titles({ items, needsGnot: true, emptyTokens }))
+      .toEqual(['Deposit GNOT to get started', 'ATONE and PHOTON are empty', 'GNS is empty']);
+    expect(titles({ items })).toEqual([]);
   });
 });
 

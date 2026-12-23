@@ -14,8 +14,6 @@ export interface TransactionInfo {
   typeName?: string;
   /** A GRC20 transfer reported by the API, whose amount can fall back to GNOT. */
   isTokenTransfer?: boolean;
-  /** Realm of a contract call, when the source reports it. */
-  packagePath?: string;
   status: 'SUCCESS' | 'FAIL';
   title: string;
   description?: string;

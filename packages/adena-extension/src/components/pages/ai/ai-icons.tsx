@@ -25,10 +25,22 @@ const PATHS = {
   globe: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3zM9 12l2 2 4-4',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  cart: 'M3 4h2l2.4 11h10.2L20 7H6M9 19.5h.01M16 19.5h.01',
+  app: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z',
+  help: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.2M12 16.5h.01',
   warning: 'M12 4l9 16H3l9-16zM12 10v4M12 17h.01',
 } as const;
 
 export type AiIconName = keyof typeof PATHS;
+
+const SUGGESTION_ICONS: ReadonlyMap<string, AiIconName> = new Map([
+  ...(['send', 'deposit', 'cart', 'app', 'chart', 'sparkle', 'history', 'wallet', 'help'] as const)
+    .map(name => [name, name] as const),
+  ['trend', 'chart'] as const,
+]);
+
+/** The icon of a suggestion card; the service may name one this build does not have. */
+export const suggestionIcon = (name: string): AiIconName => SUGGESTION_ICONS.get(name) ?? 'sparkle';
 
 const FILLED: readonly AiIconName[] = ['sparkle', 'stop'];
 
