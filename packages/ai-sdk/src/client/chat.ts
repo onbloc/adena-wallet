@@ -51,6 +51,11 @@ export interface ChatClient {
     signal?: AbortSignal,
   ): AsyncGenerator<ChatEvent, void, undefined>;
   cancel(identity: WalletIdentity, run: RunReference, signal?: AbortSignal): Promise<void>;
+  /**
+   * The run of a thread that has not ended, to watch or cancel one whose id was
+   * lost. Null when there is none, which also holds for a thread that is gone.
+   */
+  findActiveRun(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<RunReference | null>;
 }
 
 export interface ChatClientOptions {
@@ -62,6 +67,9 @@ export interface ChatClientOptions {
 }
 
 const TITLE_LENGTH = 60;
+// Listed newest first; an unfinished run is not older than this many.
+const RECENT_RUNS = 10;
+
 const titleOf = (text: string): string => {
   const characters = Array.from(text.replace(/\s+/g, ' ').trim());
   return characters.length > TITLE_LENGTH
@@ -295,6 +303,24 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
         token => http.json(`${runPath(run)}/cancel`, { method: 'POST', token, signal }),
         signal,
       );
+    },
+
+    findActiveRun: async (identity, threadId, signal) => {
+      // A run holds the whole thread as its output, so only what is read is asked for.
+      const path = `/threads/${pathSegment(threadId)}/runs?limit=${RECENT_RUNS}&select=run_id&select=status`;
+      const runs = await auth.withToken(identity, token => http.json(path, { token, signal }), signal);
+      if (!Array.isArray(runs)) {
+        throw new AiServiceError('invalid_response', 'The AI service sent an invalid run list');
+      }
+      for (const input of runs) {
+        const { run_id: runId, status } = asRecord(input) ?? {};
+        if (status !== 'pending' && status !== 'running') continue;
+        if (typeof runId !== 'string' || !runId) {
+          throw new AiServiceError('invalid_response', 'The AI service sent an invalid run');
+        }
+        return { threadId, runId };
+      }
+      return null;
     },
   };
   return client;
