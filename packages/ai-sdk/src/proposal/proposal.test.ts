@@ -8,6 +8,7 @@ import {
   storageDeposit,
   toolMessage,
 } from '../testing/fixtures';
+import samples from '../testing/proposal-artifacts.json';
 import { readProposal } from './read-proposal';
 import { parseTransactionRequest } from './transaction';
 
@@ -36,6 +37,21 @@ describe('readProposal', () => {
 
   it.each(['gnoswap_dca', 'wrap-gnot', 'a_later_tool', 'constructor', undefined])('reads the same from the tool %s', (name) => {
     expect(readProposal({ ...toolMessage, name }, identity)).toStrictEqual(readProposal(toolMessage, identity));
+  });
+
+  // The service's own contract samples, copied as they are.
+  it.each(Object.entries(samples))('reads the %s sample of the service', (_, sample) => {
+    const owner = { chainId: sample.chain_id, owner: sample.from_address };
+    expect(readProposal({ type: 'tool', status: 'success', artifact: sample }, owner)).toStrictEqual({
+      status: 'valid',
+      request: {
+        proposalId: sample.id,
+        ...owner,
+        expiresAt: Date.parse('2026-01-01T00:05:00.123Z'),
+        messages: sample.messages,
+        ...('storage_deposit' in sample ? { storageDeposit: { grossUgnot: '3500' } } : {}),
+      },
+    });
   });
 
   it('reads version 1 like an artifact without a version', () => {
