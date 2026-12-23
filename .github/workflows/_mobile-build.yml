@@ -253,6 +253,19 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      # A new tag starts without a Gradle cache, and one failed plugin download ends the build.
+      - name: Download the Gradle plugins
+        working-directory: packages/adena-mobile/android
+        run: |
+          ./gradlew help --quiet && exit 0
+          for wait in 30 90; do
+            echo "::warning::Gradle could not be set up; trying again in $wait seconds"
+            sleep "$wait"
+            ./gradlew help --quiet --refresh-dependencies && exit 0
+          done
+          echo "::error::Gradle could not be set up; see above"
+          exit 1
+
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '4.0'
