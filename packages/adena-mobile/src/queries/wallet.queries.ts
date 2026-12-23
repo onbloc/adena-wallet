@@ -21,11 +21,13 @@ export const useWalletStatusQuery = (): UseQueryResult<WalletStatus> => {
   });
 };
 
-export const useBiometricStatusQuery = ({ enabled = true } = {}): UseQueryResult<BiometricStatus> => {
+// `fresh` treats a cached status as stale, so mounting or enabling the query always reads it again.
+export const useBiometricStatusQuery = ({ enabled = true, fresh = false } = {}): UseQueryResult<BiometricStatus> => {
   const { walletService } = useContainer();
 
   return useQuery({
     enabled,
+    ...(fresh && { staleTime: 0 }),
     queryKey: queryKeys.biometric(),
     queryFn: async () => {
       const [kind, unlockEnabled] = await Promise.all([walletService.getBiometryKind(), walletService.isBiometricUnlockEnabled()]);

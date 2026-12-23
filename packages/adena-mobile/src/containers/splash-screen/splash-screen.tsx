@@ -19,16 +19,27 @@ import { getBiometryLabel } from '../../utils/biometry';
 const isInterruption = (error: unknown): boolean =>
   isAppError(error, AppErrorCode.BIOMETRICS_CANCELED) || isAppError(error, AppErrorCode.STORAGE_ERROR);
 
+// Resolves once the app is active again or in the background.
+const leaveInactive = (): Promise<void> => new Promise((resolve) => {
+  const subscription = AppState.addEventListener('change', (state) => {
+    if (state !== 'inactive') {
+      subscription.remove();
+      resolve();
+    }
+  });
+});
+
 // First screen of every lock episode: one biometric attempt in the foreground, then the password screen on any failure.
 // An attempt cut off by the app going to the background does not count.
 export const SplashScreen = ({ navigation }: NativeStackScreenProps<LockedStackParamList, 'Splash'>): ReactElement => {
   const { walletService } = useContainer();
   const queryClient = useQueryClient();
   // iOS only: a cold start can get here before the app is active, where the prompt can fail without being shown.
-  // The status waits too, so a biometry check that fails that early is not cached for the unlock screen.
+  // The status waits too, so the decision never rests on a check made that early or on a cached one.
   const appForeground = useAppForeground();
   const foreground = appForeground || Platform.OS !== 'ios';
-  const biometric = useBiometricStatusQuery({ enabled: foreground });
+  const biometric = useBiometricStatusQuery({ enabled: foreground, fresh: true });
+  const statusReady = biometric.isFetchedAfterMount;
   const attemptedRef = useRef(false);
   const backgroundedRef = useRef(false);
   const [interruptions, setInterruptions] = useState(0);
@@ -56,7 +67,7 @@ export const SplashScreen = ({ navigation }: NativeStackScreenProps<LockedStackP
   }, []);
 
   useEffect(() => {
-    if (biometric.isPending || attemptedRef.current) {
+    if (!foreground || !statusReady || attemptedRef.current) {
       return;
     }
 
@@ -64,10 +75,6 @@ export const SplashScreen = ({ navigation }: NativeStackScreenProps<LockedStackP
     if (!biometric.data?.enabled || !biometric.data.kind) {
       attemptedRef.current = true;
       navigation.replace('Unlock');
-      return;
-    }
-
-    if (!foreground) {
       return;
     }
 
@@ -89,6 +96,11 @@ export const SplashScreen = ({ navigation }: NativeStackScreenProps<LockedStackP
           await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
         }
 
+        // A canceled prompt can be reported before iOS says whether the app went to the background.
+        if (Platform.OS === 'ios' && AppState.currentState === 'inactive' && !backgroundedRef.current && isInterruption(error)) {
+          await leaveInactive();
+        }
+
         if (!mountedRef.current) {
           return;
         }
@@ -103,7 +115,7 @@ export const SplashScreen = ({ navigation }: NativeStackScreenProps<LockedStackP
         }
       },
     );
-  }, [biometric.data, biometric.isPending, foreground, interruptions, navigation, queryClient, walletService]);
+  }, [biometric.data, foreground, interruptions, navigation, queryClient, statusReady, walletService]);
 
   // A re-lock mid-use shows a plain canvas, so the launch logo does not flash before the password screen.
   return relock

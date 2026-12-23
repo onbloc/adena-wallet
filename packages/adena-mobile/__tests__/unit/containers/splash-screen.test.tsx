@@ -1,12 +1,14 @@
+import { QueryClient } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { AppState, AppStateStatus, Platform } from 'react-native';
 
 import { SplashScreen } from '../../../src/containers/splash-screen';
 import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE } from '../../../src/core/errors';
+import { queryKeys } from '../../../src/queries/query-keys';
 import { BiometryKind } from '../../../src/security/secure-store';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
-import { createWrapper } from '../../helpers/query-wrapper';
+import { createTestQueryClient, createWrapper } from '../../helpers/query-wrapper';
 import { wrapPage } from '../components/pages/render-page';
 
 type SplashProps = Parameters<typeof SplashScreen>[0];
@@ -20,8 +22,8 @@ describe('SplashScreen', () => {
   const navigation = { replace: jest.fn() };
   const props = { navigation, route: { key: 'Splash', name: 'Splash' } } as unknown as SplashProps;
 
-  const setup = () => {
-    const { Wrapper } = createWrapper({ walletService });
+  const setup = (client = createTestQueryClient()) => {
+    const { Wrapper } = createWrapper({ walletService }, client);
     const tree = () => wrapPage(<Wrapper><SplashScreen {...props} /></Wrapper>);
 
     return { view: render(tree()), tree };
@@ -166,6 +168,23 @@ describe('SplashScreen', () => {
       expect(walletService.unlockWithBiometrics).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ['no usable biometrics', { kind: null, enabled: true }],
+      ['App access off', { kind: BiometryKind.FACE, enabled: false }],
+    ])('ignores a cached status with %s and decides on a check made once active', async (_case, cached) => {
+      const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, gcTime: Infinity } } });
+
+      client.setQueryData(queryKeys.biometric(), cached);
+      AppState.currentState = 'inactive';
+      await setup(client).view;
+      await settle();
+      expect(navigation.replace).not.toHaveBeenCalled();
+
+      await changeAppState('active');
+      await waitFor(() => expect(walletService.unlockWithBiometrics).toHaveBeenCalledTimes(1));
+      expect(navigation.replace).not.toHaveBeenCalled();
+    });
+
     it('holds the prompt when the app becomes inactive while the status is read', async () => {
       let resolveKind: (kind: BiometryKind) => void = () => undefined;
 
@@ -223,6 +242,17 @@ describe('SplashScreen', () => {
       await failFirstAttempt(['inactive', 'background', 'active'], AppErrorCode.BIOMETRICS_CANCELED);
 
       await waitFor(() => expect(walletService.unlockWithBiometrics).toHaveBeenCalledTimes(2));
+      expect(navigation.replace).not.toHaveBeenCalled();
+    });
+
+    it('asks again when the prompt fails before the background is reported', async () => {
+      await failFirstAttempt(['inactive'], AppErrorCode.BIOMETRICS_CANCELED);
+      expect(navigation.replace).not.toHaveBeenCalled();
+
+      await changeAppState('background');
+      await changeAppState('active');
+      await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+      expect(walletService.unlockWithBiometrics).toHaveBeenCalledTimes(2);
       expect(navigation.replace).not.toHaveBeenCalled();
     });
 
