@@ -1,0 +1,51 @@
+{
+  "name": "@adena-wallet/ai-sdk",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Client for the Onbloc AI service and the wallet actions it may request",
+  "license": "MIT",
+  "author": "Onbloc Co., Ltd. <info@adena.app>",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "pnpm typecheck && tsdown",
+    "watch": "tsdown --watch",
+    "typecheck": "node ./node_modules/typescript-native/bin/tsc --noEmit",
+    "lint": "eslint",
+    "lint:fix": "eslint --fix",
+    "test": "vitest",
+    "test:ci": "vitest --run"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@stylistic/eslint-plugin": "5.10.0",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "eslint-plugin-simple-import-sort": "14.0.0",
+    "tsdown": "0.23.8",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "typescript-native": "npm:typescript@7.0.2",
+    "vitest": "5.1.2"
+  },
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx,mjs}": "eslint --fix"
+  }
+}
