@@ -181,6 +181,76 @@ describe('createWalletAuth', () => {
     },
   );
 
+  // Two extension pages: separate clients of one store, both logging in at once.
+  const twoClients = () => {
+    const first = setup();
+    const { json, signLogin, store } = first;
+    const other = createWalletAuth({
+      http: { json } as unknown as HttpTransport,
+      origin: ORIGIN,
+      tokenStore: store,
+      signLogin: signLogin as never,
+      now: () => NOW,
+    });
+    const signatures: (() => void)[] = [];
+    signLogin.mockImplementation(() => new Promise<LoginProof>(resolve => signatures.push(() => resolve(proof))));
+    return { ...first, other, signatures };
+  };
+  // Long enough for another client to store, unless it has to wait.
+  const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
+
+  it.each(['the token is written', 'the cancelled token is removed'])(
+    'keeps the token another client stores while %s',
+    async (step) => {
+      const { auth, other, signatures, store } = twoClients();
+      const first = auth.signIn(identity);
+      const second = other.signIn(identity);
+      await vi.waitFor(() => expect(signatures).toHaveLength(2));
+      const set = store.set.bind(store);
+      const remove = store.delete.bind(store);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let writing = false;
+      store.set = async (key, token): Promise<void> => {
+        if (token.accessToken === 'token-1') {
+          writing = true;
+          await held;
+        }
+        await set(key, token);
+      };
+      signatures[0]();
+      await vi.waitFor(() => expect(writing).toBe(true));
+      await auth.signOut(identity);
+      if (step === 'the token is written') {
+        signatures[1]();
+        await settle();
+      }
+      else {
+        store.delete = async (key): Promise<void> => {
+          signatures[1]();
+          await settle();
+          await remove(key);
+        };
+      }
+      release();
+      await expect(first).rejects.toMatchObject({ kind: 'signed_out' });
+      await second;
+      expect(store.tokens.get(identityKey(identity))?.accessToken).toBe('token-2');
+    },
+  );
+
+  it('drops a refused token even when no new login follows', async () => {
+    const { auth, signLogin, store } = setup();
+    await auth.signIn(identity);
+    signLogin.mockRejectedValue(new Error('sign in on the device'));
+    await expect(auth.withToken(identity, async () => {
+      throw unauthorized;
+    })).rejects.toThrow('sign in on the device');
+    expect(store.tokens.size).toBe(0);
+  });
+
   it.each([
     ['the account', identity],
     ['every account', undefined],
