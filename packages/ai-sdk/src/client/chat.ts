@@ -190,6 +190,9 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
           const headers: Record<string, string> = lastEventId ? { 'Last-Event-ID': lastEventId } : {};
           body = await session.withToken(token => http.stream(path, { token, headers, signal }), signal);
           connected = true;
+          // The stream goes on after the last event, so the steps are not sent again.
+          const steps = progress.resume();
+          if (steps) yield { type: 'progress', steps };
         }
         if (!body) throw new AiServiceError('network', 'The run has no stream');
         for await (const event of parseSse(body)) {
@@ -200,6 +203,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
             if (sequence <= lastSequence) continue;
             if (reconnected && !progressed && lastEventId && sequence > lastSequence + 1) {
               accumulator.markGap();
+              if (progress.end()) yield { type: 'progress', steps: [] };
             }
             lastSequence = sequence;
             lastEventId = event.id;
@@ -216,7 +220,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
             }
             if (typeof metadata?.attempt === 'number' && metadata.attempt > 1) {
               if (accumulator.restart()) yield { type: 'messages', messages: accumulator.snapshot() };
-              if (progress.end()) yield { type: 'progress', steps: [] };
+              if (progress.restart()) yield { type: 'progress', steps: [] };
             }
           }
           else if (event.event === 'values' || event.event === 'messages') {
@@ -245,15 +249,17 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
       }
       catch (error) {
         throwIfAborted(signal);
-        if (progress.end()) yield { type: 'progress', steps: [] };
-        if (!isRetryable(error)) throw withRunMayExist(error);
+        if (!isRetryable(error)) {
+          if (progress.end()) yield { type: 'progress', steps: [] };
+          throw withRunMayExist(error);
+        }
         failure = error;
       }
 
       // The stream stopped without an `end` event.
       throwIfAborted(signal);
       body = null;
-      if (progress.end()) yield { type: 'progress', steps: [] };
+      if (progress.suspend()) yield { type: 'progress', steps: [] };
       if (!runId) {
         throw new AiServiceError('network', 'The connection closed before the run was confirmed', {
           runMayExist: true,

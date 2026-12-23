@@ -30,34 +30,64 @@ export const readProgress = (data: unknown): ProgressStep[] | null => {
   return steps;
 };
 
-const answerText = (messages: readonly ChatMessage[]): string => {
-  const question = messages.map(({ kind }) => kind).lastIndexOf('user');
-  return messages.slice(question + 1).map(message => (message.kind === 'assistant' ? message.text : '')).join('');
-};
-
 /** Decides when the steps of a run stop being shown; the service sends no event for it. */
 export class ProgressTracker {
   private shown = false;
-  private answer = '';
+  private steps: ProgressStep[] = [];
+  // The longest text seen of each answer: a state can leave out one that is still streaming.
+  private readonly seen = new Map<string, number>();
 
   /** Returns the steps to show, or null when the event has none. */
   public apply(data: unknown, messages: readonly ChatMessage[]): ProgressStep[] | null {
     const steps = readProgress(data);
     if (!steps) return null;
+    this.steps = steps;
     this.shown = steps.length > 0;
-    this.answer = answerText(messages);
+    this.observe(messages);
     return steps;
   }
 
   /** Whether the answer went on since the last steps. States of earlier answers do not count. */
   public isAnswered(messages: readonly ChatMessage[]): boolean {
-    return this.shown && answerText(messages) !== this.answer;
+    const wentOn = this.observe(messages);
+    return this.shown && wentOn;
   }
 
-  /** Returns whether steps were shown until now. */
-  public end(): boolean {
+  /** Hides the steps while the connection is lost. Returns whether they were shown. */
+  public suspend(): boolean {
     const { shown } = this;
     this.shown = false;
     return shown;
+  }
+
+  /** The steps `suspend` hid, or null when there are none. */
+  public resume(): ProgressStep[] | null {
+    if (this.shown || this.steps.length === 0) return null;
+    this.shown = true;
+    return this.steps;
+  }
+
+  /** Drops the steps. Returns whether they were shown until now. */
+  public end(): boolean {
+    this.steps = [];
+    return this.suspend();
+  }
+
+  /** The run starts over, and so does its answer. */
+  public restart(): boolean {
+    this.seen.clear();
+    return this.end();
+  }
+
+  // Whether an answer to the last message appeared or became longer.
+  private observe(messages: readonly ChatMessage[]): boolean {
+    const question = messages.map(({ kind }) => kind).lastIndexOf('user');
+    let wentOn = false;
+    for (const message of messages.slice(question + 1)) {
+      if (message.kind !== 'assistant' || message.text.length <= (this.seen.get(message.id) ?? 0)) continue;
+      this.seen.set(message.id, message.text.length);
+      wentOn = true;
+    }
+    return wentOn;
   }
 }

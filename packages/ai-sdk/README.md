@@ -47,7 +47,8 @@ over in an empty thread. `send` therefore checks an existing `threadId` first an
 
 `progress` events carry every step of a run and replace the ones before. Steps can go back,
 and `skipped` means that nothing was verified. An empty list ends them, so never show an
-`active` step as done.
+`active` step as done. While the connection is lost the list is empty, and it comes back after
+a reconnect.
 
 `signOut(identity)` deletes that account's token. `signOut()` stops every login in flight
 but leaves the token store to the host. Both only reach work of the same `AdenaAi`

@@ -418,6 +418,26 @@ describe('AI service client over HTTP', () => {
       )).toEqual(['done,active', '', 'messages', 'done,done,active', 'messages', '', 'end']);
     });
 
+    it('keeps them when a state leaves out text that was streaming', async () => {
+      expect(await follow(
+        sse('messages', delta('Let me '), 2),
+        sse('custom', read, 3),
+        sse('values', { messages: [human] }, 4),
+        sse('messages', delta('look.'), 5),
+        sse('end', { status: 'success' }, 6),
+      )).toEqual(['messages', 'done,active', 'messages', '', 'messages', 'end']);
+    });
+
+    it('shows them again after a reconnect that brings no new steps', async () => {
+      routes[RESUME_STREAM] = [
+        stream([metadata, sse('custom', read, 2)]),
+        stream([sse('end', { status: 'success' }, 3)]),
+      ];
+      const seen = (await collect(ai.chat.resume(identity, run))).map(event =>
+        (event.type === 'progress' ? `${event.steps.length} steps` : event.type));
+      expect(seen).toEqual(['2 steps', '0 steps', 'reconnecting', '2 steps', '0 steps', 'end']);
+    });
+
     it('ends them on an error, a new attempt and a lost connection', async () => {
       expect(await follow(
         sse('custom', read, 2),
@@ -425,7 +445,7 @@ describe('AI service client over HTTP', () => {
         sse('custom', read, 4),
         sse('metadata', { run_id: 'run-1', attempt: 2 }, 5),
         sse('custom', read, 6),
-      )).toEqual(['done,active', '', 'done,active', '', 'done,active', '', 'reconnecting', 'end']);
+      )).toEqual(['done,active', '', 'done,active', '', 'done,active', '', 'reconnecting', 'done,active', '', 'end']);
     });
 
     it('ends them before it fails on a broken event', async () => {
