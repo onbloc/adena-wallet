@@ -694,7 +694,6 @@ const ApproveTransactionContainer: React.FC = () => {
               hash,
               error: response?.toString(),
               log: chainLog,
-              ...(aiApproval ? { rejectedByChain: response instanceof TM2Error } : {}),
             },
             requestData?.key,
             requestData?.withNotification,

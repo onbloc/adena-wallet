@@ -158,7 +158,6 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
                 {
                   hash,
                   error: response,
-                  ...(aiApproval ? { rejectedByChain: response instanceof TM2Error } : {}),
                 },
                 requestData?.key,
                 requestData?.withNotification,

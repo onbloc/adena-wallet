@@ -46,8 +46,6 @@ export interface TransactionExecution {
 
 export interface TransactionAnswer {
   outcome: 'success' | 'failure';
-  /** The chain itself refused it. */
-  rejectedByChain?: boolean;
   /** The executor stopped before broadcasting. */
   notSent?: boolean;
 }
@@ -82,9 +80,6 @@ export interface AiTransactionsOptions {
 
 const LOOKUP_ATTEMPTS = 10;
 const LOOKUP_INTERVAL_MS = 2_000;
-// Clean "not found" answers needed before a refusal counts as final: a first
-// node may have accepted the transaction that a second one then refused.
-const MISSES_BEFORE_FAILED = 5;
 const MAX_RECORDS = 100;
 const THREAD_ID = /^[\w-]{1,64}$/;
 
@@ -234,7 +229,7 @@ export class AiTransactions {
       sent = record;
       return record;
     });
-    if (sent) await this.settle(sent, answer.rejectedByChain === true);
+    if (sent) await this.settle(sent);
   };
 
   /** Whether this worker hears, or already had, the answer of an approval. */
@@ -268,24 +263,23 @@ export class AiTransactions {
             : current);
       }
       else if (record.state === 'submitted') {
-        this.settle(record, false).catch(console.warn);
+        this.settle(record).catch(console.warn);
       }
       else if (record.state === 'unknown' && includeUnknown) {
-        this.settle(record, false, 1).catch(console.warn);
+        this.settle(record, 1).catch(console.warn);
       }
     }
   };
 
+  // Only a block can say it failed: a refusal and misses do not rule out a later commit.
   private settle = async (
     { requestKey, hash, rpcUrl, fallbackRpcUrl }: TransactionRecord,
-    rejectedByChain: boolean,
     attempts = LOOKUP_ATTEMPTS,
   ): Promise<void> => {
     if (!hash || this.settling.has(requestKey)) return;
     this.settling.add(requestKey);
     try {
       const urls = [rpcUrl, ...(fallbackRpcUrl ? [fallbackRpcUrl] : [])];
-      let misses = 0;
       for (let attempt = 0; attempt < attempts; attempt++) {
         if (attempt > 0) {
           await new Promise(resolve => setTimeout(resolve, this.options.lookupIntervalMs ?? LOOKUP_INTERVAL_MS));
@@ -299,11 +293,9 @@ export class AiTransactions {
             record.state === 'submitted' || record.state === 'unknown' ? { ...record, state: found } : record);
           return;
         }
-        if (results.every(result => result === 'not_found')) misses += 1;
       }
-      const state = rejectedByChain && misses >= MISSES_BEFORE_FAILED ? 'failed' : 'unknown';
       await this.change(requestKey, record =>
-        record.state === 'submitted' ? { ...record, state } : record);
+        record.state === 'submitted' ? { ...record, state: 'unknown' } : record);
     }
     finally {
       this.settling.delete(requestKey);

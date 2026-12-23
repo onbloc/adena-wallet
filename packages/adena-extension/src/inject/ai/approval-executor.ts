@@ -14,7 +14,6 @@ export const toTransactionAnswer = (response: unknown): TransactionAnswer => {
   const { status, data } = (response ?? {}) as { status?: unknown; data?: Record<string, unknown> };
   return {
     outcome: status === 'success' ? 'success' : 'failure',
-    rejectedByChain: data?.rejectedByChain === true,
     notSent: data?.notSent === true,
   };
 };
