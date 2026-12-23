@@ -89,6 +89,14 @@ describe('SplashScreen', () => {
     expect(walletService.unlockWithBiometrics).not.toHaveBeenCalled();
   });
 
+  it('goes straight to the password when the device has no usable biometrics', async () => {
+    walletService.getBiometryKind.mockResolvedValue(null);
+    await setup().view;
+
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith('Unlock'));
+    expect(walletService.unlockWithBiometrics).not.toHaveBeenCalled();
+  });
+
   it('asks only once even when it re-renders', async () => {
     walletService.unlockWithBiometrics.mockReturnValue(new Promise(() => undefined));
     const { view, tree } = setup();

@@ -60,7 +60,8 @@ export const SplashScreen = ({ navigation }: NativeStackScreenProps<LockedStackP
       return;
     }
 
-    if (!biometric.data?.enabled) {
+    // No usable biometrics (none enrolled, or Face ID denied for Adena): the prompt could only fail.
+    if (!biometric.data?.enabled || !biometric.data.kind) {
       attemptedRef.current = true;
       navigation.replace('Unlock');
       return;

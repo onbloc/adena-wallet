@@ -66,7 +66,7 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('creates the wallet, turns on the biometric unlock chosen earlier and unlocks the session', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const { env } = await renderScreen(CreatePasswordScreen);
 
     expect(screen.queryByRole('switch')).toBeNull();
@@ -89,12 +89,13 @@ describe('CreatePasswordScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(env.container.accountService.getKeyAccounts().map(account => [account.hdIndex, account.name])).toEqual([[0, 'Account 1'], [2, 'Account 3']]);
-    await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(false);
+    await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(true);
+    expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false);
     expect(env.container.cloudBackupService.getLocalStatus().kind).toBe('backedUp');
   });
 
   it('warns but still finishes when biometrics cannot be enabled', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const env = createTestContainer();
 
     jest.spyOn(env.container.walletService, 'enableBiometricUnlock').mockRejectedValue(new Error('denied'));
@@ -108,7 +109,7 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('turns on both App access and transactions without a warning', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const { env } = await renderScreen(CreatePasswordScreen);
 
     await fill(TEST_PASSWORD, TEST_PASSWORD);
@@ -120,7 +121,7 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('keeps App access on and says transactions are off when the transactions prompt is cancelled', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const env = createTestContainer();
 
     // Saving App access does not prompt here; the transactions read-back is the prompt the user cancels.
@@ -135,7 +136,7 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('keeps App access on and says transactions are off when turning on transactions fails', async () => {
-    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, protectTransactions: true });
     const env = createTestContainer();
 
     jest.spyOn(env.container.walletService, 'enableTransactionBiometrics').mockRejectedValue(new Error('Keychain write failed'));

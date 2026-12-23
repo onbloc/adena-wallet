@@ -3,6 +3,7 @@ import React, { ReactElement, useEffect, useRef, useState } from 'react';
 
 import { BackupCompletePage, CreatePasswordPage, PasswordStrengthView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
+import { AppErrorCode, isAppError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { cloudProviderName } from '../../../presenters/cloud-backup.presenter';
@@ -29,7 +30,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const restoreKeyringIds = useOnboardingStore(state => state.restoreKeyringIds);
   const hdIndexes = useOnboardingStore(state => state.hdIndexes);
   const backupPassword = useOnboardingStore(state => state.backupPassword);
-  const enableBiometrics = useOnboardingStore(state => state.enableBiometrics);
+  const protectTransactions = useOnboardingStore(state => state.protectTransactions);
   const phraseSaved = useOnboardingStore(state => state.phraseSaved);
   const biometric = useBiometricStatusQuery();
   // Fixed at mount: the flow this screen was opened for. The store is cleared on success while the button
@@ -116,13 +117,13 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     }
   };
 
-  // Chosen on the protect step: turns on App access, then Transactions. A failure or cancel never blocks onboarding;
-  // it returns the warning to show once the backup outcome is known too.
-  const enableBiometricsIfChosen = async (): Promise<string | null> => {
+  // App access is on by default where the device supports it; Transactions only when chosen on the protect step.
+  // A failure or cancel never blocks onboarding; it returns the warning to show once the backup outcome is known too.
+  const enableSupportedBiometrics = async (): Promise<string | null> => {
     let label: string;
 
     try {
-      const kind = enableBiometrics ? await walletService.getBiometryKind() : null;
+      const kind = await walletService.getBiometryKind();
 
       if (!kind) {
         return null;
@@ -131,8 +132,13 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       label = getBiometryLabel(kind) ?? 'Biometrics';
       await walletService.enableBiometricUnlock(password, ENABLE_BIOMETRICS_PROMPT);
     }
-    catch {
-      return 'Biometric unlock could not be enabled';
+    catch (error) {
+      // Android asks to confirm; declining after skipping the protect step is a choice, not a failure.
+      return !protectTransactions && isAppError(error, AppErrorCode.BIOMETRICS_CANCELED) ? null : 'Biometric unlock could not be enabled';
+    }
+
+    if (!protectTransactions) {
+      return null;
     }
 
     // App access stays on when only this second prompt fails or is cancelled.
@@ -228,7 +234,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         await walletService.createLedgerWallet({ ...source.ledger, password });
       }
 
-      const biometricWarning = await enableBiometricsIfChosen();
+      const biometricWarning = await enableSupportedBiometrics();
       const backup = await createCloudBackupIfChosen();
       const provider = cloudProviderName(cloudBackupService.provider);
 
