@@ -51,6 +51,16 @@ const MAX_RUNNING_CHECKS = 200;
 const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
   [...messages].reverse().find(({ kind }) => kind !== 'card')?.kind === 'user';
 
+/** A message whose response was lost, with the ids the chat had before it. */
+interface UncheckedMessage {
+  threadId: string;
+  text: string;
+  known: ReadonlySet<string>;
+}
+
+const holds = (messages: readonly ChatMessage[], { text, known }: UncheckedMessage): boolean =>
+  messages.some(message => message.kind === 'user' && message.text === text && !known.has(message.id));
+
 export interface ChatSessionOptions {
   ai: Pick<AdenaAi, 'chat' | 'threads'>;
   identity: WalletIdentity;
@@ -74,6 +84,8 @@ export class ChatSession {
   private runId: string | null = null;
   // The run a cancellation was asked for, so that it is not offered again.
   private stopping: string | null = null;
+  // Kept until the chat is read again, which decides whether the text is offered again.
+  private unchecked: UncheckedMessage | null = null;
   // Counts the times a chat was asked for, to tell whether one is wanted again.
   private opens = 0;
   private disposed = false;
@@ -115,6 +127,7 @@ export class ChatSession {
     const controller = this.begin({ ...EMPTY_CHAT, threadId, status: 'loading' });
     const { ai, identity, lastChats } = this.options;
     try {
+      const unchecked = this.unchecked?.threadId === threadId ? this.unchecked : null;
       const messages = await ai.threads.getMessages(identity, threadId, controller.signal);
       if (!this.owns(controller)) return;
       this.update({ messages });
@@ -126,12 +139,15 @@ export class ChatSession {
         this.runId = runId;
         this.update({ status: 'answering', canStop: this.stopping !== runId });
         await this.resume({ threadId, runId }, controller);
-        return;
       }
-      if (awaitsAnswer(messages)) await this.recover(threadId, controller);
-      if (this.owns(controller)) {
-        this.update({ status: 'idle', incomplete: awaitsAnswer(this.snapshot.messages) });
+      else {
+        // A lost request may have started a run that the chat does not show yet.
+        if (unchecked || awaitsAnswer(messages)) await this.recover(threadId, controller);
+        if (this.owns(controller)) {
+          this.update({ status: 'idle', incomplete: awaitsAnswer(this.snapshot.messages) });
+        }
       }
+      if (unchecked && this.owns(controller)) this.settle(unchecked);
     }
     catch (error) {
       if (!this.owns(controller)) return;
@@ -226,9 +242,11 @@ export class ChatSession {
 
   private sendMessage = async (text: string): Promise<void> => {
     const { ai, identity, locale, timezone } = this.options;
-    const previous = this.snapshot.messages;
+    // An unchecked message is left to the service, whose messages hold it if it arrived.
+    const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
     const { threadId } = this.snapshot;
     this.runId = null;
+    this.unchecked = null;
     const controller = this.begin({
       ...this.snapshot,
       messages: [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }],
@@ -260,7 +278,10 @@ export class ChatSession {
     }
   };
 
-  /** The service may have taken the message: a second send would cost another request. */
+  /**
+   * The service may have taken the message, and may still take it: finding none
+   * does not show that it was refused, so the text is not offered for a resend.
+   */
   private checkSent = async (
     text: string,
     previous: readonly ChatMessage[],
@@ -268,18 +289,19 @@ export class ChatSession {
     controller: AbortController,
   ): Promise<void> => {
     const { threadId } = this.snapshot;
-    const known = new Set(previous.map(({ id }) => id));
+    const sent = { text, known: new Set(previous.map(({ id }) => id)) };
+    const local = this.snapshot.messages.filter(({ id }) => id === LOCAL_MESSAGE_ID);
     try {
       if (!threadId) throw error;
       await this.recover(threadId, controller);
       if (!this.owns(controller)) return;
       const { messages } = this.snapshot;
-      if (messages.some(message => message.kind === 'user' && message.text === text && !known.has(message.id))) {
+      if (holds(messages, { threadId, ...sent })) {
         this.update({ status: 'idle', canStop: false, incomplete: awaitsAnswer(messages) });
         this.options.onChanged?.();
         return;
       }
-      this.update({ unsentText: text });
+      this.update({ messages: [...messages, ...local] });
     }
     catch (reason) {
       if (!this.owns(controller)) return;
@@ -290,9 +312,16 @@ export class ChatSession {
         this.fail(reason);
         return;
       }
-      this.update({ maybeSent: true });
     }
+    if (threadId) this.unchecked = { threadId, ...sent };
+    this.update({ maybeSent: true });
     this.fail(error);
+  };
+
+  /** Called once the chat was read again: without the message, its text goes back to the input. */
+  private settle = (unchecked: UncheckedMessage): void => {
+    this.unchecked = null;
+    if (!holds(this.snapshot.messages, unchecked)) this.update({ unsentText: unchecked.text });
   };
 
   /** Watches the thread until no run of it is left, then reads how it ended. */
