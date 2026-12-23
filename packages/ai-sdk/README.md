@@ -54,10 +54,10 @@ not implement.
 | `requestTransaction` | Asks the wallet to approve and send `/bank.MsgSend` and `/vm.m_call` messages |
 
 A successful tool result is a proposal when its own `artifact.kind` is
-`unsigned_transaction`, whatever the tool is called. Fields nested below the artifact, the
-tool's `content` and answer text are never read as one. The tool name only selects the label
-in `proposal.kind`; an unknown tool is a `transaction`. All proposals become the same
-`TransactionRequest`. `request.storageDeposit` is an estimate to show, never a limit to sign.
+`unsigned_transaction`. The tool's name is not read, so the service can add tools without a
+wallet release. Fields nested below the artifact, the tool's `content` and answer text are
+never read as a proposal. `request.storageDeposit` is an estimate to show, never a limit to
+sign.
 
 The artifact carries an integer `schema_version`; without one it is version 1, the only
 version this package reads. Any other version is `invalid` with `unsupported_version`, which

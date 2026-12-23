@@ -21,7 +21,6 @@ export { type ProposalReference, type ProposalResult } from './client/proposal-r
 export { type PromptSuggestion } from './client/suggestions';
 export { type ChatThread, type RunLimits, type ThreadsClient } from './client/threads';
 export { identityKey, type WalletIdentity } from './identity';
-export { type ProposalKind } from './proposal/proposal-tools';
 export { type ProposalReading, readProposal } from './proposal/read-proposal';
 export * from './proposal/transaction';
 export { AiServiceError, type AiServiceErrorKind } from './transport/errors';

@@ -122,7 +122,9 @@ export const Home: StoryObj = {
         <Composer />
         <div style={column(6)}>
           <AiRow icon='send' title='Send GNOT to g153...1231' description='You have 412.52334 GNOT · sent 6 times' onClick={noop} />
-          <AiRow icon='swap' title='Swap GNOT on GnoSwap' description='You use GnoSwap often' onClick={noop} />
+          <AiRow icon='cart' title='Buy GNOT' description='See where you can get it' onClick={noop} />
+          <AiRow icon='app' title='Open GnoSwap' description='Trade on Gno.land' onClick={noop} />
+          <AiRow icon='help' title='What can you do?' description='See what Adena AI can help with' onClick={noop} />
           <AiRow icon='chart' title='GNOT is up 0.72% today' description='See the price and what you can do' onClick={noop} />
           <AiRow icon='deposit' title='ATONE and PHOTON are empty' description='Show a deposit address in chat' onClick={noop} />
         </div>
