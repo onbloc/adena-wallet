@@ -502,7 +502,7 @@ describe('side panel host', () => {
   });
 
   describe('AI agent approvals', () => {
-    const openAgent = (key: string, sendResponse = vi.fn()) =>
+    const openAgent = (key: string, sendResponse = vi.fn(), windowId?: number) =>
       openApprovalInSidePanel({
         key,
         path: `/approve/wallet/transaction?key=${key}`,
@@ -511,6 +511,7 @@ describe('side panel host', () => {
         isResponseSender: sender => (sender.url ?? '').startsWith(ORIGIN),
         sendResponse,
         agent: true,
+        windowId,
       }).then(approval => ({ approval, sendResponse }));
 
     it('opens in the panel of the window the user last focused', async () => {
@@ -523,6 +524,17 @@ describe('side panel host', () => {
 
       expect(approval).not.toBeNull();
       expect(focused.posted).toContainEqual(expect.objectContaining({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'a1' }));
+    });
+
+    it('opens only in the panel of the window an extension page asked from', async () => {
+      const { connectPanel, focusedWindow } = setup(true);
+      connectPanel(1);
+      const asking = connectPanel(2);
+      focusedWindow.id = 1;
+
+      await openAgent('a1', vi.fn(), 2);
+      expect(asking.posted).toContainEqual(expect.objectContaining({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'a1' }));
+      expect((await openAgent('a2', vi.fn(), 3)).approval).toBeNull();
     });
 
     it('accepts the answer only from a side panel, not a tab or popup page', async () => {
