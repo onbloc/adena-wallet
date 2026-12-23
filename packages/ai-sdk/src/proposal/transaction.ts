@@ -27,6 +27,8 @@ export interface TransactionRequest {
   /** Unix time in milliseconds. */
   expiresAt: number;
   messages: TransactionMessage[];
+  /** The service's estimate, shown only. The wallet simulates the real deposit itself. */
+  storageDeposit?: { grossUgnot: string };
 }
 
 export type InvalidRequestReason
@@ -51,6 +53,7 @@ const COIN = /^([1-9]\d{0,18})([a-z/][a-z0-9_.:/-]{2,273})$/;
 const MAX_COIN_AMOUNT = BigInt('9223372036854775807');
 const REALM_PATH = /^gno\.land\/r(?:\/[a-z0-9_-]+)+$/;
 const FUNCTION_NAME = /^[A-Z][A-Za-z0-9_]*$/;
+const DECIMAL = /^(?:0|[1-9]\d{0,18})$/;
 const PROPOSAL_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const isAddress = (value: unknown): value is string =>
@@ -112,10 +115,24 @@ const parseMessage = (input: unknown, owner: string): TransactionMessage => {
   };
 };
 
+const REQUEST_KEYS = ['proposalId', 'chainId', 'owner', 'expiresAt', 'messages'];
+
+const parseStorageDeposit = (input: unknown): { grossUgnot: string } => {
+  const deposit = asRecord(input);
+  if (
+    !deposit || !hasExactKeys(deposit, ['grossUgnot'])
+    || typeof deposit.grossUgnot !== 'string' || !DECIMAL.test(deposit.grossUgnot)
+  ) {
+    throw malformed('storageDeposit');
+  }
+  return { grossUgnot: deposit.grossUgnot };
+};
+
 /** Copies only known, valid fields. Anything else throws, so unknown fields never pass through. */
 export const parseTransactionRequest = (input: unknown): TransactionRequest => {
   const request = asRecord(input);
-  if (!request || !hasExactKeys(request, ['proposalId', 'chainId', 'owner', 'expiresAt', 'messages'])) {
+  const hasDeposit = request !== null && 'storageDeposit' in request;
+  if (!request || !hasExactKeys(request, hasDeposit ? [...REQUEST_KEYS, 'storageDeposit'] : REQUEST_KEYS)) {
     throw malformed('fields');
   }
   const { proposalId, chainId, owner, expiresAt, messages } = request;
@@ -130,6 +147,7 @@ export const parseTransactionRequest = (input: unknown): TransactionRequest => {
     owner,
     expiresAt,
     messages: messages.map(message => parseMessage(message, owner)),
+    ...(hasDeposit ? { storageDeposit: parseStorageDeposit(request.storageDeposit) } : {}),
   };
 };
 

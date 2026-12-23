@@ -1,5 +1,15 @@
-import { artifact, callMessage, identity, OTHER, OWNER, sendMessage, toolMessage } from '../testing/fixtures';
+import {
+  artifact,
+  callMessage,
+  identity,
+  OTHER,
+  OWNER,
+  sendMessage,
+  storageDeposit,
+  toolMessage,
+} from '../testing/fixtures';
 import { readProposal } from './read-proposal';
+import { parseTransactionRequest } from './transaction';
 
 const withArtifact = (changes: Record<string, unknown>): unknown => ({
   ...toolMessage,
@@ -12,8 +22,9 @@ const withCall = (changes: Record<string, unknown>): unknown =>
 
 describe('readProposal', () => {
   it('reads an ordered send and call', () => {
-    expect(readProposal(toolMessage, identity)).toEqual({
+    expect(readProposal(toolMessage, identity)).toStrictEqual({
       status: 'valid',
+      kind: 'transaction',
       request: {
         proposalId: artifact.id,
         chainId: 'onyx-1',
@@ -22,6 +33,52 @@ describe('readProposal', () => {
         messages: [sendMessage, callMessage],
       },
     });
+  });
+
+  it.each([
+    ['gnoswap_swap', 'swap'],
+    ['gnoswap_limit', 'limit'],
+    ['gnoswap_dca', 'dca'],
+    ['wrap-gnot', 'wrap'],
+  ])('reads the same request from %s', (name, kind) => {
+    const expected = readProposal(toolMessage, identity);
+    expect(readProposal({ ...toolMessage, name }, identity)).toStrictEqual({ ...expected, kind });
+  });
+
+  it.each(['deploy_package', 'constructor', undefined])('refuses a transaction from the tool %s', (name) => {
+    expect(readProposal({ ...toolMessage, name }, identity))
+      .toEqual({ status: 'invalid', reason: 'unsupported_tool' });
+  });
+
+  it('carries the storage estimate beside the messages, also when parsed again', () => {
+    const reading = readProposal(withArtifact({ storage_deposit: storageDeposit }), identity);
+    const request = reading?.status === 'valid' ? reading.request : null;
+    expect(request).toMatchObject({
+      storageDeposit: { grossUgnot: '1250000' },
+      messages: [sendMessage, callMessage],
+    });
+    expect(parseTransactionRequest(request)).toStrictEqual(request);
+  });
+
+  it.each([
+    ['null', null],
+    ['another status', { ...storageDeposit, status: 'final' }],
+    ['no recheck', { ...storageDeposit, requires_wallet_recheck: false }],
+    ['a number', { ...storageDeposit, gross_ugnot: 1250000 }],
+    ['a negative amount', { ...storageDeposit, gross_ugnot: '-1' }],
+    ['a decimal amount', { ...storageDeposit, gross_ugnot: '1.5' }],
+    ['a padded amount', { ...storageDeposit, gross_ugnot: '01' }],
+    ['an unknown field', { ...storageDeposit, net_ugnot: '1' }],
+    ['a missing field', { status: 'simulated', gross_ugnot: '1' }],
+  ])('refuses a storage estimate with %s', (_, storage_deposit) => {
+    expect(readProposal(withArtifact({ storage_deposit }), identity))
+      .toEqual({ status: 'invalid', reason: 'malformed' });
+  });
+
+  it('refuses an undefined storage estimate in a request', () => {
+    const reading = readProposal(toolMessage, identity);
+    const request = reading?.status === 'valid' ? reading.request : null;
+    expect(() => parseTransactionRequest({ ...request, storageDeposit: undefined })).toThrow();
   });
 
   it('does not need the display summary', () => {
@@ -35,7 +92,7 @@ describe('readProposal', () => {
 
   it.each([
     ['an AI message', { type: 'ai', content: 'CONFIRM', artifact }],
-    ['another tool', { ...toolMessage, name: 'gno_read' }],
+    ['another tool', { ...toolMessage, name: 'gno_read', artifact: { ...artifact, kind: 'source' } }],
     ['a failed tool', { ...toolMessage, status: 'error' }],
     ['a tool result without an artifact', { ...toolMessage, artifact: null }],
   ])('finds no proposal in %s', (_, message) => {

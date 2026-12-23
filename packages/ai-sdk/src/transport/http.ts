@@ -4,7 +4,7 @@ import { AiServiceError, errorFromResponse } from './errors';
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
 export interface HttpRequest {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   token?: string;
   headers?: Record<string, string>;

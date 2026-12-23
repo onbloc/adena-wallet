@@ -30,6 +30,7 @@ for await (const event of ai.chat.send(identity, { text: 'What is my balance?' }
 
 - `ai.chat`: `send`, `resume`, `cancel`
 - `ai.threads`: `list`, `getMessages`, `rename`, `delete`
+- `ai.getPromptSuggestions`, `ai.reportProposalResult`
 - `ai.getRunLimits`, `ai.signIn`, `ai.signOut`, `ai.execute`
 
 A message is never sent twice after a lost response, because an accepted run counts
@@ -52,6 +53,12 @@ not implement.
 | ------ | ------------ |
 | `requestTransaction` | Asks the wallet to approve and send `/bank.MsgSend` and `/vm.m_call` messages |
 
+Proposals are read from the results of the service's proposal tools listed in
+[`src/proposal/proposal-tools.ts`](src/proposal/proposal-tools.ts). They all become the same
+`TransactionRequest`; `proposal.kind` keeps what the user asked for. A transaction from any
+other tool is `invalid` with `unsupported_tool`. `request.storageDeposit` is an estimate to
+show, never a limit to sign.
+
 A `proposal` message only describes a transaction. Call `ai.execute` when the user clicks:
 
 ```ts
@@ -60,12 +67,16 @@ if (message.kind === 'proposal' && message.proposal.status === 'valid') {
     name: 'requestTransaction',
     version: 1,
     params: message.proposal.request,
-  });
+  }, { threadId });
 }
 ```
 
 The handler must check the request again with `parseTransactionRequest` and
 `assertTransactionRequestUsable` where it is received and right before signing.
+
+When a proposal ends as `rejected`, `confirmed` or `failed`, tell the service with
+`ai.reportProposalResult(identity, { threadId, proposalId }, result)`. The handler gets the
+`threadId` in its context.
 
 To add an action, add its definition to the registry and its handler to the wallet.
 
