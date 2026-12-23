@@ -352,6 +352,24 @@ describe('AI service client over HTTP', () => {
     expect(calls.find(({ path }) => path.endsWith('/runs/stream'))?.body).toMatchObject({ context: { cards: ['realms'] } });
   });
 
+  it.each([
+    ['another kind', ['token_price' as const]],
+    ['no cards', undefined],
+  ])('leaves out a card of the chat for a host that draws %s, and keeps the text', async (_name, cards) => {
+    const card = { ...answerCards.realms, chain_id: 'onyx-1' };
+    const state = { messages: [human, { ...toolMessage, artifact: card }, answer] };
+    routes[RUN_STREAM] = [stream([
+      sse('metadata', { run_id: 'run-1' }, 1),
+      sse('values', state, 2),
+      sse('end', { status: 'success' }, 3),
+    ])];
+    routes['GET /threads/thread-1/state'] = [json({ values: state })];
+    const client = createClient({ cards });
+    const kinds = [{ kind: 'user' }, { kind: 'assistant' }];
+    expect(lastMessages(await collect(client.chat.send(identity, { text: 'hi' })))).toMatchObject(kinds);
+    await expect(client.threads.getMessages(identity, 'thread-1')).resolves.toMatchObject(kinds);
+  });
+
   it('sends nothing to a chat the service has deleted', async () => {
     routes['GET /threads/thread-1'] = [json({}, 404)];
     routes[RUN_STREAM] = [stream([])];

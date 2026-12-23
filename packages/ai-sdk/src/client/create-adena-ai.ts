@@ -71,15 +71,16 @@ export const createAdenaAi = (options: AdenaAiOptions): AdenaAi => {
     now,
   });
 
+  const cards = options.cards ?? [];
   const ai: AdenaAi = {
     chat: createChatClient({
       http,
       auth,
       assistantId: options.assistantId ?? 'gnoland',
-      cards: options.cards ?? [],
+      cards,
       reconnectDelaysMs: options.reconnectDelaysMs ?? [500, 1_000, 2_000, 4_000, 8_000],
     }),
-    threads: createThreadsClient(http, auth),
+    threads: createThreadsClient(http, auth, cards),
     signIn: auth.signIn,
     signOut: auth.signOut,
     getRunLimits: (identity, signal) => getRunLimits(http, auth, identity, signal),

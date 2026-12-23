@@ -109,8 +109,8 @@ them in yet, so `signIn` refuses them with `unsupported_account`.
 
 A successful tool result is a card when its own `artifact.kind` is one of `ANSWER_CARD_KINDS`.
 The service makes only the cards named in the `cards` option, and none without it. A card that
-is unknown, invalid or of another account or chain is left out, because the answer's text is
-enough without it.
+is unknown, invalid, of another account or chain, or not named in `cards` is left out, because
+the answer's text is enough without it. This also holds for the cards already in a thread.
 
 To add a card, add its type and parser to [`src/cards/registry.ts`](src/cards/registry.ts) and
 its view to the wallet.

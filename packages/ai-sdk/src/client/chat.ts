@@ -171,7 +171,7 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     first: { body: AsyncIterable<Uint8Array> } | { runId: string },
     signal?: AbortSignal,
   ): AsyncGenerator<ChatEvent, void, undefined> {
-    const accumulator = new MessageAccumulator(identity);
+    const accumulator = new MessageAccumulator(identity, cards);
     const progress = new ProgressTracker();
     let body = 'body' in first ? first.body : null;
     let runId = 'runId' in first ? first.runId : null;
