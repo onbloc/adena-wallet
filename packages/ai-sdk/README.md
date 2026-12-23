@@ -53,11 +53,18 @@ not implement.
 | ------ | ------------ |
 | `requestTransaction` | Asks the wallet to approve and send `/bank.MsgSend` and `/vm.m_call` messages |
 
-Proposals are read from the results of the service's proposal tools listed in
-[`src/proposal/proposal-tools.ts`](src/proposal/proposal-tools.ts). They all become the same
-`TransactionRequest`; `proposal.kind` keeps what the user asked for. A transaction from any
-other tool is `invalid` with `unsupported_tool`. `request.storageDeposit` is an estimate to
-show, never a limit to sign.
+A successful tool result is a proposal when its own `artifact.kind` is
+`unsigned_transaction`, whatever the tool is called. Fields nested below the artifact, the
+tool's `content` and answer text are never read as one. The tool name only selects the label
+in `proposal.kind`; an unknown tool is a `transaction`. All proposals become the same
+`TransactionRequest`. `request.storageDeposit` is an estimate to show, never a limit to sign.
+
+The artifact carries an integer `schema_version`; without one it is version 1, the only
+version this package reads. Any other version is `invalid` with `unsupported_version`, which
+means that the wallet needs an update. The service must raise the version for every change
+that affects what is signed or what a field means. Within a version it may add optional
+fields to the artifact or its `storage_deposit`: they are dropped. Messages stay exact, so a
+new message field or type is refused.
 
 A `proposal` message only describes a transaction. Call `ai.execute` when the user clicks:
 

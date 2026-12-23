@@ -8,11 +8,11 @@ import {
 
 export type ProposalReading
   = | { status: 'valid'; kind: ProposalKind; request: TransactionRequest }
-    | { status: 'invalid'; reason: InvalidRequestReason | 'unsupported_tool' };
+    | { status: 'invalid'; reason: InvalidRequestReason | 'unsupported_version' };
 
 /**
- * Reads a proposal from a successful result of a known proposal tool, or
- * returns null when the message carries none. Answer text is never a source.
+ * Reads a proposal from the artifact of a successful tool result, or returns
+ * null when the message carries none. Answer text is never a source.
  */
 export const readProposal = (
   message: unknown,
@@ -20,8 +20,7 @@ export const readProposal = (
 ): ProposalReading | null => {
   const proposal = normalizeProposal(message);
   if (!proposal) return null;
-  if (proposal.status === 'unsupported') return { status: 'invalid', reason: 'unsupported_tool' };
-  if (proposal.status === 'malformed') return { status: 'invalid', reason: 'malformed' };
+  if (proposal.status !== 'found') return { status: 'invalid', reason: proposal.status };
 
   try {
     const request = parseTransactionRequest(proposal.request);
