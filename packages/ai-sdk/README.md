@@ -43,7 +43,9 @@ of the answer did not arrive, so load the thread with `getMessages`. When a run 
 
 The service deletes a chat some time after it was made, and a run for a deleted id would start
 over in an empty thread. `send` therefore checks an existing `threadId` first and fails with
-`not_found` before anything is sent. Offer a new chat then.
+`not_found` before anything is sent. Offer a new chat then. This is no guarantee: a thread
+deleted between that check and the run still starts over, since the run request cannot ask
+the service to refuse a missing thread.
 
 `progress` events carry every step of a run and replace the ones before. Steps can go back,
 and `skipped` means that nothing was verified. An empty list ends them, so never show an
