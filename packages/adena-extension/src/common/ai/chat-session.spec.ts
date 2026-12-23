@@ -91,17 +91,80 @@ describe('ChatSession', () => {
   });
 
   it.each([
-    ['taken', [user, answer], null],
-    ['only another message', [{ ...user, id: 'h0', text: 'before' }], 'hi'],
-    ['not taken', [], 'hi'],
-  ])('checks the chat after a lost response: %s', async (_name, reloaded, unsentText) => {
+    ['only another message', [{ ...user, id: 'h0', text: 'before' }]],
+    ['nothing', []],
+  ])('does not offer the text of a lost response for a resend: the chat has %s', async (_name, reloaded) => {
     const { ai, session, settled } = setup();
-    ai.chat.send.mockImplementation(events(thread, new AiServiceError('network', 'lost', { runMayExist: true })));
+    ai.chat.send.mockImplementation(events(thread, lost()));
     ai.threads.getMessages.mockResolvedValue(reloaded as ChatMessage[]);
     session.send('hi');
     await settled();
-    expect(session.getSnapshot()).toMatchObject({ messages: reloaded, unsentText });
+
+    // The request may still be on its way: the message stays on screen, marked as unchecked.
+    expect(session.getSnapshot()).toMatchObject({
+      messages: [...reloaded, { kind: 'user', text: 'hi' }],
+      unsentText: null,
+      maybeSent: true,
+      error: { kind: 'network' },
+    });
+
+    // The user read the chat again and it still does not hold the message.
+    await session.open('t1', true);
+    expect(session.getSnapshot()).toMatchObject({ messages: reloaded, unsentText: 'hi', maybeSent: false });
     expect(ai.chat.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a lost message as sent once the chat holds it', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, lost()));
+    session.send('hi');
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({ messages: [user, answer], unsentText: null, maybeSent: false, error: null });
+  });
+
+  it('watches a run that a lost request started late', async () => {
+    vi.useFakeTimers();
+    const { ai, session } = setup();
+    ai.chat.send.mockImplementation(events(thread, lost()));
+    ai.threads.getMessages.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    session.send('hi');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.getSnapshot()).toMatchObject({ status: 'idle', maybeSent: true });
+
+    // The message is not in the chat yet, but its run exists by now.
+    ai.chat.findActiveRun.mockResolvedValueOnce(active);
+    const reloaded = session.open('t1', true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.getSnapshot()).toMatchObject({ status: 'answering', unsentText: null });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await reloaded;
+    expect(session.getSnapshot()).toMatchObject({ status: 'idle', messages: [user, answer], unsentText: null });
+    expect(ai.chat.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the lost text when the chat cannot be read again at once', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, lost()));
+    ai.chat.findActiveRun.mockRejectedValueOnce(lost());
+    session.send('hi');
+    await settled();
+    ai.threads.getMessages.mockRejectedValueOnce(lost()).mockResolvedValue([]);
+
+    await session.open('t1', true);
+    expect(session.getSnapshot()).toMatchObject({ unsentText: null, error: { kind: 'network' } });
+    await session.open('t1', true);
+    expect(session.getSnapshot()).toMatchObject({ unsentText: 'hi' });
+  });
+
+  it('gives each unchecked message its own place', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, lost()));
+    ai.threads.getMessages.mockResolvedValue([]);
+    session.send('one');
+    await settled();
+    session.send('two');
+    await settled();
+    expect(session.getSnapshot().messages).toMatchObject([{ kind: 'user', text: 'two' }]);
   });
 
   it('does not offer the text again while the service is still answering it', async () => {
