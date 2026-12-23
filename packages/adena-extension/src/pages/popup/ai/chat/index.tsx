@@ -19,7 +19,7 @@ import { AiIconButton, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiTurn, AiUserBubble } from '@components/pages/ai/ai-messages';
 import { AiNotice } from '@components/pages/ai/ai-notice';
-import { AiPriceCard } from '@components/pages/ai/ai-price-card';
+import { AiPriceCard, formatUnitPrice } from '@components/pages/ai/ai-price-card';
 import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiOutOfRunsInput, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
@@ -53,6 +53,12 @@ const openExternalLink = (url: string): void => {
 
 const isGnotPrice = (message: ChatMessage): boolean =>
   message.kind === 'card' && message.card.kind === 'token_price' && message.card.asset === NATIVE_ASSET;
+
+/** Whether a quote of the service says nothing the wallet's own GNOT price does not. */
+const repeatsPrice = (message: ChatMessage, chainId: string, usd: number): boolean =>
+  message.kind === 'card' && message.card.kind === 'token_price'
+  && message.card.sourceChain === chainId && !message.card.stale
+  && formatUnitPrice(Number(message.card.price)) === formatUnitPrice(usd);
 
 export const AiChat = (): ReactElement => (
   <AiAccountRoute>{account => <AiChatView account={account} />}</AiAccountRoute>
@@ -142,13 +148,15 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     const part = (part: ChatMessage[]): ReactElement =>
       <AiTurn messages={part} renderProposal={renderProposal(turn)} renderCard={renderCard} />;
     if (!showPrice || index > 0) return <React.Fragment key={index}>{part(turn)}</React.Fragment>;
-    // The wallet shows the GNOT price itself here, so the same card of the service is only a fallback.
+    // The wallet shows the GNOT price itself here, beside what the service says differently.
     return (
       <React.Fragment key={index}>
         {part(turn.slice(0, 1))}
         <GnotPriceCard
+          chainId={identity.chainId}
+          quotes={turn.filter(isGnotPrice)}
+          renderQuotes={part}
           onClickSwap={(): void => onAsk(SWAP_GNOT_MESSAGE)}
-          fallback={part(turn.filter(isGnotPrice))}
         />
         {part(turn.slice(1).filter(message => !isGnotPrice(message)))}
       </React.Fragment>
@@ -268,25 +276,31 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   );
 };
 
-const GnotPriceCard = ({ onClickSwap, fallback }: {
+const GnotPriceCard = ({ chainId, quotes, renderQuotes, onClickSwap }: {
+  chainId: string;
+  /** The GNOT price cards of the service in this answer. */
+  quotes: ChatMessage[];
+  renderQuotes: (quotes: ChatMessage[]) => ReactElement;
   onClickSwap: () => void;
-  fallback: ReactElement;
 }): ReactElement => {
   const { navigate } = useAppNavigate();
   const { openScannerLink } = useLink();
   const { token, price, balance, worth } = useGnotQuote(useMainPortfolio());
-  if (!token || !price) return fallback;
+  if (!token || !price) return renderQuotes(quotes);
   return (
-    <AiPriceCard
-      price={price.usd}
-      change24h={price.change24h}
-      balance={balance}
-      worth={worth}
-      onClickSwap={onClickSwap}
-      onClickSend={(): void =>
-        navigate(RoutePath.TransferInput, { state: { tokenBalance: token } })}
-      onClickScan={(): void => openScannerLink('')}
-    />
+    <>
+      <AiPriceCard
+        price={price.usd}
+        change24h={price.change24h}
+        balance={balance}
+        worth={worth}
+        onClickSwap={onClickSwap}
+        onClickSend={(): void =>
+          navigate(RoutePath.TransferInput, { state: { tokenBalance: token } })}
+        onClickScan={(): void => openScannerLink('')}
+      />
+      {renderQuotes(quotes.filter(quote => !repeatsPrice(quote, chainId, price.usd)))}
+    </>
   );
 };
 

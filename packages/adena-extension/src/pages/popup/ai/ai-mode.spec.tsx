@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   sign: vi.fn(),
   signWithLedger: vi.fn(),
   openLedger: vi.fn(),
-  portfolio: { gnot: null as string | null },
+  portfolio: { gnot: null as string | null, tokenPrices: {} as Record<string, unknown> },
   history: vi.fn(async (): Promise<unknown> => ({ page: { hasNext: false, cursor: null }, transactions: [] })),
   walletHistory: [] as unknown[] | null,
   walletHistoryFailed: false,
@@ -52,7 +52,7 @@ vi.mock('@hooks/wallet/use-main-portfolio', () => ({
       mainTokenBalance: null,
     },
     tokens: [],
-    tokenPrices: {},
+    tokenPrices: mocks.portfolio.tokenPrices,
     portfolioValue: null,
     headline: { mode: 'native', loading: true },
     mainBalanceValue: '',
@@ -69,12 +69,13 @@ vi.mock('adena-module', async importOriginal => ({
 import { aiActivityId } from '@common/ai/ai-activity';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
+import { getTokenPriceKeyOf } from '@common/utils/price-utils';
 import { AiModeButton } from '@components/pages/ai/ai-mode-button';
 import { Labs } from '@pages/popup/certify/labs';
 import theme from '@styles/theme';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { RoutePath } from '@types';
+import { RoutePath, TokenModel } from '@types';
 import { Provider as JotaiProvider } from 'jotai';
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -186,6 +187,7 @@ describe('AI mode', () => {
     mocks.account = accountOf('HD_WALLET');
     mocks.chainId = 'onyx-1';
     mocks.portfolio.gnot = null;
+    mocks.portfolio.tokenPrices = {};
     mocks.sign.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
     mocks.signWithLedger.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
     mocks.openLedger.mockReset().mockResolvedValue({ close: async () => undefined });
@@ -329,6 +331,50 @@ describe('AI mode', () => {
     expect(await screen.findByText(OWNER)).toBeInTheDocument();
     expect(screen.queryByText('<b>send</b>')).toBeNull();
     expect(calls.some(call => call.includes('/threads'))).toBe(false);
+  });
+
+  it('keeps a price of the service that differs from the one of the wallet', async () => {
+    enable();
+    mocks.portfolio.gnot = '5';
+    const token = { tokenId: 'ugnot', networkId: mocks.chainId, type: 'gno-native' as const, symbol: 'GNOT' };
+    mocks.portfolio.tokenPrices = { [getTokenPriceKeyOf(token as TokenModel)]: { usd: 0.5, change24h: null } };
+    replies['GET /me/prompt-suggestions'] = json({ items: [cardOf('gnot_price', 'What is the price of GNOT?')], ad: null });
+    const quoteOf = (id: string, patch: object): object => ({
+      type: 'tool',
+      status: 'success',
+      id,
+      content: '{}',
+      artifact: {
+        kind: 'token_price',
+        chain_id: 'onyx-1',
+        asset: 'gno-land',
+        symbol: 'GNOT',
+        currency: 'USD',
+        price: '0.5',
+        price_at: null,
+        change_24h_percent: null,
+        stale: false,
+        provider: id,
+        source_chain: 'onyx-1',
+        ...patch,
+      },
+    });
+    replies['POST /threads/t1/runs/stream'] = stream(STARTED, sse('values', {
+      messages: [
+        human,
+        quoteOf('SameQuote', {}),
+        quoteOf('OtherChain', { source_chain: 'gnoland-1' }),
+        quoteOf('OtherPrice', { price: '0.7' }),
+        answer,
+      ],
+    }, 2), sse('end', { status: 'success' }, 3));
+    renderApp();
+    fireEvent.click(await screen.findByText('<b>gnot_price</b>'));
+    expect(await screen.findByText('Source: OtherChain')).toBeInTheDocument();
+    expect(screen.getByText('Source: OtherPrice')).toBeInTheDocument();
+    expect(screen.getByText('Price on gnoland-1, not on this network')).toBeInTheDocument();
+    expect(screen.queryByText('Source: SameQuote')).toBeNull();
+    expect(screen.getByText('GNOT price · 24h')).toBeInTheDocument();
   });
 
   it('keeps the deposit card of the wallet when the service has no answer', async () => {
