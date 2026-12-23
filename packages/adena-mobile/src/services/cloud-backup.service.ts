@@ -163,6 +163,12 @@ export class CloudBackupService {
     }
 
     const versions = await this.readVersions(known.backupId, [state, pending]);
+    const current = this.stateRepository.get();
+
+    // A backup, restore or reset during the read replaced the records, so this read says nothing about them.
+    if (current?.fileName !== state?.fileName || this.pendingWriteFor(current)?.fileName !== pending?.fileName) {
+      return this.getLocalStatus();
+    }
 
     if (versions.length === 0) {
       this.stateRepository.clear();

@@ -784,6 +784,60 @@ describe('CloudBackupService write that times out but lands', () => {
     expect(await codeOf(() => createOn(a.backup, TEST_PASSWORD))).toBe(AppErrorCode.BACKUP_CONFLICT);
   });
 
+  // Holds the next listing open; it resolves with the files as they were when it started.
+  const holdNextList = (store: Store): (() => void) => {
+    const files = store.list();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    jest.spyOn(store, 'list').mockImplementationOnce(async () => {
+      await held;
+      return files;
+    });
+    return () => release();
+  };
+
+  it('keeps the pending write of a retry made while a status check was reading the cloud', async () => {
+    const { backup, cloudBackupStore, keyValueStore, tick } = await setup();
+
+    await create(backup);
+    tick();
+    landThenTimeOut(cloudBackupStore);
+    expect(await codeOf(() => create(backup))).toBe(AppErrorCode.NETWORK_ERROR);
+    const release = holdNextList(cloudBackupStore);
+    const checking = backup.getStatus();
+
+    // The retry adopts the landed write and records its own, which times out but lands too.
+    tick();
+    landThenTimeOut(cloudBackupStore);
+    expect(await codeOf(() => create(backup))).toBe(AppErrorCode.NETWORK_ERROR);
+    const pending = keyValueStore.getString(StorageKey.CLOUD_BACKUP_PENDING_WRITE);
+
+    expect(pending).toBeDefined();
+    release();
+    expect(await checking).not.toHaveProperty('remoteChange');
+    expect(keyValueStore.getString(StorageKey.CLOUD_BACKUP_PENDING_WRITE)).toBe(pending);
+
+    expect(await backup.getStatus()).toMatchObject({ kind: 'backedUp', backedUpAt: 1_700_000_002_000 });
+    expect(await backup.getStatus()).not.toHaveProperty('remoteChange');
+  });
+
+  it('keeps the record of a backup finished while a status check found none', async () => {
+    const { backup, cloudBackupStore } = await setup();
+
+    await create(backup);
+    cloudBackupStore.files.clear();
+    const release = holdNextList(cloudBackupStore);
+    const checking = backup.getStatus();
+    const created = await create(backup);
+
+    release();
+    expect(await checking).toEqual(created);
+    expect(backup.getLocalStatus()).toEqual(created);
+  });
+
   it('reports the landed first backup as backed up', async () => {
     const { backup, cloudBackupStore } = await setup();
 
