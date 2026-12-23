@@ -510,6 +510,23 @@ export class WalletService {
     }
   }
 
+  // Drops signing accounts whose keyring the vault no longer holds. `keyrings` is the whole vault as stored now.
+  private dropAccountsWithoutKeyring(keyrings: KeyringRecord[]): void {
+    const stored = new Set(keyrings.map(keyring => keyring.id));
+    const accounts = this.accountService.getKeyAccounts();
+    const orphans = accounts.filter(account => !stored.has(account.keyringId));
+
+    // The list never goes empty here; planRemoval decides on the last account.
+    if (orphans.length === accounts.length) {
+      return;
+    }
+
+    for (const account of orphans) {
+      this.accountService.removeAccount(account.id);
+      this.accountScopedData.forEach(store => store.removeAccount(account.id));
+    }
+  }
+
   // Records the list into phrase keyrings written before their indexes were tracked (once; tracked from then on).
   private async recordHdIndexes(keyrings: KeyringRecord[]): Promise<void> {
     const accounts = this.accountService.getKeyAccounts();
@@ -946,12 +963,13 @@ export class WalletService {
     return this.runCurrent(async () => {
       const target = this.accountService.getAccount(accountId);
 
-      // A list write that failed after its vault write leaves the list behind the committed HD layout; catch it up
-      // first, so removing the phrase's last listed account cannot delete indexes the vault still holds.
-      if (!isWatchAccount(target) && target.keyringType === KeyringType.HD_WALLET) {
+      // A list write that failed after its vault write leaves the list behind the vault; catch it up first, so neither
+      // the last usable signer nor indexes the vault still holds can be removed.
+      if (!isWatchAccount(target)) {
         const { keyrings } = await this.vaultService.readWithSessionKey();
 
-        await this.followRecordedHdIndexes(keyrings.filter(keyring => keyring.id === target.keyringId));
+        this.dropAccountsWithoutKeyring(keyrings);
+        await this.followRecordedHdIndexes(keyrings);
 
         // Its removal was committed already.
         if (!this.accountService.getAccounts().some(account => account.id === accountId)) {

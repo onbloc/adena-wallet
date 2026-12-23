@@ -645,6 +645,39 @@ describe('HD account layout survives a lost account list', () => {
       expect(keyringIds(await reinstall(env, TEST_PASSWORD))).not.toContain(first.keyringId);
     });
 
+    it.each([
+      ['private key', (phraseId: string, importedId: string) => [importedId, phraseId]],
+      ['phrase', (phraseId: string, importedId: string) => [phraseId, importedId]],
+    ])('refuses to remove the last usable signer after an interrupted %s removal', async (_label, order) => {
+      const env = createTestContainer();
+      const phrase = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const imported = await env.container.walletService.importPrivateKey(PRIVATE_KEY);
+      const [removedId, keptId] = order(phrase.id, imported.id);
+      const kept = env.container.accountService.getKeyAccounts().find(account => account.id === keptId)!;
+      const resume = stopAfterVaultWrite(env);
+
+      await expect(env.container.walletService.removeAccount(removedId, TEST_PASSWORD)).rejects.toThrow('stopped');
+      resume();
+      await expect(env.container.walletService.removeAccount(keptId, TEST_PASSWORD)).rejects.toThrow('The last account cannot be removed');
+
+      expect(env.container.accountService.getKeyAccounts().map(account => account.id)).toEqual([keptId]);
+      expect((await vaultOf(env).open(TEST_PASSWORD)).keyrings.map(keyring => keyring.id)).toEqual([kept.keyringId]);
+    });
+
+    it('finishes an interrupted keyring removal on retry, and still checks the password', async () => {
+      const env = createTestContainer();
+      const phrase = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const imported = await env.container.walletService.importPrivateKey(PRIVATE_KEY);
+      const resume = stopAfterVaultWrite(env);
+
+      await expect(env.container.walletService.removeAccount(imported.id, TEST_PASSWORD)).rejects.toThrow('stopped');
+      resume();
+      const error = await catchError(() => env.container.walletService.removeAccount(imported.id, 'wrong password!'));
+
+      expect(isAppError(error, AppErrorCode.INVALID_PASSWORD)).toBe(true);
+      expect(env.container.accountService.getKeyAccounts().map(account => account.id)).toEqual([phrase.id]);
+    });
+
     it('treats removing an account whose removal was committed as done, and still checks the password', async () => {
       const env = createTestContainer();
 
