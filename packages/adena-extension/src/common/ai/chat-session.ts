@@ -1,0 +1,449 @@
+import {
+  type AdenaAi,
+  AiServiceError,
+  type ChatEvent,
+  type ChatMessage,
+  identityKey,
+  type RunReference,
+  type WalletIdentity,
+} from '@adena-wallet/ai-sdk';
+
+import { AiLastChatStore } from './ai-last-chat';
+
+export type ChatStatus = 'idle' | 'loading' | 'answering' | 'reconnecting';
+
+export interface ChatSnapshot {
+  threadId: string | null;
+  messages: ChatMessage[];
+  status: ChatStatus;
+  /** The run can be stopped once the service has confirmed it. */
+  canStop: boolean;
+  error: unknown;
+  /** The last run ended without a complete answer. */
+  incomplete: boolean;
+  /** Text that was not accepted; the input offers it again. */
+  unsentText: string | null;
+  /** Whether the last message arrived could not be checked. */
+  maybeSent: boolean;
+}
+
+export const EMPTY_CHAT: ChatSnapshot = {
+  threadId: null,
+  messages: [],
+  status: 'idle',
+  canStop: false,
+  error: null,
+  incomplete: false,
+  unsentText: null,
+  maybeSent: false,
+};
+
+const LOCAL_MESSAGE_ID = 'local-user-message';
+// A run the stream was lost for is watched by asking for it.
+const RUNNING_CHECK_MS = 3_000;
+const MAX_RUNNING_CHECKS = 200;
+
+const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
+  messages[messages.length - 1]?.kind === 'user';
+
+/** A message whose response was lost, with the ids the chat had before it. */
+interface UncheckedMessage {
+  threadId: string;
+  text: string;
+  known: ReadonlySet<string>;
+  error: unknown;
+}
+
+const holds = (
+  messages: readonly ChatMessage[],
+  { text, known }: Pick<UncheckedMessage, 'text' | 'known'>,
+): boolean =>
+  messages.some(message => message.kind === 'user' && message.text === text && !known.has(message.id));
+
+export interface ChatSessionOptions {
+  ai: Pick<AdenaAi, 'chat' | 'threads'>;
+  identity: WalletIdentity;
+  lastChats: AiLastChatStore;
+  /** Called when the thread list or the request allowance changed. */
+  onChanged?: () => void;
+  locale?: string;
+  timezone?: string;
+}
+
+/**
+ * One account's open chat. It lives above the routes, so moving to another
+ * screen or an approval keeps the answer coming; a reopened popup resumes it.
+ */
+export class ChatSession {
+  private snapshot: ChatSnapshot = EMPTY_CHAT;
+  private readonly listeners = new Set<() => void>();
+  private readonly key: string;
+  // The operation that owns the snapshot; anything older must not write to it.
+  private controller: AbortController | null = null;
+  private runId: string | null = null;
+  // The run a cancellation was asked for, so that it is not offered again.
+  private stopping: string | null = null;
+  // Kept until the chat holds it: a lost request may still be on its way.
+  private unchecked: UncheckedMessage | null = null;
+  // Counts the times a chat was asked for, to tell whether one is wanted again.
+  private opens = 0;
+  private disposed = false;
+  private storing: Promise<void> = Promise.resolve();
+
+  constructor(private readonly options: ChatSessionOptions) {
+    this.key = identityKey(options.identity);
+  }
+
+  public getSnapshot = (): ChatSnapshot => this.snapshot;
+
+  public subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  /** Stops following; a run on the service goes on and can be resumed. */
+  public dispose = (): void => {
+    this.disposed = true;
+    this.controller?.abort();
+    this.controller = null;
+    this.listeners.clear();
+  };
+
+  public startNew = (): void => {
+    this.controller?.abort();
+    this.controller = null;
+    this.runId = null;
+    this.update(EMPTY_CHAT);
+  };
+
+  public clearUnsentText = (): void => this.update({ unsentText: null });
+
+  /** Loads a chat and follows its answer. The chat already open is left as it is unless `reload` is set. */
+  public open = async (threadId: string, reload = false): Promise<void> => {
+    this.opens++;
+    if (this.disposed || (this.snapshot.threadId === threadId && !reload)) return;
+    this.runId = null;
+    const controller = this.begin({ ...EMPTY_CHAT, threadId, status: 'loading' });
+    const { ai, identity, lastChats } = this.options;
+    try {
+      const unchecked = this.unchecked?.threadId === threadId ? this.unchecked : null;
+      const messages = await ai.threads.getMessages(identity, threadId, controller.signal);
+      if (!this.owns(controller)) return;
+      this.update({ messages });
+      await this.storing;
+      const runId = await lastChats.getRun(this.key, threadId).catch(() => null);
+      if (!this.owns(controller)) return;
+      this.storeThread(threadId);
+      if (runId) {
+        this.runId = runId;
+        this.update({ status: 'answering', canStop: this.stopping !== runId });
+        await this.resume({ threadId, runId }, controller);
+      }
+      else {
+        // A lost request may have started a run that the chat does not show yet.
+        if (unchecked || awaitsAnswer(messages)) await this.recover(threadId, controller);
+        if (this.owns(controller)) {
+          this.update({ status: 'idle', incomplete: awaitsAnswer(this.snapshot.messages) });
+        }
+      }
+      if (unchecked && this.owns(controller) && this.keepUnchecked(unchecked)) {
+        this.update({ error: unchecked.error });
+      }
+    }
+    catch (error) {
+      if (!this.owns(controller)) return;
+      if (error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
+      if (this.unchecked?.threadId === threadId) this.keepUnchecked(this.unchecked);
+      this.fail(error);
+    }
+  };
+
+  private resume = async (run: RunReference, controller: AbortController): Promise<void> => {
+    const { ai, identity } = this.options;
+    try {
+      await this.follow(ai.chat.resume(identity, run, controller.signal), controller);
+    }
+    catch (error) {
+      if (!(error instanceof AiServiceError) || !this.owns(controller)) throw error;
+      if (error.kind === 'not_found') {
+        // The run is gone but the chat is not; the messages say how it ended.
+        this.runId = null;
+        this.storeRun(run.threadId, null);
+        await this.reload(controller);
+        if (this.owns(controller)) this.update({ status: 'idle', canStop: false });
+        return;
+      }
+      if (!error.runMayExist) throw error;
+      await this.recover(run.threadId, controller).catch(() => {
+        throw error;
+      });
+      if (!this.owns(controller)) return;
+      this.update({ status: 'idle', canStop: false, incomplete: awaitsAnswer(this.snapshot.messages) });
+      this.options.onChanged?.();
+    }
+  };
+
+  /** Returns false when the message was not taken because an answer is still coming. */
+  public send = (text: string): boolean => {
+    const trimmed = text.trim();
+    if (this.disposed || !trimmed || this.snapshot.status !== 'idle') return false;
+    this.sendMessage(trimmed).catch(() => undefined);
+    return true;
+  };
+
+  public stop = async (): Promise<void> => {
+    const { threadId } = this.snapshot;
+    const { runId, controller } = this;
+    if (!threadId || !runId || !controller) return;
+    this.stopping = runId;
+    this.update({ canStop: false });
+    try {
+      await this.options.ai.chat.cancel(this.options.identity, { threadId, runId });
+    }
+    catch (error) {
+      this.stopping = null;
+      if (this.owns(controller) && this.runId === runId) this.update({ canStop: true, error });
+    }
+  };
+
+  /**
+   * Cancels the running answer of the chat, then lets go of it; it stays in the
+   * history. When that fails the chat stays as it is, since the answer goes on.
+   */
+  public discard = async (): Promise<void> => {
+    const { threadId, status, messages } = this.snapshot;
+    const { runId, controller, opens } = this;
+    if (!threadId) {
+      this.startNew();
+      return;
+    }
+    const { ai, identity, lastChats } = this.options;
+    await this.storing;
+    // While the chat is still loading its run is only known from storage.
+    let running = runId ?? await lastChats.getRun(this.key, threadId).catch(() => null);
+    if (!running && (status !== 'idle' || awaitsAnswer(messages))) {
+      running = (await ai.chat.findActiveRun(identity, threadId))?.runId ?? null;
+      // A message still on its way may start a run after this answer.
+      if (!running && status !== 'idle' && messages[messages.length - 1]?.id === LOCAL_MESSAGE_ID) {
+        throw new AiServiceError('unavailable', 'The answer has not started yet');
+      }
+    }
+    if (running) {
+      try {
+        await ai.chat.cancel(identity, { threadId, runId: running });
+      }
+      catch (error) {
+        if (!(error instanceof AiServiceError) || error.kind !== 'not_found') throw error;
+      }
+    }
+    this.storeRun(threadId, null);
+    // The chat may have been opened again, or a newer message sent, meanwhile.
+    if (this.controller === controller && this.opens === opens) this.startNew();
+    await this.storing;
+  };
+
+  private sendMessage = async (text: string): Promise<void> => {
+    const { ai, identity, locale, timezone } = this.options;
+    // An unchecked message is left to the service, whose messages hold it if it arrived.
+    const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
+    const { threadId } = this.snapshot;
+    this.runId = null;
+    this.unchecked = null;
+    const controller = this.begin({
+      ...this.snapshot,
+      messages: [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }],
+      status: 'answering',
+      canStop: false,
+      error: null,
+      incomplete: false,
+      unsentText: null,
+      maybeSent: false,
+    });
+    try {
+      await this.follow(
+        ai.chat.send(identity, { text, threadId: threadId ?? undefined, locale, timezone }, controller.signal),
+        controller,
+      );
+    }
+    catch (error) {
+      if (!this.owns(controller)) return;
+      if (error instanceof AiServiceError && error.runMayExist) {
+        await this.checkSent(text, previous, error, controller);
+        return;
+      }
+      // A confirmed run has the message: offering the text again would send it twice.
+      if (!this.runId) this.update({ messages: previous, unsentText: text });
+      this.fail(error);
+    }
+  };
+
+  /**
+   * The service may have taken the message, and may still take it: finding none
+   * does not show that it was refused, so the text is not offered for a resend.
+   */
+  private checkSent = async (
+    text: string,
+    previous: readonly ChatMessage[],
+    error: unknown,
+    controller: AbortController,
+  ): Promise<void> => {
+    const { threadId } = this.snapshot;
+    const sent = { text, known: new Set(previous.map(({ id }) => id)) };
+    const local = this.snapshot.messages.filter(({ id }) => id === LOCAL_MESSAGE_ID);
+    try {
+      if (!threadId) throw error;
+      await this.recover(threadId, controller);
+      if (!this.owns(controller)) return;
+      const { messages } = this.snapshot;
+      if (holds(messages, sent)) {
+        this.update({ status: 'idle', canStop: false, incomplete: awaitsAnswer(messages) });
+        this.options.onChanged?.();
+        return;
+      }
+      this.update({ messages: [...messages, ...local] });
+    }
+    catch {
+      if (!this.owns(controller)) return;
+    }
+    if (threadId) this.unchecked = { threadId, ...sent, error };
+    this.update({ maybeSent: true });
+    this.fail(error);
+  };
+
+  /**
+   * After the chat was read again: a message it does not hold stays on screen as
+   * unchecked, since nothing shows it was refused. Returns whether that is so.
+   */
+  private keepUnchecked = (unchecked: UncheckedMessage): boolean => {
+    const { messages } = this.snapshot;
+    if (holds(messages, unchecked)) {
+      this.unchecked = null;
+      return false;
+    }
+    const local: ChatMessage = { kind: 'user', id: LOCAL_MESSAGE_ID, text: unchecked.text };
+    this.update({ messages: [...messages, local], maybeSent: true });
+    return true;
+  };
+
+  /** Watches the thread until no run of it is left, then reads how it ended. */
+  private recover = async (threadId: string, controller: AbortController): Promise<void> => {
+    const { ai, identity } = this.options;
+    for (let check = 0; check < MAX_RUNNING_CHECKS; check++) {
+      const run = await ai.chat.findActiveRun(identity, threadId, controller.signal);
+      if (!this.owns(controller)) return;
+      if (!run) {
+        this.runId = null;
+        this.storeRun(threadId, null);
+        // Read after the run was seen to be over, so the answer is in it.
+        const messages = await ai.threads.getMessages(identity, threadId, controller.signal);
+        if (this.owns(controller)) this.update({ messages, canStop: false });
+        return;
+      }
+      if (this.runId !== run.runId) {
+        this.runId = run.runId;
+        this.storeRun(threadId, run.runId);
+      }
+      this.update({ status: 'answering', canStop: this.stopping !== run.runId });
+      await new Promise(resolve => setTimeout(resolve, RUNNING_CHECK_MS));
+      if (!this.owns(controller)) return;
+    }
+    throw new AiServiceError('unavailable', 'The answer is still running');
+  };
+
+  private follow = async (
+    events: AsyncGenerator<ChatEvent, void, undefined>,
+    controller: AbortController,
+  ): Promise<void> => {
+    for await (const event of events) {
+      if (!this.owns(controller)) return;
+      switch (event.type) {
+        case 'thread':
+          this.update({ threadId: event.threadId });
+          this.storeThread(event.threadId);
+          this.options.onChanged?.();
+          break;
+        case 'run':
+          this.runId = event.runId;
+          this.storeRun(event.threadId, event.runId);
+          this.update({ canStop: this.stopping !== event.runId });
+          break;
+        case 'messages':
+          this.update({ messages: event.messages, status: 'answering' });
+          break;
+        case 'reconnecting':
+          this.update({ status: 'reconnecting' });
+          break;
+        case 'end':
+          if (this.snapshot.threadId) this.storeRun(this.snapshot.threadId, null);
+          this.runId = null;
+          this.update({ canStop: false });
+          if (event.needsReload) await this.reload(controller);
+          if (!this.owns(controller)) return;
+          this.update({ status: 'idle', incomplete: event.status !== 'success' });
+          this.options.onChanged?.();
+          return;
+      }
+    }
+    if (this.owns(controller)) this.update({ status: 'idle', canStop: false });
+  };
+
+  private reload = async (controller: AbortController): Promise<ChatMessage[] | null> => {
+    const { threadId } = this.snapshot;
+    if (!threadId) return null;
+    try {
+      const messages = await this.options.ai.threads.getMessages(
+        this.options.identity,
+        threadId,
+        controller.signal,
+      );
+      if (this.owns(controller)) this.update({ messages });
+      return messages;
+    }
+    catch (error) {
+      if (this.owns(controller)) this.update({ error });
+      return null;
+    }
+  };
+
+  private begin = (snapshot: ChatSnapshot): AbortController => {
+    this.controller?.abort();
+    const controller = new AbortController();
+    this.controller = controller;
+    this.update(snapshot);
+    return controller;
+  };
+
+  private owns = (controller: AbortController): boolean =>
+    !this.disposed && this.controller === controller;
+
+  private fail = (error: unknown): void => {
+    this.update({ status: 'idle', canStop: false, error });
+    this.options.onChanged?.();
+  };
+
+  // Written in order, so a late "run started" cannot overwrite its end.
+  private store = (write: (lastChats: AiLastChatStore) => Promise<void>): void => {
+    this.storing = this.storing.then(() => write(this.options.lastChats)).catch(() => undefined);
+  };
+
+  private storeThread = (threadId: string): void =>
+    this.store(lastChats => lastChats.setThread(this.key, threadId));
+
+  private storeRun = (threadId: string, runId: string | null): void =>
+    this.store(lastChats => lastChats.setRun(this.key, threadId, runId));
+
+  private forget = (threadId: string): void =>
+    this.store(lastChats => lastChats.forget(this.key, threadId));
+
+  /** Drops a deleted chat. */
+  public remove = (threadId: string): void => {
+    this.forget(threadId);
+    if (this.snapshot.threadId === threadId) this.startNew();
+  };
+
+  private update = (patch: Partial<ChatSnapshot>): void => {
+    if (this.disposed) return;
+    this.snapshot = { ...this.snapshot, ...patch };
+    this.listeners.forEach(listener => listener());
+  };
+}

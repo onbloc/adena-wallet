@@ -1,0 +1,55 @@
+export const AI_LABS_STORAGE_KEY = 'ADENA_LABS_AI_ENABLED';
+export const AI_MODE_STORAGE_KEY = 'ADENA_AI_MODE';
+export const AI_CONSENT_STORAGE_KEY = 'ADENA_AI_CONSENTS';
+
+export interface AiSettings {
+  labsEnabled: boolean;
+  aiMode: boolean;
+  /** Addresses whose data may be sent to the AI service. */
+  consents: string[];
+}
+
+export const DEFAULT_AI_SETTINGS: AiSettings = { labsEnabled: false, aiMode: false, consents: [] };
+
+const KEYS = [AI_LABS_STORAGE_KEY, AI_MODE_STORAGE_KEY, AI_CONSENT_STORAGE_KEY];
+
+export const getAiSettings = async (): Promise<AiSettings> => {
+  const values = await chrome.storage.local.get(KEYS);
+  const labsEnabled = values[AI_LABS_STORAGE_KEY] === true;
+  const consents = values[AI_CONSENT_STORAGE_KEY];
+  return {
+    labsEnabled,
+    aiMode: labsEnabled && values[AI_MODE_STORAGE_KEY] === true,
+    consents: labsEnabled && Array.isArray(consents)
+      ? consents.filter((address): address is string => typeof address === 'string')
+      : [],
+  };
+};
+
+/** Either way starts over: in the wallet, and asking for consent again. */
+export const setAiLabsEnabled = async (enabled: boolean): Promise<void> => {
+  await chrome.storage.local.set({
+    [AI_LABS_STORAGE_KEY]: enabled,
+    [AI_MODE_STORAGE_KEY]: false,
+    [AI_CONSENT_STORAGE_KEY]: [],
+  });
+};
+
+export const addAiConsent = async (address: string): Promise<void> => {
+  const { labsEnabled, consents } = await getAiSettings();
+  if (!labsEnabled) return;
+  await chrome.storage.local.set({ [AI_CONSENT_STORAGE_KEY]: [...new Set([...consents, address])] });
+};
+
+export const setAiMode = async (enabled: boolean): Promise<void> => {
+  await chrome.storage.local.set({ [AI_MODE_STORAGE_KEY]: enabled });
+};
+
+/** Calls `listener` when any window changes a setting. */
+export const watchAiSettings = (listener: () => void): (() => void) => {
+  const onChanged = (changes: Record<string, unknown>, area: string): void => {
+    if (area === 'local' && KEYS.some(key => key in changes)) listener();
+  };
+  chrome.storage.onChanged.addListener(onChanged);
+  return () => chrome.storage.onChanged.removeListener(onChanged);
+};

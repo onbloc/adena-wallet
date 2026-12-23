@@ -1,50 +1,30 @@
-import UnknownTokenIcon from '@assets/common-unknown-token.svg';
 import IconDeposit from '@assets/icon-deposit';
 import IconSend from '@assets/icon-send';
 import IconSign from '@assets/icon-sign';
-import { CHAIN_ICON_MAP, COSMOS_TOKEN_ICON_MAP } from '@assets/icons/cosmos-icons';
-import {
-  aggregateTokenValues,
-  getTokenPriceKeyOf,
-  makeTokenValue,
-  PortfolioValue,
-  toTokenPriceRequest,
-} from '@common/utils/price-utils';
+import { getTokenPriceKeyOf } from '@common/utils/price-utils';
 import { MainActionButton, OfflineBanner } from '@components/atoms';
 import MainManageTokenButton from '@components/pages/main/main-manage-token-button/main-manage-token-button';
 import MainNetworkLabel from '@components/pages/main/main-network-label/main-network-label';
 import MainTokenBalance from '@components/pages/main/main-token-balance/main-token-balance';
 import MainTotalPrice from '@components/pages/main/main-total-price/main-total-price';
 import TokenList, { TokenListItemState } from '@components/pages/wallet-main/token-list/token-list';
-import { getMainHeadlineState } from '@hooks/helpers/main-headline-state';
-import { getPortfolioBalanceState } from '@hooks/helpers/portfolio-balance-state';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useLoadImages } from '@hooks/use-load-images';
 import { useNetwork } from '@hooks/use-network';
-import { usePreventHistoryBack } from '@hooks/use-prevent-history-back';
-import { useTokenBalance } from '@hooks/use-token-balance';
-import { useTokenMetainfo } from '@hooks/use-token-metainfo';
-import { useTokenPrices } from '@hooks/use-token-prices';
 import { useChainBlockTime } from '@hooks/wallet/use-chain-block-time';
 import { useIsCurrentSessionRevoked } from '@hooks/wallet/use-current-session-revoked';
+import { useHomeLifecycle } from '@hooks/wallet/use-home-lifecycle';
+import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import { useVestingInfo } from '@hooks/wallet/use-vesting-info';
-import { WalletState } from '@states';
 import mixins from '@styles/mixins';
 import { revokedDimStyle } from '@styles/session-revoked';
-import { MainToken, RoutePath, TokenPriceRequest, TokenValue } from '@types';
+import { RoutePath } from '@types';
 import { isAirgapAccount, isMultisigAccount, isSessionAccount } from 'adena-module';
-import BigNumber from 'bignumber.js';
-import { useAtom } from 'jotai';
 import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 
-// `updateAllTokenMetainfos` walks the account's full transfer history to find
-// tokens the wallet has never seen — expensive, and not a balance read. The
-// initial pass runs in `initTokenMetainfos` on every account/network change;
-// this is only the safety net for a token arriving while the wallet sits open.
-const TOKEN_DISCOVERY_INTERVAL = 60_000;
 const ROW_COUNT_CACHE_KEY = 'walletMain.tokenRowCount';
 // The vesting panel needs the chain's clock, not the device's. It is polled
 // once a second while a panel is open so Spendable keeps moving, and slowly the
@@ -129,20 +109,11 @@ const Wrapper = styled.main<{ $dimmed: boolean }>`
 `;
 
 export const WalletMain = (): JSX.Element => {
-  usePreventHistoryBack();
+  useHomeLifecycle();
   const { navigate } = useAppNavigate();
-  const [state] = useAtom(WalletState.state);
   const { currentNetwork } = useNetwork();
   const { currentAccount } = useCurrentAccount();
-  const {
-    mainTokenBalance,
-    mainTokenUnavailable,
-    currentBalances,
-    loadingTokenKeys,
-    errorNetworkIds,
-  } = useTokenBalance();
   const { failedNetwork } = useNetwork();
-  const { updateAllTokenMetainfos, getTokenImage } = useTokenMetainfo();
 
   const networkUnresponsive = failedNetwork === true;
   const sessionRevoked = useIsCurrentSessionRevoked();
@@ -159,6 +130,17 @@ export const WalletMain = (): JSX.Element => {
   // Null for every account without a grant, which is all but a handful; the
   // native token row reveals the padlock and expander only when it is set.
   const { vestingInfo } = useVestingInfo();
+  const {
+    balance: { mainTokenBalance, currentBalances, loadingTokenKeys, errorNetworkIds },
+    tokens,
+    tokenPrices,
+    isAwaitingQuotes,
+    isQuotePartial,
+    portfolioValue,
+    usdDisplayMode,
+    mainBalanceValue,
+    headline,
+  } = useMainPortfolio(vestingInfo);
   // The open panel lives here rather than inside the row so the block-time poll
   // can follow it, and so the rows stay presentational.
   const [expandedVestingTokenId, setExpandedVestingTokenId] = useState<string | null>(null);
@@ -229,112 +211,6 @@ export const WalletMain = (): JSX.Element => {
     return 'Send';
   }, [isMultisigAccount, currentAccount]);
 
-  useEffect(() => {
-    if (state === 'CREATE') {
-      navigate(RoutePath.Home);
-    }
-  }, [state]);
-
-  useEffect(() => {
-    if (!currentAccount?.id || !currentNetwork.chainId) {
-      return;
-    }
-
-    const interval = setInterval(() => {
-      updateAllTokenMetainfos();
-    }, TOKEN_DISCOVERY_INTERVAL);
-
-    return (): void => {
-      clearInterval(interval);
-    };
-  }, [currentAccount?.id, currentNetwork.chainId]);
-
-  const displayedBalances = useMemo(
-    () => currentBalances.filter(tokenBalance => tokenBalance.display),
-    [currentBalances],
-  );
-
-  // Only rows on screen are quoted; hidden tokens are not part of the total.
-  // `decimals` rides along because a token quoted under another asset (wugnot
-  // under GNOT) needs it to restate that asset's price in its own unit.
-  const priceRequests = useMemo<TokenPriceRequest[]>(
-    () => displayedBalances.map(toTokenPriceRequest),
-    [displayedBalances],
-  );
-
-  // Until the first quotes land, the screen cannot tell whether it is in USD
-  // mode, so the headline and rows stay on skeletons instead of flipping.
-  // Quotes reused from before a remount may miss a holding; the total and that
-  // row wait for the current answer, and past the wait limit the total is
-  // withheld rather than shown as a partial sum.
-  const { tokenPrices, isAwaitingQuotes, isQuoteIncomplete, isQuotePartial }
-    = useTokenPrices(priceRequests);
-
-  const tokens = useMemo<MainToken[]>(() => {
-    return displayedBalances.map((tokenBalance) => {
-      const isCosmos = tokenBalance.networkId !== currentNetwork.networkId;
-      const hasAmount = tokenBalance.amount.value !== '';
-      const parsed = hasAmount ? BigNumber(tokenBalance.amount.value) : null;
-      // Treat non-finite values as a load failure — a malformed balance
-      // string would otherwise stringify to "NaN" and leak into the row.
-      const displayValue = !parsed ? '' : parsed.isFinite() ? parsed.toFormat() : '-';
-      // No usable balance means no USD value either.
-      const tokenValue = parsed?.isFinite()
-        ? makeTokenValue(
-            displayValue,
-            tokenPrices[getTokenPriceKeyOf(tokenBalance)],
-          )
-        : null;
-      return {
-        tokenId: tokenBalance.tokenId,
-        logo:
-          getTokenImage(tokenBalance)
-          || COSMOS_TOKEN_ICON_MAP[tokenBalance.tokenId]
-          // Last resort before the placeholder: whatever the token's own
-          // contract data carried, since gno-token-resource describes only the
-          // tokens someone has curated.
-          || tokenBalance.image
-          || `${UnknownTokenIcon}`,
-        name: tokenBalance.name,
-        balanceAmount: {
-          value: displayValue,
-          // When fetch errored the row's amount is EMPTY_AMOUNT (denom='').
-          // Fall back to the token's own symbol so the error state can read
-          // "⚠ - ATONE" instead of dropping the unit entirely.
-          denom: tokenBalance.amount.denom || tokenBalance.symbol,
-        },
-        chainIconUrl: isCosmos ? CHAIN_ICON_MAP[tokenBalance.networkId] : undefined,
-        tokenValue,
-        // A grant lives on the Gno account, so only the native row can show it.
-        vesting: !isCosmos && tokenBalance.main ? vestingInfo : null,
-      };
-    });
-  }, [displayedBalances, tokenPrices, getTokenImage, currentNetwork, vestingInfo]);
-
-  // Null when nothing on screen is quoted: keep the native-balance headline.
-  const portfolioValue = useMemo<PortfolioValue | null>(() => {
-    const values = tokens
-      .map(token => token.tokenValue)
-      .filter((tokenValue): tokenValue is TokenValue => !!tokenValue);
-
-    return values.length === 0 ? null : aggregateTokenValues(values);
-  }, [tokens]);
-
-  // What the headline can honestly claim about the balances feeding it: a
-  // failed refresh makes the total stale, and a balance that has not arrived
-  // makes it partial. The row-level "-" and skeleton already say which holding
-  // is affected; this says whether the total itself can be trusted.
-  const { unavailable: portfolioUnavailable, incomplete: portfolioIncomplete } = useMemo(
-    () =>
-      getPortfolioBalanceState(displayedBalances, tokenPrices, errorNetworkIds, loadingTokenKeys),
-    [displayedBalances, tokenPrices, errorNetworkIds, loadingTokenKeys],
-  );
-
-  // One quoted token switches the whole screen into USD display mode. The list
-  // must not mix two row shapes, so unquoted rows keep the USD layout and read
-  // "-" where their value would be.
-  const usdDisplayMode = portfolioValue !== null;
-
   const itemStateByTokenId = useMemo<Record<string, TokenListItemState>>(() => {
     const map: Record<string, TokenListItemState> = {};
     for (const tokenBalance of currentBalances) {
@@ -392,31 +268,6 @@ export const WalletMain = (): JSX.Element => {
       // simply stays at its previous value next mount.
     }
   }, [tokens.length]);
-
-  // keepPreviousData keeps the last good figure on screen when a fetch fails or
-  // pauses, rendered identically to a confirmed one. The token rows already
-  // respect errorNetworkIds; this headline read the cached amount directly.
-  const gnoBalanceUnavailable = mainTokenUnavailable;
-  const isMainBalanceLoading = mainTokenBalance === null && !gnoBalanceUnavailable;
-  // Same NaN guard as the row mapping above — a malformed numeric string
-  // would otherwise render as the literal "NaN" in the headline balance.
-  const mainBalanceValue = ((): string => {
-    if (gnoBalanceUnavailable) return '-';
-    if (mainTokenBalance === null) return '';
-    const parsed = BigNumber(mainTokenBalance.value);
-    return parsed.isFinite() ? parsed.toFormat() : '-';
-  })();
-
-  const headline = getMainHeadlineState({
-    hasPortfolioValue: portfolioValue !== null,
-    portfolioUnavailable,
-    portfolioIncomplete,
-    isAwaitingQuotes,
-    isQuotePartial,
-    isQuoteIncomplete,
-    isMainBalanceLoading,
-    mainBalanceUnavailable: gnoBalanceUnavailable,
-  });
 
   return (
     <Wrapper $dimmed={sessionRevoked}>

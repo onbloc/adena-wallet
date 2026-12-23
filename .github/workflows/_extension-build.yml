@@ -75,6 +75,9 @@ jobs:
           SCRIPT: ${{ matrix.script }}
           # Picks the adena-mcp channel (qa, rc or latest) the AI agent setup page shows.
           ADENA_BUILD_TAG: ${{ inputs.tag }}
+          # The AI beta stays hidden until these repository variables are set. qa and rc
+          # can use their own service; a release only ever uses the production one.
+          ADENA_AI_SERVICE_URL: ${{ inputs.channel != 'release' && vars.ADENA_AI_SERVICE_URL_TEST || vars.ADENA_AI_SERVICE_URL }}
           WEB3_AUTH_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_LEGACY_CLIENT_ID }}
           GOOGLE_LEGACY_VERIFIER: ${{ secrets.GOOGLE_LEGACY_VERIFIER }}
           GOOGLE_LEGACY_CLIENT_ID: ${{ secrets.GOOGLE_LEGACY_CLIENT_ID }}

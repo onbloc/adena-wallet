@@ -130,6 +130,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
         env:
+          # The AI beta stays hidden until this repository variable is set.
+          ADENA_AI_SERVICE_URL: ${{ vars.ADENA_AI_SERVICE_URL }}
           WEB3_AUTH_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_LEGACY_CLIENT_ID }}
           GOOGLE_LEGACY_VERIFIER: ${{ secrets.GOOGLE_LEGACY_VERIFIER }}
           GOOGLE_LEGACY_CLIENT_ID: ${{ secrets.GOOGLE_LEGACY_CLIENT_ID }}
@@ -242,6 +244,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build:firefox
         env:
+          # The AI beta stays hidden until this repository variable is set.
+          ADENA_AI_SERVICE_URL: ${{ vars.ADENA_AI_SERVICE_URL }}
           WEB3_AUTH_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_LEGACY_CLIENT_ID }}
           GOOGLE_LEGACY_VERIFIER: ${{ secrets.GOOGLE_LEGACY_VERIFIER }}
           GOOGLE_LEGACY_CLIENT_ID: ${{ secrets.GOOGLE_LEGACY_CLIENT_ID }}

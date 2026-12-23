@@ -217,7 +217,10 @@ export class TransactionHistoryMapper {
     }
 
     if (isHistoryItemGRC20Transfer(historyItem)) {
-      return TransactionHistoryMapper.mappedBankMsgSend(historyItem, callerAddress);
+      return {
+        ...TransactionHistoryMapper.mappedBankMsgSend(historyItem, callerAddress),
+        isTokenTransfer: true,
+      };
     }
 
     if (isHistoryItemVmMCall(historyItem)) {

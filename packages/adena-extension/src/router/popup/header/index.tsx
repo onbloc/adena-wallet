@@ -50,6 +50,7 @@ export const Header = (): JSX.Element => {
   const explore = useMatch(RoutePath.Explore);
   const history = useMatch(RoutePath.History);
   const settings = useMatch('/settings/*');
+  const ai = useMatch('/ai/*');
   const connectedApps = useMatch(RoutePath.ConnectedApps);
   const changeNetwork = useMatch(RoutePath.ChangeNetwork);
 
@@ -132,6 +133,7 @@ export const Header = (): JSX.Element => {
       || explore
       || history
       || settings
+      || ai
       || connectedApps
       || changeNetwork
       || loadingComplete

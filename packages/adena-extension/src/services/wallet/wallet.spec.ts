@@ -1,3 +1,4 @@
+import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
 import { WalletRepository } from '@repositories/wallet';
 import { Wallet } from 'adena-module';
 import type { Mock } from 'vitest';
@@ -83,5 +84,16 @@ describe('WalletService current wallet reuse', () => {
     // throwaway copy, which cost a full Argon2id derivation.
     expect(repo.getWalletPassword).not.toHaveBeenCalled();
     await expect(service.getCurrentWallet()).rejects.toThrow();
+  });
+
+  it('drops the AI sign-in tokens when it locks', async () => {
+    const { session } = installFakeChrome();
+    session.set('ADENA_AI_TOKEN:account', { accessToken: 'token', expiresAt: 1 });
+    session.set('OTHER', 'kept');
+
+    await new WalletService(makeRepo()).lockWallet();
+
+    expect([...session.keys()]).toEqual(['OTHER']);
+    removeFakeChrome();
   });
 });

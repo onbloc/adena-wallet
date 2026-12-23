@@ -1,0 +1,45 @@
+import type { StoredToken, TokenStore } from '@adena-wallet/ai-sdk';
+import { runExclusive } from '@common/utils/web-lock';
+
+const TOKEN_PREFIX = 'ADENA_AI_TOKEN:';
+// Set while the wallet is unlocked; see WalletRepository.
+const PASSWORD_KEY = 'ENCRYPTED_PASSWORD';
+
+const isStoredToken = (value: unknown): value is StoredToken => {
+  const token = value as StoredToken | undefined;
+  return typeof token?.accessToken === 'string' && typeof token.expiresAt === 'number';
+};
+
+/** Whether the wallet is unlocked, for every window. */
+export const isWalletUnlocked = async (): Promise<boolean> =>
+  Boolean((await chrome.storage.session.get(PASSWORD_KEY))[PASSWORD_KEY]);
+
+/** Login tokens live in session storage only: never on disk, gone on lock. */
+export const aiTokenStore: TokenStore = {
+  get: async (key) => {
+    const value = (await chrome.storage.session.get(TOKEN_PREFIX + key))[TOKEN_PREFIX + key];
+    return isStoredToken(value) ? value : null;
+  },
+  set: async (key, token) => {
+    if (!(await isWalletUnlocked())) return;
+    await chrome.storage.session.set({ [TOKEN_PREFIX + key]: token });
+  },
+  delete: async (key) => {
+    await chrome.storage.session.remove(TOKEN_PREFIX + key);
+  },
+  // Every extension page has its own client of this store, so the lock spans the pages.
+  exclusive: (key, task) => runExclusive(TOKEN_PREFIX + key, task),
+};
+
+export const clearAiTokens = async (): Promise<void> => {
+  const keys = Object.keys(await chrome.storage.session.get(null)).filter(key => key.startsWith(TOKEN_PREFIX));
+  if (keys.length > 0) await chrome.storage.session.remove(keys);
+};
+
+export const watchWalletLock = (listener: (locked: boolean) => void): (() => void) => {
+  const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string): void => {
+    if (area === 'session' && PASSWORD_KEY in changes) listener(!changes[PASSWORD_KEY].newValue);
+  };
+  chrome.storage.onChanged.addListener(onChanged);
+  return () => chrome.storage.onChanged.removeListener(onChanged);
+};
