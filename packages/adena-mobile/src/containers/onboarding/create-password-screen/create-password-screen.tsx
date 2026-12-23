@@ -57,6 +57,8 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const [backedUpTo, setBackedUpTo] = useState<string | null>(null);
   const finishingRef = useRef(false);
   const mountedRef = useRef(true);
+  // The wallet is stored and set up. A lock before this would undo a creation in progress; a backup goes on after it.
+  const walletReadyRef = useRef(false);
 
   // Follows the full policy (length too), so a label never shows for a password submit would reject.
   const strength: PasswordStrengthView | undefined = password && !findPasswordIssue(password)
@@ -78,6 +80,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
 
     if (!(await finishOnboarding(navigation, () => mountedRef.current))) {
       finishingRef.current = false;
+      walletReadyRef.current = false;
       submittingRef.current = false;
       setSubmitting(false);
       setBackedUpTo(null);
@@ -89,22 +92,18 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     latestRef.current = { leave, backedUpTo };
   });
 
-  // The timer below ends with the screen, so an unmount once the wallet is ready locks it and finishes here.
+  // Android can destroy the activity here; the new wallet is then locked and onboarding ends without the screen.
   useLayoutEffect(() => {
     mountedRef.current = true;
 
     return (): void => {
       mountedRef.current = false;
 
-      const { backedUpTo: confirmed, leave: finish } = latestRef.current;
-
       // Any other status means finishing itself replaced this screen.
-      if (useSessionStore.getState().status !== SessionStatus.EMPTY || (!confirmed && !finishingRef.current)) {
-        return;
+      if (walletReadyRef.current && useSessionStore.getState().status === SessionStatus.EMPTY) {
+        walletService.lock();
+        void latestRef.current.leave();
       }
-
-      walletService.lock();
-      void finish();
     };
   }, [walletService]);
 
@@ -255,6 +254,8 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       }
 
       const biometricWarning = await enableSupportedBiometrics();
+
+      walletReadyRef.current = true;
       const backup = await createCloudBackupIfChosen();
       const provider = cloudProviderName(cloudBackupService.provider);
 

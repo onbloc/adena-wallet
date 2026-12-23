@@ -40,6 +40,15 @@ const pressSubmit = (): Promise<void> => act(async () => {
   fireEvent.press(screen.getByTestId('password-submit'));
 });
 
+const deferred = () => {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+
+  return { promise, resolve };
+};
+
 describe('CreatePasswordScreen', () => {
   const walletService = {
     createWallet: jest.fn(),
@@ -100,11 +109,9 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('freezes both password fields while the wallet is being created', async () => {
-    let finish: () => void = () => undefined;
+    const pending = deferred();
 
-    walletService.createWallet.mockImplementation(() => new Promise((resolve) => {
-      finish = () => resolve({ keyringId: 'hd-1' });
-    }));
+    walletService.createWallet.mockReturnValue(pending.promise.then(() => ({ keyringId: 'hd-1' })));
     await renderScreen();
     await typePasswords();
     await pressSubmit();
@@ -116,7 +123,7 @@ describe('CreatePasswordScreen', () => {
       expect(screen.getByTestId(testID).props.value).toBe(TEST_PASSWORD);
     }
 
-    await act(async () => finish());
+    await act(async () => pending.resolve());
     expect(walletService.createWallet).toHaveBeenCalledWith({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, requireBackup: true });
   });
 
@@ -394,22 +401,33 @@ describe('CreatePasswordScreen', () => {
     it.each([
       ['confirmed', { kind: 'backedUp' }],
       ['not confirmed', { kind: 'none' }],
-    ])('locks the new wallet once a pending backup ends %s', async (_case, result) => {
-      let finish: () => void = () => undefined;
+    ])('locks the new wallet at once while a backup is pending that ends %s', async (_case, result) => {
+      const pending = deferred();
 
       useOnboardingStore.setState({ backupPassword: 'violet orbit lantern 42' });
-      cloudBackupService.createBackup.mockImplementation(() => new Promise((resolve) => {
-        finish = () => resolve(result);
-      }));
+      cloudBackupService.createBackup.mockReturnValue(pending.promise.then(() => result));
       await renderScreen();
       await typePasswords();
       await pressSubmit();
       await waitFor(() => expect(cloudBackupService.createBackup).toHaveBeenCalled());
 
       await screen.unmount();
-      // The backup still reads the keyring, so nothing locks before it ends.
+      await expectLocked();
+      await act(async () => pending.resolve());
+      await expectLocked();
+    });
+
+    it('locks once finishing starts when the wallet was still being created', async () => {
+      const pending = deferred();
+
+      walletService.createWallet.mockReturnValue(pending.promise.then(() => ({ keyringId: 'hd-1' })));
+      await renderScreen();
+      await typePasswords();
+      await pressSubmit();
+      await screen.unmount();
+      // A lock now would undo the creation.
       expect(walletService.lock).not.toHaveBeenCalled();
-      await act(async () => finish());
+      await act(async () => pending.resolve());
       await expectLocked();
     });
 
@@ -438,6 +456,8 @@ describe('CreatePasswordScreen', () => {
       await waitFor(() => expect(walletService.getStatus).toHaveBeenCalledTimes(1));
       await screen.unmount();
       expect(walletService.lock).toHaveBeenCalled();
+      // The next root is up before the old status read ends.
+      await renderScreen();
       await act(async () => resolveStatus(SessionStatus.UNLOCKED));
       await expectLocked();
     });
@@ -552,14 +572,12 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('blocks leaving the screen while the wallet is being created', async () => {
-    let finish: () => void = () => undefined;
+    const pending = deferred();
 
-    walletService.createWallet.mockImplementation(() => new Promise((resolve) => {
-      finish = () => resolve({ keyringId: 'hd-1' });
-    }));
+    walletService.createWallet.mockReturnValue(pending.promise.then(() => ({ keyringId: 'hd-1' })));
     await renderScreen();
     await typePasswords();
-    // Pressed without awaiting the submit, which stays pending until finish().
+    // Pressed without awaiting the submit, which stays pending until it is resolved.
     await act(async () => {
       mockPage.props?.onSubmit();
     });
@@ -572,7 +590,7 @@ describe('CreatePasswordScreen', () => {
     expect(navigation.goBack).not.toHaveBeenCalled();
     expect(navigation.setOptions).toHaveBeenLastCalledWith({ gestureEnabled: false });
 
-    await act(async () => finish());
+    await act(async () => pending.resolve());
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
   });
 
