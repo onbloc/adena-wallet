@@ -31,18 +31,20 @@ const descriptionOf = ({ status, description, date }: TransactionInfo): string =
 /** The wallet's transactions, with the ones made from a proposal marked. */
 export const AiActivityTab = ({ owner }: { owner: AiActivityOwner }): ReactElement => {
   const activities = useAiActivities(owner);
-  const { data, status, isSupported, hasNextPage, isFetching, fetchNextPage } = useWalletHistory();
+  const { data, status, isSupported, isLoadingError, hasNextPage, isFetching, fetchNextPage } = useWalletHistory();
   const { navigate } = useAppNavigate();
   const { openScannerLink } = useLink();
 
-  const loading = activities === undefined || (isSupported && status === 'loading');
-  if (loading) return <Hint role='status'>Loading activity...</Hint>;
+  if (activities === undefined) return <Hint role='status'>Loading activity...</Hint>;
+  const failed = isSupported && (isLoadingError || status === 'error');
+  // The records of this device do not wait for the wallet's history.
+  const loading = isSupported && !failed && data === null;
 
   const groups = data ?? [];
   const onChain = new Set(groups.flatMap(({ transactions }) => transactions.map(({ hash }) => toHexHash(hash))));
-  const byAi = new Set(activities.flatMap(({ hash }) => (hash ? [toHexHash(hash)] : [])));
+  const byAi = new Set((activities ?? []).flatMap(({ hash }) => (hash ? [toHexHash(hash)] : [])));
   // Not in the wallet's history: open, unsent, or not found there yet.
-  const local = activities.filter(({ hash }) => !hash || !onChain.has(toHexHash(hash)));
+  const local = (activities ?? []).filter(({ hash }) => !hash || !onChain.has(toHexHash(hash)));
 
   return (
     <>
@@ -71,8 +73,10 @@ export const AiActivityTab = ({ owner }: { owner: AiActivityOwner }): ReactEleme
           ))}
         </React.Fragment>
       ))}
-      {status === 'error' && isSupported && <Hint role='alert'>The transactions could not be loaded.</Hint>}
-      {local.length === 0 && groups.length === 0 && status !== 'error' && <Hint>No activity yet.</Hint>}
+      {activities === null && <Hint role='alert'>The activity of this device could not be read.</Hint>}
+      {loading && <Hint role='status'>Loading activity...</Hint>}
+      {failed && <Hint role='alert'>The transactions could not be loaded.</Hint>}
+      {activities && local.length === 0 && groups.length === 0 && !failed && !loading && <Hint>No activity yet.</Hint>}
       {hasNextPage && (
         <AiButton
           disabled={isFetching}

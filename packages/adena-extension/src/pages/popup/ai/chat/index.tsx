@@ -1,4 +1,4 @@
-import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
@@ -26,6 +26,7 @@ import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
 import { useAccountChainAddresses } from '@hooks/use-account-chain-addresses';
 import { useAccountName } from '@hooks/use-account-name';
 import useAppNavigate from '@hooks/use-app-navigate';
+import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import useLink from '@hooks/use-link';
 import { useNetwork } from '@hooks/use-network';
@@ -51,7 +52,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { threadId, messages, status, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
   const { openScannerLink } = useLink();
   const activities = useAiActivities(identity);
-  const history = useAiHistory();
+  const { transactionHistoryService } = useAdenaContext();
+  const history = useAiHistory({ fresh: true });
   const [text, setText] = useState('');
   // Changing it moves the focus into the input.
   const [edits, setEdits] = useState(0);
@@ -65,9 +67,14 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     return sent;
   };
 
-  /** Offers the text in the input when it cannot be sent right now. */
+  /** Offers the text in the input, unless something was typed there. */
+  const offer = (message: string): void => {
+    setText(current => current || message);
+    setEdits(count => count + 1);
+  };
+
   const onAsk = (message: string): void => {
-    if (!onSend(message)) setText(message);
+    if (!session.send(message)) offer(message);
   };
 
   // The only place an action runs, and only for the user's click.
@@ -76,33 +83,34 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   };
 
   const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
-  const sends = history.data
-    ? { transactions: history.data.transactions, hasMore: history.data.page.hasNext }
-    : null;
-  const renderProposal = (request: TransactionRequest): ReactElement => (
+  const transactions = history.data?.transactions ?? [];
+  const sends = {
+    transactions,
+    // The indexer source hides its errors, and an empty answer can be one too.
+    complete: transactionHistoryService.supportedApi && history.isSuccess && !history.isFetching
+      && transactions.length > 0 && !history.data?.page.hasNext,
+  };
+  const renderProposal = (turn: ChatMessage[]) => (request: TransactionRequest): ReactElement => (
     <AiProposalCard
       request={request}
       activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
       ready={activities !== undefined}
-      recipients={history.isLoading ? undefined : checkRecipients(request, sends)}
+      recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
       onReview={onReview}
       onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
       onAsk={onAsk}
-      onEdit={(): void => {
-        setText(requests[requests.length - 1] ?? '');
-        setEdits(count => count + 1);
-      }}
+      onEdit={(): void => offer(turn.flatMap(message => (message.kind === 'user' ? [message.text] : []))[0] ?? '')}
     />
   );
   const turns = toChatTurns(messages).map((turn, index) => (showPrice && index === 0
     ? (
         <React.Fragment key={index}>
-          <AiTurn messages={turn.slice(0, 1)} renderProposal={renderProposal} />
+          <AiTurn messages={turn.slice(0, 1)} renderProposal={renderProposal(turn)} />
           <GnotPriceCard onClickSwap={(): void => onAsk(SWAP_GNOT_MESSAGE)} />
-          <AiTurn messages={turn.slice(1)} renderProposal={renderProposal} />
+          <AiTurn messages={turn.slice(1)} renderProposal={renderProposal(turn)} />
         </React.Fragment>
       )
-    : <AiTurn key={index} messages={turn} renderProposal={renderProposal} />));
+    : <AiTurn key={index} messages={turn} renderProposal={renderProposal(turn)} />));
   if (deposit) turns.unshift(<DepositAnswer key='deposit' chain={deposit.chain} symbols={deposit.symbols} />);
 
   useEffect(() => {

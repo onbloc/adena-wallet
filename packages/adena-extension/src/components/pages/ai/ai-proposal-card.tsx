@@ -13,7 +13,7 @@ import { AiIcon, AiIconName } from './ai-icons';
 export interface AiProposalCardProps {
   request: TransactionRequest;
   activity?: AiActivity;
-  /** Activity has been read, so a proposal without one was never opened. */
+  /** Reading the activity has ended. Without one, this device does not know of an approval. */
   ready: boolean;
   /** What the wallet knows about the recipients; undefined while it is read. */
   recipients: RecipientCheck[] | undefined;
@@ -42,10 +42,54 @@ const expiryText = (milliseconds: number): string => {
   return `Expires in ${Math.floor(minutes / 60)} h`;
 };
 
+interface Review {
+  opening: boolean;
+  error: string | null;
+  /** The user confirmed a new address. */
+  checked: boolean;
+  setChecked: (checked: boolean) => void;
+  open: () => void;
+}
+
+/** Kept above the states: opening an approval shows another one before it can fail. */
+const useReview = ({ request, onReview }: AiProposalCardProps): Review => {
+  const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [checked, setChecked] = useState(false);
+
+  const review = async (): Promise<void> => {
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setOpening(true);
+    setError(null);
+    try {
+      await onReview(request);
+    }
+    catch (reason) {
+      setError(transactionErrorText(reason));
+    }
+    finally {
+      openingRef.current = false;
+      setOpening(false);
+    }
+  };
+  return {
+    opening,
+    error,
+    checked,
+    setChecked,
+    open: () => {
+      review().catch(console.warn);
+    },
+  };
+};
+
 /** Drawn from the checked transaction itself, not from what the AI wrote about it. */
 export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null => {
   const { request, activity, ready, onOpenScanner, onAsk, onEdit } = props;
   const now = useNow(request.expiresAt);
+  const review = useReview(props);
   const expired = now >= request.expiresAt;
   const send = singleSend(request);
 
@@ -82,6 +126,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
             title={send ? 'Nothing was sent' : 'The transaction failed'}
             text='Its changes were not made. A network fee may still have been charged.'
           />
+          <Messages request={request} />
           <AiButtonRow>
             <AiButton $primary $fill $height={38} onClick={askAgain}>Try again</AiButton>
             {scanButton()}
@@ -110,55 +155,40 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
       );
   }
 
+  const rejected = activity?.state === 'rejected';
   if (expired) {
     return (
       <Section>
         <Badge icon='history'>Expired</Badge>
-        <Lead title='This proposal is out of date.' text='Nothing was sent. Check it again before you sign.' />
+        <Lead
+          title='This proposal is out of date.'
+          text={rejected
+            ? 'Nothing was sent. Check it again before you sign.'
+            : 'If you already signed it, look in your transactions before you ask again.'}
+        />
         <Messages request={request} />
         <AiButtonRow>
-          <AiButton $primary $fill onClick={askAgain}>Check again</AiButton>
+          <AiButton $primary={rejected} $fill onClick={askAgain}>Check again</AiButton>
           <AiButton onClick={onEdit}>Edit</AiButton>
         </AiButtonRow>
       </Section>
     );
   }
   return (
-    <OpenProposal {...props} note={expiryText(request.expiresAt - now)} rejected={activity?.state === 'rejected'} />
+    <OpenProposal {...props} note={expiryText(request.expiresAt - now)} rejected={rejected} review={review} />
   );
 };
 
 const OpenProposal = ({
   request,
   recipients,
-  onReview,
   onEdit,
   note,
   rejected,
-}: AiProposalCardProps & { note: string; rejected: boolean }): ReactElement => {
-  const [opening, setOpening] = useState(false);
-  const openingRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
-  const [checked, setChecked] = useState(false);
+  review: { opening, error, checked, setChecked, open },
+}: AiProposalCardProps & { note: string; rejected: boolean; review: Review }): ReactElement => {
   const newRecipients = recipients?.filter(({ sentCount }) => sentCount === 0) ?? [];
   const canReview = recipients !== undefined && (newRecipients.length === 0 || checked);
-
-  const review = async (): Promise<void> => {
-    if (openingRef.current) return;
-    openingRef.current = true;
-    setOpening(true);
-    setError(null);
-    try {
-      await onReview(request);
-    }
-    catch (reason) {
-      setError(transactionErrorText(reason));
-    }
-    finally {
-      openingRef.current = false;
-      setOpening(false);
-    }
-  };
 
   return (
     <Section aria-label='Proposed transaction'>
@@ -199,9 +229,7 @@ const OpenProposal = ({
           $primary
           $fill
           disabled={opening || !canReview}
-          onClick={(): void => {
-            review().catch(console.warn);
-          }}
+          onClick={open}
         >
           {opening ? 'Opening...' : recipients === undefined ? 'Checking the address...' : 'Review and sign'}
           {!opening && recipients !== undefined && <AiIcon name='right' size={14} />}

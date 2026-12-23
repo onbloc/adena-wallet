@@ -30,8 +30,16 @@ export const singleSend = (
 
 /** Asks for a new proposal like this one; a used or old proposal is never opened again. */
 export const repeatRequestText = (request: Pick<TransactionRequest, 'messages'>): string => {
-  const send = singleSend(request);
-  return send ? `Send ${send.amount} to ${send.to}` : 'Prepare this transaction again';
+  const steps = request.messages.map(({ type, value }) => {
+    if (type === '/bank.MsgSend') return `Send ${formatCoins(value.amount)} to ${value.to_address}`;
+    const args = (value.args ?? []).map(arg => JSON.stringify(arg)).join(', ');
+    return [
+      `Call ${value.func}(${args}) of ${value.pkg_path}`,
+      value.send && `send ${formatCoins(value.send)} with it`,
+      value.max_deposit && `max deposit ${formatCoins(value.max_deposit)}`,
+    ].filter(Boolean).join(', ');
+  });
+  return steps.length === 1 ? steps[0] : `Prepare one transaction: ${steps.map((step, index) => `${index + 1}. ${step}`).join(' ')}`;
 };
 
 export const activityItemTitle = (item: AiActivityItem): string =>

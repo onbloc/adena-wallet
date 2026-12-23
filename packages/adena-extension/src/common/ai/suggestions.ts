@@ -40,6 +40,8 @@ export const countGnotSends = (transactions: TransactionInfo[], owner: string): 
   for (const { type, typeName, status, amount, originFrom, originTo } of transactions) {
     if (
       type !== 'TRANSFER' || typeName !== 'Send' || status !== 'SUCCESS' || amount.denom !== NATIVE_DENOM
+      // A token transfer without a readable amount falls back to this denom.
+      || !Number(amount.value)
       || originFrom !== owner || !originTo || originTo === owner
     ) {
       continue;

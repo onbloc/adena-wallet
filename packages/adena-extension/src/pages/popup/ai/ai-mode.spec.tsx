@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
   openLedger: vi.fn(),
   portfolio: { gnot: null as string | null },
   history: vi.fn(async (): Promise<unknown> => ({ page: { hasNext: false, cursor: null }, transactions: [] })),
-  walletHistory: [] as unknown[],
+  walletHistory: [] as unknown[] | null,
+  walletHistoryFailed: false,
+  historyApi: true,
 }));
 
 vi.mock('@hooks/use-current-account', () => ({
@@ -24,7 +26,7 @@ vi.mock('@hooks/use-context', () => ({
   useWalletContext: (): unknown => ({ wallet: { accounts: [mocks.account] } }),
   useAdenaContext: (): unknown => ({
     transactionService: { signArbitraryDoc: mocks.sign, signArbitraryDocWithLedger: mocks.signWithLedger },
-    transactionHistoryService: { supported: true, fetchAllTransactionHistory: mocks.history },
+    transactionHistoryService: { supported: true, supportedApi: mocks.historyApi, fetchAllTransactionHistory: mocks.history },
   }),
 }));
 vi.mock('@hooks/use-account-chain-addresses', () => ({
@@ -34,7 +36,7 @@ vi.mock('@hooks/use-account-chain-addresses', () => ({
 vi.mock('@hooks/use-account-name', () => ({ useAccountName: (): unknown => ({ accountNames: {} }) }));
 vi.mock('@hooks/ai/use-wallet-history', () => ({
   useWalletHistory: (): unknown => ({
-    data: mocks.walletHistory, status: 'success', isSupported: true, hasNextPage: false, isFetching: false, fetchNextPage: vi.fn(),
+    data: mocks.walletHistory, status: mocks.walletHistory ? 'success' : 'loading', isLoadingError: mocks.walletHistoryFailed, isSupported: true, hasNextPage: false, isFetching: false, fetchNextPage: vi.fn(),
   }),
 }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
@@ -598,6 +600,8 @@ describe('AI mode', () => {
     beforeEach(() => {
       sendMessage.mockReset().mockResolvedValue({ ok: true, status: 'started' });
       mocks.walletHistory = [];
+      mocks.walletHistoryFailed = false;
+      mocks.historyApi = true;
       knownSends([sendTo(OTHER)]);
     });
 
@@ -633,10 +637,50 @@ describe('AI mode', () => {
       expect(reviewButton()).toBeDisabled();
     });
 
+    it.each([
+      ['failed', (): unknown => mocks.history.mockRejectedValue(new Error('down'))],
+      ['came back empty', (): void => knownSends([])],
+      ['comes from the indexer, which hides its errors', (): void => {
+        mocks.historyApi = false;
+        knownSends([sendTo(OWNER)]);
+      }],
+    ])('does not say never when the history %s', async (_name, prepare) => {
+      prepare();
+      await openChat();
+      expect(
+        await screen.findByText('This address is not in your recent sends.', undefined, { timeout: 4000 }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/never sent/)).toBeNull();
+    });
+
+    it('counts a send this device confirmed before the history lists it', async () => {
+      knownSends([sendTo(OWNER)]);
+      await openChat();
+      await screen.findByText('You have never sent GNOT to this address.');
+      await act(() => chrome.storage.local.set({
+        ADENA_AI_ACTIVITY: [{
+          id: 'other',
+          chainId: 'onyx-1',
+          owner: OWNER,
+          state: 'confirmed',
+          hash: 'ab',
+          items: [{ kind: 'send', to: OTHER, amount: '1ugnot' }],
+        }],
+      }));
+      expect(await screen.findByText('Sent once')).toBeInTheDocument();
+      expect(reviewButton()).toBeEnabled();
+    });
+
     it('says why the approval did not open', async () => {
       await openChat();
       await screen.findByText('Sent once');
-      sendMessage.mockResolvedValue({ ok: false, reason: 'approval_pending' });
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_REQUEST') return undefined;
+        // The background records the approval before it finds that it cannot open.
+        await act(() => record('reviewing'));
+        await act(() => chrome.storage.local.set({ ADENA_AI_ACTIVITY: [] }));
+        return { ok: false, reason: 'approval_pending' };
+      });
       fireEvent.click(reviewButton());
       expect(await screen.findByRole('alert')).toHaveTextContent('Another approval is open');
     });
@@ -644,6 +688,8 @@ describe('AI mode', () => {
     it('cannot be opened after it expired and asks for a new one', async () => {
       await openChat(Date.now() - 1000);
       expect(screen.getByText('This proposal is out of date.')).toBeInTheDocument();
+      // Another device may have sent it.
+      expect(screen.queryByText(/Nothing was sent/)).toBeNull();
       expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
       const send = vi.fn(json({}, 429));
       replies['POST /threads/t1/runs/stream'] = send;
@@ -651,6 +697,47 @@ describe('AI mode', () => {
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(String(send.mock.calls[0][0].body)).toContain(`Send 1.5 GNOT to ${OTHER}`);
       expect(requests()).toEqual([]);
+    });
+
+    it('says nothing was sent when this device knows the approval was rejected', async () => {
+      await openChat(Date.now() - 1000);
+      await act(() => record('rejected'));
+      expect(await screen.findByText(/Nothing was sent/)).toBeInTheDocument();
+    });
+
+    it('keeps the details of a failed transaction', async () => {
+      await openChat();
+      await act(() => record('failed', 'ab'));
+      expect(await screen.findByText('Failed')).toBeInTheDocument();
+      expect(screen.getByText(OTHER)).toBeInTheDocument();
+      expect(screen.getByText('1.5 GNOT')).toBeInTheDocument();
+    });
+
+    it('offers the question of the proposal for editing and keeps a typed text', async () => {
+      await openChat();
+      const input = (): HTMLTextAreaElement => screen.getByRole('textbox');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(input().value).toBe('What is Gno?');
+      fireEvent.change(input(), { target: { value: 'My own text' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(input().value).toBe('My own text');
+    });
+
+    it('shows the records of this device while the wallet history is not available', async () => {
+      await openChat();
+      await act(() => record('unknown', 'ab'));
+      cleanup();
+      mocks.walletHistory = null;
+      renderApp(RoutePath.AiHistory);
+      fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+      expect(await screen.findByText('From AI chats')).toBeInTheDocument();
+      expect(screen.getByText('Loading activity...')).toBeInTheDocument();
+      cleanup();
+      mocks.walletHistoryFailed = true;
+      renderApp(RoutePath.AiHistory);
+      fireEvent.click(await screen.findByRole('tab', { name: 'Activity' }));
+      expect(await screen.findByText('The transactions could not be loaded.')).toBeInTheDocument();
+      expect(screen.getByText('From AI chats')).toBeInTheDocument();
     });
 
     it('never says nothing was sent while the result is unknown', async () => {

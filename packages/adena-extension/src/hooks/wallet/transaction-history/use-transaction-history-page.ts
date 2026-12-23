@@ -29,6 +29,8 @@ export const useTransactionHistoryPage = ({
   status: 'loading' | 'error' | 'success';
   isLoading: boolean;
   isFetching: boolean;
+  /** Nothing could be loaded from the history source. */
+  isLoadingError: boolean;
   isSupported: boolean;
   hasNextPage: boolean;
   fetchNextPage: () => Promise<boolean>;
@@ -44,6 +46,7 @@ export const useTransactionHistoryPage = ({
     hasNextPage,
     refetch,
     fetchNextPage,
+    isLoadingError,
   } = useInfiniteQuery<
     TransactionWithPageInfo,
     Error,
@@ -121,6 +124,7 @@ export const useTransactionHistoryPage = ({
     status,
     isLoading,
     isFetching,
+    isLoadingError,
     hasNextPage: hasNextPage !== false,
     fetchNextPage: (): Promise<boolean> => {
       return fetchNextPage()

@@ -2,13 +2,13 @@ import { AiActivity, AiActivityOwner, AiActivitySource, deviceActivitySource } f
 import { AI_ACTIVITY_REFRESH } from '@common/ai/ai-transaction-messages';
 import { useEffect, useState } from 'react';
 
-/** Undefined until read. Follows changes from any window. */
+/** Undefined until read, null when it could not be. Follows changes from any window. */
 export const useAiActivities = (
   account: AiActivityOwner | null,
   source: AiActivitySource = deviceActivitySource,
-): AiActivity[] | undefined => {
+): AiActivity[] | null | undefined => {
   const { chainId, owner } = account ?? {};
-  const [activities, setActivities] = useState<AiActivity[]>();
+  const [activities, setActivities] = useState<AiActivity[] | null>();
 
   useEffect(() => {
     if (!chainId || !owner) return;
@@ -16,7 +16,7 @@ export const useAiActivities = (
     const load = (): void => {
       const read = ++current;
       source.list({ chainId, owner })
-        .catch((): AiActivity[] => [])
+        .catch(() => null)
         .then(value => read === current && setActivities(value));
     };
     const unwatch = source.watch(load);

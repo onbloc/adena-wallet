@@ -7,7 +7,9 @@ import { aiErrorText } from './ai-error-text';
 import { assertLoginContent, findSigningAccount } from './ai-login';
 import { toChatTurns } from './chat-turns';
 import { groupThreadsByDay } from './group-threads';
+import { checkRecipients } from './recipient-check';
 import { makeSuggestions, SuggestionInput } from './suggestions';
+import { repeatRequestText } from './transaction-text';
 
 const owner = 'g1owner';
 const friend = `g1${'f'.repeat(38)}`;
@@ -169,5 +171,39 @@ describe('groupThreadsByDay', () => {
     expect(groups.map(({ title, threads }) => [title, threads.length])).toEqual([
       ['Today', 1], ['Yesterday', 2], ['Dec 1, 2026', 1],
     ]);
+  });
+});
+
+describe('repeatRequestText', () => {
+  it('names the realm, function, arguments and coins of a call', () => {
+    const text = repeatRequestText({
+      messages: [{
+        type: '/vm.m_call',
+        value: { caller: 'g1a', pkg_path: 'gno.land/r/a/b', func: 'Do', args: ['x', '1'], send: '1000000ugnot', max_deposit: '' },
+      }],
+    });
+    expect(text).toBe('Call Do("x", "1") of gno.land/r/a/b, send 1 GNOT with it');
+  });
+});
+
+describe('checkRecipients', () => {
+  it('ignores a transfer without a readable amount', () => {
+    const request = {
+      owner: 'g1a',
+      messages: [{ type: '/bank.MsgSend' as const, value: { from_address: 'g1a', to_address: 'g1b', amount: '1ugnot' } }],
+    };
+    const transfer = {
+      hash: 'x',
+      type: 'TRANSFER',
+      typeName: 'Send',
+      status: 'SUCCESS',
+      amount: { value: '0', denom: 'ugnot' },
+      originFrom: 'g1a',
+      originTo: 'g1b',
+    } as TransactionInfo;
+    const count = (value: string): number =>
+      checkRecipients(request, { transactions: [{ ...transfer, amount: { value, denom: 'ugnot' } }], complete: true })[0].sentCount;
+    expect(count('0')).toBe(0);
+    expect(count('5')).toBe(1);
   });
 });
