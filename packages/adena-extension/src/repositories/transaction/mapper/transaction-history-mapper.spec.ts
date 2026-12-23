@@ -90,6 +90,13 @@ describe('TransactionHistoryMapper transfer counterparty (To/From)', () => {
     expect(mapped.description).toBe('To: g1recipient');
   });
 
+  it('marks a GRC20 transfer, also when its denom is missing', () => {
+    const amountOut = { denom: '', value: '5' };
+    expect(mapOne(baseItem({ func: [{ funcType: 'Transfer', messageType: '/vm.m_call', pkgPath: 'gno.land/r/a/b' }], isGRC20Transfer: true, amountOut })))
+      .toMatchObject({ isTokenTransfer: true, amount: { value: '5', denom: 'ugnot' } });
+    expect(mapOne(baseItem()).isTokenTransfer).toBeUndefined();
+  });
+
   it('shows the sender (From) for a received GRC20 transfer', () => {
     const mapped = mapWith(
       baseItem({

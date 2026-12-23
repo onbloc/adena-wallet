@@ -67,6 +67,7 @@ describe('makeSuggestions', () => {
     ['failed', { status: 'FAIL' as const }],
     // Any realm can emit a transfer event naming this account as the sender.
     ['token', { amount: { value: '0', denom: 'gno.land/r/fake/token' } }],
+    ['token without a denom', { isTokenTransfer: true }],
     ['contract', { typeName: 'Contract Interaction' }],
   ])('never suggests the address of %s transfers', (_name, patch) => {
     expect(suggest({ transactions: [send(patch), send(patch)] })).toEqual([]);
@@ -187,7 +188,7 @@ describe('repeatRequestText', () => {
 });
 
 describe('checkRecipients', () => {
-  it('ignores a transfer without a readable amount', () => {
+  it('does not count a token transfer as a GNOT send', () => {
     const request = {
       owner: 'g1a',
       messages: [{ type: '/bank.MsgSend' as const, value: { from_address: 'g1a', to_address: 'g1b', amount: '1ugnot' } }],
@@ -197,13 +198,13 @@ describe('checkRecipients', () => {
       type: 'TRANSFER',
       typeName: 'Send',
       status: 'SUCCESS',
-      amount: { value: '0', denom: 'ugnot' },
+      amount: { value: '5', denom: 'ugnot' },
       originFrom: 'g1a',
       originTo: 'g1b',
     } as TransactionInfo;
-    const count = (value: string): number =>
-      checkRecipients(request, { transactions: [{ ...transfer, amount: { value, denom: 'ugnot' } }], complete: true })[0].sentCount;
-    expect(count('0')).toBe(0);
-    expect(count('5')).toBe(1);
+    const count = (isTokenTransfer?: boolean): number =>
+      checkRecipients(request, { transactions: [{ ...transfer, isTokenTransfer }], complete: true })[0].sentCount;
+    expect(count(true)).toBe(0);
+    expect(count()).toBe(1);
   });
 });

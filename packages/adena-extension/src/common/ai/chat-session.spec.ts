@@ -239,6 +239,17 @@ describe('ChatSession', () => {
     expect(await aiLastChatStore.getRun(key, 't1')).toBeNull();
   });
 
+  it('keeps the run of a discarded chat when it could not be cancelled', async () => {
+    const { ai, session } = setup();
+    await aiLastChatStore.setRun(key, 't1', 'r1');
+    ai.threads.getMessages.mockImplementation(() => new Promise(() => undefined));
+    ai.chat.cancel.mockRejectedValue(new AiServiceError('network', 'lost'));
+    session.open('t1').catch(() => undefined);
+    await expect(session.discard()).rejects.toMatchObject({ kind: 'network' });
+    expect(session.getSnapshot().threadId).toBeNull();
+    expect(await aiLastChatStore.getRun(key, 't1')).toBe('r1');
+  });
+
   it('leaves a chat opened while the discarded one is still being cancelled', async () => {
     const { ai, session, settled } = setup();
     ai.chat.send.mockImplementation(events(thread, run, new Promise(() => undefined)));

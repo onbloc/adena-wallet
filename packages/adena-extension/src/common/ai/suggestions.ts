@@ -37,12 +37,10 @@ export const shortenAddress = (address: string): string => `${address.slice(0, 4
  */
 export const countGnotSends = (transactions: TransactionInfo[], owner: string): Map<string, number> => {
   const counts = new Map<string, number>();
-  for (const { type, typeName, status, amount, originFrom, originTo } of transactions) {
+  for (const { type, typeName, status, amount, isTokenTransfer, originFrom, originTo } of transactions) {
     if (
       type !== 'TRANSFER' || typeName !== 'Send' || status !== 'SUCCESS' || amount.denom !== NATIVE_DENOM
-      // A token transfer without a readable amount falls back to this denom.
-      || !Number(amount.value)
-      || originFrom !== owner || !originTo || originTo === owner
+      || isTokenTransfer || originFrom !== owner || !originTo || originTo === owner
     ) {
       continue;
     }
