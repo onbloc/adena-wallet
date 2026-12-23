@@ -431,6 +431,26 @@ describe('AI mode', () => {
     vi.unstubAllGlobals();
   });
 
+  it('calls and signs nothing when Firefox consent was withdrawn while the popup was closed', async () => {
+    enable();
+    let answerPermission = (_value: { data_collection: string[] }): void => undefined;
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: () => new Promise(resolve => (answerPermission = resolve)),
+        onRemoved: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    });
+    renderApp();
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    await act(async () => answerPermission({ data_collection: [] }));
+    expect(await screen.findByText('Wallet home')).toBeInTheDocument();
+    expect(calls).toEqual([]);
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(areas.local.get('ADENA_LABS_AI_ENABLED')).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it('asks Firefox for its permission inside the click and stays off without it', async () => {
     enable([]);
     let granted: string[] = [];

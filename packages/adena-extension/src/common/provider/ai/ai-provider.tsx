@@ -73,11 +73,14 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const [settings, setSettings] = useState<AiSettings | null>(null);
   // While locked there is no AI account, so nothing calls the service. Null until known.
   const [locked, setLocked] = useState<boolean | null>(null);
+  // Whether the browser lets data leave (Firefox asks for it). Null until known.
+  const [dataAllowed, setDataAllowed] = useState<boolean | null>(null);
   const [deviceWaiting, setDeviceWaiting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const { labsEnabled, aiMode, consents } = settings ?? DEFAULT_AI_SETTINGS;
-  const consented = !!currentFundingAddress && consents.includes(currentFundingAddress);
+  const agreed = !!currentFundingAddress && consents.includes(currentFundingAddress);
+  const consented = agreed && dataAllowed === true;
   const hasConsents = consents.length > 0;
 
   useEffect(() => {
@@ -96,22 +99,28 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   }, []);
 
   // Consent withdrawn in Firefox's add-on settings turns the beta off.
+  const checkDataConsent = useCallback(async (): Promise<void> => {
+    const granted = await hasDataConsent().catch(() => undefined);
+    setDataAllowed(granted === true || granted === null);
+    if (granted !== false) return;
+    await setAiLabsEnabled(false);
+    await clearAiTokens();
+    queryClient.removeQueries({ queryKey: [AI_QUERY_KEY] });
+  }, [queryClient]);
+
   useEffect(() => {
     // Before the first consent Firefox has not been asked either.
     if (!hasConsents) return;
     const check = (): void => {
-      hasDataConsent()
-        .then(async (granted) => {
-          if (granted !== false) return;
-          await setAiLabsEnabled(false);
-          await clearAiTokens();
-          queryClient.removeQueries({ queryKey: [AI_QUERY_KEY] });
-        })
-        .catch(console.warn);
+      checkDataConsent().catch(console.warn);
     };
     check();
-    return watchDataConsentRemoved(check);
-  }, [hasConsents, queryClient]);
+    const unwatch = watchDataConsentRemoved(check);
+    return (): void => {
+      unwatch();
+      setDataAllowed(null);
+    };
+  }, [hasConsents, checkDataConsent]);
 
   useEffect(() => {
     let changed = false;
@@ -194,8 +203,9 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const chainId = currentNetwork.chainId;
   const isSupportedNetwork = AI_CHAIN_IDS.includes(chainId);
   const inAiMode = aiMode && !unsupportedReason;
-  // Whether this account agreed is not known until its address is.
-  const resolving = inAiMode && currentAccount !== null && !currentFundingAddress;
+  // Whether this account agreed is not known until its address and the browser's permission are.
+  const resolving = inAiMode && currentAccount !== null
+    && (!currentFundingAddress || (agreed && dataAllowed === null));
   const usable = isSupportedNetwork && !unsupportedReason && consented;
 
   const account = useMemo<AiAccount | null>(() => {
@@ -275,8 +285,9 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const giveConsent = useCallback(async (): Promise<void> => {
     if (!currentFundingAddress) return;
     await addAiConsent(currentFundingAddress);
+    await checkDataConsent();
     setSettings(await getAiSettings());
-  }, [currentFundingAddress]);
+  }, [currentFundingAddress, checkDataConsent]);
 
   const login: AiLoginState = !usesDevice || hasToken
     ? 'ready'
