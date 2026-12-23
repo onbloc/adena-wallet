@@ -75,6 +75,7 @@ describe('readProposal', () => {
     ['null', null],
     ['a numeric amount', { token: 'ugnot', amount: 1, decimals: 6 }],
     ['negative decimals', { token: 'ugnot', amount: '1', decimals: -1 }],
+    ['GNOT in other decimals', { token: 'ugnot', amount: '1', decimals: 0 }],
     ['huge decimals', { token: 'ugnot', amount: '1', decimals: 1e6 }],
     ['text as token', { token: 'free GNOT!', amount: '1', decimals: 6 }],
   ])('leaves out an estimated output with %s', (_, estimated_output) => {

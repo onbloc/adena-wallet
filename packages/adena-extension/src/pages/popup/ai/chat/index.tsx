@@ -46,6 +46,11 @@ import React, { ReactElement, useEffect, useState } from 'react';
 import { generatePath, useNavigate, useParams } from 'react-router';
 import styled from 'styled-components';
 
+/** For addresses the AI service names: the page must not reach the wallet's window. */
+const openExternalLink = (url: string): void => {
+  window.open(url, '_blank', 'noopener,noreferrer');
+};
+
 const isGnotPrice = (message: ChatMessage): boolean =>
   message.kind === 'card' && message.card.kind === 'token_price' && message.card.asset === NATIVE_ASSET;
 
@@ -62,7 +67,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { login } = useAi();
   const limits = useAiRunLimits(account);
   const { threadId, messages, status, progress, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
-  const { openLink, openScannerLink } = useLink();
+  const { openScannerLink } = useLink();
   const activities = useAiActivities(identity);
   const { transactionHistoryService } = useAdenaContext();
   const history = useAiHistory();
@@ -132,7 +137,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     );
   };
   const renderCard = (card: AnswerCard): ReactElement =>
-    <AiAnswerCard card={card} chainId={identity.chainId} onAsk={onAsk} onOpenLink={openLink} />;
+    <AiAnswerCard card={card} chainId={identity.chainId} onAsk={onAsk} onOpenLink={openExternalLink} />;
   const turns = toChatTurns(messages).map((turn, index) => {
     const part = (part: ChatMessage[]): ReactElement =>
       <AiTurn messages={part} renderProposal={renderProposal(turn)} renderCard={renderCard} />;
@@ -164,7 +169,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   useEffect(() => {
     if (unsentText === null) return;
-    setText(current => current || unsentText);
+    // Something typed meanwhile stays below it.
+    setText(current => (!current || current.startsWith(unsentText) ? current || unsentText : `${unsentText}\n\n${current}`));
     session.clearUnsentText();
   }, [unsentText, session]);
 

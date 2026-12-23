@@ -1,5 +1,4 @@
 const mocks = vi.hoisted(() => ({
-  openLink: vi.fn(),
   account: null as unknown,
   chainId: 'onyx-1',
   sign: vi.fn(),
@@ -40,7 +39,7 @@ vi.mock('@hooks/ai/use-wallet-history', () => ({
     data: mocks.walletHistory, status: mocks.walletHistory ? 'success' : 'loading', isLoadingError: mocks.walletHistoryFailed, isSupported: true, hasNextPage: false, isFetching: false, fetchNextPage: vi.fn(),
   }),
 }));
-vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openLink: mocks.openLink, openScannerLink: vi.fn() }) }));
+vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/wallet/use-home-lifecycle', () => ({ useHomeLifecycle: vi.fn() }));
 vi.mock('@hooks/wallet/use-main-portfolio', () => ({
   useMainPortfolio: (): unknown => ({
@@ -459,10 +458,12 @@ describe('AI mode', () => {
     });
 
     it('opens an exchange and names the network it sells for', async () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null);
       await openWith({ kind: 'exchanges', source_chain: 'gnoland-1', items: [{ name: 'KuCoin', url: 'https://www.kucoin.com/x' }] });
       expect(screen.getByText(/GNOT of gnoland-1/)).toBeInTheDocument();
       fireEvent.click(screen.getByText('KuCoin'));
-      expect(mocks.openLink).toHaveBeenCalledWith('https://www.kucoin.com/x');
+      expect(open).toHaveBeenCalledWith('https://www.kucoin.com/x', '_blank', 'noopener,noreferrer');
+      open.mockRestore();
     });
 
     it.each([
@@ -473,6 +474,20 @@ describe('AI mode', () => {
       await openWith(artifact);
       expect(screen.queryByText(REALM)).toBeNull();
     });
+  });
+
+  it('keeps a refused text above what was typed meanwhile', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    let refuse = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (refuse = resolve));
+    replies['GET /threads/t1'] = async init => waiting.then(() => json({}, 404)(init));
+    await ask('first');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'second' } });
+    await act(async () => refuse());
+    await screen.findByRole('alert');
+    expect(screen.getByRole('textbox')).toHaveValue('first\n\nsecond');
   });
 
   it('leads from a deleted chat to a new one and keeps the text', async () => {
@@ -806,6 +821,13 @@ describe('AI mode', () => {
       await openChat();
       expect(screen.queryByText(/Verified/)).toBeNull();
       expect(await screen.findByRole('button', { name: 'Review and sign' })).toBeEnabled();
+    });
+
+    it('shows no badge while the recipient is still checked', async () => {
+      mocks.history.mockReturnValue(new Promise(() => undefined));
+      await openChat(undefined, { verification });
+      expect(await screen.findByText('Checking the address...')).toBeInTheDocument();
+      expect(screen.queryByText(/Verified/)).toBeNull();
     });
 
     it('shows no badge beside a new address', async () => {

@@ -285,6 +285,17 @@ describe('ChatSession', () => {
       .toEqual(['active', 'done', undefined, 'active', undefined]);
   });
 
+  it('offers the text again when the chat was deleted during its answer', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, new AiServiceError('not_found', 'gone', { runMayExist: true })));
+    ai.threads.getMessages.mockRejectedValue(new AiServiceError('not_found', 'gone'));
+    session.send('hi');
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({
+      messages: [], unsentText: 'hi', maybeSent: false, error: { kind: 'not_found' },
+    });
+  });
+
   it('forgets a chat that was deleted before a follow-up and offers the text again', async () => {
     const { ai, session, settled } = setup();
     await session.open('t1');

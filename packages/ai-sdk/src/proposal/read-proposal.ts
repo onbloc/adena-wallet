@@ -27,6 +27,8 @@ const PROPOSAL_ARTIFACT = 'unsigned_transaction';
 const SCHEMA_VERSION = 1;
 const TOKEN = /^[A-Za-z0-9_./-]{1,200}$/;
 const MAX_DECIMALS = 30;
+const NATIVE_DENOM = 'ugnot';
+const NATIVE_DECIMALS = 6;
 
 /**
  * Picks the known fields for `parseTransactionRequest`, which checks their
@@ -65,6 +67,7 @@ const readEstimatedOutput = (input: unknown): ProposalDisplay['estimatedOutput']
   const { token, amount, decimals } = asRecord(input) ?? {};
   return typeof token === 'string' && TOKEN.test(token) && isUnsignedAmount(amount)
     && typeof decimals === 'number' && Number.isInteger(decimals) && decimals >= 0 && decimals <= MAX_DECIMALS
+    && (token !== NATIVE_DENOM || decimals === NATIVE_DECIMALS)
     ? { token, amount, decimals }
     : undefined;
 };

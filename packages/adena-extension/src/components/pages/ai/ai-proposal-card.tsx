@@ -205,7 +205,7 @@ const OpenProposal = ({
           )
         : (
             <>
-              {verification && (
+              {recipients !== undefined && verification && (
                 <Badge icon='shield' tone='good'>
                   {`Verified on-chain · block ${formatBlock(verification.blockHeight)}`}
                 </Badge>

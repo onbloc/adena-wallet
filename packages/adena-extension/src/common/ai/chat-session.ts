@@ -253,8 +253,15 @@ export class ChatSession {
       }
       this.update({ unsentText: text });
     }
-    catch {
+    catch (reason) {
       if (!this.owns(controller)) return;
+      if (threadId && reason instanceof AiServiceError && reason.kind === 'not_found') {
+        // The chat is gone together with whatever answered it.
+        this.forget(threadId);
+        this.update({ messages: [...previous], unsentText: text });
+        this.fail(reason);
+        return;
+      }
       this.update({ maybeSent: true });
     }
     this.fail(error);
