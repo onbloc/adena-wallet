@@ -124,7 +124,7 @@ On-device checks (not covered by Jest):
 
 ### Push notifications (FCM)
 
-Settings → *Notifications* opens a screen with *Allow notifications* and one switch per category (*Received*, *Sent*, *Swaps*; `src/domain/notification.ts`). The server sends the pushes; the app only registers the device and its filters.
+Settings → *Notifications* opens a screen with *Allow notifications* and one switch per category (*Received*, *Sent*, *Swaps*, hidden where `FEATURES.swap` is off, as on iOS; `src/domain/notification.ts`). The server sends the pushes; the app only registers the device and its filters.
 
 * **Transport**: Firebase Cloud Messaging on both platforms (`@react-native-firebase/messaging`, `src/infrastructure/push/firebase-push-messaging.ts`). `firebase.json` turns FCM auto-init off, so no FCM token exists until the user turns notifications on.
 * **Permission**: turning the switch on asks the OS (iOS prompt / Android 13+ `POST_NOTIFICATIONS`); the switch stays off if it is refused, and the screen links to the system settings. *Enable* on the onboarding *Turn on push notifications* step does the same but only saves the choice; the device registers when onboarding finishes. *Skip* leaves notifications off.

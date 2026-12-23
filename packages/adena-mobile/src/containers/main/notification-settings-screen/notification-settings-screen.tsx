@@ -4,9 +4,10 @@ import { Linking } from 'react-native';
 
 import { IconName } from '../../../components/atoms';
 import { NotificationSettingsPage } from '../../../components/pages';
+import { FEATURES } from '../../../config/features';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
-import { isNotificationTopic, NOTIFICATION_TOPIC_OPTIONS, NotificationPermission, NotificationTopic } from '../../../domain/notification';
+import { availableTopicOptions, isNotificationTopic, NotificationPermission, NotificationTopic } from '../../../domain/notification';
 import { useNotificationSettings } from '../../../hooks/use-notification-settings';
 import { MainStackParamList } from '../../../navigation/types';
 import { useToastStore } from '../../../stores/toast.store';
@@ -54,7 +55,7 @@ export const NotificationSettingsScreen = ({ navigation }: NativeStackScreenProp
     <NotificationSettingsPage
       // The saved choice, so it can still be turned off while the OS blocks delivery.
       enabled={settings.enabled}
-      topics={NOTIFICATION_TOPIC_OPTIONS.map(option => ({
+      topics={availableTopicOptions(FEATURES.swap).map(option => ({
         topic: option.topic,
         title: option.name,
         description: option.description,

@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import React, { ReactElement } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { FEATURES } from '../../../src/config/features';
 import { AppContainer } from '../../../src/di/container';
 import { ContainerProvider } from '../../../src/di/container-provider';
 import { MainTabs } from '../../../src/navigation/main-tabs';
@@ -23,7 +24,8 @@ const Stack = createNativeStackNavigator();
 const SearchStub = (): ReactElement => mockScreen('SearchScreen');
 const SwapStub = (): ReactElement => mockScreen('SwapScreen');
 
-const renderTabs = (swapSupported: boolean) => {
+const renderTabs = (swapSupported: boolean, swapFeature = true) => {
+  jest.replaceProperty(FEATURES, 'swap', swapFeature);
   const container = { swapService: { isSupported: jest.fn(() => swapSupported) } } as unknown as AppContainer;
 
   return render(
@@ -42,6 +44,8 @@ const renderTabs = (swapSupported: boolean) => {
 };
 
 describe('MainTabs', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it('switches between the Wallet and Activity tabs', async () => {
     await renderTabs(true);
     expect(screen.getByText('HomeScreen')).toBeTruthy();
@@ -67,6 +71,12 @@ describe('MainTabs', () => {
 
   it('hides Swap on networks without GnoSwap', async () => {
     await renderTabs(false);
+    expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull();
+  });
+
+  it('hides Swap on a supported network while the feature is off', async () => {
+    await renderTabs(true, false);
+    expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull();
   });
 });

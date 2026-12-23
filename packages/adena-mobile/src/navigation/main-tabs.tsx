@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getFloatingNavigationOffset, MainTabBar } from '../components/molecules';
 import { MainTab } from '../components/view-models';
+import { FEATURES } from '../config/features';
 import { ActivityScreen } from '../containers/main/activity-screen';
 import { HomeScreen } from '../containers/main/home-screen';
 import { useContainer } from '../di/container-provider';
@@ -47,7 +48,7 @@ export const MainTabs = (): ReactElement => {
   const { swapService } = useContainer();
   const { network, account } = useWalletSnapshot();
   // Swap needs GnoSwap metadata for the network (none on AtomOne or custom networks) and an account that can sign.
-  const showSwap = swapService.isSupported(network) && !isWatchAccount(account);
+  const showSwap = FEATURES.swap && swapService.isSupported(network) && !isWatchAccount(account);
 
   const tabBarTabsNavigator = (props: BottomTabBarProps): React.JSX.Element => <TabBar {...props} showSwap={showSwap} />;
 

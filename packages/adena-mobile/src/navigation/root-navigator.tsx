@@ -3,6 +3,7 @@ import React, { ReactElement, useMemo } from 'react';
 
 import { SHEET_ROUTE, SheetScreen, useSheetScreenOptions } from '../components/molecules';
 import { SplashPage } from '../components/pages';
+import { FEATURES } from '../config/features';
 import { AccountProfileScreen } from '../containers/main/account-profile-screen';
 import { AccountSettingsScreen } from '../containers/main/account-settings-screen';
 import { AccountsScreen } from '../containers/main/accounts-screen';
@@ -179,7 +180,7 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='BuyCrypto' component={GatedBuyCryptoScreen} />
       <MainStack.Screen name='Checkout' component={GatedCheckoutScreen} />
       {/* A page sheet, so swipe-down closes it now that the form has no close button. */}
-      <MainStack.Screen name='Swap' component={GatedSwapScreen} options={{ presentation: 'modal' }} />
+      {FEATURES.swap && <MainStack.Screen name='Swap' component={GatedSwapScreen} options={{ presentation: 'modal' }} />}
       <MainStack.Screen name='DappRequest' component={DappRequestScreen} options={DAPP_REQUEST_OPTIONS} />
       {/* Hosts every BottomSheet of this stack (see molecules/bottom-sheet). */}
       <MainStack.Screen name={SHEET_ROUTE} component={SheetScreen} options={sheetOptions} />

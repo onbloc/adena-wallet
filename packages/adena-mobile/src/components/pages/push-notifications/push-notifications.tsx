@@ -1,6 +1,7 @@
 import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
+import { FEATURES } from '../../../config/features';
 import { Button } from '../../atoms';
 import { OptionCard, PageHeading, Screen, TopBar, TopBarTextButton } from '../../molecules';
 
@@ -10,11 +11,11 @@ export interface PushNotificationsPageProps {
 }
 
 // Illustrative only: what Adena notifications look like once they are on.
-const SAMPLES = [
-  { key: 'swap', title: 'You swapped GNOT for GNS', description: 'Swapped 10 GNOT for 23.5 GNS', time: '19m ago' },
+const getSamples = (): { key: string; title: string; description: string; time: string }[] => [
+  ...(FEATURES.swap ? [{ key: 'swap', title: 'You swapped GNOT for GNS', description: 'Swapped 10 GNOT for 23.5 GNS', time: '19m ago' }] : []),
   { key: 'received', title: 'You received GNOT', description: 'Received 100 GNOT', time: '21m ago' },
-  { key: 'request', title: 'dApp request', description: 'New request from GnoSwap', time: '34m ago' },
-] as const;
+  { key: 'request', title: 'dApp request', description: `New request from ${FEATURES.swap ? 'GnoSwap' : 'Gno.land'}`, time: '34m ago' },
+];
 
 export const PushNotificationsPage = ({ onEnable, onSkip }: PushNotificationsPageProps): ReactElement => (
   <Screen
@@ -26,10 +27,10 @@ export const PushNotificationsPage = ({ onEnable, onSkip }: PushNotificationsPag
     <PageHeading
       title='Turn on push notifications'
       icon='bell'
-      description='Get notified when your transfers, swaps, and approvals complete.'
+      description={FEATURES.swap ? 'Get notified when your transfers, swaps, and approvals complete.' : 'Get notified when your transfers and approvals complete.'}
     />
     <View accessibilityLabel='Sample notifications'>
-      {SAMPLES.map(sample => (
+      {getSamples().map(sample => (
         <OptionCard key={sample.key} variant='row' icon='bell' title={sample.title} description={sample.description} trailingLabel={sample.time} />
       ))}
     </View>

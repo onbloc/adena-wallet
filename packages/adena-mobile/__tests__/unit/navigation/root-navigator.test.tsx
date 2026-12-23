@@ -3,6 +3,7 @@ import { act, render, screen } from '@testing-library/react-native';
 import React, { ReactElement } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { FEATURES } from '../../../src/config/features';
 import { navigationRef } from '../../../src/navigation/navigation-ref';
 import { RootNavigator } from '../../../src/navigation/root-navigator';
 import { MainStackParamList } from '../../../src/navigation/types';
@@ -65,6 +66,8 @@ const renderRoot = () => render(
 );
 
 describe('RootNavigator', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it('renders nothing while booting', async () => {
     useSessionStore.setState({ status: SessionStatus.BOOTING });
     await renderRoot();
@@ -93,12 +96,22 @@ describe('RootNavigator', () => {
     expect(navigationRef.getRootState()?.routeNames).toEqual(['Splash', 'Unlock', 'ResetWallet', 'Sheet']);
   });
 
+  it('leaves the Swap route out while the feature is off', async () => {
+    jest.replaceProperty(FEATURES, 'swap', false);
+    useSessionStore.setState({ status: SessionStatus.UNLOCKED });
+    await renderRoot();
+    expect(navigationRef.getRootState()?.routeNames).toHaveLength(40);
+    expect(navigationRef.getRootState()?.routeNames).not.toContain('Swap');
+  });
+
   it('mounts the main stack when unlocked and swaps stacks on lock', async () => {
+    jest.replaceProperty(FEATURES, 'swap', true);
     useSessionStore.setState({ status: SessionStatus.UNLOCKED });
     await renderRoot();
     expect(screen.getByText('MainTabs')).toBeTruthy();
     expect(navigationRef.getRootState()?.routeNames).toHaveLength(41);
     expect(navigationRef.getRootState()?.routeNames).toContain('BackupMethod');
+    expect(navigationRef.getRootState()?.routeNames).toContain('Swap');
     expect(navigationRef.getRootState()?.routeNames).toContain('ConnectLedger');
 
     await act(async () => navigationRef.navigate('DappRequest'));
