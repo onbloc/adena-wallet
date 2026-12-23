@@ -1,0 +1,96 @@
+name: '[Mobile] Tag A Build (reusable)'
+
+# Called by mobile-qa.yml and mobile-rc.yml when they run from a branch. Tags the
+# run's commit adena-wallet/mobile-v<version>-<channel>.<label>, with <version>
+# from packages/adena-mobile/package.json. The tag's push starts the same workflow
+# again, now from the tag, which is where the mobile-release environment gives out
+# the store credentials.
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: qa or rc
+        type: string
+        required: true
+      label:
+        description: Text after <channel>. in the tag
+        type: string
+        required: true
+      platform:
+        description: Must be both; a pushed tag always builds for both stores
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the inputs
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          LABEL: ${{ inputs.label }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          if [ "$CHANNEL" = "rc" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::a new rc runs from main only"
+            exit 1
+          fi
+          if [ -z "$LABEL" ]; then
+            echo "::error::a new $CHANNEL build needs a label (e.g. 1)"
+            exit 1
+          fi
+          if [ "$PLATFORM" != "both" ]; then
+            echo "::error::a new $CHANNEL build goes to both stores; to upload to one, run this from an existing $CHANNEL tag"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Plan the tag
+        id: plan
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          LABEL: ${{ inputs.label }}
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.triggering_actor }}
+          ORG: ${{ github.repository_owner }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+        run: |
+          version=$(jq -r .version packages/adena-mobile/package.json)
+          export TAG="adena-wallet/mobile-v$version-$CHANNEL.$LABEL"
+          # Also checks the label.
+          REF="refs/tags/$TAG" packages/adena-mobile/scripts/check-mobile-tag.sh
+          packages/adena-mobile/scripts/check-tag-open.sh
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # Not github.token: a tag it creates starts no workflow.
+      - name: Issue the release app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # The message records this attempt; the upload jobs check who started it.
+      - name: Tag the commit
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$TAG" -f object="$GITHUB_SHA" -f type=commit \
+            -f message="Made by run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" --jq .sha)
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" > /dev/null; then
+            echo "::error::could not create $TAG, see GitHub's answer above. If it exists, use another label. If a tag ruleset refused it, the onbloc-release app must be on the creation ruleset's bypass list"
+            exit 1
+          fi
+          echo "### Tagged $TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "Its own run uploads the builds once the mobile-release environment is approved." >> "$GITHUB_STEP_SUMMARY"

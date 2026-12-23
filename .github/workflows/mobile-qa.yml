@@ -1,7 +1,10 @@
 name: '[Mobile] QA Build'
+# scripts/check-mobile-tag.sh checks this title against the tag's label; empty keeps GitHub's default.
+run-name: ${{ github.ref_type == 'branch' && format('Tag mobile qa.{0}', inputs.label) || '' }}
 
 # Uploads adena-mobile to TestFlight and the Play internal testing track, built
-# for the dev servers. Runs only from an adena-wallet/mobile-vX.Y.Z-qa.<label> tag.
+# for the dev servers. Run it from any branch with a label: that tags the commit
+# adena-wallet/mobile-v<version>-qa.<label>, and the tag starts the upload.
 # Setup and secrets: packages/adena-mobile/README.md, "QA/RC uploads".
 on:
   push:
@@ -10,8 +13,11 @@ on:
       - 'adena-wallet/mobile-v[0-9]+.[0-9]+.[0-9]+-qa.*'
   workflow_dispatch:
     inputs:
+      label:
+        description: "New build: text after qa. in the tag: letters, digits, '.' and '-' (e.g. 1). Not used when run from an existing tag"
+        required: false
       platform:
-        description: Which store to upload to
+        description: Store(s) to upload to; one store only from an existing tag
         type: choice
         default: both
         options:
@@ -23,7 +29,17 @@ permissions:
   contents: read
 
 jobs:
+  tag:
+    if: github.ref_type == 'branch'
+    uses: ./.github/workflows/_mobile-tag.yml
+    with:
+      channel: qa
+      label: ${{ inputs.label }}
+      platform: ${{ inputs.platform }}
+    secrets: inherit
+
   build:
+    if: github.ref_type == 'tag'
     permissions:
       contents: read
       actions: read
