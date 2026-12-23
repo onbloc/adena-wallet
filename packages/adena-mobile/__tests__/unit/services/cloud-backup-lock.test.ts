@@ -24,7 +24,8 @@ describe('a lock during a backup operation', () => {
       await signIn();
       walletService.lock();
     });
-    await catchError(create);
+    // The backup goes on behind the lock.
+    expect(await create()).toMatchObject({ kind: 'backedUp' });
     expect(vaultService.hasSessionKey()).toBe(false);
   });
 

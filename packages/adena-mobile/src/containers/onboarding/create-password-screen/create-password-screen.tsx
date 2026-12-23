@@ -1,6 +1,6 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useEffect, useRef, useState } from 'react';
+import React, { ReactElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { BackupCompletePage, CreatePasswordPage, PasswordStrengthView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
@@ -20,6 +20,8 @@ import { useFinishOnboarding } from '../use-finish-onboarding';
 
 // The backup keeps running afterwards; only onboarding stops waiting for it.
 const CLOUD_BACKUP_TIMEOUT_MS = 60_000;
+
+const BIOMETRICS_FAILED_MESSAGE = 'Biometric unlock could not be enabled';
 
 // How long the backup confirmation stays before the wallet opens on its own.
 export const BACKUP_COMPLETE_MS = 2_500;
@@ -56,6 +58,9 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   // Set once the wallet exists and its cloud backup was confirmed; onboarding ends from that screen.
   const [backedUpTo, setBackedUpTo] = useState<string | null>(null);
   const finishingRef = useRef(false);
+  const mountedRef = useRef(true);
+  // The wallet is stored: a lock before this would undo its creation. Biometric setup and the backup can take a lock.
+  const walletReadyRef = useRef(false);
 
   // Follows the full policy (length too), so a label never shows for a password submit would reject.
   const strength: PasswordStrengthView | undefined = password && !findPasswordIssue(password)
@@ -75,8 +80,9 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
 
     finishingRef.current = true;
 
-    if (!(await finishOnboarding(navigation))) {
+    if (!(await finishOnboarding(navigation, () => mountedRef.current))) {
       finishingRef.current = false;
+      walletReadyRef.current = false;
       submittingRef.current = false;
       setSubmitting(false);
       setBackedUpTo(null);
@@ -87,6 +93,21 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   useEffect(() => {
     latestRef.current = { leave, backedUpTo };
   });
+
+  // Android can destroy the activity here; the new wallet is then locked and onboarding ends without the screen.
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+
+    return (): void => {
+      mountedRef.current = false;
+
+      // Any other status means finishing itself replaced this screen.
+      if (walletReadyRef.current && useSessionStore.getState().status === SessionStatus.EMPTY) {
+        walletService.lock();
+        void latestRef.current.leave();
+      }
+    };
+  }, [walletService]);
 
   // Leaving mid-submit would let the stale phrase still create the wallet behind the user's back.
   // On the backup confirmation, back finishes onboarding instead.
@@ -130,6 +151,11 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         return null;
       }
 
+      // No prompt over the lock screen of the next root.
+      if (!mountedRef.current) {
+        return BIOMETRICS_FAILED_MESSAGE;
+      }
+
       let transactionsFailed = false;
 
       if (protectTransactions) {
@@ -147,7 +173,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     }
     catch (error) {
       // Android asks to confirm; declining after skipping the protect step is a choice, not a failure.
-      return !protectTransactions && isAppError(error, AppErrorCode.BIOMETRICS_CANCELED) ? null : 'Biometric unlock could not be enabled';
+      return !protectTransactions && isAppError(error, AppErrorCode.BIOMETRICS_CANCELED) ? null : BIOMETRICS_FAILED_MESSAGE;
     }
   };
 
@@ -234,6 +260,14 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         await walletService.createLedgerWallet({ ...source.ledger, password });
       }
 
+      walletReadyRef.current = true;
+
+      // The screen went away during the creation: onboarding ends now, and only the backup goes on.
+      if (!mountedRef.current) {
+        walletService.lock();
+        await leave();
+      }
+
       const biometricWarning = await enableSupportedBiometrics();
       const backup = await createCloudBackupIfChosen();
       const provider = cloudProviderName(cloudBackupService.provider);
@@ -255,7 +289,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         );
       }
 
-      if (backup === 'confirmed') {
+      if (backup === 'confirmed' && mountedRef.current) {
         setBackedUpTo(provider);
         return;
       }

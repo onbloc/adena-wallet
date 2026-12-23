@@ -30,6 +30,25 @@ jest.mock('../../../../src/components/pages', () => {
   };
 });
 
+const typePasswords = async (): Promise<void> => {
+  await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
+  await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
+};
+
+// fireEvent would wait for the pending submit, so the press is not awaited.
+const pressSubmit = (): Promise<void> => act(async () => {
+  fireEvent.press(screen.getByTestId('password-submit'));
+});
+
+const deferred = () => {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+
+  return { promise, resolve };
+};
+
 describe('CreatePasswordScreen', () => {
   const walletService = {
     createWallet: jest.fn(),
@@ -62,8 +81,7 @@ describe('CreatePasswordScreen', () => {
 
   const fillAndSubmit = async (): Promise<void> => {
     await renderScreen();
-    await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
-    await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
+    await typePasswords();
     await fireEvent.press(screen.getByTestId('password-submit'));
   };
 
@@ -91,18 +109,12 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('freezes both password fields while the wallet is being created', async () => {
-    let finish: () => void = () => undefined;
+    const pending = deferred();
 
-    walletService.createWallet.mockImplementation(() => new Promise((resolve) => {
-      finish = () => resolve({ keyringId: 'hd-1' });
-    }));
+    walletService.createWallet.mockReturnValue(pending.promise.then(() => ({ keyringId: 'hd-1' })));
     await renderScreen();
-    await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
-    await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
-    // fireEvent would wait for the pending creation, so the press is not awaited.
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('password-submit'));
-    });
+    await typePasswords();
+    await pressSubmit();
 
     for (const testID of ['password-input', 'password-confirm']) {
       expect(screen.getByTestId(testID).props.editable).toBe(false);
@@ -111,7 +123,7 @@ describe('CreatePasswordScreen', () => {
       expect(screen.getByTestId(testID).props.value).toBe(TEST_PASSWORD);
     }
 
-    await act(async () => finish());
+    await act(async () => pending.resolve());
     expect(walletService.createWallet).toHaveBeenCalledWith({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, requireBackup: true });
   });
 
@@ -248,8 +260,7 @@ describe('CreatePasswordScreen', () => {
       const { Wrapper } = createWrapper({ walletService, cloudBackupService, backupReminder });
       const view = await render(wrapPage(<Wrapper><CreatePasswordScreen {...props} /></Wrapper>));
 
-      await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
-      await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
+      await typePasswords();
       await fireEvent.press(screen.getByTestId('password-submit'));
 
       await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
@@ -314,8 +325,7 @@ describe('CreatePasswordScreen', () => {
     const { Wrapper } = createWrapper({ walletService, cloudBackupService, backupReminder });
     const view = await render(wrapPage(<Wrapper><CreatePasswordScreen {...props} /></Wrapper>));
 
-    await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
-    await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
+    await typePasswords();
     await fireEvent.press(screen.getByTestId('password-submit'));
     await screen.findByText('Backed up to iCloud');
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
@@ -327,8 +337,7 @@ describe('CreatePasswordScreen', () => {
     useSessionStore.setState({ status: SessionStatus.EMPTY });
     useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, phraseSaved: true });
     await render(wrapPage(<Wrapper><CreatePasswordScreen {...props} /></Wrapper>));
-    await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
-    await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
+    await typePasswords();
     await fireEvent.press(screen.getByTestId('password-submit'));
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(walletService.createWallet).toHaveBeenLastCalledWith(expect.objectContaining({ requireBackup: false }));
@@ -360,6 +369,142 @@ describe('CreatePasswordScreen', () => {
     finally {
       jest.useRealTimers();
     }
+  });
+
+  // Android can destroy the activity while the JS context keeps running.
+  describe('when the screen unmounts before onboarding ends', () => {
+    beforeEach(() => {
+      walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
+      walletService.lock.mockImplementation(() => {
+        walletService.getStatus.mockResolvedValue(SessionStatus.LOCKED);
+      });
+    });
+
+    afterEach(() => walletService.lock.mockReset());
+
+    const expectLocked = async (): Promise<void> => {
+      await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED));
+      expect(walletService.lock).toHaveBeenCalled();
+      expect(useOnboardingStore.getState().mnemonic).toBeNull();
+    };
+
+    it('locks the new wallet from the backup confirmation', async () => {
+      useOnboardingStore.setState({ backupPassword: 'violet orbit lantern 42' });
+      cloudBackupService.createBackup.mockResolvedValue({ kind: 'backedUp' });
+      await fillAndSubmit();
+      expect(await screen.findByText('Backed up to iCloud')).toBeTruthy();
+
+      await screen.unmount();
+      await expectLocked();
+    });
+
+    it.each([
+      ['confirmed', { kind: 'backedUp' }],
+      ['not confirmed', { kind: 'none' }],
+    ])('locks the new wallet at once while a backup is pending that ends %s', async (_case, result) => {
+      const pending = deferred();
+
+      useOnboardingStore.setState({ backupPassword: 'violet orbit lantern 42' });
+      cloudBackupService.createBackup.mockReturnValue(pending.promise.then(() => result));
+      await renderScreen();
+      await typePasswords();
+      await pressSubmit();
+      await waitFor(() => expect(cloudBackupService.createBackup).toHaveBeenCalled());
+
+      await screen.unmount();
+      await expectLocked();
+      await act(async () => pending.resolve());
+      await expectLocked();
+    });
+
+    it('locks a wallet still being created once it is saved, without waiting for the backup or asking for biometrics', async () => {
+      const creation = deferred();
+      const backup = deferred();
+
+      useOnboardingStore.setState({ backupPassword: 'violet orbit lantern 42', protectTransactions: true });
+      walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
+      walletService.createWallet.mockReturnValue(creation.promise.then(() => ({ keyringId: 'hd-1' })));
+      cloudBackupService.createBackup.mockReturnValue(backup.promise.then(() => ({ kind: 'backedUp' })));
+      await renderScreen();
+      await typePasswords();
+      await pressSubmit();
+      await screen.unmount();
+      // A lock now would undo the creation.
+      expect(walletService.lock).not.toHaveBeenCalled();
+      await act(async () => creation.resolve());
+      await expectLocked();
+      await waitFor(() => expect(cloudBackupService.createBackup).toHaveBeenCalledTimes(1));
+      expect(walletService.enableAllBiometrics).not.toHaveBeenCalled();
+
+      // Unlocked again meanwhile: the late backup must not touch that session.
+      useSessionStore.setState({ status: SessionStatus.UNLOCKED });
+      walletService.lock.mockClear();
+      await act(async () => backup.resolve());
+      await waitFor(() => expect(useToastStore.getState().toast?.message).toBe('Biometric unlock could not be enabled'));
+      expect(walletService.lock).not.toHaveBeenCalled();
+      expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED);
+    });
+
+    it('locks at once while the biometric prompt is up', async () => {
+      const prompt = deferred();
+
+      walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
+      walletService.enableBiometricUnlock.mockReturnValueOnce(prompt.promise);
+      await renderScreen();
+      await typePasswords();
+      await pressSubmit();
+      await waitFor(() => expect(walletService.enableBiometricUnlock).toHaveBeenCalled());
+      await screen.unmount();
+      await expectLocked();
+      await act(async () => prompt.resolve());
+      await expectLocked();
+    });
+
+    it.each([
+      ['without a backup', null],
+      ['from the backup confirmation', 'violet orbit lantern 42'],
+    ])('locks the new wallet when it unmounts while finishing %s', async (_case, backupPassword) => {
+      let resolveStatus: (status: SessionStatus) => void = () => undefined;
+
+      useOnboardingStore.setState({ backupPassword });
+      cloudBackupService.createBackup.mockResolvedValue({ kind: 'backedUp' });
+      // Read before the lock, so it still answers unlocked afterwards.
+      walletService.getStatus.mockImplementation(() => new Promise((resolve) => {
+        resolveStatus = resolve;
+      }));
+      await renderScreen();
+      await typePasswords();
+      await pressSubmit();
+
+      if (backupPassword) {
+        expect(await screen.findByText('Backed up to iCloud')).toBeTruthy();
+        // Android back finishes onboarding from the confirmation.
+        beforeRemove?.({ preventDefault: jest.fn() });
+      }
+
+      await waitFor(() => expect(walletService.getStatus).toHaveBeenCalledTimes(1));
+      await screen.unmount();
+      expect(walletService.lock).toHaveBeenCalled();
+      // The next root is up before the old status read ends.
+      await renderScreen();
+      await act(async () => resolveStatus(SessionStatus.UNLOCKED));
+      await expectLocked();
+    });
+
+    it('keeps the wallet open when finishing itself replaces the screen', async () => {
+      await fillAndSubmit();
+      await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+      await screen.unmount();
+      expect(walletService.lock).not.toHaveBeenCalled();
+      expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED);
+    });
+
+    it('does nothing when no wallet is being created', async () => {
+      await renderScreen();
+      await screen.unmount();
+      expect(walletService.lock).not.toHaveBeenCalled();
+      expect(useSessionStore.getState().status).toBe(SessionStatus.EMPTY);
+    });
   });
 
   it('stops waiting for a cloud backup that does not finish in time', async () => {
@@ -456,15 +601,12 @@ describe('CreatePasswordScreen', () => {
   });
 
   it('blocks leaving the screen while the wallet is being created', async () => {
-    let finish: () => void = () => undefined;
+    const pending = deferred();
 
-    walletService.createWallet.mockImplementation(() => new Promise((resolve) => {
-      finish = () => resolve({ keyringId: 'hd-1' });
-    }));
+    walletService.createWallet.mockReturnValue(pending.promise.then(() => ({ keyringId: 'hd-1' })));
     await renderScreen();
-    await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
-    await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
-    // Pressed without awaiting the submit, which stays pending until finish().
+    await typePasswords();
+    // Pressed without awaiting the submit, which stays pending until it is resolved.
     await act(async () => {
       mockPage.props?.onSubmit();
     });
@@ -477,7 +619,7 @@ describe('CreatePasswordScreen', () => {
     expect(navigation.goBack).not.toHaveBeenCalled();
     expect(navigation.setOptions).toHaveBeenLastCalledWith({ gestureEnabled: false });
 
-    await act(async () => finish());
+    await act(async () => pending.resolve());
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
   });
 
@@ -533,8 +675,7 @@ describe('CreatePasswordScreen', () => {
 
     await renderScreen();
     await act(() => useOnboardingStore.getState().setRestoreBackup(backup));
-    await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
-    await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
+    await typePasswords();
     await fireEvent.press(screen.getByTestId('password-submit'));
 
     expect(cloudBackupService.restoreWallet).not.toHaveBeenCalled();

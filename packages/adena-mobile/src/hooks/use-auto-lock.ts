@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
 import { APP_CONFIG } from '../config/app';
@@ -22,7 +22,7 @@ const isExpired = (since: Stamp, now: Stamp): boolean => since.elapsed !== null 
   ? shouldAutoLock(since.elapsed, now.elapsed, APP_CONFIG.autoLockMs)
   : shouldAutoLock(since.local, now.local, APP_CONFIG.autoLockMs);
 
-// Locks after the auto-lock window without touches, or after that long in the background.
+// Locks after the auto-lock window without touches, after that long in the background, or when the root unmounts.
 // Returns the handler the root view calls on every touch.
 export const useAutoLock = (): (() => void) => {
   const lockWallet = useLockWallet();
@@ -35,6 +35,20 @@ export const useAutoLock = (): (() => void) => {
       lockWallet();
     }
   }, [lockWallet]);
+
+  // Android can destroy the activity but keep this JS context, session included, while nothing measures the time away.
+  // Locking while LOCKED rejects an unlock still in progress; one that slipped through is locked on the next mount.
+  useLayoutEffect(() => {
+    lockIfUnlocked(true);
+
+    return (): void => {
+      const { status: current } = useSessionStore.getState();
+
+      if (current === SessionStatus.UNLOCKED || current === SessionStatus.LOCKED) {
+        lockWallet();
+      }
+    };
+  }, [lockIfUnlocked, lockWallet]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {

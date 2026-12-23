@@ -19,7 +19,21 @@ describe('useAutoLock', () => {
   const lock = jest.fn();
   let client: QueryClient;
 
-  const setup = () => {
+  // The root mounts before the unlock: a wallet already unlocked on mount is locked.
+  const setup = async () => {
+    const { status } = useSessionStore.getState();
+
+    if (status === SessionStatus.UNLOCKED) {
+      useSessionStore.setState({ status: SessionStatus.LOCKED });
+    }
+
+    const hook = await mountRoot();
+
+    await act(async () => useSessionStore.setState({ status }));
+    return hook;
+  };
+
+  const mountRoot = () => {
     const container = { walletService: { lock } } as unknown as AppContainer;
 
     client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
@@ -312,6 +326,61 @@ describe('useAutoLock', () => {
     await act(async () => useSessionStore.setState({ status: SessionStatus.UNLOCKED }));
     await changeAppState('active');
     expect(lock).not.toHaveBeenCalled();
+  });
+
+  describe('when the root unmounts but the JS context stays', () => {
+    it('locks an unlocked wallet and clears cached queries', async () => {
+      const { unmount } = await setup();
+
+      await changeAppState('background');
+      await unmount();
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED);
+      expect(client.getQueryData(['secret'])).toBeUndefined();
+    });
+
+    it('stays locked when the root mounts again', async () => {
+      const { unmount } = await setup();
+
+      await changeAppState('background');
+      await unmount();
+      jest.setSystemTime(Date.now() + 60 * 60 * 1000);
+      AppState.currentState = 'active';
+      await mountRoot();
+      expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED);
+    });
+
+    it('rejects an unlock still in progress', async () => {
+      useSessionStore.setState({ status: SessionStatus.LOCKED });
+      const { unmount } = await setup();
+
+      expect(lock).not.toHaveBeenCalled();
+      await unmount();
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED);
+    });
+
+    it('locks on the next mount when an unlock finished with no root', async () => {
+      useSessionStore.setState({ status: SessionStatus.LOCKED });
+      const { unmount } = await setup();
+
+      await unmount();
+      lock.mockClear();
+      useSessionStore.setState({ status: SessionStatus.UNLOCKED });
+      await mountRoot();
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED);
+    });
+
+    it('leaves onboarding as it is', async () => {
+      useSessionStore.setState({ status: SessionStatus.EMPTY });
+      const { unmount } = await setup();
+
+      await unmount();
+      await mountRoot();
+      expect(lock).not.toHaveBeenCalled();
+      expect(useSessionStore.getState().status).toBe(SessionStatus.EMPTY);
+    });
   });
 
   it('removes the AppState subscription on unmount', async () => {
