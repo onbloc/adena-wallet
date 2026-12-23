@@ -37,6 +37,11 @@ export interface TokenStore {
   get(key: string): Promise<StoredToken | null>;
   set(key: string, token: StoredToken): Promise<void>;
   delete(key: string): Promise<void>;
+  /**
+   * Runs `task` while no other `exclusive` task for `key` runs, in any client of
+   * this store. `task` uses the methods above, so those must not take the same lock.
+   */
+  exclusive<T>(key: string, task: () => Promise<T>): Promise<T>;
 }
 
 export interface AuthSession {
@@ -82,14 +87,6 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
   const generations = new Map<string, number>();
   let globalGeneration = 0;
   const generationOf = (key: string): number => globalGeneration + (generations.get(key) ?? 0);
-  // One account's logins store in turn, so a cancelled one cannot undo a newer one.
-  const writes = new Map<string, Promise<void>>();
-  const write = (key: string, task: () => Promise<void>): Promise<void> => {
-    const next = (writes.get(key) ?? Promise.resolve()).then(task);
-    writes.set(key, next.catch(() => undefined));
-    return next;
-  };
-
   const assertGeneration = (key: string, generation: number): void => {
     if (generationOf(key) !== generation) {
       throw new AiServiceError('signed_out', 'Signed out before the request finished');
@@ -142,12 +139,11 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     ) {
       throw invalid('The sign-in response is malformed');
     }
-    await write(key, async () => {
+    // Locked, so a login cancelled meanwhile can only remove its own token.
+    await tokenStore.exclusive(key, async () => {
       assertSignedIn();
       await tokenStore.set(key, { accessToken, expiresAt: now() + expiresIn * 1000 });
-      if (generationOf(key) === generation) return;
-      // Another client of the same store may have written meanwhile.
-      if ((await tokenStore.get(key))?.accessToken === accessToken) await tokenStore.delete(key);
+      if (generationOf(key) !== generation) await tokenStore.delete(key);
     });
     assertSignedIn();
     return accessToken;
@@ -163,13 +159,17 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     const pending = logins.get(key);
     if (pending) return pending;
 
-    // A cancelled login's token is not to be read while it is being removed.
-    await writes.get(key);
-    const stored = await tokenStore.get(key);
+    const usable = await tokenStore.exclusive(key, async () => {
+      const stored = await tokenStore.get(key);
+      if (stored && stored.accessToken !== rejected && stored.expiresAt - EXPIRY_MARGIN_MS > now()) {
+        return stored.accessToken;
+      }
+      // Without a refused or expired token the host can tell that a login is due.
+      if (stored) await tokenStore.delete(key);
+      return null;
+    });
     assertGeneration(key, generation);
-    if (stored && stored.accessToken !== rejected && stored.expiresAt - EXPIRY_MARGIN_MS > now()) {
-      return stored.accessToken;
-    }
+    if (usable) return usable;
     // Another caller may have started while the store was read.
     const started = logins.get(key);
     if (started) return started;
