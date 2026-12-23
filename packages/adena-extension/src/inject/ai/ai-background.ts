@@ -3,6 +3,7 @@ import { getAiSettings } from '@common/ai/ai-settings';
 import {
   AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
+  AI_ACTIVITY_REPORTED,
   AI_TRANSACTION_REQUEST,
   AI_TRANSACTION_SUBMIT,
   AiBackgroundMessage,
@@ -21,7 +22,7 @@ import { lookupTransaction } from './lookup-transaction';
 const KEY_PREFIX = 'adena-ai-';
 
 const AI_MESSAGE_TYPES: readonly unknown[]
-  = [AI_TRANSACTION_REQUEST, AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_CLEAR];
+  = [AI_TRANSACTION_REQUEST, AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_CLEAR];
 
 export const isAiBackgroundMessage = (message: unknown): message is AiBackgroundMessage =>
   AI_MESSAGE_TYPES.includes((message as { type?: unknown } | null | undefined)?.type);
@@ -93,7 +94,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
     if (!serviceUrl || !labsEnabled || !consents.some(address => address === owner)) {
       return { ok: false, reason: 'disabled' };
     }
-    return transactions.request(message.request, message.signer, message.windowId);
+    return transactions.request(message.request, message.signer, message.windowId, message.threadId);
   };
 
   return {
@@ -116,6 +117,11 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
         case AI_ACTIVITY_REFRESH:
           if (serviceUrl) reconcile(true);
           sendResponse(undefined);
+          return;
+        case AI_ACTIVITY_REPORTED:
+          transactions.markReported(message.id, message.state)
+            .catch(console.warn)
+            .then(() => sendResponse(undefined));
           return;
         case AI_ACTIVITY_CLEAR:
           transactions.clear().catch(console.warn).then(() => sendResponse(undefined));

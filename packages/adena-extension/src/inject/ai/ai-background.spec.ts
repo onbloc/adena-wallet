@@ -1,6 +1,6 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity, deviceActivitySource } from '@common/ai/ai-activity';
-import { AI_TRANSACTION_REQUEST, AI_TRANSACTION_SUBMIT } from '@common/ai/ai-transaction-messages';
+import { AI_ACTIVITY_REPORTED, AI_TRANSACTION_REQUEST, AI_TRANSACTION_SUBMIT } from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 
@@ -124,6 +124,19 @@ describe('AI approvals in the background', () => {
   });
 
   afterEach(removeFakeChrome);
+
+  it('marks a report only for a page of Adena', async () => {
+    const { send } = await startWorker();
+    await send({ ...open, request: { ...request, storageDeposit: { grossUgnot: '5' } }, threadId: 't1' });
+    expect(await activity()).toMatchObject({ threadId: 't1' });
+    await closeWindow(windows[0].id ?? 0);
+    await stateBecomes('rejected');
+    const reported = { type: AI_ACTIVITY_REPORTED, id: (await activity())?.id, state: 'rejected' };
+    await send(reported, { id: 'adena', url: 'https://evil.example' });
+    expect(await activity()).not.toHaveProperty('reported');
+    await send(reported);
+    expect(await activity()).toMatchObject({ reported: 'rejected' });
+  });
 
   it('opens the approval with the requester no web page can claim', async () => {
     const { send } = await startWorker();

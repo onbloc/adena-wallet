@@ -299,7 +299,7 @@ const ProposalStory = (
           recipients={recipients}
           onReview={noopAsync}
           onOpenScanner={noop}
-          onAsk={noop}
+          onAskAgain={noop}
           onEdit={noop}
           {...props}
         />
@@ -323,6 +323,31 @@ export const ProposalCall: StoryObj = {
           args: ['ugnot', 'gno.land/r/gnoswap/gns', '1000000'], send: '1000000ugnot', max_deposit: '',
         },
       }])}
+    />
+  ),
+};
+export const ProposalStorageDeposit: StoryObj = {
+  render: () => (
+    <ProposalStory
+      recipients={[]}
+      request={{
+        ...proposal([{
+          type: '/vm.m_call',
+          value: {
+            caller: OWNER, pkg_path: 'gno.land/r/gnoswap/dca', func: 'CreateOrder',
+            args: ['ugnot', 'gno.land/r/gnoswap/gns', '1000000'], send: '1000000ugnot', max_deposit: '',
+          },
+        }]),
+        storageDeposit: { grossUgnot: '1250000' },
+      }}
+    />
+  ),
+};
+export const ProposalNeedsUpdate: StoryObj = {
+  render: () => (
+    <AiTurn
+      messages={[{ kind: 'proposal', id: '1', proposal: { status: 'invalid', reason: 'unsupported_version' } }]}
+      renderProposal={noProposal}
     />
   ),
 };

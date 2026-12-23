@@ -8,6 +8,7 @@ import {
   AI_ACTIVITY_STORAGE_KEY,
   AiActivity,
   aiActivityId,
+  AiActivityState,
   clearAiActivities,
   readAiActivities,
   toActivityItems,
@@ -85,6 +86,7 @@ const LOOKUP_INTERVAL_MS = 2_000;
 // node may have accepted the transaction that a second one then refused.
 const MISSES_BEFORE_FAILED = 5;
 const MAX_RECORDS = 100;
+const THREAD_ID = /^[\w-]{1,64}$/;
 
 const isUnsettled = ({ state }: AiActivity): boolean => state === 'reviewing' || state === 'submitted';
 
@@ -107,6 +109,7 @@ export class AiTransactions {
     input: unknown,
     signer: string,
     requestWindowId?: number,
+    threadId?: unknown,
   ): Promise<AiTransactionReply> => {
     try {
       const request = parseTransactionRequest(input);
@@ -115,7 +118,7 @@ export class AiTransactions {
       assertTransactionRequestUsable(request, context, this.now());
       if (context.signer !== signer) throw new AiTransactionError('account_mismatch');
       await this.reconcile();
-      return { ok: true, status: await this.start(request, context, requestWindowId) };
+      return { ok: true, status: await this.start(request, context, requestWindowId, threadId) };
     }
     catch (error) {
       if (error instanceof InvalidRequestError || error instanceof AiTransactionError) {
@@ -130,6 +133,7 @@ export class AiTransactions {
     request: TransactionRequest,
     context: AiWalletContext,
     requestWindowId?: number,
+    threadId?: unknown,
   ): Promise<'started' | 'already_started'> => {
     const requestKey = this.options.createKey();
     const id = aiActivityId(context, request.proposalId);
@@ -156,6 +160,7 @@ export class AiTransactions {
           rpcUrl: context.rpcUrl,
           fallbackRpcUrl: context.fallbackRpcUrl,
           requestKey,
+          ...(typeof threadId === 'string' && THREAD_ID.test(threadId) ? { threadId } : {}),
         };
         return [record, ...records.filter(item => item !== previous)];
       });
@@ -234,6 +239,14 @@ export class AiTransactions {
 
   /** Whether this worker hears, or already had, the answer of an approval. */
   public isHandled = (requestKey: string): boolean => this.handled.has(requestKey);
+
+  /** Marks only the state that was sent: one that changed since is still to be reported. */
+  public markReported = async (id: string, state: AiActivityState): Promise<void> => {
+    await this.update(records =>
+      records.some(record => record.id === id && record.state === state && record.reported !== state)
+        ? records.map(record => (record.id === id ? { ...record, reported: state } : record))
+        : null);
+  };
 
   /** Queued, so a write in progress cannot bring the records back. */
   public clear = (): Promise<void> => this.enqueue(clearAiActivities);

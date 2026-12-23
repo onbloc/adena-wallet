@@ -665,7 +665,10 @@ describe('AI mode', () => {
       fireEvent.click(button);
       fireEvent.click(button);
       await waitFor(() => expect(requests()).toHaveLength(1));
-      expect(requests()[0]).toMatchObject({ request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, windowId: 7 });
+      expect(requests()[0]).toMatchObject({
+        request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, windowId: 7, threadId: 't1',
+      });
+      expect(requests()[0]).not.toHaveProperty('request.threadId');
     });
 
     it('asks to check an address the account never sent to', async () => {
@@ -761,6 +764,133 @@ describe('AI mode', () => {
       expect(await screen.findByText('Failed')).toBeInTheDocument();
       expect(screen.getByText(OTHER)).toBeInTheDocument();
       expect(screen.getByText('1.5 GNOT')).toBeInTheDocument();
+    });
+
+    describe('from a GnoSwap tool', () => {
+      const order = (artifact: object = {}, name = 'gnoswap_dca'): object => {
+        const base = proposal(Date.now() - 1000) as { artifact: object };
+        return { ...base, name, artifact: { ...base.artifact, ...artifact } };
+      };
+      const open = async (messages: object[]): Promise<ReturnType<typeof vi.fn>> => {
+        enable();
+        Object.assign(chrome.runtime, { sendMessage });
+        replies['GET /threads/t1/state'] = json({ values: { messages } });
+        const send = vi.fn(json({}, 429));
+        replies['POST /threads/t1/runs/stream'] = send;
+        renderApp('/ai/chat/t1');
+        return send;
+      };
+
+      it('asks again in the words of the first question', async () => {
+        const send = await open([human, order()]);
+        fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+        await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+        const body = String((send.mock.calls[0] as [RequestInit])[0].body);
+        expect(body).toContain('What is Gno?');
+        expect(body).not.toContain('1.5 GNOT');
+      });
+
+      it('only fills the input for an order that follow-ups completed', async () => {
+        const followUp = { type: 'human', id: 'h2', content: 'Every day, please' };
+        const send = await open([human, answer, followUp, order()]);
+        fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+        expect(screen.getByRole('textbox')).toHaveValue('Every day, please');
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(send).not.toHaveBeenCalled();
+      });
+
+      it('shows the storage deposit as an estimate', async () => {
+        const storage_deposit = { status: 'simulated', gross_ugnot: '1250000', requires_wallet_recheck: true };
+        await open([human, order({ storage_deposit, expires_at: new Date(Date.now() + 600_000).toISOString() })]);
+        expect(await screen.findByText('Storage deposit (estimate)')).toBeInTheDocument();
+        expect(screen.getByText('1.25 GNOT')).toBeInTheDocument();
+      });
+
+      it('asks to update Adena for a later version and offers no approval', async () => {
+        await open([human, order({ schema_version: 2 }, 'gnoswap_withdraw')]);
+        expect(await screen.findByText(/Update Adena/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Review|again/ })).toBeNull();
+      });
+    });
+
+    describe('reports', () => {
+      const ROUTE = `PUT /session-reviews/t1/${PROPOSAL_ID}`;
+      const settled = (state: string, patch: object = {}): object => ({
+        id: aiActivityId({ chainId: 'onyx-1', owner: OWNER }, PROPOSAL_ID),
+        proposalId: PROPOSAL_ID,
+        chainId: 'onyx-1',
+        owner: OWNER,
+        state,
+        items: [],
+        expiresAt: 1,
+        createdAt: Date.now(),
+        updatedAt: 1,
+        threadId: 't1',
+        ...patch,
+      });
+      const settle = (...records: object[]): Promise<void> => chrome.storage.local.set({ ADENA_AI_ACTIVITY: records });
+      const idle = (): Promise<void> => act(() => new Promise<void>(resolve => setTimeout(resolve, 50)));
+
+      beforeEach(async () => {
+        Object.assign(chrome.runtime, { sendMessage });
+        await settle(settled('rejected'));
+      });
+
+      it('an outcome when AI mode opens and again when it changes', async () => {
+        enable();
+        replies[ROUTE] = json({});
+        renderApp();
+        await waitFor(() => expect(count(ROUTE)).toBe(1));
+        await waitFor(() => expect(sendMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'ADENA_AI_ACTIVITY_REPORTED', state: 'rejected' }),
+        ));
+        await act(() => settle(settled('confirmed', { hash: 'ab'.repeat(32), reported: 'rejected' })));
+        await waitFor(() => expect(count(ROUTE)).toBe(2));
+        await act(() => settle(settled('confirmed', { hash: 'ab'.repeat(32), reported: 'confirmed' })));
+        await idle();
+        expect(count(ROUTE)).toBe(2);
+      });
+
+      it('again at the next opening after a failure, not in a loop', async () => {
+        enable();
+        replies[ROUTE] = json({}, 503);
+        const { unmount } = renderApp();
+        await waitFor(() => expect(count(ROUTE)).toBe(1));
+        await idle();
+        expect(count(ROUTE)).toBe(1);
+        expect(screen.getByRole('textbox')).toBeInTheDocument();
+        unmount();
+        renderApp();
+        await waitFor(() => expect(count(ROUTE)).toBe(2));
+      });
+
+      it('each account only its own outcomes', async () => {
+        enable();
+        replies[ROUTE] = json({});
+        mocks.account = accountOf('HD_WALLET', OTHER);
+        const { update } = renderApp();
+        await waitFor(() => expect(count('GET /me/run-limits')).toBeGreaterThan(0));
+        await idle();
+        expect(count(ROUTE)).toBe(0);
+        mocks.account = accountOf('HD_WALLET');
+        update();
+        await waitFor(() => expect(count(ROUTE)).toBe(1));
+      });
+
+      it.each([
+        ['in wallet mode', (): void => void areas.local.set('ADENA_AI_MODE', false)],
+        ['before consent', (): void => void areas.local.set('ADENA_AI_CONSENTS', [])],
+        ['while locked', (): void => void areas.session.delete('ENCRYPTED_PASSWORD')],
+        ['without a Ledger sign-in', (): void => void (mocks.account = accountOf('LEDGER'))],
+        ['on an approval screen', (): void => void (path = '/approve/wallet/transaction')],
+      ])('nothing %s', async (_name, prepare) => {
+        enable();
+        prepare();
+        renderApp(path.startsWith('/approve') ? path : undefined);
+        await idle();
+        expect(count(ROUTE)).toBe(0);
+        expect(mocks.openLedger).not.toHaveBeenCalled();
+      });
     });
 
     it('offers the question of the proposal for editing and keeps a typed text', async () => {

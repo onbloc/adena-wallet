@@ -1,7 +1,7 @@
 /**
  * Firefox 140+ asks for its own consent before data leaves the browser. The
  * categories match `data_collection_permissions.optional` in the manifest:
- * address and balances, chat text, and the time zone's region.
+ * address, balances and transaction results, chat text, and the time zone's region.
  */
 const DATA_COLLECTION = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
 

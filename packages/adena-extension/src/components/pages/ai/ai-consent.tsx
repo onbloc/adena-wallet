@@ -23,7 +23,8 @@ const POINTS: { icon: AiIconName; title: string; text: string }[] = [
   {
     icon: 'eye',
     title: 'What is shared',
-    text: 'Your messages, address, network, language and time zone go to the Onbloc AI service. '
+    text: 'Your messages, address, network, language and time zone go to the Onbloc AI service, '
+      + 'and so do the result and hash of each transaction it prepared. '
       + 'What you ask and the wallet data it looks up also reach OpenAI.',
   },
 ];

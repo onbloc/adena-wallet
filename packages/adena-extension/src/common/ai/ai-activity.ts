@@ -27,6 +27,10 @@ export interface AiActivity {
   updatedAt: number;
   /** Hex, set right before the broadcast. */
   hash?: string;
+  /** The chat it was opened from. Without one its outcome is not reported. */
+  threadId?: string;
+  /** The state the AI service was told. */
+  reported?: AiActivityState;
 }
 
 export interface AiActivityOwner {

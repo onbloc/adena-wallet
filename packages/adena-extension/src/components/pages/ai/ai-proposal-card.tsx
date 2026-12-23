@@ -1,7 +1,8 @@
 import type { TransactionMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity } from '@common/ai/ai-activity';
 import { RecipientCheck } from '@common/ai/recipient-check';
-import { formatCoins, repeatRequestText, singleSend, transactionErrorText } from '@common/ai/transaction-text';
+import { formatCoins, singleSend, transactionErrorText } from '@common/ai/transaction-text';
+import { GNOT_TOKEN } from '@common/constants/token.constant';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import React, { ReactElement, ReactNode, useEffect, useRef, useState } from 'react';
@@ -19,8 +20,8 @@ export interface AiProposalCardProps {
   recipients: RecipientCheck[] | undefined;
   onReview: (request: TransactionRequest) => Promise<void>;
   onOpenScanner: (hash: string) => void;
-  /** Sends a new request to the AI. */
-  onAsk: (text: string) => void;
+  /** Asks the AI for a new proposal like this one. */
+  onAskAgain: () => void;
   onEdit: () => void;
 }
 
@@ -87,7 +88,7 @@ const useReview = ({ request, onReview }: AiProposalCardProps): Review => {
 
 /** Drawn from the checked transaction itself, not from what the AI wrote about it. */
 export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null => {
-  const { request, activity, ready, onOpenScanner, onAsk, onEdit } = props;
+  const { request, activity, ready, onOpenScanner, onAskAgain, onEdit } = props;
   const now = useNow(request.expiresAt);
   const review = useReview(props);
   const expired = now >= request.expiresAt;
@@ -98,7 +99,6 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
       View on GnoScan ↗
     </AiButton>
   );
-  const askAgain = (): void => onAsk(repeatRequestText(request));
 
   if (!ready) return null;
 
@@ -114,7 +114,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
           {!send && <Messages request={request} />}
           <AiButtonRow>
             {scanButton()}
-            {send && <AiButton $fill $height={38} onClick={askAgain}>Send again</AiButton>}
+            {send && <AiButton $fill $height={38} onClick={onAskAgain}>Send again</AiButton>}
           </AiButtonRow>
         </Section>
       );
@@ -128,7 +128,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
           />
           <Messages request={request} />
           <AiButtonRow>
-            <AiButton $primary $fill $height={38} onClick={askAgain}>Try again</AiButton>
+            <AiButton $primary $fill $height={38} onClick={onAskAgain}>Try again</AiButton>
             {scanButton()}
           </AiButtonRow>
         </Section>
@@ -168,7 +168,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
         />
         <Messages request={request} />
         <AiButtonRow>
-          <AiButton $primary={rejected} $fill onClick={askAgain}>Check again</AiButton>
+          <AiButton $primary={rejected} $fill onClick={onAskAgain}>Check again</AiButton>
           <AiButton onClick={onEdit}>Edit</AiButton>
         </AiButtonRow>
       </Section>
@@ -207,6 +207,17 @@ const OpenProposal = ({
         </Warning>
       )}
       <Messages request={request} recipients={recipients} />
+      {request.storageDeposit && (
+        <>
+          <Card>
+            <Row
+              name='Storage deposit (estimate)'
+              value={formatCoins(`${request.storageDeposit.grossUgnot}${GNOT_TOKEN.denom}`)}
+            />
+          </Card>
+          <Note>The approval screen shows the final storage deposit.</Note>
+        </>
+      )}
       <Note>{rejected ? `Not sent yet. ${note}` : note}</Note>
       {error && (
         <Warning role='alert'>

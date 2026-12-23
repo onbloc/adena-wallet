@@ -28,6 +28,7 @@ import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '
 import { ChatSession } from '@common/ai/chat-session';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { requestAiTransaction } from '@common/ai/request-ai-transaction';
+import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
@@ -297,6 +298,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       : hasToken === undefined
         ? 'checking'
         : 'device_required';
+  useAiResultReports(account, inAiMode && login === 'ready');
 
   const value = useMemo<AiContextProps>(() => ({
     available: true,

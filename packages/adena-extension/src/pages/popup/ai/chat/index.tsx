@@ -1,9 +1,10 @@
-import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
+import type { ChatMessage, ProposalKind, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
 import { checkRecipients } from '@common/ai/recipient-check';
 import { AiDepositChain, SWAP_GNOT_MESSAGE } from '@common/ai/suggestions';
+import { repeatRequestText } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
 import { AiComposer } from '@components/pages/ai/ai-composer';
@@ -79,7 +80,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   // The only place an action runs, and only for the user's click.
   const onReview = async (request: TransactionRequest): Promise<void> => {
-    await ai.execute(identity, { name: 'requestTransaction', version: 1, params: request });
+    await ai.execute(identity, { name: 'requestTransaction', version: 1, params: request }, {
+      threadId: threadId ?? undefined,
+    });
   };
 
   const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
@@ -90,18 +93,29 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     complete: transactionHistoryService.supportedApi && history.isSuccess && !history.isFetching
       && transactions.length > 0 && !history.data?.page.hasNext,
   };
-  const renderProposal = (turn: ChatMessage[]) => (request: TransactionRequest): ReactElement => (
-    <AiProposalCard
-      request={request}
-      activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
-      ready={activities !== undefined}
-      recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
-      onReview={onReview}
-      onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
-      onAsk={onAsk}
-      onEdit={(): void => offer(turn.flatMap(message => (message.kind === 'user' ? [message.text] : []))[0] ?? '')}
-    />
-  );
+  const renderProposal = (turn: ChatMessage[]) => (request: TransactionRequest, kind: ProposalKind): ReactElement => {
+    const question = turn.find(message => message.kind === 'user');
+    const questionText = question?.kind === 'user' ? question.text : '';
+    // The AI fills in the calls of these kinds itself, so it is asked in the user's words.
+    const askAgain = (): void => {
+      if (kind === 'transaction') onAsk(repeatRequestText(request));
+      // A later question can lean on earlier ones, so the user completes it.
+      else if (questionText && question === messages.find(message => message.kind === 'user')) onAsk(questionText);
+      else offer(questionText);
+    };
+    return (
+      <AiProposalCard
+        request={request}
+        activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
+        ready={activities !== undefined}
+        recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
+        onReview={onReview}
+        onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
+        onAskAgain={askAgain}
+        onEdit={(): void => offer(questionText)}
+      />
+    );
+  };
   const turns = toChatTurns(messages).map((turn, index) => (showPrice && index === 0
     ? (
         <React.Fragment key={index}>

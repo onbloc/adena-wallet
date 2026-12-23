@@ -292,4 +292,34 @@ describe('AiTransactions', () => {
     expect(list).toHaveLength(101);
     expect(list.some(({ proposalId }) => proposalId === 'p0')).toBe(true);
   });
+
+  it('keeps the chat of a proposal and marks only the state that was reported', async () => {
+    const { transactions, executor } = startWorker();
+    const id = aiActivityId(wallet, 'p1');
+    await transactions.request(requestOf(), OWNER, undefined, 't-1');
+    expect(await record()).toMatchObject({ threadId: 't-1' });
+    await transactions.answer(executor.key(), { outcome: 'failure' });
+
+    await transactions.markReported(id, 'confirmed');
+    expect((await record())?.reported).toBeUndefined();
+    const { updatedAt } = await record() ?? {};
+    now += 5;
+    await transactions.markReported(id, 'rejected');
+    expect(await record()).toMatchObject({ state: 'rejected', reported: 'rejected', updatedAt });
+
+    // Opened again while `rejected` was on its way, then confirmed.
+    await transactions.request(requestOf(), OWNER, undefined, 't-1');
+    await transactions.markReported(id, 'rejected');
+    expect(await transactions.markSubmitted(executor.key(), HASH)).toBe(true);
+    await transactions.answer(executor.key(), { outcome: 'success' });
+    await transactions.markReported(id, 'rejected');
+    expect(await record()).toMatchObject({ state: 'confirmed', threadId: 't-1' });
+    expect((await record())?.reported).toBeUndefined();
+  });
+
+  it.each([undefined, 1, '', '../me', 'x'.repeat(65)])('opens a proposal without the invalid chat %s', async (threadId) => {
+    const { transactions } = startWorker();
+    expect(await transactions.request(requestOf(), OWNER, undefined, threadId)).toMatchObject({ ok: true });
+    expect(await record()).not.toHaveProperty('threadId');
+  });
 });
