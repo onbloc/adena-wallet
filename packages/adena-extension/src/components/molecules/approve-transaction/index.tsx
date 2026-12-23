@@ -5,6 +5,7 @@ import IconFailed from '@assets/connect-fail-permission.svg';
 import { TransactionErrorDetail as TransactionErrorDetailType } from '@common/utils/transaction-error-detail';
 import { Button, Text } from '@components/atoms';
 import { BottomFixedButton, BottomFixedLoadingButtonGroup } from '@components/molecules';
+import { AiIcon } from '@components/pages/ai/ai-icons';
 import NetworkFeeSetting from '@components/pages/network-fee-setting/network-fee-setting/network-fee-setting';
 import { FeeTokenQuote } from '@hooks/wallet/use-fee-token-price';
 import { UseNetworkFeeReturn } from '@hooks/wallet/use-network-fee';
@@ -27,6 +28,8 @@ export interface ApproveTransactionProps {
   title: string;
   logo: string;
   domain: string;
+  /** Shows that AI mode asked for this, not a web page. */
+  preparedByAi?: boolean;
   contracts: {
     type: string;
     function: string;
@@ -81,6 +84,7 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
   title,
   logo,
   domain,
+  preparedByAi = false,
   transactionMessages,
   memo,
   currentBalance,
@@ -314,10 +318,19 @@ export const ApproveTransaction: React.FC<ApproveTransactionProps> = ({
         {title}
       </Text>
 
-      <div className='domain-wrapper'>
-        <img className='logo' src={logo || UnknownLogo} alt='logo img' />
-        <span>{domain}</span>
-      </div>
+      {preparedByAi
+        ? (
+            <div className='ai-wrapper'>
+              <AiIcon name='sparkle' size={13} />
+              <span>{`Prepared by ${domain}`}</span>
+            </div>
+          )
+        : (
+            <div className='domain-wrapper'>
+              <img className='logo' src={logo || UnknownLogo} alt='logo img' />
+              <span>{domain}</span>
+            </div>
+          )}
 
       <ApproveTransactionMessageBox
         messages={transactionMessages}

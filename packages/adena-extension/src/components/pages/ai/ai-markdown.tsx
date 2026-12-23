@@ -1,8 +1,8 @@
-import { fonts, getTheme } from '@styles/theme';
+import { getTheme } from '@styles/theme';
 import React, { memo, ReactElement } from 'react';
 import Markdown, { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import styled from 'styled-components';
+import styled, { css, RuleSet } from 'styled-components';
 
 // No images: loading one would tell its host who reads the answer.
 const ALLOWED_ELEMENTS = [
@@ -36,9 +36,13 @@ const COMPONENTS: Components = {
   },
 };
 
+// A short first line is the answer itself; the rest explains it.
+const MAX_LEAD_LENGTH = 100;
+const hasLead = (text: string): boolean => text.trimStart().split('\n', 1)[0].length <= MAX_LEAD_LENGTH;
+
 /** Renders an answer. The text is untrusted: no HTML, no images, web links only. */
 export const AiMarkdown = memo(({ text }: { text: string }): ReactElement => (
-  <Wrapper>
+  <Wrapper $lead={hasLead(text)}>
     <Markdown
       skipHtml
       allowedElements={ALLOWED_ELEMENTS}
@@ -51,22 +55,41 @@ export const AiMarkdown = memo(({ text }: { text: string }): ReactElement => (
 ));
 AiMarkdown.displayName = 'AiMarkdown';
 
-const Wrapper = styled.div`
-  ${fonts.body2Reg};
+const LEAD = css`
+  > p:first-child {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 21px;
+    color: ${getTheme('neutral', '_1')};
+
+    strong {
+      color: inherit;
+    }
+  }
+`;
+
+const Wrapper = styled.div<{ $lead: boolean }>`
   width: 100%;
+  font-size: 13px;
+  line-height: 19px;
   overflow-wrap: anywhere;
-  color: ${getTheme('neutral', '_2')};
+  color: ${({ $lead, theme }): string => ($lead ? theme.neutral._3 : theme.neutral._2)};
+  ${({ $lead }): RuleSet | false => $lead && LEAD}
 
   > * + * {
     margin-top: 8px;
   }
 
   h1, h2, h3, h4, h5, h6 {
-    ${fonts.body1Bold};
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 21px;
+    color: ${getTheme('neutral', '_1')};
   }
 
   strong, th {
     font-weight: 700;
+    color: ${getTheme('neutral', '_2')};
   }
 
   em {
@@ -74,7 +97,7 @@ const Wrapper = styled.div`
   }
 
   a {
-    color: ${getTheme('primary', '_4')};
+    color: ${getTheme('neutral', '_2')};
     text-decoration: underline;
   }
 

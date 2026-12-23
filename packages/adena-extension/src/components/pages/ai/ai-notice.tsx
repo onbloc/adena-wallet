@@ -1,7 +1,10 @@
 import mixins from '@styles/mixins';
-import { fonts, getTheme } from '@styles/theme';
+import { getTheme } from '@styles/theme';
 import React, { ReactElement } from 'react';
 import styled from 'styled-components';
+
+import { AiButton } from './ai-button';
+import { AiIcon } from './ai-icons';
 
 export interface AiNoticeProps {
   text: string;
@@ -10,35 +13,41 @@ export interface AiNoticeProps {
 }
 
 export const AiNotice = ({ text, tone = 'info', action }: AiNoticeProps): ReactElement => (
-  <Box role={tone === 'error' ? 'alert' : undefined} $tone={tone}>
-    <span>{text}</span>
+  <Box role={tone === 'error' ? 'alert' : undefined}>
+    <Message>
+      {tone === 'error' && <ErrorIcon><AiIcon name='warning' size={16} /></ErrorIcon>}
+      <span>{text}</span>
+    </Message>
     {action && (
-      <ActionButton type='button' onClick={action.onClick} disabled={action.disabled}>
+      <AiButton $primary={tone === 'info'} $height={32} onClick={action.onClick} disabled={action.disabled}>
         {action.text}
-      </ActionButton>
+      </AiButton>
     )}
   </Box>
 );
 
-const Box = styled.div<{ $tone: 'info' | 'error' }>`
+const Box = styled.div`
   ${mixins.flex({ align: 'flex-start' })};
-  ${fonts.body3Reg};
   gap: 10px;
   width: 100%;
-  padding: 12px;
-  border-radius: 12px;
-  color: ${({ $tone, theme }): string => ($tone === 'error' ? theme.red._3 : theme.neutral._3)};
+  padding: 12px 14px;
+  border: 1px solid ${getTheme('neutral', '_7')};
+  border-radius: 14px;
   background-color: ${getTheme('neutral', '_9')};
 `;
 
-const ActionButton = styled.button`
-  ${fonts.body3Bold};
-  padding: 6px 12px;
-  border-radius: 10px;
-  color: ${getTheme('neutral', '_1')};
-  background-color: ${getTheme('primary', '_6')};
+const Message = styled.div`
+  ${mixins.flex({ direction: 'row', align: 'flex-start', justify: 'flex-start' })};
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  color: ${getTheme('neutral', '_2')};
+`;
 
-  &:disabled {
-    opacity: 0.4;
-  }
+const ErrorIcon = styled.span`
+  flex-shrink: 0;
+  height: 16px;
+  margin-top: 1px;
+  color: ${getTheme('red', '_4')};
 `;

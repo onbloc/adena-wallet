@@ -88,7 +88,11 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
   const request = async (
     message: Extract<AiBackgroundMessage, { type: typeof AI_TRANSACTION_REQUEST }>,
   ): Promise<AiTransactionReply> => {
-    if (!serviceUrl || !(await getAiSettings()).labsEnabled) return { ok: false, reason: 'disabled' };
+    const { labsEnabled, consents } = await getAiSettings();
+    const { owner } = (message.request ?? {}) as { owner?: unknown };
+    if (!serviceUrl || !labsEnabled || !consents.some(address => address === owner)) {
+      return { ok: false, reason: 'disabled' };
+    }
     return transactions.request(message.request, message.signer, message.windowId);
   };
 

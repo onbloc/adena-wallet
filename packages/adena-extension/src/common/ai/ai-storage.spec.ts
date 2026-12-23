@@ -1,5 +1,5 @@
 import { aiLastChatStore } from './ai-last-chat';
-import { getAiSettings, setAiLabsEnabled, setAiMode, watchAiSettings } from './ai-settings';
+import { addAiConsent, getAiSettings, setAiLabsEnabled, setAiMode, watchAiSettings } from './ai-settings';
 import { aiTokenStore, clearAiTokens, watchWalletLock } from './ai-token-store';
 import { clearAiStorage } from './clear-ai-storage';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
@@ -16,19 +16,32 @@ describe('AI beta storage', () => {
   afterEach(removeFakeChrome);
 
   it('is off by default and restores the last mode', async () => {
-    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false });
+    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false, consents: [] });
     await setAiLabsEnabled(true);
     await setAiMode(true);
-    expect(await getAiSettings()).toEqual({ labsEnabled: true, aiMode: true });
+    expect(await getAiSettings()).toEqual({ labsEnabled: true, aiMode: true, consents: [] });
+  });
+
+  it('keeps consent per address until the beta is turned off', async () => {
+    await addAiConsent('g1a');
+    expect((await getAiSettings()).consents).toEqual([]);
+    await setAiLabsEnabled(true);
+    await addAiConsent('g1a');
+    await addAiConsent('g1b');
+    await addAiConsent('g1a');
+    expect((await getAiSettings()).consents).toEqual(['g1a', 'g1b']);
+    await setAiLabsEnabled(false);
+    await setAiLabsEnabled(true);
+    expect((await getAiSettings()).consents).toEqual([]);
   });
 
   it('leaves AI mode when the beta is turned off, and starts in the wallet when it is back on', async () => {
     await setAiLabsEnabled(true);
     await setAiMode(true);
     await setAiLabsEnabled(false);
-    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false });
+    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false, consents: [] });
     await setAiLabsEnabled(true);
-    expect(await getAiSettings()).toEqual({ labsEnabled: true, aiMode: false });
+    expect(await getAiSettings()).toEqual({ labsEnabled: true, aiMode: false, consents: [] });
   });
 
   it('tells other windows about a change until they stop watching', async () => {
@@ -68,13 +81,15 @@ describe('AI beta storage', () => {
     areas.local.set('NETWORKS', 'kept');
     await setAiLabsEnabled(true);
     await setAiMode(true);
+    await addAiConsent('g1a');
     await aiTokenStore.set('a', token);
     await aiLastChatStore.setThread('a', 't');
     await aiLastChatStore.setRun('a', 't', 'r');
 
     await clearAiStorage();
 
-    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false });
+    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false, consents: [] });
+    expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([]);
     expect(await aiTokenStore.get('a')).toBeNull();
     expect(await aiLastChatStore.getThread('a')).toBeNull();
     expect(await aiLastChatStore.getRun('a', 't')).toBeNull();

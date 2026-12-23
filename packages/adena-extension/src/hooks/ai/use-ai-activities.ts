@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react';
 
 /** Undefined until read. Follows changes from any window. */
 export const useAiActivities = (
-  { chainId, owner }: AiActivityOwner,
+  account: AiActivityOwner | null,
   source: AiActivitySource = deviceActivitySource,
 ): AiActivity[] | undefined => {
+  const { chainId, owner } = account ?? {};
   const [activities, setActivities] = useState<AiActivity[]>();
 
   useEffect(() => {
+    if (!chainId || !owner) return;
     let current = 0;
     const load = (): void => {
       const read = ++current;
@@ -27,8 +29,9 @@ export const useAiActivities = (
 
   // The background looks again for results it has not found yet.
   useEffect(() => {
+    if (!owner) return;
     chrome.runtime.sendMessage({ type: AI_ACTIVITY_REFRESH }).catch(() => undefined);
-  }, []);
+  }, [owner]);
 
   return activities;
 };

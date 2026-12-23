@@ -98,6 +98,7 @@ describe('AI approvals in the background', () => {
   beforeEach(() => {
     areas = installFakeChrome();
     areas.local.set('ADENA_LABS_AI_ENABLED', true);
+    areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
     windows = [];
     let nextId = 10;
     Object.assign(chrome.runtime, { id: 'adena', onMessage });
@@ -147,6 +148,13 @@ describe('AI approvals in the background', () => {
     areas.local.set('ADENA_LABS_AI_ENABLED', false);
     const { send } = await startWorker();
     expect(await send(open)).toEqual({ ok: false, reason: 'disabled' });
+  });
+
+  it('refuses for an account that has not agreed to AI mode', async () => {
+    areas.local.set('ADENA_AI_CONSENTS', ['g1someoneelse']);
+    const { send } = await startWorker();
+    expect(await send(open)).toEqual({ ok: false, reason: 'disabled' });
+    expect(windows).toHaveLength(0);
   });
 
   it('does not take the message before the broadcast for the answer', async () => {

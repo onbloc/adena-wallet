@@ -23,8 +23,10 @@ export interface AiContextProps {
   /** The stored settings have been read. */
   loaded: boolean;
   labsEnabled: boolean;
-  /** AI mode is on and the selected account can use it. */
+  /** AI mode is on, and the selected account can use it and agreed to it. */
   active: boolean;
+  /** AI mode is on, but the selected account has not agreed yet. */
+  consentRequired: boolean;
   unsupportedReason: string | null;
   isSupportedNetwork: boolean;
   account: AiAccount | null;
@@ -32,6 +34,8 @@ export interface AiContextProps {
   loginError: string | null;
   setLabsEnabled: (enabled: boolean) => Promise<void>;
   setMode: (enabled: boolean) => Promise<void>;
+  /** Records that the selected account agreed. Until then nothing calls the service for it. */
+  giveConsent: () => Promise<void>;
   /** Signs in with the Ledger; call it for a click only. */
   connectDevice: () => Promise<void>;
 }
@@ -43,6 +47,7 @@ export const AiContext = createContext<AiContextProps>({
   loaded: true,
   labsEnabled: false,
   active: false,
+  consentRequired: false,
   unsupportedReason: null,
   isSupportedNetwork: false,
   account: null,
@@ -50,5 +55,6 @@ export const AiContext = createContext<AiContextProps>({
   loginError: null,
   setLabsEnabled: noop,
   setMode: noop,
+  giveConsent: noop,
   connectDevice: noop,
 });

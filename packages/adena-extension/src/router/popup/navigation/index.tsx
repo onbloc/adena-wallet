@@ -49,7 +49,8 @@ export const Navigation = (): JSX.Element => {
   const matchedTokenDetails = useMatch(RoutePath.TokenDetails);
 
   const { walletStatus } = useWalletContext();
-  const { active: aiMode } = useAi();
+  const { active, consentRequired } = useAi();
+  const aiMode = active || consentRequired;
 
   const isActiveWallet = walletStatus === 'FINISH';
 

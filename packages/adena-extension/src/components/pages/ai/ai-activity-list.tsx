@@ -1,7 +1,7 @@
 import { AiActivity } from '@common/ai/ai-activity';
 import { ACTIVITY_STATE_TEXT, activityItemTarget, activityItemTitle } from '@common/ai/transaction-text';
 import mixins from '@styles/mixins';
-import { fonts, getTheme } from '@styles/theme';
+import { getTheme } from '@styles/theme';
 import dayjs from 'dayjs';
 import React, { ReactElement } from 'react';
 import styled from 'styled-components';
@@ -36,14 +36,14 @@ export const AiActivityList = ({ activities, onOpenScanner }: AiActivityListProp
 
 const List = styled.div`
   ${mixins.flex({ align: 'stretch' })};
-  gap: 8px;
-  margin-top: 14px;
+  gap: 6px;
 `;
 
 const Row = styled.button`
   ${mixins.flex({ align: 'stretch' })};
-  ${fonts.captionReg};
-  gap: 4px;
+  font-size: 11.5px;
+  line-height: 15px;
+  gap: 2px;
   width: 100%;
   padding: 10px 12px;
   border-radius: 12px;
@@ -64,7 +64,10 @@ const Line = styled.span`
   gap: 8px;
 
   strong {
-    ${fonts.body2Bold};
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 17px;
+    color: ${getTheme('neutral', '_2')};
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -83,5 +86,5 @@ const Target = styled.span`
 
 const State = styled.span<{ $state: AiActivity['state'] }>`
   color: ${({ $state, theme }): string =>
-    $state === 'confirmed' ? theme.green._5 : $state === 'failed' ? theme.red._3 : theme.neutral._2};
+    $state === 'confirmed' ? theme.green._5 : $state === 'failed' ? theme.red._4 : theme.neutral._2};
 `;

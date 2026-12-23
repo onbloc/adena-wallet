@@ -1000,6 +1000,7 @@ const ApproveTransactionContainer: React.FC = () => {
     <ApproveTransaction
       title='Approve Transaction'
       domain={aiApproval ? AI_REQUESTER_NAME : hostname}
+      preparedByAi={!!aiApproval}
       contracts={transactionData?.contracts || []}
       memo={memo}
       hasMemo={hasMemo}

@@ -2,13 +2,19 @@ import { formatChangeRate } from '@common/utils/price-utils';
 import { TransactionInfo } from '@types';
 
 export const GNOSWAP_REALM_PREFIX = 'gno.land/r/gnoswap/';
+export const SWAP_GNOT_MESSAGE = 'Swap GNOT on GnoSwap';
 const NATIVE_DENOM = 'ugnot';
 
+const GNOT_SYMBOL = 'GNOT';
+const FREQUENT_CALLS = 3;
+const FREQUENT_DAYS = 30;
+
+export type AiDepositChain = 'gno' | 'atomone';
+
+/** A click sends `message` as it is; a deposit is answered by the wallet itself. */
 export type AiSuggestion
-  = | { kind: 'send'; title: string; description: string; prompt: string }
-    | { kind: 'swap'; title: string; description: string; prompt: string }
-    | { kind: 'price'; title: string; description: string; message: string }
-    | { kind: 'deposit'; title: string; description: string };
+  = | { kind: 'send' | 'swap' | 'price'; title: string; description: string; message: string }
+    | { kind: 'deposit'; title: string; description: string; chain: AiDepositChain; symbols: string[] };
 
 export interface SuggestionInput {
   owner: string;
@@ -18,20 +24,18 @@ export interface SuggestionInput {
   /** Rendered GNOT balance; null while unknown. */
   gnotBalance: string | null;
   gnotChange24h: number | null;
-  /** Symbols of shown tokens with a confirmed zero balance. */
-  emptySymbols: string[];
+  /** Shown tokens with a confirmed zero balance. */
+  emptyTokens: { symbol: string; chain: AiDepositChain }[];
+  now: number;
 }
 
-const shorten = (address: string): string => `${address.slice(0, 4)}...${address.slice(-4)}`;
+export const shortenAddress = (address: string): string => `${address.slice(0, 4)}...${address.slice(-4)}`;
 
 /**
  * Only the account's own successful GNOT sends count. Token transfers come from
  * events any realm can emit, so they could plant a look-alike address here.
  */
-const frequentRecipient = (
-  transactions: TransactionInfo[],
-  owner: string,
-): { address: string; count: number } | null => {
+export const countGnotSends = (transactions: TransactionInfo[], owner: string): Map<string, number> => {
   const counts = new Map<string, number>();
   for (const { type, typeName, status, amount, originFrom, originTo } of transactions) {
     if (
@@ -42,36 +46,55 @@ const frequentRecipient = (
     }
     counts.set(originTo, (counts.get(originTo) ?? 0) + 1);
   }
-  const [top] = [...counts].sort(([, a], [, b]) => b - a);
+  return counts;
+};
+
+const frequentRecipient = (
+  transactions: TransactionInfo[],
+  owner: string,
+): { address: string; count: number } | null => {
+  const [top] = [...countGnotSends(transactions, owner)].sort(([, a], [, b]) => b - a);
   return top && top[1] > 1 ? { address: top[0], count: top[1] } : null;
 };
 
 /** Built from data the wallet already shows; nothing is sent to the AI service. */
 export const makeSuggestions = (input: SuggestionInput): AiSuggestion[] => {
-  const { owner, transactions, hasMore, gnotBalance, gnotChange24h, emptySymbols } = input;
+  const { owner, transactions, hasMore, gnotBalance, gnotChange24h, emptyTokens, now } = input;
   const suggestions: AiSuggestion[] = [];
 
-  const recipient = frequentRecipient(transactions, owner);
-  if (recipient) {
-    const sent = `sent ${recipient.count} times${hasMore ? ' recently' : ''}`;
+  const isEmpty = gnotBalance === '0';
+  if (isEmpty) {
     suggestions.push({
-      kind: 'send',
-      title: `Send GNOT to ${shorten(recipient.address)}`,
-      description: gnotBalance === null ? `You ${sent}` : `You have ${gnotBalance} GNOT · ${sent}`,
-      prompt: `Send GNOT to ${recipient.address}: `,
+      kind: 'deposit',
+      title: `Deposit ${GNOT_SYMBOL} to get started`,
+      description: 'Show your address and QR in chat',
+      chain: 'gno',
+      symbols: [GNOT_SYMBOL],
     });
   }
 
-  // Not counted: for a transaction with several calls only one realm is known.
-  const usedGnoswap = transactions.some(
-    ({ status, packagePath }) => status === 'SUCCESS' && packagePath?.startsWith(GNOSWAP_REALM_PREFIX),
-  );
-  if (usedGnoswap) {
+  const recipient = frequentRecipient(transactions, owner);
+  if (recipient && !isEmpty) {
+    const sent = `sent ${recipient.count} times${hasMore ? ' recently' : ''}`;
+    suggestions.push({
+      kind: 'send',
+      title: `Send GNOT to ${shortenAddress(recipient.address)}`,
+      description: gnotBalance === null ? `You ${sent}` : `You have ${gnotBalance} GNOT · ${sent}`,
+      message: `Send GNOT to ${recipient.address}`,
+    });
+  }
+
+  // No number is shown: for a transaction with several calls only one realm is known.
+  const since = now - FREQUENT_DAYS * 24 * 60 * 60 * 1_000;
+  const gnoswapUses = transactions.filter(({ status, packagePath, date }) =>
+    status === 'SUCCESS' && packagePath?.startsWith(GNOSWAP_REALM_PREFIX) && new Date(date).getTime() >= since,
+  ).length;
+  if (gnoswapUses >= FREQUENT_CALLS && !isEmpty) {
     suggestions.push({
       kind: 'swap',
       title: 'Swap GNOT on GnoSwap',
-      description: 'You used GnoSwap recently',
-      prompt: 'Swap GNOT on GnoSwap for ',
+      description: 'You use GnoSwap often',
+      message: SWAP_GNOT_MESSAGE,
     });
   }
 
@@ -90,14 +113,20 @@ export const makeSuggestions = (input: SuggestionInput): AiSuggestion[] => {
     });
   }
 
-  if (emptySymbols.length > 0) {
-    const names = emptySymbols.length > 2
-      ? `${emptySymbols[0]} and ${emptySymbols.length - 1} more tokens`
-      : emptySymbols.join(' and ');
+  // One address per chain, so one card covers the tokens of a single chain.
+  const others = emptyTokens.filter(({ symbol }) => symbol !== GNOT_SYMBOL || !isEmpty);
+  if (others.length > 0) {
+    const { chain } = others[0];
+    const symbols = others.filter(token => token.chain === chain).map(({ symbol }) => symbol);
+    const names = symbols.length > 2
+      ? `${symbols[0]} and ${symbols.length - 1} more tokens`
+      : symbols.join(' and ');
     suggestions.push({
       kind: 'deposit',
-      title: `${names} ${emptySymbols.length === 1 ? 'is' : 'are'} empty`,
-      description: 'Show a deposit address',
+      title: `${names} ${symbols.length === 1 ? 'is' : 'are'} empty`,
+      description: 'Show a deposit address in chat',
+      chain,
+      symbols,
     });
   }
   return suggestions;

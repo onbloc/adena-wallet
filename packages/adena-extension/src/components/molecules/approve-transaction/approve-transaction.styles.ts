@@ -81,6 +81,19 @@ export const ApproveTransactionWrapper = styled.div<{ $isErrorNetworkFee: boolea
     }
   }
 
+  .ai-wrapper {
+    ${mixins.flex({ direction: 'row' })};
+    height: 28px;
+    gap: 6px;
+    margin: 20px auto 12px;
+    padding: 0 12px;
+    border-radius: 14px;
+    font-size: 12px;
+    font-weight: 600;
+    color: ${getTheme('neutral', '_2')};
+    background-color: ${getTheme('neutral', '_7')};
+  }
+
   .info-table {
     width: 100%;
     height: auto;

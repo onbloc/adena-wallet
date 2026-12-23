@@ -1,4 +1,4 @@
-import { InvalidRequestError } from '@adena-wallet/ai-sdk';
+import { InvalidRequestError, type TransactionRequest } from '@adena-wallet/ai-sdk';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import BigNumber from 'bignumber.js';
 
@@ -17,6 +17,22 @@ export const formatCoins = (coins: string): string =>
         : `${BigNumber(amount).toFormat()} ${denom}`;
     })
     .join(', ');
+
+/** The amount and the address when a proposal is a single send. */
+export const singleSend = (
+  { messages }: Pick<TransactionRequest, 'messages'>,
+): { amount: string; to: string } | null => {
+  const [message] = messages;
+  return messages.length === 1 && message.type === '/bank.MsgSend'
+    ? { amount: formatCoins(message.value.amount), to: message.value.to_address }
+    : null;
+};
+
+/** Asks for a new proposal like this one; a used or old proposal is never opened again. */
+export const repeatRequestText = (request: Pick<TransactionRequest, 'messages'>): string => {
+  const send = singleSend(request);
+  return send ? `Send ${send.amount} to ${send.to}` : 'Prepare this transaction again';
+};
 
 export const activityItemTitle = (item: AiActivityItem): string =>
   item.kind === 'send' ? `Send ${formatCoins(item.amount)}` : `Call ${item.func}`;

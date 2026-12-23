@@ -1,3 +1,4 @@
+import type { AiDepositChain } from '@common/ai/suggestions';
 import { SocialKeySetType } from '@common/constants/web3auth.constant';
 import type { StdSignDoc } from '@cosmjs/amino';
 import { InjectionMessage } from '@inject/message';
@@ -316,6 +317,7 @@ export type RouteParams = {
 
   [RoutePath.AiChat]: {
     showPrice?: boolean;
+    deposit?: { chain: AiDepositChain; symbols: string[] };
   } | null;
   [RoutePath.AiHistory]: null;
 
