@@ -40,10 +40,10 @@ const frequentRecipient = (
   owner: string,
 ): { address: string; count: number } | null => {
   const counts = new Map<string, number>();
-  for (const { type, typeName, status, amount, originFrom, originTo } of transactions) {
+  for (const { type, typeName, status, amount, isTokenTransfer, originFrom, originTo } of transactions) {
     if (
       type !== 'TRANSFER' || typeName !== 'Send' || status !== 'SUCCESS' || amount.denom !== NATIVE_DENOM
-      || originFrom !== owner || !originTo || originTo === owner
+      || isTokenTransfer || originFrom !== owner || !originTo || originTo === owner
     ) {
       continue;
     }

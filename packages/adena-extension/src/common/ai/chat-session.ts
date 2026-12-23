@@ -178,7 +178,16 @@ export class ChatSession {
     const running = runId ?? await lastChats.getRun(this.key, threadId).catch(() => null);
     this.storeRun(threadId, null);
     await this.storing;
-    if (running) await ai.chat.cancel(identity, { threadId, runId: running });
+    if (!running) return;
+    try {
+      await ai.chat.cancel(identity, { threadId, runId: running });
+    }
+    catch (error) {
+      // Still running, so the next visit offers the chat again.
+      this.storeRun(threadId, running);
+      await this.storing;
+      throw error;
+    }
   };
 
   private sendMessage = async (text: string): Promise<void> => {

@@ -65,6 +65,7 @@ describe('makeSuggestions', () => {
     ['failed', { status: 'FAIL' as const }],
     // Any realm can emit a transfer event naming this account as the sender.
     ['token', { amount: { value: '0', denom: 'gno.land/r/fake/token' } }],
+    ['token without a denom', { isTokenTransfer: true }],
     ['contract', { typeName: 'Contract Interaction' }],
   ])('never suggests the address of %s transfers', (_name, patch) => {
     expect(suggest({ transactions: [send(patch), send(patch)] })).toEqual([]);

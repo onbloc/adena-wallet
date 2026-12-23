@@ -12,6 +12,8 @@ export interface TransactionInfo {
   logo: string;
   type: 'TRANSFER' | 'TRANSFER_GRC721' | 'ADD_PACKAGE' | 'CONTRACT_CALL' | 'MULTI_CONTRACT_CALL';
   typeName?: string;
+  /** A GRC20 transfer reported by the API, whose amount can fall back to GNOT. */
+  isTokenTransfer?: boolean;
   /** Realm of a contract call, when the source reports it. */
   packagePath?: string;
   status: 'SUCCESS' | 'FAIL';
