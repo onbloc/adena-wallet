@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- #121212 with the logo's top-center soft-light glow, baked into colors sampled from the Figma export. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="18"
+                android:gradientRadius="72">
+                <item android:offset="0" android:color="#FF232323" />
+                <item android:offset="0.1" android:color="#FF1E1E1E" />
+                <item android:offset="0.2" android:color="#FF1A1A1A" />
+                <item android:offset="0.3" android:color="#FF171717" />
+                <item android:offset="0.4" android:color="#FF141414" />
+                <item android:offset="0.5" android:color="#FF121212" />
+                <item android:offset="0.6" android:color="#FF0F0F0F" />
+                <item android:offset="0.7" android:color="#FF0D0D0D" />
+                <item android:offset="0.8" android:color="#FF0D0D0D" />
+                <item android:offset="0.9" android:color="#FF0F0F0F" />
+                <item android:offset="1" android:color="#FF121212" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

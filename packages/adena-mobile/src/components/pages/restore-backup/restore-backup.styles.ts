@@ -1,0 +1,41 @@
+import { makeStyles, radius, sizes, spacing } from '../../../theme';
+
+export const useStyles = makeStyles(colors => ({
+  heading: { gap: spacing.space12 },
+  subheading: { gap: spacing.space8, marginTop: spacing.space16 },
+  list: { gap: spacing.space12, marginTop: spacing.space8 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.space12,
+    minHeight: sizes.expandedRow,
+    paddingHorizontal: spacing.space12,
+    paddingVertical: spacing.space12,
+    borderRadius: radius.input,
+    backgroundColor: colors.background.subtle,
+  },
+  rowPressed: { backgroundColor: colors.background.pressed },
+  rowTexts: { flex: 1, gap: 2 },
+  masked: { gap: spacing.space12, alignItems: 'flex-start' },
+  versions: { gap: spacing.space4 },
+  version: { flexDirection: 'row', alignItems: 'center', minHeight: sizes.assetRow, gap: spacing.space12 },
+  versionTexts: { flex: 1, gap: 2 },
+  hint: { gap: spacing.space8 },
+  walletList: { gap: spacing.space8, marginTop: spacing.space8 },
+  walletRow: {
+    minHeight: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.space12,
+    paddingHorizontal: spacing.space12,
+    paddingVertical: spacing.space12,
+    borderRadius: radius.input,
+    backgroundColor: colors.background.subtle,
+  },
+  // The lone wallet of a one-wallet backup is a 60pt row.
+  singleWalletRow: { minHeight: sizes.assetRow },
+  walletTexts: { flex: 1, gap: 2 },
+  walletTrailing: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
+  check: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  checkOff: { width: 20, height: 20, margin: 2, borderRadius: radius.circle, borderWidth: 1.5, borderColor: colors.border.subtle },
+}));

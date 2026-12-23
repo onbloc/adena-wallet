@@ -1,0 +1,84 @@
+import React, { ReactElement, useState } from 'react';
+import { Platform, TextInput, View } from 'react-native';
+
+import { useAppTheme } from '../../../hooks/use-app-theme';
+import { useThemeColors } from '../../../theme';
+import { Button, Text } from '../../atoms';
+import { PageHeading, Screen, SECRET_INPUT_PROPS, TopBar } from '../../molecules';
+import { useStyles } from './import-phrase.styles';
+
+export interface ImportPhrasePageProps {
+  phrase: string;
+  onChangePhrase: (value: string) => void;
+  onPaste: () => void;
+  // Masked after the app left the foreground, so the app-switcher snapshot holds no words.
+  hidden?: boolean;
+  onReveal?: () => void;
+  error?: string;
+  // Opens the guide on where to find the recovery phrase.
+  onOpenHelp: () => void;
+  onSubmit: () => void;
+  onBack: () => void;
+}
+
+export const countWords = (phrase: string): number => phrase.trim().split(/\s+/).filter(Boolean).length;
+
+export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = false, onReveal, error, onOpenHelp, onSubmit, onBack }: ImportPhrasePageProps): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+  const { scheme } = useAppTheme();
+  const [focused, setFocused] = useState(false);
+  const words = countWords(phrase);
+  const borderColor = error ? colors.status.error : focused ? colors.border.focus : colors.border.subtle;
+
+  return (
+    <Screen
+      header={<TopBar onBack={onBack} />}
+      footer={(
+        <>
+          <Button label='How do I find my recovery phrase?' tone='tertiary' onPress={onOpenHelp} testID='import-help' />
+          <Button label='Continue' disabled={words === 0} onPress={onSubmit} testID='import-submit' />
+        </>
+      )}
+    >
+      <PageHeading
+        title='Enter your recovery phrase'
+        icon='copy'
+        description='Your recovery phrase will only be stored locally on your device.'
+      />
+      <View style={[styles.box, hidden ? styles.maskedBox : styles.editorBox, { borderColor, borderWidth: focused || error ? 1.5 : 1 }]} testID='import-secret-box'>
+        {hidden
+          ? (
+              <View style={styles.masked} testID='import-secret-masked'>
+                <Text variant='body' color='secondary'>Your recovery phrase is hidden.</Text>
+                <Button label='Show' tone='secondary' size='compact' leadingIcon='eye' fullWidth={false} onPress={onReveal} testID='import-reveal' />
+              </View>
+            )
+          : (
+              <TextInput
+                {...SECRET_INPUT_PROPS}
+                // Android keyboards do not learn or suggest from a visible-password field.
+                {...(Platform.OS === 'android' && { keyboardType: 'visible-password' as const })}
+                accessibilityLabel='Recovery phrase'
+                value={phrase}
+                onChangeText={onChangePhrase}
+                placeholder='Type your recovery phrase'
+                placeholderTextColor={colors.text.secondary}
+                multiline
+                // Words are space separated, so Return never inserts a newline in the phrase.
+                submitBehavior='blurAndSubmit'
+                returnKeyType='done'
+                keyboardAppearance={scheme}
+                selectionColor={colors.text.primary}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                style={[styles.input, { color: colors.text.primary }]}
+                testID='import-secret'
+              />
+            )}
+        <Button label='Paste' tone='secondary' onPress={onPaste} testID='import-paste' />
+      </View>
+      {error && <Text variant='meta' color='error' testID='import-error'>{error}</Text>}
+    </Screen>
+  );
+};

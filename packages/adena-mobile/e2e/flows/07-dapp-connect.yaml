@@ -1,0 +1,76 @@
+appId: ${APP_ID}
+name: Gate dApp transactions behind connect
+tags: [dapp]
+---
+- runFlow: ../subflows/import-wallet.yaml
+# Without a connection the transaction request is refused. The Android sheet has no dapp-* ids.
+- runFlow:
+    file: ../subflows/open-deeplink.yaml
+    env:
+      URL: ${DAPP_TX_URL}
+- extendedWaitUntil:
+    visible: This app is not connected to this account. Connect the app first.
+    timeout: 30000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: Cancel
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dapp-reject
+- runFlow: ../subflows/return-from-callback.yaml
+- runFlow:
+    file: ../subflows/open-deeplink.yaml
+    env:
+      URL: ${DAPP_CONNECT_URL}
+- extendedWaitUntil:
+    visible: Connect request
+    timeout: 30000
+# The URL bar shows the host only.
+- assertVisible: ${DAPP_HOST}
+- assertVisible: Unverified app
+# Android: an https connect answer opens only in the default browser, and Maestro launches the link from the shell.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible: Open this site in your default browser and connect again.
+      - tapOn: Cancel
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dapp-approve
+- runFlow: ../subflows/return-from-callback.yaml
+- runFlow:
+    file: ../subflows/open-deeplink.yaml
+    env:
+      URL: ${DAPP_TX_URL_2}
+# Connecting does not let a request that is not signed with the session key through.
+- extendedWaitUntil:
+    visible: This app is not connected to this account. Connect the app first.
+    timeout: 30000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: Cancel
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: dapp-reject
+- runFlow: ../subflows/return-from-callback.yaml
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow: ../subflows/open-settings.yaml
+      - tapOn: Permissions
+      - assertVisible: ${DAPP_ORIGIN}.*
