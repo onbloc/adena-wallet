@@ -1,0 +1,59 @@
+name: diag 1028
+on:
+  pull_request:
+    paths: [.github/workflows/diag-1028.yml, packages/mcp/apps/adena-mcp/cmd/diag1028/**]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: packages/mcp/go.mod
+          cache: false
+      - shell: pwsh
+        run: |
+          $d = 'C:\diag'; New-Item -ItemType Directory $d | Out-Null
+          Push-Location packages/mcp
+          foreach ($v in '0.1.0','0.2.0') { foreach ($b in 'adena-mcp','adena-agent-host') { go build -ldflags "-X main.version=$v" -o "$d\$v\$b.exe" "./apps/$b/cmd/$b" } }
+          Pop-Location
+          $pw = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+          New-LocalUser diaguser -Password $pw | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member diaguser
+          icacls $d /grant 'diaguser:(OI)(CI)F' | Out-Null
+          @('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}','{"jsonrpc":"2.0","method":"notifications/initialized"}','{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_status","arguments":{}}}') | Set-Content "$d\init.json"
+          Set-Content "$d\run.cmd" @"
+          @echo off
+          whoami
+          set TEMP=C:\diag
+          set TMP=C:\diag
+          set "ADENA_AGENT_HOME=C:\diag\agent home"
+          set USERPROFILE=C:\diag\user
+          set LOCALAPPDATA=C:\diag\user\AppData\Local
+          set APPDATA=C:\diag\user\AppData\Roaming
+          mkdir "C:\diag\user\AppData\Local\Google\Chrome\User Data"
+          mkdir C:\diag\user\AppData\Roaming
+          set "BIN=%ADENA_AGENT_HOME%\bin"
+          echo --- install 0.1.0
+          0.1.0\adena-agent-host.exe install -copy -detect=false 2>&1 | findstr /i "chrome copied error"
+          echo --- host running, exe and socket opened to Users
+          start "" /b cmd /c "ping -n 30 127.0.0.1 >nul | "%BIN%\adena-agent-host.exe" chrome-extension://oefglhbffgfkcpboeackfgdagmlnihnh/" 2>&1
+          ping -n 4 127.0.0.1 >nul
+          dir /b /a "%ADENA_AGENT_HOME%"
+          icacls "%ADENA_AGENT_HOME%\agent.sock" /grant *S-1-5-32-545:F
+          icacls "%BIN%\adena-agent-host.exe" /grant *S-1-5-32-545:F
+          for %%v in (0.1.0 0.2.0) do (
+            echo --- start %%v
+            (type init.json ^& ping -n 8 127.0.0.1 ^>nul) | %%v\adena-mcp.exe 2>&1
+            "%BIN%\adena-agent-host.exe" version
+          )
+          dir /b "%BIN%"
+          icacls "%ADENA_AGENT_HOME%" /t
+          "@
+          Start-Process cmd.exe "/c $d\run.cmd" -WorkingDirectory $d -Wait -LoadUserProfile -Credential ([pscredential]::new('diaguser', $pw)) -RedirectStandardOutput "$d\out" -RedirectStandardError "$d\err"
+          Write-Host "===== std"
+          Get-Content "$d\out","$d\err"
+          exit 0

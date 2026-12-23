@@ -313,6 +313,10 @@ func binaryVersion(ctx context.Context, path string) (string, error) {
 	cmd.Stdout = file
 
 	if runErr := cmd.Run(); runErr != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("read the installed host version: %w", ctx.Err())
+		}
+
 		return "", nil
 	}
 

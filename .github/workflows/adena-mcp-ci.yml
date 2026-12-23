@@ -63,6 +63,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go test -c -o "$dir\hardening.test.exe" ./apps/adena-mcp/internal/hardening
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Only an administrator can plant entries another account owns.
+          & "$dir\agentpath.test.exe" '-test.v' '-test.run=AnotherAccountOwns'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
           New-LocalUser standard -Password $password | Out-Null
           Add-LocalGroupMember -SID S-1-5-32-545 -Member standard
