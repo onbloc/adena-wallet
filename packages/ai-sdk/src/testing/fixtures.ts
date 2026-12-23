@@ -41,6 +41,9 @@ export const toolMessage = {
   artifact,
 };
 
+// Added by the service only when the proposal creates a DCA order.
+export const storageDeposit = { status: 'simulated', gross_ugnot: '1250000', requires_wallet_recheck: true };
+
 export class MemoryTokenStore implements TokenStore {
   public readonly tokens = new Map<string, StoredToken>();
 

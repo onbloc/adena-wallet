@@ -8,6 +8,8 @@ import {
 export interface ActionContext {
   identity: WalletIdentity;
   now: number;
+  /** The chat the user clicked in, so the wallet can report the outcome to it. */
+  threadId?: string;
 }
 
 export type ActionRisk = 'navigate' | 'sign';

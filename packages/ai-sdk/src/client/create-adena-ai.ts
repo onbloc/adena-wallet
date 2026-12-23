@@ -4,6 +4,8 @@ import { createWalletAuth, SignLogin, TokenStore, WalletAuth } from '../auth/wal
 import { WalletIdentity } from '../identity';
 import { createHttpTransport, FetchLike } from '../transport/http';
 import { ChatClient, createChatClient } from './chat';
+import { ProposalReference, ProposalResult, reportProposalResult } from './proposal-result';
+import { getPromptSuggestions, PromptSuggestion } from './suggestions';
 import { createThreadsClient, getRunLimits, RunLimits, ThreadsClient } from './threads';
 
 export interface AdenaAiOptions {
@@ -31,10 +33,20 @@ export interface AdenaAi {
   signIn: WalletAuth['signIn'];
   signOut: WalletAuth['signOut'];
   getRunLimits(identity: WalletIdentity, signal?: AbortSignal): Promise<RunLimits>;
+  /** Cards for the first screen. They cost no request of the daily limit. */
+  getPromptSuggestions(identity: WalletIdentity, locale: string, signal?: AbortSignal): Promise<PromptSuggestion[]>;
+  /** See `reportProposalResult`. Report only final outcomes. */
+  reportProposalResult(
+    identity: WalletIdentity,
+    proposal: ProposalReference,
+    result: ProposalResult,
+    signal?: AbortSignal,
+  ): Promise<void>;
   /** Runs a registered wallet action. See `executeAction` for when to call it. */
   execute<Name extends ActionName>(
     identity: WalletIdentity,
     request: ActionRequest & { name: Name | string },
+    source?: { threadId?: string },
   ): Promise<ActionResult<Name>>;
 }
 
@@ -67,7 +79,11 @@ export const createAdenaAi = (options: AdenaAiOptions): AdenaAi => {
     signIn: auth.signIn,
     signOut: auth.signOut,
     getRunLimits: (identity, signal) => getRunLimits(http, auth, identity, signal),
-    execute: (identity, request) => executeAction(options.handlers, request, { identity, now: now() }),
+    getPromptSuggestions: (identity, locale, signal) => getPromptSuggestions(http, auth, identity, locale, signal),
+    reportProposalResult: (identity, proposal, result, signal) =>
+      reportProposalResult(http, auth, identity, proposal, result, signal),
+    execute: (identity, request, { threadId } = {}) =>
+      executeAction(options.handlers, request, { identity, now: now(), threadId }),
   };
   return ai;
 };

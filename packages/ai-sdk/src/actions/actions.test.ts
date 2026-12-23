@@ -23,6 +23,12 @@ describe('executeAction', () => {
     expect(handler.mock.calls[0][0]).not.toBe(params);
   });
 
+  it('gives the handler the chat the request came from', async () => {
+    const { handler, handlers } = setup();
+    await executeAction(handlers, request, { ...context, threadId: 'thread-1' });
+    expect(handler).toHaveBeenCalledExactlyOnceWith(params, { ...context, threadId: 'thread-1' });
+  });
+
   it('runs the same action for a session account, whose signer is not the owner', async () => {
     const { handler, handlers } = setup();
     const session: WalletIdentity = { ...identity, signer: OTHER };
