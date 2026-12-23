@@ -1,0 +1,23 @@
+{
+  "pairingKey": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+  "pairingTopic": "8c731c199b130cb096cae9129de0680c61e60606ed5c3ba72ebac58ad6af6df3",
+  "dappPrivateKey": "323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b",
+  "dappPublicKey": "d0aedccc625b1e68424d072caaed3ed4f14f8a2ae750cd6496d7cef73e0f4c57",
+  "walletPrivateKey": "787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51",
+  "walletPublicKey": "21e776bf26024e57de964383fa7dd57f70da5fb9fc0957e7e39aae4e6b828275",
+  "sessionKey": "c642adbead6514384cc97af441b4f59eb11012084903da55bb1732034ff9caff",
+  "sessionTopic": "1f074ef25dc801a261c2124db501cfc52a7cbea42117d6dcda46932154db9e4d",
+  "body": {
+    "type": "response",
+    "id": "r1",
+    "response": {
+      "requestId": "r1",
+      "status": "success",
+      "data": {
+        "address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+        "note": "한글 ✓"
+      }
+    }
+  },
+  "sealed": "AF515MGCbSErkjTrdTRrs7aBlriVfPuDd3/XyZCP/E5hG/HAgAxrwrz28ltbUmShPTq62y6dcx2N0Y27YfSP2/kCrjSSrshks+LXXwlAlYRcTgobB0b+/TBkZcS/Q2M/2LN5/k9G/7iLkkcAiyTXhnTO3h7tZEo3l2kgsSc/GujucuItv7vhxnGOc3ZaiHVsbt+USRU/1UAnULvAZ9JOWRMw8C/42WUk3GGXFo8wyqDcFRutOiyXOE70enM1"
+}

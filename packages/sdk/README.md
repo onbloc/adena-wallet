@@ -495,10 +495,11 @@ const tx = TransactionBuilder.create()
 
 Verify a `signArbitrary` proof anywhere — in the browser or on a server — without a wallet or network access.
 
-- `verifyArbitrarySignature(proof, expected?)`: Resolves `true` only when the public key derives the signer address, the document is the canonical sign-data form, and the signature is a valid low-S Secp256k1 signature over it. Any field in `expected` (`signer`, `chainId`, `data`, `origin`, `purpose`) must match too. Proofs in the earlier `{ signer, data }` format are refused. Never throws; malformed input resolves to `false`.
+- `verifyArbitrarySignature(proof, expected?)`: Resolves `true` only when the public key derives the signer address, the document is the canonical sign-data form, and the signature is a valid low-S Secp256k1 signature over it. Any field in `expected` (`signer`, `chainId`, `data`, `origin`, `purpose`) must match too; `origin` may be a list of the origins you accept. Proofs in the earlier `{ signer, data }` format are refused. Never throws; malformed input resolves to `false`.
 - `checkArbitrarySignature(proof, expected?)`: Same checks, resolving `{ valid: true, content }` or `{ valid: false, error }` with the reason (e.g. `origin is "https://a.example", expected "https://b.example"`, or that the proof is in the earlier `{ signer, data }` format).
 - `parseArbitrarySignDoc(doc)`: Returns `{ chainId, signer, data, origin, purpose }`, or `null` if the document is not a single valid `sign/MsgSignData` message.
 - `makeArbitrarySignDoc({ chainId, signer, data, origin, purpose })`: Builds the document that is signed.
+- `relayOriginOf(url)`: The origin of proofs made in Adena Mobile over the relay for the site at `url` (see [Adena Mobile](#adena-mobile)).
 - `getArbitrarySignBytes(doc)`: Serializes a document into the signed bytes (sorted JSON, byte-identical to `@cosmjs/amino`'s `serializeSignDoc`).
 
 > Always pin `signer`, `chainId`, your own `origin`, the `purpose` and the exact `data` (including a single-use nonce) when verifying, otherwise a valid proof can be replayed. A server that reads the proof from raw JSON should also refuse duplicate keys, as tm2's `std.VerifySignDataProof` does.
@@ -516,6 +517,60 @@ const isValid = await verifyArbitrarySignature(response.data, {
   purpose: 'auth/SignIn',
 });
 ```
+
+## Adena Mobile
+
+`@adena-wallet/sdk/mobile` connects a web page to the Adena app on a phone. It has no UI: draw the state it publishes.
+
+```typescript
+import { AdenaMobile } from '@adena-wallet/sdk/mobile';
+
+const adena = new AdenaMobile({ dapp: { name: 'My dApp', icon: 'https://example.com/icon.png' } });
+
+adena.subscribe(({ status, account, pairing, requests, walletLink }) => render(/* … */));
+adena.start(); // Restores the session of an earlier visit.
+
+const account = await adena.connect({ chainId: 'gnoland-1' });
+const { hash } = await adena.signAndBroadcast({
+  messages: [{ type: '/vm.m_call', value: { caller: account.address, send: '', pkg_path: 'gno.land/r/demo/foo', func: 'Bar', args: [] } }],
+});
+```
+
+| The page runs on | `connect` | A request |
+|---|---|---|
+| a computer | Draw `pairing.uri` as a QR code; the user scans it in Adena | Adena gets a push notification |
+| the phone that has Adena | Adena opens by itself | Adena opens by itself |
+
+Answers come back over an end-to-end encrypted relay in both cases, so the page keeps its state. A browser may block a link opened without a tap: whenever `walletLink` is set, also show a button that calls `adena.openWallet()`. On iOS the user goes back to the browser by themselves.
+
+- `connect({ chainId? })` resolves once the user approves. `cancelConnect()` stops waiting; a connection the wallet approves after that is ended, also after a reload of the tab. A pairing is valid for 5 minutes, a session for 7 days.
+- `signTransaction(params, options?)`, `signAndBroadcast(params, options?)` take `{ messages, memo?, gasWanted?, gasFee? }`; Adena estimates the fee when it is left out.
+- `signArbitrary({ data, purpose, signer? }, options?)` returns the same proof as the extension, with another origin (below).
+- `disconnect()` ends the session on both sides. The page is disconnected at once. If the wallet could not be told, it rejects with `DISCONNECT_PENDING`; the SDK tries again while the page is open and on later visits, and so does another `disconnect()`.
+- `getState()` returns the same object until something changes, for `useSyncExternalStore`.
+- `onResumedAnswer(listener)` gets answers to requests made before the page was reloaded, which a phone browser may do while Adena is in front.
+- `options.expiresInMs` is how long the user has to answer: 5 minutes by default, 23 hours 55 minutes at most.
+
+Methods reject with `AdenaMobileError`, whose `code` is one of `AdenaMobileErrorCode` or of the wallet's (`WalletErrorCode`, e.g. `USER_REJECTED`).
+
+> After `TRANSACTION_PENDING` (`error.data.hash` names the transaction), `REQUEST_EXPIRED`, `NOT_CONNECTED` or `CANCELED` a transaction may still be on chain or be approved. Look it up before asking the user to send it again. A request the relay did not confirm keeps waiting until its deadline, as the wallet may have it, and is sent again under the same id, also after a reload of the tab; `RELAY_ERROR` means it was not sent.
+
+Released wallets use `ADENA_RELAY_URL` (the default), QA builds `ADENA_DEV_RELAY_URL`; both sides must use the same one. The site must be https; in development set `dapp.url`.
+
+### Accepting proofs made over the relay
+
+Adena knows a site connected over the relay only from what it declared, so such a proof does not carry your https origin but `adena-relay://<host>`. Verifiers refuse it until you accept that origin:
+
+```typescript
+import { relayOriginOf, verifyArbitrarySignature } from '@adena-wallet/sdk';
+
+await verifyArbitrarySignature(proof, {
+  signer, chainId, data, purpose,
+  origin: ['https://example.com', relayOriginOf('https://example.com')],
+});
+```
+
+> Another site can name yours when it connects and ask for a proof with your relay origin; Adena warns the user, but nothing prevents it. Accept the relay origin only for purposes where a proof obtained that way does little harm, and keep the nonce single-use and short-lived.
 
 ## Development Setup
 
