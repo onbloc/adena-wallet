@@ -45,7 +45,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Check release authorization
@@ -85,12 +84,8 @@ jobs:
             echo "::error::$TAG does not match $version, the version in packages/adena-mobile/package.json"
             exit 1
           fi
-          # An older version would replace the newer one waiting in the stores.
-          latest=$(git tag -l 'adena-wallet/mobile-v*' | sed -nE 's#^adena-wallet/mobile-v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -1)
-          if [ "$latest" != "$version" ]; then
-            echo "::error::$latest is released; $version is not the newest"
-            exit 1
-          fi
+          # For early feedback; each store job checks again right before it submits.
+          packages/adena-mobile/scripts/check-latest-release.sh
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/build"
           {
             echo "### Submitting $version to $PLATFORM ($RELEASE_MODE release)"
@@ -129,6 +124,13 @@ jobs:
           ruby-version: '4.0'
           bundler-cache: true
           working-directory: packages/adena-mobile
+
+      # After the approval and on every re-run: a newer release may exist by now.
+      - name: Check this is still the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: packages/adena-mobile/scripts/check-latest-release.sh
 
       - name: Submit to the App Store
         working-directory: packages/adena-mobile
@@ -173,6 +175,13 @@ jobs:
           ruby-version: '4.0'
           bundler-cache: true
           working-directory: packages/adena-mobile
+
+      # After the approval and on every re-run: a newer release may exist by now.
+      - name: Check this is still the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: packages/adena-mobile/scripts/check-latest-release.sh
 
       - name: Submit to Google Play
         working-directory: packages/adena-mobile

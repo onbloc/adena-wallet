@@ -210,7 +210,7 @@ Both stores get the same build number, the run's creation time in unix minutes Ã
 | *[Mobile] Release* (`mobile-release.yml`) | the rc tag | Tags the rc's commit `adena-wallet/mobile-vX.Y.Z` and creates the GitHub release |
 | *[Mobile] Publish* (`mobile-publish.yml`) | the release tag | Submits the rc's builds to the App Store and Google Play |
 
-Nothing is rebuilt after the rc: Publish submits the builds in `mobile-build.json`, and `scripts/check-rc-build.mjs` checks that record against the rc's workflow run first. Release and Publish use the same allow-list as the uploads, and Publish also needs the `mobile-release` approval; the run's summary shows the build numbers to approve.
+Nothing is rebuilt after the rc: Publish submits the builds in `mobile-build.json`, and `scripts/check-rc-build.mjs` checks that record against the rc's workflow run first. Release and Publish use the same allow-list as the uploads, and Publish also needs the `mobile-release` approval; the run's summary shows the build numbers to approve. Right before each submission `scripts/check-latest-release.sh` checks that the tag is still the newest release, so an old run approved or re-run late submits nothing.
 
 Publish holds the release by default (`manual`): the App Store version waits for *Release this version* after approval, and Play gets a production draft that must be sent for review from the Play Console. `automatic` lets both go live once approved, on Play to all users; use `manual` for the first release, since Play accepts only a draft from an app that has never been published. `whats_new` is set for every language of the App Store listing; Apple needs it from the second release on. Play release notes are written in the Play Console.
 
