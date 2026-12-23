@@ -88,11 +88,12 @@ export const useAiResume = (account: AiAccount | null): AiResume | null => {
 
   if (!working && seenRef.current !== threadId) return null;
   const request = [...messages].reverse().find(({ kind }) => kind === 'user');
+  const unfinished = error !== null || incomplete;
+  const finished = unfinished ? 'Not finished' : 'Answer ready';
   return {
     threadId,
-    state: working
-      ? notStopped === threadId ? 'Couldn’t stop' : 'Working'
-      : error !== null || incomplete ? 'Not finished' : 'Answer ready',
+    // Also said once the chat gave up on the answer: cancelling mostly fails for the same reason.
+    state: notStopped === threadId && (working || unfinished) ? 'Couldn’t stop' : working ? 'Working' : finished,
     request: request?.kind === 'user' ? request.text : 'Your last request',
     dismiss,
   };
