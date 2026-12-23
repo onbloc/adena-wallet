@@ -362,6 +362,66 @@ describe('CreatePasswordScreen', () => {
     }
   });
 
+  // Android can destroy the activity while the JS context keeps running.
+  describe('when the screen unmounts before onboarding ends', () => {
+    beforeEach(() => {
+      walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
+      walletService.lock.mockImplementation(() => {
+        walletService.getStatus.mockResolvedValue(SessionStatus.LOCKED);
+      });
+    });
+
+    afterEach(() => walletService.lock.mockReset());
+
+    const expectLocked = async (): Promise<void> => {
+      await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED));
+      expect(walletService.lock).toHaveBeenCalled();
+      expect(useOnboardingStore.getState().mnemonic).toBeNull();
+    };
+
+    it('locks the new wallet from the backup confirmation', async () => {
+      useOnboardingStore.setState({ backupPassword: 'violet orbit lantern 42' });
+      cloudBackupService.createBackup.mockResolvedValue({ kind: 'backedUp' });
+      await fillAndSubmit();
+      expect(await screen.findByText('Backed up to iCloud')).toBeTruthy();
+
+      await screen.unmount();
+      await expectLocked();
+    });
+
+    it.each([
+      ['confirmed', { kind: 'backedUp' }],
+      ['not confirmed', { kind: 'none' }],
+    ])('locks the new wallet once a pending backup ends %s', async (_case, result) => {
+      let finish: () => void = () => undefined;
+
+      useOnboardingStore.setState({ backupPassword: 'violet orbit lantern 42' });
+      cloudBackupService.createBackup.mockImplementation(() => new Promise((resolve) => {
+        finish = () => resolve(result);
+      }));
+      await renderScreen();
+      await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
+      await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('password-submit'));
+      });
+      await waitFor(() => expect(cloudBackupService.createBackup).toHaveBeenCalled());
+
+      await screen.unmount();
+      // The backup still reads the keyring, so nothing locks before it ends.
+      expect(walletService.lock).not.toHaveBeenCalled();
+      await act(async () => finish());
+      await expectLocked();
+    });
+
+    it('does nothing when no wallet is being created', async () => {
+      await renderScreen();
+      await screen.unmount();
+      expect(walletService.lock).not.toHaveBeenCalled();
+      expect(useSessionStore.getState().status).toBe(SessionStatus.EMPTY);
+    });
+  });
+
   it('stops waiting for a cloud backup that does not finish in time', async () => {
     jest.useFakeTimers();
 

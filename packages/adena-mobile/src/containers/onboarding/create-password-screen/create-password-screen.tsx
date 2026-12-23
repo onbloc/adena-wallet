@@ -1,6 +1,6 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useEffect, useRef, useState } from 'react';
+import React, { ReactElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { BackupCompletePage, CreatePasswordPage, PasswordStrengthView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
@@ -56,6 +56,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   // Set once the wallet exists and its cloud backup was confirmed; onboarding ends from that screen.
   const [backedUpTo, setBackedUpTo] = useState<string | null>(null);
   const finishingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   // Follows the full policy (length too), so a label never shows for a password submit would reject.
   const strength: PasswordStrengthView | undefined = password && !findPasswordIssue(password)
@@ -75,6 +76,11 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
 
     finishingRef.current = true;
 
+    // The app root is gone (Android destroyed the activity), so the new wallet must not stay open.
+    if (!mountedRef.current) {
+      walletService.lock();
+    }
+
     if (!(await finishOnboarding(navigation))) {
       finishingRef.current = false;
       submittingRef.current = false;
@@ -87,6 +93,19 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   useEffect(() => {
     latestRef.current = { leave, backedUpTo };
   });
+
+  // The timer below ends with the screen, so an unmount on the backup confirmation finishes onboarding here.
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+
+    return (): void => {
+      mountedRef.current = false;
+
+      if (latestRef.current.backedUpTo) {
+        void latestRef.current.leave();
+      }
+    };
+  }, []);
 
   // Leaving mid-submit would let the stale phrase still create the wallet behind the user's back.
   // On the backup confirmation, back finishes onboarding instead.
@@ -255,7 +274,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         );
       }
 
-      if (backup === 'confirmed') {
+      if (backup === 'confirmed' && mountedRef.current) {
         setBackedUpTo(provider);
         return;
       }
