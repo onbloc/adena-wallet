@@ -56,7 +56,8 @@ not implement.
 A successful tool result is a proposal when its own `artifact.kind` is
 `unsigned_transaction`, whatever the tool is called. Fields nested below the artifact, the
 tool's `content` and answer text are never read as one. The tool name only selects the label
-in `proposal.kind`; an unknown tool is a `transaction`. All proposals become the same
+in `proposal.kind`; an unknown tool is a `transaction`
+with `knownTool: false`. All proposals become the same
 `TransactionRequest`. `request.storageDeposit` is an estimate to show, never a limit to sign.
 
 The artifact carries an integer `schema_version`; without one it is version 1, the only
