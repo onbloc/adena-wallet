@@ -550,6 +550,83 @@ describe('AI mode', () => {
     expect(screen.queryByText('smart contract')).toBeNull();
   });
 
+  it('keeps a chat whose run is refused with 404', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    // The service also answers 404 when its assistant or graph is missing.
+    replies['POST /threads/t1/runs/stream'] = json({}, 404);
+    await ask('And Gno.land?');
+    expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+    expect(screen.queryByRole('button', { name: 'Start a new chat' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload chat' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox')).toHaveValue('And Gno.land?');
+    expect(screen.getByText('smart contract')).toBeInTheDocument();
+    const lastChats = [...areas.local].filter(([name]) => name.startsWith('ADENA_AI_LAST_CHAT:'));
+    expect(lastChats.map(([, threadId]) => threadId)).toEqual(['t1']);
+  });
+
+  it('does not call a chat deleted when only its answer stream is gone', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    replies['POST /threads/t1/runs/stream'] = stream(STARTED);
+    replies['GET /threads/t1/runs/run-1/stream'] = json({}, 404);
+    replies['GET /threads/t1/runs'] = json([]);
+    await ask('And Gno.land?');
+    expect(await screen.findByRole('alert')).toHaveTextContent('may have been sent');
+    expect(screen.queryByRole('button', { name: 'Start a new chat' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload chat' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['typed on', 'And Gno.land? Briefly', 'And Gno.land?\n\nAnd Gno.land? Briefly', false],
+    ['recalled with arrow up and edited', ' Briefly', 'And Gno.land? Briefly', true],
+  ])('keeps a refused message beside a draft %s', async (_name, typed, expected, recall) => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    let refuse = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (refuse = resolve));
+    replies['POST /threads/t1/runs/stream'] = async (init) => {
+      await waiting;
+      return json({}, 429)(init);
+    };
+    await ask('And Gno.land?');
+    const input = screen.getByRole('textbox');
+    if (recall) {
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      expect(input).toHaveValue('And Gno.land?');
+      fireEvent.change(input, { target: { value: `And Gno.land?${typed}` } });
+    }
+    else {
+      fireEvent.change(input, { target: { value: typed } });
+    }
+    await act(async () => refuse());
+    await screen.findByRole('alert');
+    expect(input).toHaveValue(expected);
+  });
+
+  it('keeps a refused message when the recalled draft was cleared and typed again', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    let refuse = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (refuse = resolve));
+    replies['POST /threads/t1/runs/stream'] = async (init) => {
+      await waiting;
+      return json({}, 429)(init);
+    };
+    await ask('And Gno.land?');
+    const input = screen.getByRole('textbox');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.change(input, { target: { value: 'And Gno.land? Briefly' } });
+    await act(async () => refuse());
+    await screen.findByRole('alert');
+    expect(input).toHaveValue('And Gno.land?\n\nAnd Gno.land? Briefly');
+  });
+
   it('continues an unfinished answer after the popup was closed', async () => {
     enable();
     replies['POST /threads/t1/runs/stream'] = stream(STARTED, new Promise(() => undefined));

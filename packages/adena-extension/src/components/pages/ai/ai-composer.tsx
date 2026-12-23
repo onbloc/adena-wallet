@@ -20,6 +20,7 @@ export interface AiComposerProps {
   onStop?: () => void;
   /** Arrow up puts this into an empty input. */
   lastRequest?: string;
+  onRecall?: (text: string) => void;
   /** Changing it moves the focus into the input. */
   focusKey?: number;
   /** One line until it is expanded. */
@@ -35,6 +36,7 @@ export const AiComposer = ({
   canStop = false,
   onStop,
   lastRequest,
+  onRecall,
   focusKey = 0,
   compact = false,
 }: AiComposerProps): ReactElement => {
@@ -69,6 +71,7 @@ export const AiComposer = ({
     if (event.key === 'ArrowUp' && value === '' && lastRequest) {
       event.preventDefault();
       onChange(lastRequest);
+      onRecall?.(lastRequest);
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();

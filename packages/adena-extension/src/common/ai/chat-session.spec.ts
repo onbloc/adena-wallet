@@ -400,6 +400,20 @@ describe('ChatSession', () => {
     await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
   });
 
+  it('keeps a chat that was left while a refused message was looked into', async () => {
+    const { ai, session, settled } = setup();
+    await session.open('t1');
+    let refuse = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (refuse = resolve));
+    ai.chat.send.mockImplementation(events(waiting, new AiServiceError('not_found', 'gone')));
+    session.send('more');
+    await session.open('t2');
+    refuse();
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({ threadId: 't2', unsentText: null, error: null });
+    await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBe('t2'));
+  });
+
   it('reads the chat again when the answer finished before the run was looked for', async () => {
     const { ai, session } = setup();
     ai.threads.getMessages.mockResolvedValueOnce([user]);

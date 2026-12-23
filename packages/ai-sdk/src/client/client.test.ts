@@ -378,12 +378,33 @@ describe('AI service client over HTTP', () => {
     expect(count(RUN_STREAM)).toBe(0);
   });
 
-  it('takes a run refused for a chat deleted after the check as not sent', async () => {
-    routes['GET /threads/thread-1'] = [json({ thread_id: 'thread-1' })];
+  // The service also answers 404 when its assistant or graph is missing.
+  it.each([
+    ['the chat was deleted after the check', json({}, 404), 'not_found'],
+    ['the chat is still there', json({ thread_id: 'thread-1' }), 'unavailable'],
+    ['the chat cannot be read again', json({}, 503), 'unavailable'],
+  ])('takes a run refused with 404 as not sent: %s', async (_name, recheck, kind) => {
+    routes['GET /threads/thread-1'] = [json({ thread_id: 'thread-1' }), recheck];
     routes[RUN_STREAM] = [json({}, 404)];
     await expect(collect(ai.chat.send(identity, { text: 'hi', threadId: 'thread-1' })))
-      .rejects.toMatchObject({ kind: 'not_found', runMayExist: false });
+      .rejects.toMatchObject({ kind, runMayExist: false });
     expect(count(RUN_STREAM)).toBe(1);
+    expect(count('GET /threads/thread-1')).toBe(2);
+  });
+
+  it('does not take a run refused for a new chat as the chat being gone', async () => {
+    routes[RUN_STREAM] = [json({}, 404)];
+    await expect(collect(ai.chat.send(identity, { text: 'hi' })))
+      .rejects.toMatchObject({ kind: 'unavailable', runMayExist: false });
+  });
+
+  it('stops quietly when aborted while the refused run is looked into', async () => {
+    const controller = new AbortController();
+    routes['GET /threads/thread-1'] = [json({ thread_id: 'thread-1' }), () => controller.abort()];
+    routes[RUN_STREAM] = [json({}, 404)];
+    await expect(collect(ai.chat.send(identity, { text: 'hi', threadId: 'thread-1' }, controller.signal)))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(count('GET /threads/thread-1')).toBe(2);
   });
 
   describe('progress', () => {

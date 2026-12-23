@@ -42,7 +42,7 @@ import { useNetwork } from '@hooks/use-network';
 import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import { getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
-import React, { ReactElement, useEffect, useState } from 'react';
+import React, { ReactElement, useEffect, useRef, useState } from 'react';
 import { generatePath, useNavigate, useParams } from 'react-router';
 import styled from 'styled-components';
 
@@ -78,6 +78,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { transactionHistoryService } = useAdenaContext();
   const history = useAiHistory();
   const [text, setText] = useState('');
+  // What arrow up put into the input, while the input still starts with it.
+  const recalledRef = useRef<string | null>(null);
   // Changing it moves the focus into the input.
   const [edits, setEdits] = useState(0);
   const answering = status === 'answering' || status === 'reconnecting';
@@ -86,8 +88,16 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   const onSend = (message: string): boolean => {
     const sent = session.send(message);
-    if (sent) setText('');
+    if (sent) {
+      recalledRef.current = null;
+      setText('');
+    }
     return sent;
+  };
+
+  const onChange = (value: string): void => {
+    if (recalledRef.current !== null && !value.startsWith(recalledRef.current)) recalledRef.current = null;
+    setText(value);
   };
 
   /** Offers the text in the input, unless something was typed there. */
@@ -177,8 +187,13 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   useEffect(() => {
     if (unsentText === null) return;
-    // Something typed meanwhile stays below it.
-    setText(current => (!current || current.startsWith(unsentText) ? current || unsentText : `${unsentText}\n\n${current}`));
+    // A draft that arrow up started already holds it; anything typed stays below it.
+    const inDraft = recalledRef.current === unsentText;
+    recalledRef.current = null;
+    setText((current) => {
+      if (!current || current === unsentText) return unsentText;
+      return inDraft ? current : `${unsentText}\n\n${current}`;
+    });
     session.clearUnsentText();
   }, [unsentText, session]);
 
@@ -205,13 +220,15 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   const onNew = (): void => {
     startOver();
+    recalledRef.current = null;
     setText('');
   };
 
   const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : requests[0] ?? 'New chat';
   const lastMessage = messages[messages.length - 1];
   const reconnecting = status === 'reconnecting';
-  const deleted = status === 'idle' && error instanceof AiServiceError && error.kind === 'not_found';
+  // An unchecked message can carry the 404 of its run while the chat is still there.
+  const deleted = status === 'idle' && !maybeSent && error instanceof AiServiceError && error.kind === 'not_found';
 
   const placeholder = answering
     ? 'Adena is working...'
@@ -240,7 +257,10 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
                   canStop={canStop}
                   focusKey={edits}
                   lastRequest={requests[requests.length - 1]}
-                  onChange={setText}
+                  onChange={onChange}
+                  onRecall={(request): void => {
+                    recalledRef.current = request;
+                  }}
                   onSend={onSend}
                   onStop={onStop}
                 />

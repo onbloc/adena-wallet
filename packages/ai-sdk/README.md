@@ -46,7 +46,9 @@ The service deletes a chat some time after it was made, and a run for a deleted 
 over in an empty thread. `send` therefore checks an existing `threadId` first and fails with
 `not_found` before anything is sent. Offer a new chat then. A thread deleted between that
 check and the run is refused by the service in the same way; a service that still creates
-missing threads starts it over instead.
+missing threads starts it over instead. The service also answers 404 to a run for a missing
+assistant or graph, so `send` asks for the thread again: while it cannot tell that the thread
+is gone, it fails with `unavailable`.
 
 `progress` events carry every step of a run and replace the ones before. Steps can go back,
 and `skipped` means that nothing was verified. An empty list ends them, so never show an

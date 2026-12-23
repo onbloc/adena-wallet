@@ -40,9 +40,10 @@ export interface RunReference {
 export interface ChatClient {
   /**
    * Sends one message and streams the answer. It is never repeated after a lost
-   * response, because an accepted run counts against the daily limit. A thread the
-   * service has deleted fails with `not_found` before anything is sent. Aborting
-   * `signal` only stops listening; call `cancel` to stop the run.
+   * response, because an accepted run counts against the daily limit. `not_found`
+   * means the service no longer has the thread; a run it refuses with 404 while the
+   * thread is still there fails with `unavailable`. Aborting `signal` only stops
+   * listening; call `cancel` to stop the run.
    */
   send(
     identity: WalletIdentity,
@@ -150,6 +151,24 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     signal?: AbortSignal,
   ): Promise<void> => {
     await session.withToken(token => http.json(`/threads/${pathSegment(threadId)}`, { token, signal }), signal);
+  };
+
+  /** The service also answers 404 for a missing assistant or graph, so ask for the thread again. */
+  const refusedRunError = async (
+    session: AuthSession,
+    threadId: string,
+    error: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown> => {
+    if (!(error instanceof AiServiceError) || error.kind !== 'not_found') return error;
+    try {
+      await assertThreadExists(session, threadId, signal);
+    }
+    catch (reason) {
+      throwIfAborted(signal);
+      if (reason instanceof AiServiceError && reason.kind === 'not_found') return error;
+    }
+    return new AiServiceError('unavailable', error.message, { status: error.status, cause: error });
   };
 
   const finishedStatus = async (
@@ -328,7 +347,9 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
           const refused = error instanceof AiServiceError && error.status !== undefined && error.status < 500;
           throw refused ? error : withRunMayExist(error);
         }
-      }, signal);
+      }, signal).catch(async (error: unknown) => {
+        throw await refusedRunError(session, threadId, error, signal);
+      });
       yield* follow(identity, session, threadId, { body }, signal);
     },
 
