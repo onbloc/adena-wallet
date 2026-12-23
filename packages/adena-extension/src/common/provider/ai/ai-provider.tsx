@@ -16,6 +16,7 @@ import { aiErrorText } from '@common/ai/ai-error-text';
 import { aiLastChatStore } from '@common/ai/ai-last-chat';
 import { assertLoginContent, DeviceLoginRequiredError, findSigningAccount } from '@common/ai/ai-login';
 import {
+  addAiConsent,
   AiSettings,
   DEFAULT_AI_SETTINGS,
   getAiSettings,
@@ -75,7 +76,9 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const [deviceWaiting, setDeviceWaiting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const { labsEnabled, aiMode } = settings ?? DEFAULT_AI_SETTINGS;
+  const { labsEnabled, aiMode, consents } = settings ?? DEFAULT_AI_SETTINGS;
+  const consented = !!currentFundingAddress && consents.includes(currentFundingAddress);
+  const hasConsents = consents.length > 0;
 
   useEffect(() => {
     let mounted = true;
@@ -94,7 +97,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
 
   // Consent withdrawn in Firefox's add-on settings turns the beta off.
   useEffect(() => {
-    if (!labsEnabled) return;
+    // Before the first consent Firefox has not been asked either.
+    if (!hasConsents) return;
     const check = (): void => {
       hasDataConsent()
         .then(async (granted) => {
@@ -107,7 +111,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     };
     check();
     return watchDataConsentRemoved(check);
-  }, [labsEnabled, queryClient]);
+  }, [hasConsents, queryClient]);
 
   useEffect(() => {
     let changed = false;
@@ -189,7 +193,10 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const unsupportedReason = aiUnsupportedReason(currentAccount);
   const chainId = currentNetwork.chainId;
   const isSupportedNetwork = AI_CHAIN_IDS.includes(chainId);
-  const usable = isSupportedNetwork && !unsupportedReason;
+  const inAiMode = aiMode && !unsupportedReason;
+  // Whether this account agreed is not known until its address is.
+  const resolving = inAiMode && currentAccount !== null && !currentFundingAddress;
+  const usable = isSupportedNetwork && !unsupportedReason && consented;
 
   const account = useMemo<AiAccount | null>(() => {
     if (!ai || locked !== false || !usable || !currentAccount || !currentAddress || !currentFundingAddress) return null;
@@ -265,6 +272,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     setSettings(await getAiSettings());
   }, []);
 
+  const giveConsent = useCallback(async (): Promise<void> => {
+    if (!currentFundingAddress) return;
+    await addAiConsent(currentFundingAddress);
+    setSettings(await getAiSettings());
+  }, [currentFundingAddress]);
+
   const login: AiLoginState = !usesDevice || hasToken
     ? 'ready'
     : deviceWaiting
@@ -275,9 +288,10 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
 
   const value = useMemo<AiContextProps>(() => ({
     available: true,
-    loaded: settings !== null && locked !== null,
+    loaded: settings !== null && locked !== null && !resolving,
     labsEnabled,
-    active: labsEnabled && aiMode && !unsupportedReason,
+    active: inAiMode && (consented || resolving),
+    consentRequired: inAiMode && !consented && !resolving,
     unsupportedReason,
     isSupportedNetwork,
     account,
@@ -285,8 +299,9 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     loginError,
     setLabsEnabled,
     setMode,
+    giveConsent,
     connectDevice,
-  }), [settings, locked, labsEnabled, aiMode, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, connectDevice]);
+  }), [settings, locked, labsEnabled, inAiMode, resolving, consented, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, giveConsent, connectDevice]);
 
   return <AiContext value={value}>{children}</AiContext>;
 };

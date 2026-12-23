@@ -3,17 +3,19 @@ import { aiErrorText } from '@common/ai/ai-error-text';
 import { groupThreadsByDay } from '@common/ai/group-threads';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
-import { AiIconButton, AiLayout, AiPageHeader } from '@components/pages/ai/ai-layout';
+import { AiIcon } from '@components/pages/ai/ai-icons';
+import { AiIconButton, AiLabel, AiLayout, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { useAi } from '@hooks/ai/use-ai';
+import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useNetwork } from '@hooks/use-network';
 import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { RoutePath } from '@types';
 import React, { ReactElement, useMemo, useState } from 'react';
 import { generatePath, useNavigate } from 'react-router';
@@ -47,13 +49,7 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
     staleTime: 0,
     retry: false,
   });
-  const limits = useQuery({
-    queryKey: ['ai', key, 'limits'],
-    queryFn: ({ signal }) => ai.getRunLimits(identity, signal),
-    enabled: login === 'ready',
-    staleTime: 0,
-    retry: false,
-  });
+  const limits = useAiRunLimits(account);
 
   const groups = useMemo(() => {
     // Offsets move when a chat is added, so a page can repeat a thread.
@@ -94,80 +90,83 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
       footer={(
         <FullHistoryButton type='button' onClick={(): void => navigate(RoutePath.History)}>
           Open full history in Wallet
+          <AiIcon name='right' size={14} />
         </FullHistoryButton>
       )}
     >
       <AiLoginGate>
-        {limits.data && <AiRunLimits limits={limits.data} />}
-        {threads.error && (
-          <AiNotice
-            tone='error'
-            text={aiErrorText(threads.error)}
-            action={{
-              text: 'Try again',
-              onClick: (): void => {
-                threads.refetch().catch(console.warn);
-              },
-            }}
-          />
-        )}
-        {deleteError && <AiNotice tone='error' text={deleteError} />}
-        {threads.isPending && <Hint role='status'>Loading chats...</Hint>}
-        {threads.data && groups.length === 0 && <Hint>No chats yet.</Hint>}
-        {groups.map(group => (
-          <Group key={group.title}>
-            <GroupTitle>{group.title}</GroupTitle>
-            {group.threads.map(thread => (
-              <ThreadRow key={thread.id}>
-                {confirming === thread.id
-                  ? (
-                      <Confirm>
-                        <span>Delete this chat?</span>
-                        <button type='button' disabled={deleting} onClick={(): void => setConfirming(null)}>
-                          Cancel
-                        </button>
-                        <button
-                          type='button'
-                          className='danger'
-                          disabled={deleting}
-                          onClick={(): void => {
-                            onDelete(thread).catch(console.warn);
-                          }}
-                        >
-                          Delete
-                        </button>
-                      </Confirm>
-                    )
-                  : (
-                      <>
-                        <AiRow
-                          icon='chat'
-                          title={thread.title || 'Untitled chat'}
-                          description={thread.isRunning ? 'Answering...' : undefined}
-                          onClick={(): void => openChat(thread.id)}
-                        />
-                        <AiIconButton
-                          icon='trash'
-                          label='Delete chat'
-                          onClick={(): void => setConfirming(thread.id)}
-                        />
-                      </>
-                    )}
-              </ThreadRow>
-            ))}
-          </Group>
-        ))}
-        {threads.hasNextPage && (
-          <MoreButton
-            type='button'
-            disabled={threads.isFetchingNextPage}
-            onClick={(): void => {
-              threads.fetchNextPage().catch(console.warn);
-            }}
-          >
-            {threads.isFetchingNextPage ? 'Loading...' : 'Show more'}
-          </MoreButton>
-        )}
+        <Stack>
+          {limits && <AiRunLimits limits={limits} />}
+          {threads.error && (
+            <AiNotice
+              tone='error'
+              text={aiErrorText(threads.error)}
+              action={{
+                text: 'Try again',
+                onClick: (): void => {
+                  threads.refetch().catch(console.warn);
+                },
+              }}
+            />
+          )}
+          {deleteError && <AiNotice tone='error' text={deleteError} />}
+          {threads.isPending && <Hint role='status'>Loading chats...</Hint>}
+          {threads.data && groups.length === 0 && <Hint>No chats yet.</Hint>}
+          {groups.map(group => (
+            <Group key={group.title}>
+              <AiLabel as='h2'>{group.title}</AiLabel>
+              {group.threads.map(thread => (
+                <ThreadRow key={thread.id}>
+                  {confirming === thread.id
+                    ? (
+                        <Confirm>
+                          <span>Delete this chat?</span>
+                          <button type='button' disabled={deleting} onClick={(): void => setConfirming(null)}>
+                            Cancel
+                          </button>
+                          <button
+                            type='button'
+                            className='danger'
+                            disabled={deleting}
+                            onClick={(): void => {
+                              onDelete(thread).catch(console.warn);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </Confirm>
+                      )
+                    : (
+                        <>
+                          <AiRow
+                            icon='chat'
+                            title={thread.title || 'Untitled chat'}
+                            description={thread.isRunning ? 'Answering...' : undefined}
+                            onClick={(): void => openChat(thread.id)}
+                          />
+                          <AiIconButton
+                            icon='trash'
+                            label='Delete chat'
+                            onClick={(): void => setConfirming(thread.id)}
+                          />
+                        </>
+                      )}
+                </ThreadRow>
+              ))}
+            </Group>
+          ))}
+          {threads.hasNextPage && (
+            <MoreButton
+              type='button'
+              disabled={threads.isFetchingNextPage}
+              onClick={(): void => {
+                threads.fetchNextPage().catch(console.warn);
+              }}
+            >
+              {threads.isFetchingNextPage ? 'Loading...' : 'Show more'}
+            </MoreButton>
+          )}
+        </Stack>
       </AiLoginGate>
     </AiLayout>
   );
@@ -180,16 +179,19 @@ const Hint = styled.p`
   color: ${getTheme('neutral', '_3')};
 `;
 
-const Group = styled.section`
+const Stack = styled.div`
   ${mixins.flex({ align: 'stretch' })};
-  gap: 8px;
-  margin-top: 14px;
+  gap: 6px;
 `;
 
-const GroupTitle = styled.h2`
-  ${fonts.captionReg};
-  text-transform: uppercase;
-  color: ${getTheme('neutral', '_3')};
+const Group = styled.section`
+  ${mixins.flex({ align: 'stretch' })};
+  gap: 6px;
+
+  h2 {
+    margin-top: 6px;
+    padding: 0 2px;
+  }
 `;
 
 const ThreadRow = styled.div`
@@ -202,7 +204,7 @@ const Confirm = styled.div`
   ${fonts.body3Bold};
   flex: 1;
   gap: 12px;
-  height: 48px;
+  height: 46px;
   padding: 0 12px;
   border-radius: 12px;
   background-color: ${getTheme('neutral', '_9')};
@@ -221,11 +223,14 @@ const Confirm = styled.div`
 `;
 
 const FullHistoryButton = styled.button`
-  ${fonts.body2Bold};
+  ${mixins.flex({ direction: 'row' })};
   width: 100%;
   height: 40px;
-  border: 1px solid ${getTheme('neutral', '_7')};
-  border-radius: 12px;
+  gap: 6px;
+  border: 1px solid ${getTheme('neutral', 'b')};
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 600;
 
   &:hover {
     background-color: ${getTheme('neutral', '_7')};
@@ -233,6 +238,5 @@ const FullHistoryButton = styled.button`
 `;
 
 const MoreButton = styled(FullHistoryButton)`
-  margin-top: 14px;
   border: none;
 `;

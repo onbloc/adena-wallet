@@ -1,23 +1,31 @@
 import React, { ReactElement } from 'react';
 
 const PATHS = {
-  sparkle: 'M8 1.5C8.5 6 10 7.5 14.5 8C10 8.5 8.5 10 8 14.5C7.5 10 6 8.5 1.5 8C6 7.5 7.5 6 8 1.5Z',
-  wallet: 'M2 4.5H13V13H2V4.5ZM2 4.5L11 2.5V4.5M10 8.75H13',
-  history: 'M2.5 8A5.5 5.5 0 1 0 4.2 4M2.5 2.5V5H5M8 5V8L10 9.5',
-  arrowUp: 'M8 13V3M4 7L8 3L12 7',
-  stop: 'M5 5H11V11H5Z',
-  plus: 'M8 3V13M3 8H13',
-  back: 'M10 3L5 8L10 13',
-  right: 'M6 3L11 8L6 13',
-  down: 'M3 6L8 11L13 6',
-  up: 'M3 10L8 5L13 10',
-  expand: 'M9.5 2.5H13.5V6.5M13.5 2.5L9.5 6.5M6.5 13.5H2.5V9.5M2.5 13.5L6.5 9.5',
-  trash: 'M3 4.5H13M6 4.5V3H10V4.5M4.5 4.5L5 13H11L11.5 4.5',
-  send: 'M14 2L7 9M14 2L9.5 14L7 9L2 6.5L14 2Z',
-  swap: 'M2.5 5.5H13M10.5 3L13 5.5L10.5 8M13.5 10.5H3M5.5 8L3 10.5L5.5 13',
-  chart: 'M2 11L6 7L9 9.5L14 4M10.5 4H14V7.5',
-  deposit: 'M12.5 3.5L4 12M4 6V12H10',
-  chat: 'M2.5 3H13.5V11H7L4 13.5V11H2.5V3Z',
+  sparkle: 'M12 3l1.9 5.6a2 2 0 0 0 1.3 1.3L21 12l-5.8 2.1a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.6a2 2 0 0 0-1.3-1.3L3 12l5.8-2.1a2 2 0 0 0 1.3-1.3L12 3z',
+  wallet: 'M4 7a2 2 0 0 1 2-2h11a1 1 0 0 1 1 1v2M4 7v10a2 2 0 0 0 2 2h13a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H6a2 2 0 0 1-2-1zM16 13.5h.01',
+  history: 'M4 12a8 8 0 1 0 2.5-5.8M4 5v4h4M12 8v4.5l3 1.8',
+  arrowUp: 'M12 19V5M6 11l6-6 6 6',
+  arrowDown: 'M12 5v14M6 13l6 6 6-6',
+  stop: 'M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z',
+  plus: 'M12 5v14M5 12h14',
+  close: 'M6 6l12 12M18 6L6 18',
+  back: 'M15 6l-6 6 6 6',
+  right: 'M9 6l6 6-6 6',
+  down: 'M6 9l6 6 6-6',
+  up: 'M6 15l6-6 6 6',
+  expand: 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
+  trash: 'M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13',
+  send: 'M4 5l16 7-16 7 3-7-3-7zM7 12h8',
+  swap: 'M4 8h14M15 5l3 3-3 3M20 16H6M9 13l-3 3 3 3',
+  chart: 'M4 17l5-5 4 3 7-8M15 7h5v5',
+  deposit: 'M12 5v14M6 13l6 6 6-6',
+  chat: 'M4 5h16v11h-9l-4 4v-4H4z',
+  copy: 'M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  globe: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3zM9 12l2 2 4-4',
+  eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  warning: 'M12 4l9 16H3l9-16zM12 10v4M12 17h.01',
 } as const;
 
 export type AiIconName = keyof typeof PATHS;
@@ -27,12 +35,12 @@ const FILLED: readonly AiIconName[] = ['sparkle', 'stop'];
 export const AiIcon = ({ name, size = 16 }: { name: AiIconName; size?: number }): ReactElement => {
   const filled = FILLED.includes(name);
   return (
-    <svg width={size} height={size} viewBox='0 0 16 16' fill='none' aria-hidden>
+    <svg width={size} height={size} viewBox='0 0 24 24' fill='none' aria-hidden>
       <path
         d={PATHS[name]}
         fill={filled ? 'currentColor' : 'none'}
         stroke={filled ? 'none' : 'currentColor'}
-        strokeWidth='1.3'
+        strokeWidth='1.9'
         strokeLinecap='round'
         strokeLinejoin='round'
       />

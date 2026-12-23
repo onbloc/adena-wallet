@@ -1,13 +1,13 @@
 import mixins from '@styles/mixins';
-import { fonts, getTheme } from '@styles/theme';
-import React, { ReactElement } from 'react';
+import { getTheme } from '@styles/theme';
+import React, { ReactElement, ReactNode } from 'react';
 import styled from 'styled-components';
 
 import { AiIcon, AiIconName } from './ai-icons';
 
 export interface AiRowProps {
   icon: AiIconName;
-  title: string;
+  title: ReactNode;
   description?: string;
   onClick: () => void;
 }
@@ -21,7 +21,7 @@ export const AiRow = ({ icon, title, description, onClick }: AiRowProps): ReactE
       <Title>{title}</Title>
       {description && <Description>{description}</Description>}
     </TextBox>
-    <AiIcon name='right' size={12} />
+    <AiIcon name='right' size={14} />
   </Row>
 );
 
@@ -30,9 +30,10 @@ const Row = styled.button`
   flex: 1;
   width: 100%;
   min-width: 0;
-  min-height: 48px;
+  height: 46px;
+  min-height: 46px;
   gap: 10px;
-  padding: 7px 12px;
+  padding: 0 10px 0 12px;
   border-radius: 12px;
   text-align: left;
   color: ${getTheme('neutral', '_4')};
@@ -53,16 +54,17 @@ const IconBox = styled.span`
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  color: ${getTheme('primary', '_4')};
-  background-color: ${getTheme('primary', '_9')};
+  color: ${getTheme('neutral', '_3')};
+  background-color: ${getTheme('neutral', '_7')};
 `;
 
 const TextBox = styled.span`
   ${mixins.flex({ align: 'stretch' })};
   flex: 1;
   min-width: 0;
+  gap: 1px;
 
-  span {
+  > span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -70,11 +72,14 @@ const TextBox = styled.span`
 `;
 
 const Title = styled.span`
-  ${fonts.body2Bold};
-  color: ${getTheme('neutral', '_1')};
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 17px;
+  color: ${getTheme('neutral', '_2')};
 `;
 
 const Description = styled.span`
-  ${fonts.captionReg};
+  font-size: 11.5px;
+  line-height: 15px;
   color: ${getTheme('neutral', '_3')};
 `;

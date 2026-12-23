@@ -27,7 +27,7 @@ export interface ChatSnapshot {
   maybeSent: boolean;
 }
 
-const EMPTY: ChatSnapshot = {
+export const EMPTY_CHAT: ChatSnapshot = {
   threadId: null,
   messages: [],
   status: 'idle',
@@ -62,7 +62,7 @@ export interface ChatSessionOptions {
  * screen or an approval keeps the answer coming; a reopened popup resumes it.
  */
 export class ChatSession {
-  private snapshot: ChatSnapshot = EMPTY;
+  private snapshot: ChatSnapshot = EMPTY_CHAT;
   private readonly listeners = new Set<() => void>();
   private readonly key: string;
   // The operation that owns the snapshot; anything older must not write to it.
@@ -94,7 +94,7 @@ export class ChatSession {
     this.controller?.abort();
     this.controller = null;
     this.runId = null;
-    this.update(EMPTY);
+    this.update(EMPTY_CHAT);
   };
 
   public clearUnsentText = (): void => this.update({ unsentText: null });
@@ -102,7 +102,7 @@ export class ChatSession {
   /** Loads a chat and follows its answer. The chat already open is left as it is unless `reload` is set. */
   public open = async (threadId: string, reload = false): Promise<void> => {
     if (this.disposed || (this.snapshot.threadId === threadId && !reload)) return;
-    const controller = this.begin({ ...EMPTY, threadId, status: 'loading' });
+    const controller = this.begin({ ...EMPTY_CHAT, threadId, status: 'loading' });
     const { ai, identity, lastChats } = this.options;
     try {
       const messages = await ai.threads.getMessages(identity, threadId, controller.signal);
@@ -164,6 +164,17 @@ export class ChatSession {
     catch (error) {
       if (this.owns(controller) && this.runId === runId) this.update({ canStop: true, error });
     }
+  };
+
+  /** Cancels the running answer and lets go of the chat; it stays in the history. */
+  public discard = async (): Promise<void> => {
+    const { threadId } = this.snapshot;
+    if (this.runId) await this.stop();
+    // Another chat may have been opened while the service answered.
+    if (this.snapshot.threadId !== threadId) return;
+    if (threadId) this.storeRun(threadId, null);
+    this.startNew();
+    await this.storing;
   };
 
   private sendMessage = async (text: string): Promise<void> => {

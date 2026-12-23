@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   sign: vi.fn(),
   signWithLedger: vi.fn(),
   openLedger: vi.fn(),
+  portfolio: { gnot: null as string | null },
   history: vi.fn(async () => ({ page: { hasNext: false, cursor: null }, transactions: [] })),
 }));
 
@@ -25,11 +26,23 @@ vi.mock('@hooks/use-context', () => ({
     transactionHistoryService: { supported: true, fetchAllTransactionHistory: mocks.history },
   }),
 }));
+vi.mock('@hooks/use-account-chain-addresses', () => ({
+  useAccountChainAddresses: (): unknown =>
+    [{ chain: { chainGroup: 'gno' }, address: (mocks.account as { address: string }).address }],
+}));
+vi.mock('@hooks/use-account-name', () => ({ useAccountName: (): unknown => ({ accountNames: {} }) }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/wallet/use-home-lifecycle', () => ({ useHomeLifecycle: vi.fn() }));
 vi.mock('@hooks/wallet/use-main-portfolio', () => ({
   useMainPortfolio: (): unknown => ({
-    balance: { currentBalances: [], errorNetworkIds: new Set(), loadingTokenKeys: new Set(), mainTokenBalance: null },
+    balance: {
+      currentBalances: mocks.portfolio.gnot === null
+        ? []
+        : [{ main: true, display: true, networkId: mocks.chainId, tokenId: 'ugnot', symbol: 'GNOT', amount: { value: mocks.portfolio.gnot, denom: 'GNOT' } }],
+      errorNetworkIds: new Set(),
+      loadingTokenKeys: new Set(),
+      mainTokenBalance: null,
+    },
     tokens: [],
     tokenPrices: {},
     portfolioValue: null,
@@ -65,7 +78,7 @@ import { WalletHome } from './wallet-home';
 const OWNER = `g1${'q'.repeat(38)}`;
 const OTHER = `g1${'p'.repeat(38)}`;
 const accountOf = (type: string, address = OWNER): object =>
-  ({ id: `${type}-${address}`, type, address, getAddress: async () => address });
+  ({ id: `${type}-${address}`, name: 'Account 1', type, address, getAddress: async () => address });
 
 const sse = (event: string, data: unknown, id: number): string =>
   `event: ${event}\ndata: ${JSON.stringify(data)}\nid: run-1_event_${id}\n\n`;
@@ -142,10 +155,13 @@ describe('AI mode', () => {
     return { ...view, update: () => view.rerender(app(queryClient, serviceUrl)) };
   };
 
-  const enable = (aiMode = true): void => {
+  const enable = (consents = [OWNER, OTHER]): void => {
     areas.local.set('ADENA_LABS_AI_ENABLED', true);
-    areas.local.set('ADENA_AI_MODE', aiMode);
+    areas.local.set('ADENA_AI_MODE', true);
+    areas.local.set('ADENA_AI_CONSENTS', consents);
   };
+  const limitsOf = (remaining: number): Reply =>
+    json({ unlimited: false, limit: 30, used: 30 - remaining, remaining, resets_at: '2026-12-24T00:00:00Z' });
 
   const ask = async (text = 'What is Gno?'): Promise<void> => {
     const input = await screen.findByRole('textbox');
@@ -159,6 +175,7 @@ describe('AI mode', () => {
     calls = [];
     mocks.account = accountOf('HD_WALLET');
     mocks.chainId = 'onyx-1';
+    mocks.portfolio.gnot = null;
     mocks.sign.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
     mocks.signWithLedger.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
     mocks.openLedger.mockReset().mockResolvedValue({ close: async () => undefined });
@@ -188,7 +205,7 @@ describe('AI mode', () => {
     expect(screen.queryByRole('button', { name: /mode/ })).toBeNull();
   });
 
-  it('turns on only after consent, then switches modes and stores the choice', async () => {
+  it('asks for consent on the first switch, then switches modes and stores the choice', async () => {
     const { container } = renderApp(RoutePath.SettingLabs);
     const toggle = await waitFor(() => {
       const element = container.querySelector('.circle')?.parentElement;
@@ -196,26 +213,96 @@ describe('AI mode', () => {
       return element as HTMLElement;
     });
     fireEvent.click(toggle);
-    expect(screen.getByText(/also reach OpenAI/)).toBeInTheDocument();
-    expect(areas.local.get('ADENA_LABS_AI_ENABLED')).toBeUndefined();
-
-    fireEvent.click(screen.getByText('Agree'));
     fireEvent.click(await screen.findByRole('button', { name: 'Switch to AI mode' }));
-    expect(await screen.findByRole('textbox')).toBeInTheDocument();
-    expect(areas.local.get('ADENA_AI_MODE')).toBe(true);
+    expect(await screen.findByText(/also reach OpenAI/)).toBeInTheDocument();
     expect(calls).toEqual([]);
+
+    fireEvent.click(screen.getByText('Not now'));
+    expect(await screen.findByText('Wallet home')).toBeInTheDocument();
+    expect(areas.local.get('ADENA_AI_MODE')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to AI mode' }));
+    fireEvent.click(await screen.findByText('Turn on AI mode'));
+    expect(await screen.findByRole('textbox')).toBeInTheDocument();
+    expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([OWNER]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Switch to wallet mode' }));
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     expect(areas.local.get('ADENA_AI_MODE')).toBe(false);
   });
 
-  it('opens in the stored mode without calling the service or signing', async () => {
-    enable();
-    renderApp();
-    expect(await screen.findByRole('textbox')).toBeInTheDocument();
+  it('calls and signs nothing for an account that has not agreed', async () => {
+    enable([OWNER]);
+    const { update } = renderApp();
+    await screen.findByRole('textbox');
+    await waitFor(() => expect(count('GET /me/run-limits')).toBe(1));
+    calls = [];
+    mocks.sign.mockClear();
+
+    mocks.account = accountOf('HD_WALLET', OTHER);
+    update();
+    expect(await screen.findByText('Turn on AI mode')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
     expect(calls).toEqual([]);
     expect(mocks.sign).not.toHaveBeenCalled();
+  });
+
+  it('leads an AI screen of an account that has not agreed to the consent', async () => {
+    enable([]);
+    renderApp(RoutePath.AiHistory);
+    expect(await screen.findByText('Turn on AI mode')).toBeInTheDocument();
+    expect(calls).toEqual([]);
+  });
+
+  it('opens in the stored mode and only reads the requests left', async () => {
+    enable();
+    replies['GET /me/run-limits'] = limitsOf(4);
+    renderApp();
+    expect(await screen.findByText('4 of 30')).toBeInTheDocument();
+    expect(calls.filter(call => !call.includes('/auth/'))).toEqual(['GET /me/run-limits']);
+  });
+
+  it('offers no input once every request is used', async () => {
+    enable();
+    replies['GET /me/run-limits'] = limitsOf(0);
+    renderApp();
+    expect(await screen.findByText('0 of 30 left')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByText('Back to Wallet'));
+    expect(await screen.findByText('Wallet home')).toBeInTheDocument();
+  });
+
+  it('answers a deposit without the AI service', async () => {
+    enable();
+    mocks.portfolio.gnot = '0';
+    renderApp();
+    fireEvent.click(await screen.findByText('Deposit GNOT to get started'));
+    expect(await screen.findByText('I want to deposit GNOT')).toBeInTheDocument();
+    expect(screen.getByText(OWNER)).toBeInTheDocument();
+    expect(calls.some(call => call.includes('/threads'))).toBe(false);
+  });
+
+  it('stops with Escape and recalls the last request with arrow up', async () => {
+    enable();
+    let finish = (): void => undefined;
+    replies['POST /threads/t1/runs/stream'] = stream(STARTED, new Promise<void>(resolve => (finish = resolve)), FINISHED);
+    replies['POST /threads/t1/runs/run-1/cancel'] = json({});
+    renderApp();
+    await ask();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled());
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(count('POST /threads/t1/runs/run-1/cancel')).toBe(1));
+    await act(async () => finish());
+    await screen.findByRole('button', { name: 'Send' });
+
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'typed' } });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input).toHaveValue('typed');
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(input).toHaveValue('What is Gno?');
   });
 
   it('answers a question, once, and keeps HTML and images out', async () => {
@@ -240,10 +327,32 @@ describe('AI mode', () => {
 
     replies['GET /threads/t1/runs/run-1/stream'] = stream(STARTED, FINISHED);
     renderApp();
-    fireEvent.click(await screen.findByText('Continue your last chat'));
+    // The home follows the answer itself and stays the way to it.
     await waitFor(() => expect(count('GET /threads/t1/runs/run-1/stream')).toBe(1));
+    expect(await screen.findByText('Answer ready')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Resume'));
     expect(await screen.findByText('smart contract')).toBeInTheDocument();
     expect(count('POST /threads/t1/runs/stream')).toBe(1);
+  });
+
+  it('cancels an unfinished answer when it is dismissed', async () => {
+    enable();
+    replies['POST /threads/t1/runs/stream'] = stream(STARTED, new Promise(() => undefined));
+    replies['POST /threads/t1/runs/run-1/cancel'] = json({});
+    const { unmount } = renderApp();
+    await ask();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByText('Working')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByText('Resume')).toBeNull());
+    expect(count('POST /threads/t1/runs/run-1/cancel')).toBe(1);
+    unmount();
+
+    calls = [];
+    renderApp();
+    await waitFor(() => expect(count('GET /me/run-limits')).toBe(1));
+    expect(count('GET /threads/t1/state')).toBe(0);
   });
 
   it('keeps the text when the request limit is reached', async () => {
@@ -268,7 +377,7 @@ describe('AI mode', () => {
     await waitFor(() => expect(path).toBe(RoutePath.Wallet));
     await act(async () => finish());
     expect(screen.queryByText('smart contract')).toBeNull();
-    expect(screen.queryByText('Continue your last chat')).toBeNull();
+    expect(screen.queryByText('Resume')).toBeNull();
   });
 
   it('does not store a token when the wallet locks during sign-in', async () => {
@@ -319,6 +428,27 @@ describe('AI mode', () => {
     await act(async () => withdraw());
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     await waitFor(() => expect([...areas.session.keys()]).toEqual(['ENCRYPTED_PASSWORD']));
+    vi.unstubAllGlobals();
+  });
+
+  it('asks Firefox for its permission inside the click and stays off without it', async () => {
+    enable([]);
+    let granted: string[] = [];
+    const request = vi.fn(async () => {
+      granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+      return true;
+    }).mockResolvedValueOnce(false);
+    vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: granted }), request } });
+    renderApp();
+    const button = await screen.findByText('Turn on AI mode');
+    await act(async () => undefined);
+    fireEvent.click(button);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Firefox needs your permission');
+    expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([]);
+    fireEvent.click(button);
+    expect(await screen.findByRole('textbox')).toBeInTheDocument();
+    expect(areas.local.get('ADENA_LABS_AI_ENABLED')).toBe(true);
     vi.unstubAllGlobals();
   });
 

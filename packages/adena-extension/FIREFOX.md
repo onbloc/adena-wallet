@@ -118,7 +118,7 @@ entries to the emitted files.
   exceed the linter's JS parser size limit. This only stops the linter from reading
   those files; the extension itself runs fine.
 - `browser_specific_settings.gecko.data_collection_permissions` requires no data. Its
-  optional entries are what the AI beta sends; Labs asks for them when it is turned on.
+  optional entries are what the AI beta sends; AI mode asks for them when an account first turns it on.
 
 ## Verification performed
 
