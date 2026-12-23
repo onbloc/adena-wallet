@@ -61,7 +61,7 @@ export const useAiResume = (account: AiAccount | null): AiResume | null => {
   if (threadId === null) return null;
 
   // The last thing the AI prepared, while it can still be signed.
-  const last = [...messages].reverse().find(({ kind }) => kind !== 'assistant');
+  const last = [...messages].reverse().find(({ kind }) => kind === 'user' || kind === 'proposal');
   const proposal = !working && last?.kind === 'proposal' && last.proposal.status === 'valid' ? last.proposal.request : null;
   if (proposal && account && activities && proposal.expiresAt > Date.now()) {
     const state = activities.find(({ id }) => id === aiActivityId(account.identity, proposal.proposalId))?.state;

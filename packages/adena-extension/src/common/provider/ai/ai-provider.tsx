@@ -1,5 +1,6 @@
 import {
   AdenaAi,
+  ANSWER_CARD_KINDS,
   createAdenaAi,
   FetchLike,
   identityKey,
@@ -180,6 +181,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
           tokenStore: aiTokenStore,
           signLogin,
           handlers: { requestTransaction: requestAiTransaction },
+          cards: ANSWER_CARD_KINDS,
           fetch,
         })
       : null,

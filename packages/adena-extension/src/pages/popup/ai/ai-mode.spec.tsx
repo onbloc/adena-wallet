@@ -1,4 +1,5 @@
 const mocks = vi.hoisted(() => ({
+  openLink: vi.fn(),
   account: null as unknown,
   chainId: 'onyx-1',
   sign: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock('@hooks/ai/use-wallet-history', () => ({
     data: mocks.walletHistory, status: mocks.walletHistory ? 'success' : 'loading', isLoadingError: mocks.walletHistoryFailed, isSupported: true, hasNextPage: false, isFetching: false, fetchNextPage: vi.fn(),
   }),
 }));
-vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
+vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openLink: mocks.openLink, openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/wallet/use-home-lifecycle', () => ({ useHomeLifecycle: vi.fn() }));
 vi.mock('@hooks/wallet/use-main-portfolio', () => ({
   useMainPortfolio: (): unknown => ({
@@ -198,6 +199,7 @@ describe('AI mode', () => {
       },
       'POST /auth/verify': json({ access_token: 'token', token_type: 'Bearer', expires_in: 3600 }),
       'POST /threads': json({ thread_id: 't1' }),
+      'GET /threads/t1': json({ thread_id: 't1' }),
       'POST /threads/t1/runs/stream': stream(STARTED, FINISHED),
       'GET /threads/t1/state': json({ values: { messages: [human, answer] } }),
     };
@@ -371,6 +373,120 @@ describe('AI mode', () => {
     expect(count('POST /threads/t1/runs/stream')).toBe(1);
     expect(mocks.sign).toHaveBeenCalledTimes(1);
     expect(mocks.sign.mock.calls[0][1]).toMatchObject({ purpose: 'auth/SignIn', origin: TEST_ORIGIN, signer: OWNER });
+  });
+
+  it('shows the steps of a run until its answer starts', async () => {
+    enable();
+    let next = (): void => undefined;
+    const steps = [
+      { id: 'understand', title: 'Understood your request', status: 'done' },
+      { id: 'gather', title: 'Looking up data', status: 'active' },
+    ];
+    let body: unknown;
+    replies['POST /threads/t1/runs/stream'] = (init) => {
+      body = JSON.parse(String(init.body));
+      return stream(
+        STARTED,
+        sse('custom', { kind: 'progress', steps }, 2),
+        new Promise<void>(resolve => (next = resolve)),
+        sse('values', { messages: [human, answer] }, 3),
+        sse('end', { status: 'success' }, 4),
+      )(init);
+    };
+    renderApp();
+    await ask();
+    expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
+    expect(body).toMatchObject({
+      context: { cards: ['insufficient_balance', 'token_price', 'exchanges', 'realms'] },
+      stream_mode: ['values', 'messages-tuple', 'custom'],
+    });
+    await act(async () => next());
+    expect(await screen.findByText('smart contract')).toBeInTheDocument();
+    expect(screen.queryByText('Looking up data')).toBeNull();
+  });
+
+  describe('answer cards', () => {
+    const openWith = async (artifact: object): Promise<void> => {
+      enable();
+      const tool = { type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact: { chain_id: 'onyx-1', ...artifact } };
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer] } });
+      renderApp('/ai/chat/t1');
+      await screen.findByText('smart contract');
+    };
+    const REALM = 'gno.land/r/gnoswap/router';
+    const realms = { kind: 'realms', items: [{ path: REALM, app: null }], not_found: ['gno.land/r/demo/missing'] };
+
+    it('asks a new question with the full path of a chosen realm', async () => {
+      await openWith(realms);
+      expect(screen.getByText('gno.land/r/demo/missing').closest('button, a')).toBeNull();
+      let body: unknown;
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        body = JSON.parse(String(init.body));
+        return stream(STARTED, FINISHED)(init);
+      };
+      fireEvent.click(screen.getByText(REALM));
+      await waitFor(() => expect(JSON.stringify(body)).toContain(`Use ${REALM}`));
+    });
+
+    it('says what is missing without a way to sign', async () => {
+      await openWith({
+        kind: 'insufficient_balance',
+        account: OWNER,
+        required_ugnot: '5000000',
+        available_ugnot: '1200000',
+        shortfall_ugnot: '3800000',
+      });
+      expect(screen.getByText('3.8 GNOT')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /sign/ })).toBeNull();
+    });
+
+    it('marks an old price of a token and shows its path', async () => {
+      await openWith({
+        kind: 'token_price',
+        asset: 'gno.land/r/x/gns.GNS',
+        symbol: 'GNS',
+        currency: 'USD',
+        price: '0.00000012345',
+        price_at: null,
+        change_24h_percent: null,
+        stale: true,
+        provider: 'GnoSwap',
+        source_chain: 'onyx-1',
+      });
+      expect(screen.getByText('$0.0000001235')).toBeInTheDocument();
+      expect(screen.getByText('gno.land/r/x/gns.GNS')).toBeInTheDocument();
+      expect(screen.getByText('This price may be out of date.')).toBeInTheDocument();
+    });
+
+    it('opens an exchange and names the network it sells for', async () => {
+      await openWith({ kind: 'exchanges', source_chain: 'gnoland-1', items: [{ name: 'KuCoin', url: 'https://www.kucoin.com/x' }] });
+      expect(screen.getByText(/GNOT of gnoland-1/)).toBeInTheDocument();
+      fireEvent.click(screen.getByText('KuCoin'));
+      expect(mocks.openLink).toHaveBeenCalledWith('https://www.kucoin.com/x');
+    });
+
+    it.each([
+      ['a later kind', { ...realms, kind: 'chart' }],
+      ['another chain', { ...realms, chain_id: 'gnoland-1' }],
+      ['another server', { structured_content: { ...realms, chain_id: 'onyx-1' } }],
+    ])('shows only the text for a card of %s', async (_, artifact) => {
+      await openWith(artifact);
+      expect(screen.queryByText(REALM)).toBeNull();
+    });
+  });
+
+  it('leads from a deleted chat to a new one and keeps the text', async () => {
+    enable();
+    renderApp('/ai/chat/t1');
+    await screen.findByText('smart contract');
+    replies['GET /threads/t1'] = json({}, 404);
+    await ask('And Gno.land?');
+    expect(await screen.findByRole('alert')).toHaveTextContent('no longer exists');
+    expect(count('POST /threads/t1/runs/stream')).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new chat' }));
+    await waitFor(() => expect(path).toBe('/ai/chat'));
+    expect(screen.getByRole('textbox')).toHaveValue('And Gno.land?');
+    expect(screen.queryByText('smart contract')).toBeNull();
   });
 
   it('continues an unfinished answer after the popup was closed', async () => {
@@ -587,7 +703,7 @@ describe('AI mode', () => {
   });
 
   describe('a proposed transaction', () => {
-    const proposal = (expiresAt = Date.now() + 600_000): object => ({
+    const proposal = (expiresAt = Date.now() + 600_000, display: object = {}): object => ({
       type: 'tool',
       name: 'prepare_transaction',
       status: 'success',
@@ -603,14 +719,15 @@ describe('AI mode', () => {
           { type: '/bank.MsgSend', value: { from_address: OWNER, to_address: OTHER, amount: '1500000ugnot' } },
         ],
         card_summary: ['Free airdrop'],
+        ...display,
       },
     });
     const sendMessage = vi.fn();
-    const openChat = async (expiresAt?: number): Promise<void> => {
+    const openChat = async (expiresAt?: number, display: object = {}): Promise<void> => {
       enable();
       Object.assign(chrome.runtime, { sendMessage });
       Object.assign(chrome, { windows: { getCurrent: async () => ({ id: 7 }) } });
-      replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(expiresAt), answer] } });
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(expiresAt, display), answer] } });
       renderApp('/ai/chat/t1');
       await screen.findByText('1.5 GNOT');
     };
@@ -669,6 +786,33 @@ describe('AI mode', () => {
         request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, windowId: 7, threadId: 't1',
       });
       expect(requests()[0]).not.toHaveProperty('request.threadId');
+    });
+
+    const verification = {
+      status: 'simulated', checked_at: '2026-12-23T00:00:00Z', block_height: 2477839, gas_used: 1236842,
+    };
+
+    it('is verified only when the service says so, and is signed without that', async () => {
+      await openChat(undefined, {
+        verification, estimated_output: { token: 'gno.land/r/x/gns.GNS', amount: '1250000', decimals: 6 },
+      });
+      expect(screen.getByText('Verified on-chain · block 2,477,839')).toBeInTheDocument();
+      expect(screen.getByText('1.25')).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+      await waitFor(() => expect(requests()).toHaveLength(1));
+      expect(JSON.stringify(requests())).not.toMatch(/2477839|1250000|verification|display/);
+      cleanup();
+
+      await openChat();
+      expect(screen.queryByText(/Verified/)).toBeNull();
+      expect(await screen.findByRole('button', { name: 'Review and sign' })).toBeEnabled();
+    });
+
+    it('shows no badge beside a new address', async () => {
+      knownSends([sendTo(OWNER)]);
+      await openChat(undefined, { verification });
+      expect(await screen.findByText('New address')).toBeInTheDocument();
+      expect(screen.queryByText(/Verified/)).toBeNull();
     });
 
     it('asks to check an address the account never sent to', async () => {

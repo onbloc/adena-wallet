@@ -1,4 +1,10 @@
-import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
+import {
+  AiServiceError,
+  type AnswerCard,
+  type ChatMessage,
+  type ProposalDisplay,
+  type TransactionRequest,
+} from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
@@ -18,6 +24,8 @@ import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiOutOfRunsInput, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
 import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
+import { AiAnswerCard } from '@components/pages/ai/cards';
+import { NATIVE_ASSET } from '@components/pages/ai/cards/ai-token-price-card';
 import { useAi } from '@hooks/ai/use-ai';
 import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useAiHistory } from '@hooks/ai/use-ai-history';
@@ -38,6 +46,9 @@ import React, { ReactElement, useEffect, useState } from 'react';
 import { generatePath, useNavigate, useParams } from 'react-router';
 import styled from 'styled-components';
 
+const isGnotPrice = (message: ChatMessage): boolean =>
+  message.kind === 'card' && message.card.kind === 'token_price' && message.card.asset === NATIVE_ASSET;
+
 export const AiChat = (): ReactElement => (
   <AiAccountRoute>{account => <AiChatView account={account} />}</AiAccountRoute>
 );
@@ -50,8 +61,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { currentNetwork } = useNetwork();
   const { login } = useAi();
   const limits = useAiRunLimits(account);
-  const { threadId, messages, status, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
-  const { openScannerLink } = useLink();
+  const { threadId, messages, status, progress, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
+  const { openLink, openScannerLink } = useLink();
   const activities = useAiActivities(identity);
   const { transactionHistoryService } = useAdenaContext();
   const history = useAiHistory();
@@ -93,7 +104,10 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     complete: transactionHistoryService.supportedApi && history.isSuccess && !history.isFetching
       && transactions.length > 0 && !history.data?.page.hasNext,
   };
-  const renderProposal = (turn: ChatMessage[]) => (request: TransactionRequest): ReactElement => {
+  const renderProposal = (turn: ChatMessage[]) => (
+    request: TransactionRequest,
+    display: ProposalDisplay,
+  ): ReactElement => {
     const question = turn.find(message => message.kind === 'user');
     const questionText = question?.kind === 'user' ? question.text : '';
     // Calls hold arguments the AI worked out, which may be out of date: ask in the user's words.
@@ -106,6 +120,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     return (
       <AiProposalCard
         request={request}
+        display={display}
         activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
         ready={activities !== undefined}
         recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
@@ -116,15 +131,24 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       />
     );
   };
-  const turns = toChatTurns(messages).map((turn, index) => (showPrice && index === 0
-    ? (
-        <React.Fragment key={index}>
-          <AiTurn messages={turn.slice(0, 1)} renderProposal={renderProposal(turn)} />
-          <GnotPriceCard onClickSwap={(): void => onAsk(SWAP_GNOT_MESSAGE)} />
-          <AiTurn messages={turn.slice(1)} renderProposal={renderProposal(turn)} />
-        </React.Fragment>
-      )
-    : <AiTurn key={index} messages={turn} renderProposal={renderProposal(turn)} />));
+  const renderCard = (card: AnswerCard): ReactElement =>
+    <AiAnswerCard card={card} chainId={identity.chainId} onAsk={onAsk} onOpenLink={openLink} />;
+  const turns = toChatTurns(messages).map((turn, index) => {
+    const part = (part: ChatMessage[]): ReactElement =>
+      <AiTurn messages={part} renderProposal={renderProposal(turn)} renderCard={renderCard} />;
+    if (!showPrice || index > 0) return <React.Fragment key={index}>{part(turn)}</React.Fragment>;
+    // The wallet shows the GNOT price itself here, so the same card of the service is only a fallback.
+    return (
+      <React.Fragment key={index}>
+        {part(turn.slice(0, 1))}
+        <GnotPriceCard
+          onClickSwap={(): void => onAsk(SWAP_GNOT_MESSAGE)}
+          fallback={part(turn.filter(isGnotPrice))}
+        />
+        {part(turn.slice(1).filter(message => !isGnotPrice(message)))}
+      </React.Fragment>
+    );
+  });
   if (deposit) turns.unshift(<DepositAnswer key='deposit' chain={deposit.chain} symbols={deposit.symbols} />);
 
   useEffect(() => {
@@ -160,15 +184,20 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [answering, canStop, session]);
 
-  const onNew = (): void => {
+  const startOver = (): void => {
     session.startNew();
-    setText('');
     navigatePath(generatePath(RoutePath.AiChat, {}), { replace: true, state: null });
+  };
+
+  const onNew = (): void => {
+    startOver();
+    setText('');
   };
 
   const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : requests[0] ?? 'New chat';
   const lastMessage = messages[messages.length - 1];
   const reconnecting = status === 'reconnecting';
+  const deleted = status === 'idle' && error instanceof AiServiceError && error.kind === 'not_found';
 
   const placeholder = answering
     ? 'Adena is working...'
@@ -206,8 +235,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       )}
     >
       {status === 'loading' && <Hint role='status'>Loading chat...</Hint>}
-      {answering && (lastMessage?.kind === 'user'
-        ? <AiWorkingCard reconnecting={reconnecting} />
+      {answering && (lastMessage?.kind === 'user' || progress.length > 0
+        ? <AiWorkingCard reconnecting={reconnecting} steps={progress} />
         : <AiWorkingLine reconnecting={reconnecting} />)}
       {incomplete && !error && <Hint>This answer is not complete.</Hint>}
       {error !== null && (
@@ -216,25 +245,31 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
           text={maybeSent
             ? 'Your message may have been sent. Reload the chat before you send it again.'
             : aiErrorText(error)}
-          action={threadId
-            ? {
-                text: 'Reload chat',
-                onClick: (): void => {
-                  session.open(threadId, true).catch(console.warn);
-                },
-              }
-            : undefined}
+          action={deleted
+            // Unsent text stays in the input.
+            ? { text: 'Start a new chat', onClick: startOver }
+            : threadId
+              ? {
+                  text: 'Reload chat',
+                  onClick: (): void => {
+                    session.open(threadId, true).catch(console.warn);
+                  },
+                }
+              : undefined}
         />
       )}
     </AiThread>
   );
 };
 
-const GnotPriceCard = ({ onClickSwap }: { onClickSwap: () => void }): ReactElement | null => {
+const GnotPriceCard = ({ onClickSwap, fallback }: {
+  onClickSwap: () => void;
+  fallback: ReactElement;
+}): ReactElement => {
   const { navigate } = useAppNavigate();
   const { openScannerLink } = useLink();
   const { token, price, balance, worth } = useGnotQuote(useMainPortfolio());
-  if (!token || !price) return null;
+  if (!token || !price) return fallback;
   return (
     <AiPriceCard
       price={price.usd}

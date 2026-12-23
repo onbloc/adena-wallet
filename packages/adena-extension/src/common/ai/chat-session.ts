@@ -4,6 +4,7 @@ import {
   type ChatEvent,
   type ChatMessage,
   identityKey,
+  type ProgressStep,
   type RunReference,
   type WalletIdentity,
 } from '@adena-wallet/ai-sdk';
@@ -16,6 +17,8 @@ export interface ChatSnapshot {
   threadId: string | null;
   messages: ChatMessage[];
   status: ChatStatus;
+  /** The steps of the running answer; empty unless the service sends them. */
+  progress: ProgressStep[];
   /** The run can be stopped once the service has confirmed it. */
   canStop: boolean;
   error: unknown;
@@ -31,6 +34,7 @@ export const EMPTY_CHAT: ChatSnapshot = {
   threadId: null,
   messages: [],
   status: 'idle',
+  progress: [],
   canStop: false,
   error: null,
   incomplete: false,
@@ -44,8 +48,9 @@ const RUNNING_CHECK_MS = 3_000;
 const MAX_RUNNING_CHECKS = 200;
 const RUNNING_LIST_SIZE = 50;
 
+// A card comes beside an answer, so a chat that ends with one still waits for its text.
 const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
-  messages[messages.length - 1]?.kind === 'user';
+  [...messages].reverse().find(({ kind }) => kind !== 'card')?.kind === 'user';
 
 export interface ChatSessionOptions {
   ai: Pick<AdenaAi, 'chat' | 'threads'>;
@@ -199,6 +204,7 @@ export class ChatSession {
       ...this.snapshot,
       messages: [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }],
       status: 'answering',
+      progress: [],
       canStop: false,
       error: null,
       incomplete: false,
@@ -215,6 +221,8 @@ export class ChatSession {
       if (!this.owns(controller)) return;
       if (!(error instanceof AiServiceError) || !error.runMayExist) {
         this.update({ messages: previous, unsentText: text });
+        // The service deletes chats after a while.
+        if (threadId && error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
         this.fail(error);
         return;
       }
@@ -287,6 +295,11 @@ export class ChatSession {
           break;
         case 'messages':
           this.update({ messages: event.messages, status: 'answering' });
+          break;
+        case 'progress':
+          this.update(event.steps.length > 0
+            ? { progress: event.steps, status: 'answering' }
+            : { progress: [] });
           break;
         case 'reconnecting':
           this.update({ status: 'reconnecting' });
@@ -362,6 +375,10 @@ export class ChatSession {
   private update = (patch: Partial<ChatSnapshot>): void => {
     if (this.disposed) return;
     this.snapshot = { ...this.snapshot, ...patch };
+    // However a run ends, its steps go with it.
+    if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
+      this.snapshot = { ...this.snapshot, progress: [] };
+    }
     this.listeners.forEach(listener => listener());
   };
 }

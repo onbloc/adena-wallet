@@ -30,8 +30,9 @@ vi.mock('@hooks/use-current-account', () => ({
 }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/use-network', () => ({ useNetwork: (): unknown => ({ currentNetwork: mocks.network }) }));
+const feeCheck = vi.hoisted(() => ({ short: false }));
 vi.mock('@hooks/wallet/use-fee-sufficiency', () => ({
-  useFeeSufficiency: (): unknown => ({ isErrorNetworkFee: false, isErrorStorageDeposit: false, simulateFeeShortfall: false }),
+  useFeeSufficiency: (): unknown => ({ isErrorNetworkFee: feeCheck.short, isErrorStorageDeposit: false, simulateFeeShortfall: false }),
 }));
 vi.mock('@hooks/wallet/use-fee-token-price', () => ({ useFeeTokenPrice: vi.fn() }));
 const fee = vi.hoisted(() => ({ networkFee: { amount: '1', denom: 'GNOT' }, currentGasFeeRawAmount: 1, currentGasInfo: null }));
@@ -96,6 +97,7 @@ describe('Approval of an AI proposal', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     accepted = true;
+    feeCheck.short = false;
     mocks.props = null;
     mocks.steps = [];
     mocks.network = { chainId: 'onyx-1', rpcUrl: 'https://rpc', networkId: 'onyx-1' };
@@ -163,6 +165,14 @@ describe('Approval of an AI proposal', () => {
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'failure', key: 'adena-ai-1', data: expect.objectContaining({ notSent: true }) }),
     );
+  });
+
+  it('is not signed when the balance does not cover the network fee', async () => {
+    feeCheck.short = true;
+    await show();
+    expect(mocks.props?.isErrorNetworkFee).toBe(true);
+    await confirm();
+    expect(mocks.steps).toEqual([]);
   });
 
   it('cannot be approved once it expired', async () => {
