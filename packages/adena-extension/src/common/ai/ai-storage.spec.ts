@@ -68,6 +68,21 @@ describe('AI beta storage', () => {
     expect(areas.session.has('ENCRYPTED_PASSWORD')).toBe(true);
   });
 
+  it('lets one holder of a token run at a time', async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const order: string[] = [];
+    const first = aiTokenStore.exclusive('a', async () => {
+      await held;
+      order.push('first');
+    });
+    const second = aiTokenStore.exclusive('a', async () => void order.push('second'));
+    await aiTokenStore.exclusive('b', async () => void order.push('another account'));
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(['another account', 'first', 'second']);
+  });
+
   it('reports an unlock and a lock', async () => {
     const listener = vi.fn();
     watchWalletLock(listener);

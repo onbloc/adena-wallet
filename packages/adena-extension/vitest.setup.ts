@@ -10,3 +10,17 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
     disconnect(): void {}
   };
 }
+
+// jsdom does not implement Web Locks. One queue per name is enough for a test page.
+if (!('locks' in navigator)) {
+  const queues = new Map<string, Promise<unknown>>();
+  Object.defineProperty(navigator, 'locks', {
+    value: {
+      request: (name: string, task: () => Promise<unknown>): Promise<unknown> => {
+        const next = (queues.get(name) ?? Promise.resolve()).then(task);
+        queues.set(name, next.catch(() => undefined));
+        return next;
+      },
+    },
+  });
+}
