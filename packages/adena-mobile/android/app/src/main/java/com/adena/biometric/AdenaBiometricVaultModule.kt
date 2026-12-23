@@ -6,6 +6,7 @@ import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.KeyProtection
 import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
@@ -47,6 +48,27 @@ class AdenaBiometricVaultModule(reactContext: ReactApplicationContext) :
       val iv = authorized.iv
       val ciphertext = authorized.doFinal(plaintext.toByteArray(Charsets.UTF_8))
       Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
+    }
+  }
+
+  // Importing a key asks for nothing, unlike using it: the value is encrypted before the key enters the Keystore.
+  override fun sealWithoutPrompt(alias: String, plaintext: String, promise: Promise) {
+    if (!canAuthenticate()) {
+      promise.reject(E_UNAVAILABLE, "Strong biometric authentication is not available")
+      return
+    }
+    try {
+      val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES).apply { init(KEY_SIZE_BITS) }.generateKey()
+      val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
+      val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+      keyStore().apply {
+        deleteEntry(alias)
+        setEntry(alias, KeyStore.SecretKeyEntry(key), importedKeyProtection())
+      }
+      promise.resolve(Base64.encodeToString(cipher.iv + ciphertext, Base64.NO_WRAP))
+    } catch (error: Exception) {
+      runCatching { keyStore().deleteEntry(alias) }
+      promise.reject(E_FAILED, "Could not import the biometric key", error)
     }
   }
 
@@ -136,6 +158,23 @@ class AdenaBiometricVaultModule(reactContext: ReactApplicationContext) :
     val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
     generator.init(builder.build())
     return generator.generateKey()
+  }
+
+  // Same limits as createKey.
+  private fun importedKeyProtection(): KeyProtection {
+    val builder =
+        KeyProtection.Builder(KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(true)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+    } else {
+      @Suppress("DEPRECATION")
+      builder.setUserAuthenticationValidityDurationSeconds(-1)
+    }
+    return builder.build()
   }
 
   private fun authenticate(

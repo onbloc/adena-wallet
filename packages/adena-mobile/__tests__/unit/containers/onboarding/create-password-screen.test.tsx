@@ -33,8 +33,7 @@ jest.mock('../../../../src/components/pages', () => {
 describe('CreatePasswordScreen', () => {
   const walletService = {
     createWallet: jest.fn(),
-    enableBiometricUnlock: jest.fn(),
-    enableTransactionBiometrics: jest.fn(),
+    enableAllBiometrics: jest.fn(),
     getStatus: jest.fn(),
     lock: jest.fn(),
     getBiometryKind: jest.fn(),
@@ -72,7 +71,7 @@ describe('CreatePasswordScreen', () => {
     walletService.getBiometryKind.mockResolvedValue(null);
     walletService.isBiometricUnlockEnabled.mockResolvedValue(false);
     walletService.getStatus.mockResolvedValue(SessionStatus.UNLOCKED);
-    walletService.enableTransactionBiometrics.mockResolvedValue(undefined);
+    walletService.enableAllBiometrics.mockResolvedValue({ transactionsEnabled: true });
     beforeRemove = undefined;
     useOnboardingStore.getState().clear();
     useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC });
@@ -87,7 +86,7 @@ describe('CreatePasswordScreen', () => {
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(walletService.createWallet).toHaveBeenCalledWith({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, requireBackup: true });
     expect(useOnboardingStore.getState().mnemonic).toBeNull();
-    expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+    expect(walletService.enableAllBiometrics).not.toHaveBeenCalled();
   });
 
   it('freezes both password fields while the wallet is being created', async () => {
@@ -121,21 +120,19 @@ describe('CreatePasswordScreen', () => {
     await fillAndSubmit();
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
-    expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+    expect(walletService.enableAllBiometrics).not.toHaveBeenCalled();
   });
 
   it('enables biometric app access and transactions when chosen and the device supports it', async () => {
     useOnboardingStore.setState({ enableBiometrics: true });
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
-    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
     await fillAndSubmit();
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(screen.queryByRole('switch')).toBeNull();
-    expect(walletService.enableBiometricUnlock).toHaveBeenCalledWith(TEST_PASSWORD, ENABLE_BIOMETRICS_PROMPT);
-    expect(walletService.createWallet.mock.invocationCallOrder[0]).toBeLessThan(walletService.enableBiometricUnlock.mock.invocationCallOrder[0]);
-    expect(walletService.enableTransactionBiometrics).toHaveBeenCalledWith(ENABLE_BIOMETRICS_PROMPT);
+    expect(walletService.enableAllBiometrics).toHaveBeenCalledWith(TEST_PASSWORD, ENABLE_BIOMETRICS_PROMPT);
+    expect(walletService.createWallet.mock.invocationCallOrder[0]).toBeLessThan(walletService.enableAllBiometrics.mock.invocationCallOrder[0]);
     expect(useToastStore.getState().toast).toBeNull();
   });
 
@@ -143,29 +140,24 @@ describe('CreatePasswordScreen', () => {
     useOnboardingStore.setState({ enableBiometrics: true });
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
-    walletService.enableBiometricUnlock.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Cancelled'));
+    walletService.enableAllBiometrics.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Cancelled'));
     await fillAndSubmit();
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(useOnboardingStore.getState().mnemonic).toBeNull();
     expect(walletService.lock).not.toHaveBeenCalled();
     expect(useToastStore.getState().toast?.message).toBe('Biometric unlock could not be enabled');
-    expect(walletService.enableTransactionBiometrics).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['is cancelled', new AppError(AppErrorCode.BIOMETRICS_CANCELED)],
-    ['fails', new Error('Keychain write failed')],
-  ])('keeps App access and says transactions are off when the second prompt %s', async (_case, error) => {
+  it('keeps App access and says transactions are off when only transactions could not be turned on', async () => {
     useOnboardingStore.setState({ enableBiometrics: true });
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
-    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
-    walletService.enableTransactionBiometrics.mockRejectedValue(error);
+    walletService.enableAllBiometrics.mockResolvedValue({ transactionsEnabled: false });
     await fillAndSubmit();
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
-    expect(walletService.enableBiometricUnlock).toHaveBeenCalledTimes(1);
+    expect(walletService.enableAllBiometrics).toHaveBeenCalledTimes(1);
     expect(walletService.lock).not.toHaveBeenCalled();
     expect(useToastStore.getState().toast).toMatchObject({
       tone: 'warning',
@@ -177,8 +169,7 @@ describe('CreatePasswordScreen', () => {
     useOnboardingStore.setState({ enableBiometrics: true });
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FINGERPRINT);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
-    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
-    walletService.enableTransactionBiometrics.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
+    walletService.enableAllBiometrics.mockResolvedValue({ transactionsEnabled: false });
     await fillAndSubmit();
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
@@ -192,7 +183,7 @@ describe('CreatePasswordScreen', () => {
     await fillAndSubmit();
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
-    expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+    expect(walletService.enableAllBiometrics).not.toHaveBeenCalled();
     expect(useToastStore.getState().toast?.message).toBe('Biometric unlock could not be enabled');
   });
 
@@ -260,8 +251,7 @@ describe('CreatePasswordScreen', () => {
     useOnboardingStore.setState({ enableBiometrics: true, backupPassword: 'violet orbit lantern 42' });
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
-    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
-    walletService.enableTransactionBiometrics.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
+    walletService.enableAllBiometrics.mockResolvedValue({ transactionsEnabled: false });
     arrange();
     await fillAndSubmit();
 
@@ -276,7 +266,7 @@ describe('CreatePasswordScreen', () => {
     useOnboardingStore.setState({ enableBiometrics: true, backupPassword: 'violet orbit lantern 42' });
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
-    walletService.enableBiometricUnlock.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
+    walletService.enableAllBiometrics.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
     cloudBackupService.createBackup.mockRejectedValue(new Error('offline'));
     await fillAndSubmit();
 
@@ -288,8 +278,7 @@ describe('CreatePasswordScreen', () => {
     useOnboardingStore.setState({ enableBiometrics: true, backupPassword: 'violet orbit lantern 42' });
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
-    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
-    walletService.enableTransactionBiometrics.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
+    walletService.enableAllBiometrics.mockResolvedValue({ transactionsEnabled: false });
     cloudBackupService.createBackup.mockResolvedValue({ kind: 'backedUp' });
     await fillAndSubmit();
 
@@ -417,7 +406,6 @@ describe('CreatePasswordScreen', () => {
   it('locks and leaves onboarding when the vault was written before the failure', async () => {
     walletService.createWallet.mockRejectedValue(new AppError(AppErrorCode.STORAGE_ERROR, 'Account write failed'));
     walletService.getStatus.mockResolvedValue(SessionStatus.UNLOCKED);
-    walletService.enableTransactionBiometrics.mockResolvedValue(undefined);
     await fillAndSubmit();
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED));
@@ -431,8 +419,9 @@ describe('CreatePasswordScreen', () => {
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
     // e.g. the error boundary locked the keyring while the prompt was open.
-    walletService.enableBiometricUnlock.mockImplementation(async () => {
+    walletService.enableAllBiometrics.mockImplementation(async () => {
       walletService.getStatus.mockResolvedValue(SessionStatus.LOCKED);
+      return { transactionsEnabled: true };
     });
     await fillAndSubmit();
 

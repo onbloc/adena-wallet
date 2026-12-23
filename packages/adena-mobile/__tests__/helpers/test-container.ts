@@ -39,6 +39,8 @@ export const createTestContainer = (options: {
   cloudBackupStoreOverride?: CloudBackupStore;
   relaunch?: { secureStore: MemorySecureStore; keyValueStore: MemoryKeyValueStore };
   sameRuntime?: boolean;
+  // Replaces the default (keychain-style) App access credential.
+  appAccessBiometrics?: (secureStore: MemorySecureStore) => BiometricCredentialRepository;
   // Replaces the default (keychain-style) Transactions credential, e.g. with the Android vault one.
   transactionBiometrics?: (secureStore: MemorySecureStore) => BiometricCredentialRepository;
   // A fake Bluetooth Ledger; without one Ledger accounts cannot sign.
@@ -59,6 +61,7 @@ export const createTestContainer = (options: {
     walletMutations: options.sameRuntime ? undefined : new SerialQueue(),
     pendingSettlements: options.sameRuntime ? undefined : new PendingSettlementFeed(),
     cloudBackupStore: options.cloudBackupStoreOverride ?? cloudBackupStore,
+    biometricRepository: options.appAccessBiometrics?.(secureStore),
     transactionBiometricRepository: options.transactionBiometrics?.(secureStore),
     backupCodec: createTestBackupCodec(),
     chainModules: [createGnoModule({ providerFactory: gno.factory, signedProbeProviderFactory: gno.factory, http }), createCosmosModule({ http })],

@@ -10,6 +10,7 @@ const vaultError = (code: string): Error => Object.assign(new Error(code), { cod
 
 const createVault = (): jest.Mocked<Spec> => ({
   seal: jest.fn<Promise<string>, Parameters<Spec['seal']>>(async (_alias, plaintext) => `sealed(${plaintext})`),
+  sealWithoutPrompt: jest.fn<Promise<string>, Parameters<Spec['sealWithoutPrompt']>>(async (_alias, plaintext) => `sealed(${plaintext})`),
   unseal: jest.fn<Promise<string>, Parameters<Spec['unseal']>>(async (_alias, sealed) => sealed.replace(/^sealed\((.*)\)$/, '$1')),
   isKeyValid: jest.fn<Promise<boolean>, Parameters<Spec['isKeyValid']>>(async () => true),
   deleteKey: jest.fn<Promise<void>, Parameters<Spec['deleteKey']>>(async () => undefined),
@@ -51,6 +52,22 @@ describe('AndroidBiometricCredentialRepository', () => {
     expect(vault.deleteKey).toHaveBeenCalledWith('adena.biometric-password');
     await expect(repository.readCredential({ title: 'Unlock' })).resolves.toBe('pw2');
     expect(vault.unseal).toHaveBeenLastCalledWith('adena.biometric-password.b', 'sealed(pw2)', 'Unlock', '', 'Cancel');
+  });
+
+  it('saves without a prompt in the same format, slots and errors', async () => {
+    await repository.saveCredential('old');
+    vault.seal.mockClear();
+    await repository.saveCredentialWithoutPrompt('token');
+
+    expect(vault.seal).not.toHaveBeenCalled();
+    expect(vault.sealWithoutPrompt).toHaveBeenCalledWith('adena.biometric-password.b', 'token');
+    expect(vault.deleteKey).toHaveBeenLastCalledWith('adena.biometric-password');
+    await expect(repository.readCredential({ title: 'Confirm' })).resolves.toBe('token');
+    expect(vault.unseal).toHaveBeenCalledTimes(1);
+
+    vault.sealWithoutPrompt.mockRejectedValueOnce(vaultError(BIOMETRIC_VAULT_ERROR.UNAVAILABLE));
+    expect(isAppError(await catchError(() => repository.saveCredentialWithoutPrompt('next')), 'BIOMETRICS_UNAVAILABLE')).toBe(true);
+    await expect(repository.readCredential({ title: 'Confirm' })).resolves.toBe('token');
   });
 
   it('keeps the previous credential when re-sealing is cancelled', async () => {

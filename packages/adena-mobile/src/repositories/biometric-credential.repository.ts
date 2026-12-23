@@ -9,6 +9,8 @@ export interface BiometricCredentialRepository {
   // Without a prompt: a stored credential whose key can still be used.
   hasUsableCredential(): Promise<boolean>;
   saveCredential(password: string, prompt?: SecurePrompt): Promise<void>;
+  // Only where saving prompts, and only for a value that is not secret on its own; reading it still prompts.
+  saveCredentialWithoutPrompt?(value: string): Promise<void>;
   readCredential(prompt: SecurePrompt): Promise<string | null>;
   clear(): Promise<void>;
 }

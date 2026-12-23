@@ -5,7 +5,7 @@ import { isValidMnemonic, mnemonicToSeed } from '../../../src/crypto/mnemonic';
 import { isAvatarColor } from '../../../src/domain/account';
 import { StorageKey } from '../../../src/migration/storage-keys';
 import { StorageAccountRepository } from '../../../src/repositories/account.repository';
-import { AndroidBiometricCredentialRepository, TRANSACTION_KEY_ALIASES } from '../../../src/repositories/android-biometric-credential.repository';
+import { AndroidBiometricCredentialRepository, KEY_ALIASES, TRANSACTION_KEY_ALIASES } from '../../../src/repositories/android-biometric-credential.repository';
 import { SecureBiometricCredentialRepository } from '../../../src/repositories/biometric-credential.repository';
 import { StoragePreferenceRepository } from '../../../src/repositories/preference.repository';
 import { BiometricOutcome, MemorySecureStore } from '../../../src/security/memory-secure-store';
@@ -370,6 +370,87 @@ describe('WalletService', () => {
         expect(await codeOf(() => wallet.assertTransactionBiometricsAvailable())).toBe('STORAGE_ERROR');
         expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(true);
         await expect(wallet.assertTransactionBiometricsAvailable()).resolves.toBeUndefined();
+      });
+    });
+
+    describe('turned on together with App access', () => {
+      const setupAndroid = async () => {
+        const vault = createFakeBiometricVault();
+        const env = createTestContainer({
+          appAccessBiometrics: secureStore => new AndroidBiometricCredentialRepository(secureStore, vault),
+          transactionBiometrics: secureStore => new AndroidBiometricCredentialRepository(
+            secureStore, vault, prompt, SecureKey.TRANSACTION_BIOMETRIC, TRANSACTION_KEY_ALIASES,
+          ),
+        });
+
+        await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+        return { ...env, wallet: env.container.walletService, vault };
+      };
+
+      it('asks for biometrics once on Android and still asks for each transaction', async () => {
+        const { wallet, vault } = await setupAndroid();
+
+        await expect(wallet.enableAllBiometrics(TEST_PASSWORD, prompt)).resolves.toEqual({ transactionsEnabled: true });
+        // The password itself is only ever sealed behind the prompt.
+        expect(vault.seal.mock.calls.map(([alias, value]) => [alias, value])).toEqual([[KEY_ALIASES[0], TEST_PASSWORD]]);
+        expect(vault.sealWithoutPrompt).toHaveBeenCalledTimes(1);
+        expect(vault.sealWithoutPrompt).toHaveBeenCalledWith(TRANSACTION_KEY_ALIASES[0], expect.not.stringContaining(TEST_PASSWORD));
+        expect(vault.unseal).not.toHaveBeenCalled();
+        expect(await wallet.isBiometricUnlockEnabled()).toBe(true);
+        expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+
+        await wallet.confirmTransactionBiometrics(prompt);
+        expect(vault.unseal).toHaveBeenCalledTimes(1);
+      });
+
+      it('turns on neither when the Android prompt is cancelled', async () => {
+        const { wallet, vault } = await setupAndroid();
+
+        vault.seal.mockRejectedValueOnce(Object.assign(new Error('cancel'), { code: 'E_CANCELED' }));
+        expect(await codeOf(() => wallet.enableAllBiometrics(TEST_PASSWORD, prompt))).toBe('BIOMETRICS_CANCELED');
+        expect(vault.sealWithoutPrompt).not.toHaveBeenCalled();
+        expect(await wallet.isBiometricUnlockEnabled()).toBe(false);
+        expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+      });
+
+      it('keeps App access without asking again when the prompt-free save fails', async () => {
+        const { wallet, vault, secureStore } = await setupAndroid();
+
+        vault.sealWithoutPrompt.mockRejectedValueOnce(Object.assign(new Error('import'), { code: 'E_FAILED' }));
+        await expect(wallet.enableAllBiometrics(TEST_PASSWORD, prompt)).resolves.toEqual({ transactionsEnabled: false });
+        expect(vault.seal).toHaveBeenCalledTimes(1);
+        expect(await wallet.isBiometricUnlockEnabled()).toBe(true);
+        expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+        expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(false);
+      });
+
+      it('leaves Transactions off when the wallet locks during the prompt', async () => {
+        const { wallet, vault } = await setupAndroid();
+
+        vault.seal.mockImplementationOnce(async (_alias, value) => {
+          wallet.lock();
+          return `sealed(${value})`;
+        });
+        await expect(wallet.enableAllBiometrics(TEST_PASSWORD, prompt)).resolves.toEqual({ transactionsEnabled: false });
+        expect(vault.sealWithoutPrompt).not.toHaveBeenCalled();
+        expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+      });
+
+      it('still asks when Transactions is turned on by itself', async () => {
+        const { wallet, vault } = await setupAndroid();
+
+        await wallet.enableTransactionBiometrics(prompt);
+        expect(vault.seal).toHaveBeenCalledTimes(1);
+        expect(vault.sealWithoutPrompt).not.toHaveBeenCalled();
+      });
+
+      it('keeps the read-back as the one prompt where saving does not prompt', async () => {
+        const { wallet, secureStore } = await setup();
+
+        secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+        await expect(wallet.enableAllBiometrics(TEST_PASSWORD, prompt)).resolves.toEqual({ transactionsEnabled: false });
+        expect(await wallet.isBiometricUnlockEnabled()).toBe(true);
+        expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
       });
     });
 

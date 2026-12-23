@@ -75,13 +75,20 @@ export class AndroidBiometricCredentialRepository implements BiometricCredential
     });
   }
 
-  async saveCredential(password: string, prompt: SecurePrompt = this.savePrompt): Promise<void> {
+  saveCredential(password: string, { title, subtitle, cancel }: SecurePrompt = this.savePrompt): Promise<void> {
+    return this.saveSealed((vault, alias) => vault.seal(alias, password, title, subtitle ?? '', cancel ?? 'Cancel'));
+  }
+
+  saveCredentialWithoutPrompt(value: string): Promise<void> {
+    return this.saveSealed((vault, alias) => vault.sealWithoutPrompt(alias, value));
+  }
+
+  private async saveSealed(seal: (vault: BiometricVault, alias: string) => Promise<string>): Promise<void> {
     const vault = this.requireVault();
-    const { title, subtitle, cancel } = prompt;
     const stored = await this.secureStore.getItem(this.key);
     const current = stored ? parseSealed(stored) : null;
     const slot = current?.slot === 0 ? 1 : 0;
-    const sealed = await vault.seal(this.aliases[slot], password, title, subtitle ?? '', cancel ?? 'Cancel').catch((error) => {
+    const sealed = await seal(vault, this.aliases[slot]).catch((error) => {
       throw toAppError(error);
     });
 

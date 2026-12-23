@@ -625,8 +625,32 @@ export class WalletService {
     return this.preferenceRepository.get().biometricTransactionsEnabled;
   }
 
+  // Turns on App access and Transactions behind a single prompt. Rejects when App access fails;
+  // when only Transactions fails, App access stays on.
+  async enableAllBiometrics(password: string, prompt: SecurePrompt = ENABLE_BIOMETRICS_PROMPT): Promise<{ transactionsEnabled: boolean }> {
+    const epoch = this.keyringSession.epoch;
+
+    await this.enableBiometricUnlock(password, prompt);
+
+    try {
+      // That prompt only counts for the session it was shown in.
+      this.assertNotLockedSince(epoch);
+      // Where saving App access did not prompt (iOS), the Transactions read-back is the one prompt.
+      await this.saveTransactionToken(prompt, this.biometricRepository.promptsOnSave === true);
+      return { transactionsEnabled: true };
+    }
+    catch {
+      return { transactionsEnabled: false };
+    }
+  }
+
   // Saves a random token behind biometrics and reads it back, so turning this on always passes a prompt.
-  async enableTransactionBiometrics(prompt: SecurePrompt): Promise<void> {
+  enableTransactionBiometrics(prompt: SecurePrompt): Promise<void> {
+    return this.saveTransactionToken(prompt, false);
+  }
+
+  // `justPrompted`: biometrics passed right before this, so a platform that prompts on save need not ask again.
+  private async saveTransactionToken(prompt: SecurePrompt, justPrompted: boolean): Promise<void> {
     const repository = this.requireTransactionBiometrics();
 
     if (!(await repository.getBiometryKind())) {
@@ -636,7 +660,12 @@ export class WalletService {
     const token = bytesToHex(randomBytes(TRANSACTION_TOKEN_BYTES));
 
     try {
-      await repository.saveCredential(token, prompt);
+      if (justPrompted && repository.saveCredentialWithoutPrompt) {
+        await repository.saveCredentialWithoutPrompt(token);
+      }
+      else {
+        await repository.saveCredential(token, prompt);
+      }
 
       if (!repository.promptsOnSave && (await repository.readCredential(prompt)) !== token) {
         throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is unavailable');
