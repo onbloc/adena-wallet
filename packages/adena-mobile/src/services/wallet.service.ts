@@ -636,7 +636,7 @@ export class WalletService {
       // That prompt only counts for the session it was shown in.
       this.assertNotLockedSince(epoch);
       // Where saving App access did not prompt (iOS), the Transactions read-back is the one prompt.
-      await this.saveTransactionToken(prompt, this.biometricRepository.promptsOnSave === true);
+      await this.saveTransactionToken(prompt, { justPrompted: this.biometricRepository.promptsOnSave === true, epoch });
       return { transactionsEnabled: true };
     }
     catch {
@@ -646,11 +646,12 @@ export class WalletService {
 
   // Saves a random token behind biometrics and reads it back, so turning this on always passes a prompt.
   enableTransactionBiometrics(prompt: SecurePrompt): Promise<void> {
-    return this.saveTransactionToken(prompt, false);
+    return this.saveTransactionToken(prompt);
   }
 
   // `justPrompted`: biometrics passed right before this, so a platform that prompts on save need not ask again.
-  private async saveTransactionToken(prompt: SecurePrompt, justPrompted: boolean): Promise<void> {
+  // `epoch`: the session that asked; a lock before the setting is stored leaves it off.
+  private async saveTransactionToken(prompt: SecurePrompt, { justPrompted = false, epoch }: { justPrompted?: boolean; epoch?: number } = {}): Promise<void> {
     const repository = this.requireTransactionBiometrics();
 
     if (!(await repository.getBiometryKind())) {
@@ -674,6 +675,15 @@ export class WalletService {
     catch (error) {
       await repository.clear().catch(() => undefined);
       throw error;
+    }
+
+    if (epoch !== undefined && this.keyringSession.epoch !== epoch) {
+      // A later session may have turned this on itself; its credential is not ours to drop.
+      if (!this.isTransactionBiometricsEnabled()) {
+        await repository.clear().catch(() => undefined);
+      }
+
+      this.assertNotLockedSince(epoch);
     }
 
     this.preferenceRepository.update({ biometricTransactionsEnabled: true });
