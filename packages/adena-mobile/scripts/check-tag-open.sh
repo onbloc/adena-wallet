@@ -18,7 +18,7 @@ fi
 if [ "$CHANNEL" = "rc" ]; then
   published=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.draft == false) | .tag_name')
   if grep -qxF "$TAG" <<< "$published"; then
-    echo "::error::$TAG is already built for both stores; push a new rc tag instead"
+    echo "::error::$TAG is already built for both stores; start a new rc instead"
     exit 1
   fi
 fi

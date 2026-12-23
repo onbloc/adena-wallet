@@ -89,6 +89,9 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     environment: mobile-release
+    permissions:
+      contents: read
+      actions: read # the run that asked for the tag
     outputs:
       build: ${{ steps.upload.outputs.build }}
     # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
@@ -107,6 +110,9 @@ jobs:
       - name: Check release authorization
         env:
           ACTOR: ${{ github.triggering_actor }}
+          # Set only for a pushed tag, which _mobile-tag.yml may have made.
+          RELEASE_BOT: ${{ github.event_name == 'push' && 'onbloc-release[bot]' || '' }}
+          GH_TOKEN: ${{ github.token }}
           REF: ${{ github.ref }}
           CHANNEL: ${{ inputs.channel }}
           ORG: ${{ github.repository_owner }}
@@ -200,6 +206,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: mobile-release
+    permissions:
+      contents: read
+      actions: read # the run that asked for the tag
     outputs:
       build: ${{ steps.upload.outputs.build }}
     # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
@@ -218,6 +227,9 @@ jobs:
       - name: Check release authorization
         env:
           ACTOR: ${{ github.triggering_actor }}
+          # Set only for a pushed tag, which _mobile-tag.yml may have made.
+          RELEASE_BOT: ${{ github.event_name == 'push' && 'onbloc-release[bot]' || '' }}
+          GH_TOKEN: ${{ github.token }}
           REF: ${{ github.ref }}
           CHANNEL: ${{ inputs.channel }}
           ORG: ${{ github.repository_owner }}
