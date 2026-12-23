@@ -21,15 +21,16 @@ export const useWalletStatusQuery = (): UseQueryResult<WalletStatus> => {
   });
 };
 
-export const useBiometricStatusQuery = (): UseQueryResult<BiometricStatus> => {
+export const useBiometricStatusQuery = ({ enabled = true } = {}): UseQueryResult<BiometricStatus> => {
   const { walletService } = useContainer();
 
   return useQuery({
+    enabled,
     queryKey: queryKeys.biometric(),
     queryFn: async () => {
-      const [kind, enabled] = await Promise.all([walletService.getBiometryKind(), walletService.isBiometricUnlockEnabled()]);
+      const [kind, unlockEnabled] = await Promise.all([walletService.getBiometryKind(), walletService.isBiometricUnlockEnabled()]);
 
-      return { kind, enabled };
+      return { kind, enabled: unlockEnabled };
     },
   });
 };
