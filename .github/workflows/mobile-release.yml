@@ -5,8 +5,8 @@ name: '[Mobile] Release'
 # Publish submits those same builds. Run it from the rc tag, not a branch: in the
 # Actions tab choose the tag under "Use workflow from", or
 #   gh workflow run mobile-release.yml --ref adena-wallet/mobile-v1.0.0-rc.1
-# The onbloc-release app makes the tag, so it must be on the mobile tag ruleset's
-# bypass list.
+# The onbloc-release app makes the tag, so it must be on the bypass list of the
+# mobile tag creation ruleset.
 
 on:
   workflow_dispatch:
@@ -111,7 +111,7 @@ jobs:
           TAG: ${{ steps.plan.outputs.tag }}
         run: |
           if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"; then
-            echo "::error::could not create $TAG, see GitHub's answer above. If a tag ruleset refused it, add the onbloc-release app to that ruleset's bypass list and re-run this"
+            echo "::error::could not create $TAG, see GitHub's answer above. If a tag ruleset refused it, add the onbloc-release app to the creation ruleset's bypass list and re-run this"
             exit 1
           fi
           git tag -f "$TAG" "$GITHUB_SHA"

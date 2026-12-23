@@ -219,7 +219,7 @@ Publish refuses to run while another App Store version is in review. If an App S
 Before the first release:
 
 - Fill in the store listing, screenshots, privacy and content forms in both consoles, and get production access in the Play Console. Publish does not upload them.
-- Keep the `onbloc-release` app on the bypass list of the `adena-wallet/mobile-v*` ruleset: it makes the qa, rc and release tags. Any workflow in this repository can read that app's key, so the `mobile-release` approval stays the check on what gets uploaded.
+- Keep the `onbloc-release` app on the bypass list of the tag creation ruleset only (one-time setup below): it makes the qa, rc and release tags. Any workflow in this repository can read that app's key, so the `mobile-release` approval stays the check on what gets uploaded.
 
 Secrets on the `mobile-release` environment:
 
@@ -238,7 +238,7 @@ Repository variables (optional): `PLAY_RELEASE_STATUS` (`completed` by default; 
 
 One-time setup:
 
-1. **GitHub**: the workflow checks can be edited away on another ref, so enforce them in settings too. Add a tag ruleset for `adena-wallet/mobile-v*` that limits creating, updating and deleting the tags to the `onbloc-release` app. On the `mobile-release` environment, set *Deployment branches and tags* to the tag pattern `adena-wallet/mobile-v*` only, and add required reviewers.
+1. **GitHub**: the workflow checks can be edited away on another ref, so enforce them in settings too. Add two tag rulesets for `adena-wallet/mobile-v*`: one that restricts creations, with the `onbloc-release` app as its only bypass, and one that restricts updates and deletions, with no bypass, so a tag never changes once made. In a single ruleset the bypass would let the app move and delete tags too. On the `mobile-release` environment, set *Deployment branches and tags* to the tag pattern `adena-wallet/mobile-v*` only, and add required reviewers.
 2. **App Store Connect**: create the app record for `app.adena.Adena`. Create a *Team* API key with the *Admin* role (Xcode cloud signing creates the distribution certificate and profile with it). Do the iCloud container step from *Cloud backup* above first, or signing fails.
 3. **Play Console**: create the app `app.adena`, enroll in Play App Signing, and upload the first AAB by hand (`./gradlew bundleRelease -PADENA_VERSION_CODE=1`); the API cannot create an app. Then add the Play App Signing SHA-1 to the Android OAuth client (*Cloud backup*, step 2).
 4. **Service account**: in Google Cloud, create a service account and a JSON key, enable the *Google Play Android Developer API*, then invite the account's email in Play Console → *Users and permissions* with release permissions for this app.

@@ -89,7 +89,7 @@ jobs:
           object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$TAG" -f object="$GITHUB_SHA" -f type=commit \
             -f message="Made by run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" --jq .sha)
           if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" > /dev/null; then
-            echo "::error::could not create $TAG, see GitHub's answer above. If it exists, use another label. If a tag ruleset refused it, the onbloc-release app must be on that ruleset's bypass list"
+            echo "::error::could not create $TAG, see GitHub's answer above. If it exists, use another label. If a tag ruleset refused it, the onbloc-release app must be on the creation ruleset's bypass list"
             exit 1
           fi
           echo "### Tagged $TAG" >> "$GITHUB_STEP_SUMMARY"
