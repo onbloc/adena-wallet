@@ -31,6 +31,7 @@ jobs:
           set TEMP=C:\diag
           set TMP=C:\diag
           set "ADENA_AGENT_HOME=C:\diag\agent home"
+          mkdir "%LOCALAPPDATA%\Google\Chrome\User Data"
           echo --- install 0.1.0
           0.1.0\adena-agent-host.exe install -copy -detect=false 2>&1
           echo --- start 0.1.0 same version

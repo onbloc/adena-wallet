@@ -11,6 +11,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var procGetKernelObjectSecurity = windows.NewLazySystemDLL("advapi32.dll").NewProc("GetKernelObjectSecurity")
+
 // fullAccess is FILE_ALL_ACCESS.
 const fullAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
 
@@ -271,6 +273,7 @@ func ownerOf(path string) (*windows.SID, error) {
 	return owner, nil
 }
 
+// securityOf avoids GetSecurityInfo for the reason setPrivateDACL gives.
 func securityOf(path string, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
 	handle, err := openEntry(path, windows.READ_CONTROL)
 	if err != nil {
@@ -279,12 +282,21 @@ func securityOf(path string, info windows.SECURITY_INFORMATION) (*windows.SECURI
 
 	defer windows.CloseHandle(handle) //nolint:errcheck // nothing to do if closing a query handle fails
 
-	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, info)
-	if err != nil {
-		return nil, fmt.Errorf("read security of %s: %w", path, err)
-	}
+	size := uint32(512)
 
-	return sd, nil
+	for {
+		buf := make([]byte, size)
+
+		ok, _, callErr := procGetKernelObjectSecurity.Call(uintptr(handle), uintptr(info),
+			uintptr(unsafe.Pointer(&buf[0])), uintptr(size), uintptr(unsafe.Pointer(&size)))
+		if ok != 0 {
+			return (*windows.SECURITY_DESCRIPTOR)(unsafe.Pointer(&buf[0])), nil
+		}
+
+		if !errors.Is(callErr, windows.ERROR_INSUFFICIENT_BUFFER) || int(size) <= len(buf) {
+			return nil, fmt.Errorf("read security of %s: %w", path, callErr)
+		}
+	}
 }
 
 // openEntry opens the entry itself, so links and AF_UNIX socket files, which
