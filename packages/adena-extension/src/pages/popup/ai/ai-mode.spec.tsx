@@ -414,6 +414,25 @@ describe('AI mode', () => {
     expect(screen.getByText('Resume')).toBeInTheDocument();
   });
 
+  it('says so when a chat that gave up on its answer could not be cancelled', async () => {
+    enable();
+    let drop = (): void => undefined;
+    replies['POST /threads/t1/runs/stream'] = stream(STARTED, new Promise<void>(resolve => (drop = resolve)));
+    // Nothing of the run can be reached, so the chat stops waiting and so does Dismiss.
+    replies['GET /threads/t1/runs/run-1/stream'] = json({}, 403);
+    replies['GET /threads/t1/runs'] = json({}, 403);
+    replies['POST /threads/t1/runs/run-1/cancel'] = json({}, 503);
+    renderApp();
+    await ask();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByText('Working')).toBeInTheDocument();
+    await act(async () => drop());
+    expect(await screen.findByText('Not finished', {}, { timeout: 3000 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByText('Couldn’t stop')).toBeInTheDocument();
+  });
+
   it('keeps the text when the request limit is reached', async () => {
     enable();
     replies['POST /threads/t1/runs/stream'] = json({}, 429);
