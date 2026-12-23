@@ -222,7 +222,9 @@ describe('AI mode', () => {
     expect(areas.local.get('ADENA_AI_MODE')).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'Switch to AI mode' }));
-    fireEvent.click(await screen.findByText('Turn on AI mode'));
+    const agree = await screen.findByRole('button', { name: 'Turn on AI mode' });
+    await waitFor(() => expect(agree).toBeEnabled());
+    fireEvent.click(agree);
     expect(await screen.findByRole('textbox')).toBeInTheDocument();
     expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([OWNER]);
 
@@ -460,8 +462,8 @@ describe('AI mode', () => {
     }).mockResolvedValueOnce(false);
     vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: granted }), request } });
     renderApp();
-    const button = await screen.findByText('Turn on AI mode');
-    await act(async () => undefined);
+    const button = await screen.findByRole('button', { name: 'Turn on AI mode' });
+    await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     expect(request).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('alert')).toHaveTextContent('Firefox needs your permission');
