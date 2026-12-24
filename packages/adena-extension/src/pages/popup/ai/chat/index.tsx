@@ -28,6 +28,7 @@ import { AiSavedAddresses } from '@components/pages/ai/ai-saved-addresses';
 import { AiThread } from '@components/pages/ai/ai-thread';
 import { AiTransactionResult } from '@components/pages/ai/ai-transaction-result';
 import { AiTransactionReview } from '@components/pages/ai/ai-transaction-review';
+import { AiWalletInputRequestCard } from '@components/pages/ai/ai-wallet-input-request-card';
 import { AiWalletPriceCard, useGnotPriceActions } from '@components/pages/ai/ai-wallet-price-card';
 import { AiWalletRealmsCard } from '@components/pages/ai/ai-wallet-realms-card';
 import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
@@ -218,9 +219,12 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       onAsk: onCardAsk,
       onOpenLink: openExternalLink,
     };
-    // These two also show what only the wallet knows.
+    // These also show what only the wallet knows.
     if (card.kind === 'token_price') return <AiWalletPriceCard card={card} {...context} />;
     if (card.kind === 'realms' && card.purpose) return <AiWalletRealmsCard card={card} {...context} />;
+    if (card.kind === 'input_request' && card.fields.some(({ type }) => type === 'address')) {
+      return <AiWalletInputRequestCard account={account} card={card} {...context} />;
+    }
     return <AiAnswerCard card={card} {...context} />;
   };
   const turns = toChatTurns(messages).map((turn, index, all) => {

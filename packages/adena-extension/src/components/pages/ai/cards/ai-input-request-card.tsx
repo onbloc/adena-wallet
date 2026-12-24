@@ -5,17 +5,19 @@ import {
   inputRequestMessage,
   readAmountAnswer,
 } from '@adena-wallet/ai-sdk';
+import { addressCandidates, hasSavedName } from '@common/ai/address-candidates';
 import { holdsSeedPhrase } from '@common/ai/secret-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { addressValidationCheck } from '@common/utils/client-utils';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
-import React, { FormEvent, ReactElement, useState } from 'react';
+import React, { FormEvent, ReactElement, useContext, useState } from 'react';
 import styled from 'styled-components';
 
 import { AiButton } from '../ai-button';
 import { AiIcon } from '../ai-icons';
-import { AddressOptions } from './ai-address-options';
+import { AiSavedAddressContext } from '../ai-saved-address';
+import { AddressOptions, AddressWallet } from './ai-address-options';
 import { InputBox, OwnAnswer, Problem, secretError, SEED_PHRASE_ERROR } from './ai-own-answer';
 import { AiCardProps } from './card-context';
 import { CardNote, CardOptionText, CardPath, CardSection, SelectableOption } from './card-parts';
@@ -46,9 +48,10 @@ const isSplitSeedPhrase = (fields: InputField[], answers: string[]): boolean =>
 
 /** Answering only sends a message; a transaction it leads to is still reviewed and signed. */
 export const AiInputRequestCard = (
-  { card, latest, canAsk, onAsk }: AiCardProps<InputRequestCard>,
+  { card, latest, canAsk, onAsk, wallet }: AiCardProps<InputRequestCard> & { wallet?: AddressWallet },
 ): ReactElement => {
   const { question, request, fields } = card;
+  const saved = useContext(AiSavedAddressContext);
   // Kept here while the answer is on its way: the fields return when it is refused.
   const [answers, setAnswers] = useState<string[]>(() => fields.map(() => ''));
   // The chosen option of each field; null while its answer is typed.
@@ -83,9 +86,18 @@ export const AiInputRequestCard = (
     else setAnswer(index, value, option);
   };
 
+  // The name of a recipient this device does not have, while there is someone to offer instead.
+  const missingName = ({ type, label, name }: InputField): string | undefined => {
+    if (type !== 'address' || !name || !wallet?.savedRead || hasSavedName(saved, name)) return undefined;
+    const { likely, others } = addressCandidates([name, label, question].join(' '), saved, wallet.recent);
+    return likely.length + others.length > 0 ? name : undefined;
+  };
+  // Alone, the words about the name are the question.
+  const isAsked = fields.length === 1 && missingName(fields[0]) !== undefined;
+
   return (
     <Form aria-label={question} onSubmit={onSubmit}>
-      <Question>{question}</Question>
+      {!isAsked && <Question>{question}</Question>}
       {request !== null && <CardNote>{request}</CardNote>}
       {fields.map((field, index) => {
         const props = { field, answer: answers[index], onChange: (answer: string): void => setAnswer(index, answer) };
@@ -101,7 +113,15 @@ export const AiInputRequestCard = (
                 onChoose={(option): void => onChoose(index, option)}
               />
             )
-          : <Input key={field.label} {...props} request={[request, question].join(' ')} />;
+          : (
+              <Input
+                key={field.label}
+                {...props}
+                request={[field.name, request, question].join(' ')}
+                wallet={wallet}
+                missingName={missingName(field)}
+              />
+            );
       })}
       {split && <Problem role='alert'>{SEED_PHRASE_ERROR}</Problem>}
       <CardNote>Answers go to the AI service. Never enter a seed phrase, private key or password.</CardNote>
@@ -118,7 +138,11 @@ interface FieldProps {
   onChange: (answer: string) => void;
 }
 
-const Input = ({ field, answer, onChange, request }: FieldProps & { request: string }): ReactElement => {
+const Input = ({ field, answer, onChange, request, wallet, missingName }: FieldProps & {
+  request: string;
+  wallet?: AddressWallet;
+  missingName?: string;
+}): ReactElement => {
   const [left, setLeft] = useState(false);
   const { type, label, unit } = field;
   const error = left ? answerError(field, answer) : null;
@@ -146,7 +170,13 @@ const Input = ({ field, answer, onChange, request }: FieldProps & { request: str
   if (type !== 'address') return input;
   return (
     <Options role='group' aria-label={`Saved addresses: ${label}`}>
-      <AddressOptions request={request} value={answer} onChoose={onChange} />
+      <AddressOptions
+        request={request}
+        value={answer}
+        wallet={wallet}
+        missingName={missingName}
+        onChoose={onChange}
+      />
       {input}
     </Options>
   );

@@ -771,7 +771,7 @@ describe('AI mode', () => {
       const amount = { type: 'amount', label: 'Amount', unit: 'GNOT', options: [] };
       const option = (label: string, value = label): object => ({ label, value, description: null });
       const choice = { type: 'choice', label: 'Next', unit: null, options: [option('Balance', 'Show my balance'), option('Price')] };
-      const openForm = async (fields: object[], request: string | null): Promise<string[]> => {
+      const openForm = async (fields: object[], request: string | null, shows = 'How much?'): Promise<string[]> => {
         const sent: string[] = [];
         enable();
         const form = { chain_id: 'onyx-1', kind: 'input_request', question: 'How much?', request, fields };
@@ -782,7 +782,7 @@ describe('AI mode', () => {
           return stream(STARTED, new Promise(() => undefined))(init);
         };
         renderApp('/ai/chat/t1');
-        await screen.findByText('How much?');
+        await screen.findByText(shows);
         return sent;
       };
 
@@ -942,6 +942,67 @@ describe('AI mode', () => {
         expect(sent).toEqual([]);
         fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
         await waitFor(() => expect(sent).toEqual([`Send 1 GNOT to jim\n\nTo: ${JIN}`]));
+      });
+
+      describe('the recipients sent to before', () => {
+        const JIN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+        const PAID = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
+        const field = { type: 'address', label: 'Recipient', unit: null, options: [], name: 'Jin' };
+        const send = (originTo: string, date: string, patch: object = {}): object => ({
+          hash: `${originTo}${date}`,
+          type: 'TRANSFER',
+          typeName: 'Send',
+          title: 'Send',
+          status: 'SUCCESS',
+          amount: { value: '1', denom: 'ugnot' },
+          originFrom: OWNER,
+          originTo,
+          date,
+          ...patch,
+        });
+        const year = new Date().getFullYear();
+        const paid = [send(PAID, `${year}-12-18 10:00:00`), send(PAID, `${year}-12-02 10:00:00`)];
+
+        it('offers them in full, the saved name first, and says no one has the name', async () => {
+          mocks.history.mockResolvedValue({ page: { hasNext: false, cursor: null }, transactions: paid });
+          mocks.addressBook = [{ name: 'Bob', address: JIN }];
+          const sent = await openForm([field], 'Send 50 GNOT', 'No one named Jin here.');
+          // These words take the place of the question.
+          expect(screen.queryByText('How much?')).toBeNull();
+          expect(screen.getByText('Pick the closest match to continue.')).toBeInTheDocument();
+          expect(await screen.findByText('Sent 2 times · last on Dec 18')).toBeInTheDocument();
+          const options = screen.getAllByText(/^g1/).map(node => node.textContent);
+          expect(options).toEqual([PAID, JIN]);
+          fireEvent.click(screen.getByText(PAID));
+          fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+          await waitFor(() => expect(sent).toEqual([`Send 50 GNOT\n\nRecipient: ${PAID}`]));
+        });
+
+        it('says nothing of the name when it is saved', async () => {
+          mocks.history.mockResolvedValue({ page: { hasNext: true, cursor: 'next' }, transactions: paid });
+          mocks.addressBook = [{ name: 'jin', address: JIN }];
+          await openForm([field], 'Send 50 GNOT');
+          expect(await screen.findByText('Did you mean one of these?')).toBeInTheDocument();
+          expect(await screen.findByText('Sent 2 times recently · last on Dec 18')).toBeInTheDocument();
+          expect(screen.queryByText(/No one named/)).toBeNull();
+          expect(screen.getAllByText(/^g1/).map(node => node.textContent)).toEqual([JIN, PAID]);
+        });
+
+        it.each([
+          ['received', { originFrom: OTHER, originTo: OWNER }],
+          ['of a token', { isTokenTransfer: true }],
+          ['of another coin', { amount: { value: '1', denom: 'gno.land/r/demo/foo' } }],
+          ['failed', { status: 'FAIL' }],
+          ['from another account', { originFrom: OTHER }],
+        ])('offers nobody from a send that is %s', async (_, patch) => {
+          mocks.history.mockResolvedValue(
+            { page: { hasNext: false, cursor: null }, transactions: [send(PAID, `${year}-12-18 10:00:00`, patch)] },
+          );
+          await openForm([field], 'Send 50 GNOT');
+          await act(async () => undefined);
+          expect(screen.queryByText(PAID)).toBeNull();
+          expect(screen.queryByText(/No one named/)).toBeNull();
+        });
       });
 
       it('sends nothing without requests left', async () => {
