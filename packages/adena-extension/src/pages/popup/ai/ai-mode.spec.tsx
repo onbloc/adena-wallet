@@ -2843,6 +2843,19 @@ describe('AI mode', () => {
       expect(handoffs()).toMatchObject([{ path: '/wallet', text: 'half a question' }]);
     });
 
+    it('takes over what was typed on the home', async () => {
+      enable();
+      renderApp();
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Message Adena AI' }), { target: { value: 'half a question' } });
+      fireEvent.click(openPage());
+      await waitFor(() => expect(tabs.create).toHaveBeenCalled());
+      cleanup();
+      asTab(openedSearch());
+      renderApp();
+      await waitFor(() => expect(composer()).toHaveValue('half a question'));
+      expect(handoffKeys()).toEqual([]);
+    });
+
     it('opens a chat in a tab, and hands over no seed phrase', async () => {
       enable();
       renderApp('/ai/chat/t1');

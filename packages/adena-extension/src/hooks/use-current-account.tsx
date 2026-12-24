@@ -8,7 +8,6 @@ import { useCallback } from 'react';
 
 import { useChain } from './use-chain';
 import { useAdenaContext, useWalletContext } from './use-context';
-import { useNetwork } from './use-network';
 import { useSessions } from './use-sessions';
 
 export const useCurrentAccount = (): {
@@ -22,7 +21,6 @@ export const useCurrentAccount = (): {
   const [currentAccount, setCurrentAccount] = useAtom(WalletState.currentAccount);
   const { accountService } = useAdenaContext();
   const { wallet } = useWalletContext();
-  const { currentNetwork } = useNetwork();
   const chain = useChain();
   const { sessions } = useSessions();
 
@@ -47,7 +45,7 @@ export const useCurrentAccount = (): {
   };
 
   const { data: currentAddress } = useQuery<string | null>({
-    queryKey: ['currentAddress', currentAccount, currentNetwork],
+    queryKey: ['currentAddress', currentAccount, chain.bech32Prefix],
 
     queryFn: async () => {
       if (!currentAccount) {
@@ -70,7 +68,7 @@ export const useCurrentAccount = (): {
   // account a deposit belongs to, and the sign path forces caller=master
   // regardless of what the UI passes in.
   const { data: currentFundingAddress } = useQuery<string | null>({
-    queryKey: ['currentFundingAddress', currentAccount, currentNetwork],
+    queryKey: ['currentFundingAddress', currentAccount, chain.bech32Prefix],
 
     queryFn: async () => {
       if (!currentAccount) {

@@ -79,10 +79,10 @@ const Wrapper = styled.main<{ $dimmed: boolean }>`
 
   .network-label-wrapper {
     position: fixed;
-    width: 100%;
     height: auto;
     top: 48px;
-    left: 0;
+    left: var(--adena-page-inset, 0px);
+    right: var(--adena-page-inset, 0px);
     background-color: ${({ theme }): string => theme.neutral._8};
     z-index: 10;
   }
