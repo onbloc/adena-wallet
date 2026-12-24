@@ -51,10 +51,17 @@ const MAX_RUNNING_CHECKS = 200;
 const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
   [...messages].reverse().find(({ kind }) => kind !== 'card')?.kind === 'user';
 
+interface SendOptions {
+  typed?: boolean;
+  fromCard?: boolean;
+}
+
 /** A message whose response was lost, with the ids the chat had before it. */
 interface UncheckedMessage {
   threadId: string;
   text: string;
+  /** Before the wallet added the address of a saved name. */
+  request: string;
   known: ReadonlySet<string>;
   error: unknown;
 }
@@ -83,6 +90,8 @@ export interface ChatSessionOptions {
   onChanged?: () => void;
   locale?: string;
   timezone?: string;
+  /** Adds the saved address to a request that names its recipient. */
+  addRecipient?: (text: string) => Promise<string>;
 }
 
 /**
@@ -107,6 +116,10 @@ export class ChatSession {
   // Counts the times a chat was asked for, to tell whether one is wanted again.
   private opens = 0;
   private discarding = false;
+  // What the user typed, by the id of the message that has the address of a saved name added.
+  private readonly typedTexts = new Map<string, string>();
+  // Sent with an added address, until the chat holds the message. Dropped when it is refused.
+  private enriched: Pick<UncheckedMessage, 'text' | 'request' | 'known'> | null = null;
   private disposed = false;
   private storing: Promise<void> = Promise.resolve();
 
@@ -134,6 +147,7 @@ export class ChatSession {
     this.controller?.abort();
     this.controller = null;
     this.runId = null;
+    this.enriched = null;
     this.update(EMPTY_CHAT);
   };
 
@@ -143,7 +157,10 @@ export class ChatSession {
   public open = async (threadId: string, reload = false): Promise<void> => {
     this.opens++;
     if (this.disposed || (this.snapshot.threadId === threadId && !reload)) return;
-    if (this.snapshot.threadId !== threadId) this.ready.clear();
+    if (this.snapshot.threadId !== threadId) {
+      this.ready.clear();
+      this.enriched = null;
+    }
     this.runId = null;
     const controller = this.begin({ ...EMPTY_CHAT, threadId, status: 'loading' });
     const { ai, identity, lastChats } = this.options;
@@ -178,7 +195,7 @@ export class ChatSession {
         this.forget(threadId);
         // The chat is gone, so a message lost on the way to it can be sent to a new one.
         if (this.unchecked?.threadId === threadId) {
-          this.update({ unsentText: this.unchecked.text });
+          this.update({ unsentText: this.unchecked.request });
           this.unchecked = null;
         }
       }
@@ -215,12 +232,22 @@ export class ChatSession {
     }
   };
 
-  /** Returns false when the message was not taken because an answer is still coming. */
-  public send = (text: string): boolean => {
+  /**
+   * Returns false when the message was not taken because an answer is still coming.
+   * Saved names are looked up only in what the user typed. A card keeps its own answer,
+   * so one that is refused is not offered in the input.
+   */
+  public send = (text: string, { typed = false, fromCard = false }: SendOptions = {}): boolean => {
     const trimmed = text.trim();
     if (this.disposed || !trimmed || this.snapshot.status !== 'idle') return false;
-    this.sendMessage(trimmed).catch(() => undefined);
+    this.sendMessage(trimmed, typed, fromCard).catch(() => undefined);
     return true;
+  };
+
+  /** Without the line this session added; one that may have been typed stays. */
+  public typedText = ({ id, text }: { id: string; text: string }): string => {
+    if (id === LOCAL_MESSAGE_ID && this.enriched?.text === text) return this.enriched.request;
+    return this.typedTexts.get(id) ?? text;
   };
 
   /** The user sends this proposal from here, so the chat goes on once its result is known. */
@@ -330,16 +357,18 @@ export class ChatSession {
     await this.storing;
   };
 
-  private sendMessage = async (text: string): Promise<void> => {
+  private sendMessage = async (request: string, typed: boolean, fromCard: boolean): Promise<void> => {
     const { ai, identity, locale, timezone } = this.options;
     // An unchecked message is left to the service, whose messages hold it if it arrived.
     const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
     const { threadId } = this.snapshot;
     this.runId = null;
     this.unchecked = null;
+    this.enriched = null;
+    const withText = (text: string): ChatMessage[] => [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }];
     const controller = this.begin({
       ...this.snapshot,
-      messages: [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }],
+      messages: withText(request),
       status: 'answering',
       progress: [],
       canStop: false,
@@ -348,22 +377,42 @@ export class ChatSession {
       unsentText: null,
       maybeSent: false,
     });
+    let text = request;
+    if (typed && this.options.addRecipient) {
+      // Without the saved addresses the AI asks for the address.
+      text = await this.options.addRecipient(request).catch(() => request);
+      if (!this.owns(controller)) {
+        // Nothing was sent, so the text goes back to the input.
+        if (!this.disposed) this.update({ unsentText: request });
+        return;
+      }
+      if (text !== request) this.update({ messages: withText(text) });
+    }
+    if (text !== request) this.enriched = { text, request, known: new Set(previous.map(({ id }) => id)) };
     try {
       await this.follow(
-        ai.chat.send(identity, { text, threadId: threadId ?? undefined, locale, timezone }, controller.signal),
+        ai.chat.send(
+          identity,
+          { text, title: text === request ? undefined : request, threadId: threadId ?? undefined, locale, timezone },
+          controller.signal,
+        ),
         controller,
       );
     }
     catch (error) {
       if (!this.owns(controller)) return;
       if (error instanceof AiServiceError && error.runMayExist) {
-        await this.checkSent(text, previous, error, controller);
+        await this.checkSent({ text, request }, previous, error, controller);
         return;
       }
+      // The service deletes chats after a while, and the cards in them cannot be used then.
+      const deleted = threadId !== null && error instanceof AiServiceError && error.kind === 'not_found';
       // A confirmed run has the message: offering the text again would send it twice.
-      if (!this.runId) this.update({ messages: previous, unsentText: text });
-      // The service deletes chats after a while.
-      if (threadId && error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
+      if (!this.runId) {
+        this.enriched = null;
+        this.update({ messages: previous, unsentText: fromCard && !deleted ? null : request });
+      }
+      if (deleted) this.forget(threadId);
       this.fail(error);
     }
     finally {
@@ -424,13 +473,13 @@ export class ChatSession {
    * does not show that it was refused, so the text is not offered for a resend.
    */
   private checkSent = async (
-    text: string,
+    { text, request }: Pick<UncheckedMessage, 'text' | 'request'>,
     previous: readonly ChatMessage[],
     error: unknown,
     controller: AbortController,
   ): Promise<void> => {
     const { threadId } = this.snapshot;
-    const sent = { text, known: new Set(previous.map(({ id }) => id)) };
+    const sent = { text, request, known: new Set(previous.map(({ id }) => id)) };
     const local = this.snapshot.messages.filter(({ id }) => id === LOCAL_MESSAGE_ID);
     try {
       if (!threadId) throw error;
@@ -449,7 +498,7 @@ export class ChatSession {
       if (threadId && reason instanceof AiServiceError && reason.kind === 'not_found') {
         // The chat is gone together with whatever answered it.
         this.forget(threadId);
-        this.update({ messages: [...previous], unsentText: text });
+        this.update({ messages: [...previous], unsentText: request });
         this.fail(reason);
         return;
       }
@@ -596,9 +645,20 @@ export class ChatSession {
     if (this.snapshot.threadId === threadId) this.startNew();
   };
 
+  private noteAccepted = (messages: readonly ChatMessage[]): void => {
+    if (!this.enriched) return;
+    const { text, request, known } = this.enriched;
+    const accepted = [...messages].reverse().find(message =>
+      message.kind === 'user' && message.text === text && message.id !== LOCAL_MESSAGE_ID && !known.has(message.id));
+    if (!accepted) return;
+    this.typedTexts.set(accepted.id, request);
+    this.enriched = null;
+  };
+
   private update = (patch: Partial<ChatSnapshot>): void => {
     if (this.disposed) return;
     this.snapshot = { ...this.snapshot, ...patch };
+    if (patch.messages) this.noteAccepted(patch.messages);
     // However a run ends, its steps go with it.
     if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
       this.snapshot = { ...this.snapshot, progress: [] };

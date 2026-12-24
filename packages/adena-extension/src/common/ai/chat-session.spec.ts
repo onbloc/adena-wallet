@@ -268,6 +268,54 @@ describe('ChatSession', () => {
     expect(session.getSnapshot()).toMatchObject({ messages: [], unsentText: 'hi', error: { kind: 'rate_limited' } });
   });
 
+  describe('the saved address of a typed request', () => {
+    const line = `\n\nRecipient: jin (g1${'q'.repeat(38)})`;
+    const withNames = (addRecipient: (text: string) => Promise<string>) => {
+      const { ai } = setup();
+      const session = new ChatSession({ ai, identity, lastChats: aiLastChatStore, addRecipient });
+      return { ai, session, idle: () => vi.waitFor(() => expect(session.getSnapshot().status).toBe('idle')) };
+    };
+
+    it('is sent, but not offered again when the service refused it', async () => {
+      const { ai, session, idle } = withNames(async text => text + line);
+      ai.chat.send.mockImplementation(events(new AiServiceError('rate_limited', 'limit')));
+      session.send('pay jin', { typed: true });
+      expect(session.getSnapshot().status).toBe('answering');
+      await idle();
+      expect(ai.chat.send).toHaveBeenCalledWith(
+        identity, expect.objectContaining({ text: `pay jin${line}`, title: 'pay jin' }), expect.anything(),
+      );
+      expect(session.getSnapshot()).toMatchObject({ messages: [], unsentText: 'pay jin' });
+    });
+
+    it('is not looked up in what the user did not type', async () => {
+      const addRecipient = vi.fn(async (text: string) => text + line);
+      const { ai, session, idle } = withNames(addRecipient);
+      session.send('pay jin');
+      await idle();
+      expect(addRecipient).not.toHaveBeenCalled();
+      expect(ai.chat.send).toHaveBeenCalledWith(identity, expect.objectContaining({ text: 'pay jin' }), expect.anything());
+    });
+
+    it('is left out when it cannot be read', async () => {
+      const { ai, session, idle } = withNames(() => Promise.reject(new Error('locked')));
+      session.send('pay jin', { typed: true });
+      await idle();
+      expect(ai.chat.send).toHaveBeenCalledWith(identity, expect.objectContaining({ text: 'pay jin' }), expect.anything());
+    });
+
+    it('sends nothing once the chat was left meanwhile, and gives the text back', async () => {
+      let found = (_: string): void => undefined;
+      const { ai, session } = withNames(() => new Promise(resolve => (found = resolve)));
+      session.send('pay jin', { typed: true });
+      session.startNew();
+      found(`pay jin${line}`);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      expect(ai.chat.send).not.toHaveBeenCalled();
+      expect(session.getSnapshot()).toMatchObject({ messages: [], status: 'idle', unsentText: 'pay jin' });
+    });
+  });
+
   it.each([
     ['only another message', [{ ...user, id: 'h0', text: 'before' }]],
     ['nothing', []],

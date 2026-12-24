@@ -123,6 +123,15 @@ describe('AI service client over HTTP', () => {
   const lastMessages = (events: ChatEvent[]): unknown =>
     events.flatMap(event => event.type === 'messages' ? [event.messages] : []).pop();
 
+  it('names a thread by its title and sends the whole text', async () => {
+    routes[RUN_STREAM] = [stream([sse('end', { status: 'success' }, 1)])];
+    await collect(ai.chat.send(identity, { text: 'Pay jin\n\nRecipient: jin', title: 'Pay jin' }));
+    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: 'Pay jin' } });
+    expect(calls.find(({ path }) => path === '/threads/thread-1/runs/stream')?.body).toMatchObject({
+      input: { messages: [{ type: 'human', content: 'Pay jin\n\nRecipient: jin' }] },
+    });
+  });
+
   it('starts a thread and streams the answer and the proposal', async () => {
     routes[RUN_STREAM] = [stream([
       sse('metadata', { run_id: 'run-1', attempt: 1 }, 1),

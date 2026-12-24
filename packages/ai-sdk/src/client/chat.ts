@@ -25,6 +25,8 @@ export type ChatEvent
 
 export interface SendMessageParams {
   text: string;
+  /** Names a new thread instead of the text. */
+  title?: string;
   /** Omit to start a new thread. */
   threadId?: string;
   /** Locale and IANA time zone hints for the answer. */
@@ -372,11 +374,11 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
   }
 
   const client: ChatClient = {
-    send: async function* (identity, { text, threadId: existingThreadId, ...hints }, signal) {
+    send: async function* (identity, { text, title = text, threadId: existingThreadId, ...hints }, signal) {
       if (!text.trim()) throw new AiServiceError('rejected', 'The message is empty');
       const session = auth.startSession(identity);
       if (existingThreadId) await assertThreadExists(session, existingThreadId, signal);
-      const threadId = existingThreadId ?? await createThread(session, titleOf(text), signal);
+      const threadId = existingThreadId ?? await createThread(session, titleOf(title), signal);
       if (!existingThreadId) yield { type: 'thread', threadId };
       yield* startRun(identity, session, threadId, [{ type: 'human', content: text }], hints, signal);
     },

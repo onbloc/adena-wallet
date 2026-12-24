@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   createTransaction: vi.fn(),
   createWithLedger: vi.fn(),
   broadcast: vi.fn(),
+  addressBook: [] as { name: string; address: string }[],
 }));
 
 vi.mock('@hooks/use-current-account', () => ({
@@ -37,7 +38,8 @@ vi.mock('@hooks/use-context', () => ({
     gnoProvider: { getBalance: async (): Promise<number> => mocks.balance },
   }),
   useAdenaContext: (): unknown => ({
-    accountService: { getCurrentAccountId: async () => mocks.stored.accountId ?? (mocks.account as { id: string }).id },
+    addressBookService: { getAddressBook: async () => mocks.addressBook },
+    accountService: { getAccountNames: async () => ({}), getCurrentAccountId: async () => mocks.stored.accountId ?? (mocks.account as { id: string }).id },
     chainService: {
       getCurrentNetwork: async () => ({ chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl }),
     },
@@ -65,6 +67,12 @@ vi.mock('@hooks/use-account-name', () => ({ useAccountName: (): unknown => ({ ac
 vi.mock('@hooks/ai/use-wallet-history', () => ({
   useWalletHistory: (): unknown => ({
     data: mocks.walletHistory, status: mocks.walletHistory ? 'success' : 'loading', isLoadingError: mocks.walletHistoryFailed, isSupported: true, hasNextPage: false, isFetching: false, fetchNextPage: vi.fn(),
+  }),
+}));
+vi.mock('@hooks/use-token-metainfo', () => ({
+  useTokenMetainfo: (): unknown => ({
+    resolveTransactionAmount: ({ value, denom }: { value: string; denom: string }) =>
+      denom.endsWith('.GNS') ? { value: String(Number(value) / 1e6), denom: 'GNS', resolved: true } : { value, denom, resolved: false },
   }),
 }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
@@ -219,6 +227,7 @@ describe('AI mode', () => {
     mocks.chainId = 'onyx-1';
     mocks.rpcUrl = 'https://rpc';
     mocks.stored = {};
+    mocks.addressBook = [];
     mocks.portfolio.gnot = null;
     mocks.portfolio.tokenPrices = {};
     mocks.sign.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
@@ -528,6 +537,105 @@ describe('AI mode', () => {
     expect(await screen.findByText('Deposit GNOT to get started')).toBeInTheDocument();
   });
 
+  describe('a saved name', () => {
+    // The well-known test1 address of Gno.land.
+    const JIN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+    const REQUEST = 'jin 한테 10 GNS 전송해';
+    const chat = (): { bodies: string[]; titles: string[] } => {
+      const sent = { bodies: [] as string[], titles: [] as string[] };
+      enable();
+      replies['POST /threads'] = (init) => {
+        sent.titles.push((JSON.parse(String(init.body)) as { metadata: { title: string } }).metadata.title);
+        return json({ thread_id: 't1' })(init);
+      };
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        const [{ content }] = (JSON.parse(String(init.body)) as { input: { messages: { content: string }[] } }).input.messages;
+        sent.bodies.push(content);
+        return stream(STARTED, sse('values', { messages: [{ ...human, content }, answer] }, 2), sse('end', { status: 'success' }, 3))(init);
+      };
+      renderApp();
+      return sent;
+    };
+
+    it('goes with its address, which is not offered again', async () => {
+      mocks.addressBook = [{ name: 'jin', address: JIN }, { name: 'secret friend', address: OTHER }];
+      const sent = chat();
+      await ask(REQUEST);
+      await waitFor(() => expect(sent.bodies).toEqual([`${REQUEST}\n\nRecipient: jin (${JIN})`]));
+      expect(sent.titles).toEqual([REQUEST]);
+      expect(await screen.findByRole('heading', { name: REQUEST })).toBeInTheDocument();
+      await screen.findByRole('button', { name: 'Send' });
+      const input = screen.getByRole('textbox');
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      expect(input).toHaveValue(REQUEST);
+
+      // Changed meanwhile, for example in another window.
+      mocks.addressBook = [];
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(sent.bodies[1]).toBe(REQUEST));
+    });
+
+    it('typed with its address is kept as it is, also after a failure', async () => {
+      const typed = `Send 10 GNS to jin\n\nRecipient: jin (${OTHER})`;
+      mocks.addressBook = [{ name: 'jin', address: JIN }];
+      const sent = chat();
+      const accept = replies['POST /threads/t1/runs/stream'];
+      replies['POST /threads/t1/runs/stream'] = json({}, 422);
+      await ask(typed);
+      await screen.findByRole('alert');
+      expect(screen.getByRole('textbox')).toHaveValue(typed);
+
+      replies['POST /threads/t1/runs/stream'] = accept;
+      await ask(typed);
+      await waitFor(() => expect(sent.bodies).toEqual([typed]));
+      await screen.findByRole('button', { name: 'Send' });
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowUp' });
+      expect(screen.getByRole('textbox')).toHaveValue(typed);
+    });
+
+    it('changes no earlier request that was typed with the same address', async () => {
+      const request = 'Send 10 GNS to jin';
+      const typed = `${request}\n\nRecipient: jin (${JIN})`;
+      mocks.addressBook = [{ name: 'jin', address: JIN }];
+      const sent = chat();
+      const sentAs = (...ids: string[]): Reply => (init) => {
+        sent.bodies.push(String(init.body));
+        const messages = ids.map(id => ({ ...human, id, content: typed }));
+        return stream(STARTED, sse('values', { messages: [...messages, answer] }, 2), sse('end', { status: 'success' }, 3))(init);
+      };
+      const recall = (): HTMLElement => {
+        const input = screen.getByRole('textbox');
+        fireEvent.change(input, { target: { value: '' } });
+        fireEvent.keyDown(input, { key: 'ArrowUp' });
+        return input;
+      };
+      replies['POST /threads/t1/runs/stream'] = sentAs('h1');
+      await ask(typed);
+      await waitFor(() => expect(sent.bodies).toHaveLength(1));
+      await screen.findByRole('button', { name: 'Send' });
+
+      replies['POST /threads/t1/runs/stream'] = json({}, 422);
+      await ask(request);
+      await screen.findByRole('alert');
+      expect(screen.getByRole('textbox')).toHaveValue(request);
+      expect(recall()).toHaveValue(typed);
+
+      // Accepted, it is recalled as it was typed.
+      replies['POST /threads/t1/runs/stream'] = sentAs('h1', 'h2');
+      await ask(request);
+      await waitFor(() => expect(sent.bodies).toHaveLength(2));
+      await screen.findByRole('button', { name: 'Send' });
+      await waitFor(() => expect(recall()).toHaveValue(request));
+    });
+
+    it('that is only similar sends no address', async () => {
+      mocks.addressBook = [{ name: 'jim', address: JIN }];
+      const sent = chat();
+      await ask(REQUEST);
+      await waitFor(() => expect(sent.bodies).toEqual([REQUEST]));
+    });
+  });
+
   it('stops with Escape and recalls the last request with arrow up', async () => {
     enable();
     let finish = (): void => undefined;
@@ -613,6 +721,46 @@ describe('AI mode', () => {
       };
       fireEvent.click(screen.getByText(REALM));
       await waitFor(() => expect(JSON.stringify(body)).toContain(`Use ${REALM}`));
+    });
+
+    it('takes a realm that is not in the list', async () => {
+      await openWith(realms);
+      const sent: string[] = [];
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        sent.push(String(init.body));
+        return stream(STARTED, FINISHED)(init);
+      };
+      const input = screen.getByLabelText('Your own answer: Realm');
+      fireEvent.change(input, { target: { value: `${'abandon '.repeat(11)}about` } });
+      expect(screen.getByRole('alert')).toHaveTextContent('This is a seed phrase');
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+      fireEvent.change(input, { target: { value: 'gno.land/r/demo/other' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(sent.join()).toContain('Use gno.land/r/demo/other'));
+    });
+
+    it.each([
+      ['a realm', realms, 'Your own answer: Realm', 'gno.land/r/demo/other'],
+      ['a form', {
+        kind: 'input_request',
+        question: 'Which token?',
+        request: 'Show the price',
+        fields: [{ type: 'text', label: 'Token', unit: null, options: [] }],
+      }, 'Token', 'FOO'],
+    ])('gives a refused answer back to %s, beside what is typed in the chat', async (_, card, label, value) => {
+      await openWith(card);
+      let refuse = (): void => undefined;
+      const waiting = new Promise<void>(resolve => (refuse = resolve));
+      replies['POST /threads/t1/runs/stream'] = async init => waiting.then(() => json({}, 422)(init));
+      const composer = screen.getByPlaceholderText('Ask a follow-up');
+      fireEvent.change(composer, { target: { value: 'another question' } });
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(screen.queryByLabelText(label)).toBeNull());
+      await act(async () => refuse());
+      await screen.findByRole('alert');
+      expect(screen.getByLabelText(label)).toHaveValue(value);
+      expect(composer).toHaveValue('another question');
     });
 
     describe('a form', () => {
@@ -712,8 +860,7 @@ describe('AI mode', () => {
       it('sends a transaction hash the AI offers, but not one that is typed', async () => {
         const hash = 'ab'.repeat(32);
         const sent = await openForm([{ ...choice, options: [option('The first one', hash), option('Price')] }], null);
-        fireEvent.click(screen.getByText('Something else'));
-        fireEvent.change(screen.getByLabelText('Other: Next'), { target: { value: `0x${hash}` } });
+        fireEvent.change(screen.getByLabelText('Your own answer: Next'), { target: { value: `0x${hash}` } });
         expect(screen.getByRole('alert')).toHaveTextContent('looks like a private key');
         fireEvent.click(screen.getByText('The first one'));
         await waitFor(() => expect(sent).toEqual([hash]));
@@ -742,10 +889,55 @@ describe('AI mode', () => {
 
       it('takes another answer than the options', async () => {
         const sent = await openForm([choice], null);
-        fireEvent.click(screen.getByText('Something else'));
-        fireEvent.change(screen.getByLabelText('Other: Next'), { target: { value: 'Swap 1 GNOT for GNS' } });
+        fireEvent.change(screen.getByLabelText('Your own answer: Next'), { target: { value: 'Swap 1 GNOT for GNS' } });
         fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
         await waitFor(() => expect(sent).toEqual(['Swap 1 GNOT for GNS']));
+      });
+
+      it.each([['a choice between requests', null], ['a choice that completes one', 'Send 1 GNOT']])(
+        'shows its own input at once for %s',
+        async (_, request) => {
+          await openForm([choice], request);
+          expect(screen.getByText('Or type your own answer')).toBeVisible();
+          expect(screen.getByLabelText('Your own answer: Next')).toBeEnabled();
+        },
+      );
+
+      it('keeps either the option or the typed answer', async () => {
+        await openForm([choice, amount], 'Go on');
+        const own = screen.getByLabelText('Your own answer: Next');
+        const option = screen.getByRole('button', { name: 'Price' });
+        fireEvent.click(option);
+        expect(option).toHaveAttribute('aria-pressed', 'true');
+        fireEvent.change(own, { target: { value: 'Price' } });
+        expect(option).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(option);
+        expect(own).toHaveValue('');
+      });
+
+      it('still shows the chosen option after a refused answer', async () => {
+        await openForm([choice, amount], 'Do it');
+        replies['POST /threads/t1/runs/stream'] = json({}, 422);
+        fireEvent.click(screen.getByRole('button', { name: /^Balance/ }));
+        fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '1' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+        await screen.findByRole('alert');
+        expect(screen.getByRole('button', { name: /^Balance/ })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByLabelText('Your own answer: Next')).toHaveValue('');
+        expect(screen.getByLabelText(/^Amount/)).toHaveValue('1');
+      });
+
+      it('offers saved addresses and sends only the chosen one', async () => {
+        const JIN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+        mocks.addressBook = [{ name: 'Jin', address: JIN }, { name: 'cosmos jin', address: 'atone1xyz' }];
+        const sent = await openForm([{ type: 'address', label: 'To', unit: null, options: [] }], 'Send 1 GNOT to jim');
+        expect(await screen.findByText('Did you mean one of these?')).toBeInTheDocument();
+        expect(screen.queryByText('cosmos jin')).toBeNull();
+        expect(screen.getByLabelText(/^To/)).toHaveValue('');
+        fireEvent.click(screen.getByText(JIN));
+        expect(sent).toEqual([]);
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(sent).toEqual([`Send 1 GNOT to jim\n\nTo: ${JIN}`]));
       });
 
       it('sends nothing without requests left', async () => {
@@ -1775,6 +1967,82 @@ describe('AI mode', () => {
       expect(await screen.findByText('Failed')).toBeInTheDocument();
       expect(screen.getByText(OTHER)).toBeInTheDocument();
       expect(screen.getByText('1.5 GNOT')).toBeInTheDocument();
+    });
+
+    describe('shows the result of the node', () => {
+      const HASH = 'ab'.repeat(32);
+      const rpc = (base: object): object => ({
+        result: {
+          hash: btoa(String.fromCharCode(...Array(32).fill(0xab))),
+          height: '2083041',
+          tx_result: { ResponseBase: { Error: null, Log: '', Events: null, ...base }, GasWanted: '200', GasUsed: '100' },
+        },
+      });
+      const events = [
+        { '@type': '/bank.TransferEvent', from: OWNER, to: OTHER, coins: '1500000ugnot' },
+        {
+          '@type': '/tm.Event',
+          type: 'Transfer',
+          pkg_path: 'gno.land/p/nt/grc20/v0',
+          attrs: [['token', 'gno.land/r/gnoswap/gns.GNS.0000000'], ['from', OTHER], ['to', OWNER], ['value', '19216838']]
+            .map(([key, value]) => ({ key, value })),
+        },
+      ];
+      const nodeAnswers = (answer: () => object): ReturnType<typeof vi.fn> => {
+        const node = vi.fn(async (url: string) => new Response(JSON.stringify(
+          url.includes('/tx?') ? answer() : { result: { block_metas: [{ header: { time: '2026-12-24T06:12:10Z' } }] } },
+        )));
+        vi.stubGlobal('fetch', node);
+        return node;
+      };
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      it('after a success, also when the chat is opened again', async () => {
+        nodeAnswers(() => rpc({ Events: events }));
+        await openChat();
+        await act(() => record('confirmed', HASH));
+        for (let opened = 0; opened < 2; opened++) {
+          expect(await screen.findByText('+19.216838 GNS')).toBeInTheDocument();
+          expect(screen.getByText('-1.5 GNOT')).toBeInTheDocument();
+          expect(screen.getByText('2,083,041')).toBeInTheDocument();
+          expect(screen.getByText('100 / 200')).toBeInTheDocument();
+          expect(screen.getByText(/^Dec 24, 2026/)).toBeInTheDocument();
+          expect(screen.getByText(HASH)).toBeInTheDocument();
+          cleanup();
+          if (opened === 0) renderApp('/ai/chat/t1');
+        }
+      });
+
+      it('after a failure, with its reason and without moved assets', async () => {
+        nodeAnswers(() => rpc({ Error: { '@type': '/std.OutOfGasError' }, Events: events }));
+        await openChat();
+        await act(() => record('failed', HASH));
+        expect(await screen.findByText('Reason: It ran out of gas.')).toBeInTheDocument();
+        expect(screen.queryByText(/GNS/)).toBeNull();
+        expect(screen.getByText('What you signed')).toBeInTheDocument();
+      });
+
+      it('with the hash first while the node does not know it yet', async () => {
+        let known = false;
+        nodeAnswers(() => (known ? rpc({ Events: events }) : { error: { data: 'could not find tx result' } }));
+        await openChat();
+        await act(() => record('confirmed', HASH));
+        expect(await screen.findByText(HASH)).toBeInTheDocument();
+        expect(screen.getByText('Reading the details from the network...')).toBeInTheDocument();
+        known = true;
+        expect(await screen.findByText('+19.216838 GNS', {}, { timeout: 4000 })).toBeInTheDocument();
+      });
+
+      it('never when the node says something else than the record', async () => {
+        const node = nodeAnswers(() => rpc({ Error: { '@type': '/std.OutOfGasError' } }));
+        await openChat();
+        await act(() => record('confirmed', HASH));
+        await waitFor(() => expect(node.mock.calls.length).toBeGreaterThan(1));
+        expect(screen.queryByText(/Reason:/)).toBeNull();
+        expect(screen.queryByText('2,083,041')).toBeNull();
+      });
     });
 
     describe('with a contract call', () => {

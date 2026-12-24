@@ -32,6 +32,7 @@ import { AiTransactionError } from '@common/ai/ai-transaction-messages';
 import { ChatSession } from '@common/ai/chat-session';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { requestAiTransaction } from '@common/ai/request-ai-transaction';
+import { loadSavedAddresses, SavedAddress, withRecipient } from '@common/ai/saved-addresses';
 import { signAiTransaction } from '@common/ai/sign-ai-transaction';
 import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
@@ -78,7 +79,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   fetch,
 }) => {
   const queryClient = useQueryClient();
-  const { accountService, chainService, transactionService } = useAdenaContext();
+  const { accountService, addressBookService, chainService, transactionService } = useAdenaContext();
   const { wallet } = useWalletContext();
   const { currentAccount, currentAddress, currentFundingAddress } = useCurrentAccount();
   const { currentNetwork } = useNetwork();
@@ -152,7 +153,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
 
   // Read when a login is signed, which can be long after the client was made.
   const signer = {
-    wallet, currentAccount, accountService, chainService, transactionService, rpcUrl: currentNetwork.rpcUrl,
+    wallet, currentAccount, accountService, addressBookService, chainService, transactionService, rpcUrl: currentNetwork.rpcUrl,
   };
   const signerRef = useRef(signer);
   useEffect(() => {
@@ -271,6 +272,13 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       signer: currentAddress,
     };
     const key = identityKey(identity);
+    // Read at each use: another window can change a name or its address.
+    const loadSaved = async (): Promise<SavedAddress[]> => {
+      const { wallet, accountService, addressBookService } = signerRef.current;
+      return loadSavedAddresses({
+        accountService, addressBookService, accounts: wallet?.accounts ?? [], own: [identity.owner, identity.signer],
+      });
+    };
     const session = new ChatSession({
       ai,
       identity,
@@ -281,8 +289,9 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       // AI mode is in English, and the answers follow the language of the question.
       locale: 'en',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
+      addRecipient: async text => withRecipient(text, await loadSaved()),
     });
-    return { key, identity, ai, session };
+    return { key, identity, ai, session, loadSavedAddresses: loadSaved };
   }, [ai, usable, currentAccount?.id, chainId, currentAddress, currentFundingAddress, locked, queryClient]);
 
   useEffect(() => () => account?.session.dispose(), [account]);
