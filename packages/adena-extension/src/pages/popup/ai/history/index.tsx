@@ -1,4 +1,5 @@
 import type { ChatThread } from '@adena-wallet/ai-sdk';
+import { activityResultLines } from '@common/ai/activity-result-line';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { groupThreadsByDay } from '@common/ai/group-threads';
 import { AiAccount } from '@common/provider/ai/ai-context';
@@ -11,6 +12,7 @@ import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { useAi } from '@hooks/ai/use-ai';
+import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useNetwork } from '@hooks/use-network';
@@ -52,6 +54,8 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
     retry: false,
   });
   const limits = useAiRunLimits(account);
+  const activities = useAiActivities(identity);
+  const results = useMemo(() => activityResultLines(activities ?? []), [activities]);
 
   const groups = useMemo(() => {
     // Offsets move when a chat is added, so a page can repeat a thread.
@@ -152,7 +156,8 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
                             <AiRow
                               icon='chat'
                               title={thread.title || 'Untitled chat'}
-                              description={thread.isRunning ? 'Answering...' : undefined}
+                              description={thread.isRunning ? 'Answering...' : results.get(thread.id)?.text}
+                              success={!thread.isRunning && results.get(thread.id)?.executed}
                               onClick={(): void => openChat(thread.id)}
                             />
                             <AiIconButton

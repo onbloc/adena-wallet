@@ -44,7 +44,7 @@ import { useNetwork } from '@hooks/use-network';
 import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import { getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
-import React, { ReactElement, useEffect, useRef, useState } from 'react';
+import React, { ReactElement, ReactNode, useEffect, useRef, useState } from 'react';
 import { generatePath, useNavigate, useParams } from 'react-router';
 import styled from 'styled-components';
 
@@ -189,8 +189,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   };
   const canAsk = status === 'idle' && login === 'ready' && !isOutOfRuns(limits);
   const onCardAsk = (message: string): void => onAsk(message, { fromCard: true });
-  const renderCard = (latest: boolean) => (card: AnswerCard): ReactElement => {
+  const renderCard = (latest: boolean) => (card: AnswerCard, answer?: ReactNode): ReactElement => {
     const context = {
+      answer,
       chainId: identity.chainId,
       latest,
       canAsk,

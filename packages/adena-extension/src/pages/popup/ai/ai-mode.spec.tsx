@@ -2406,4 +2406,67 @@ describe('AI mode', () => {
       expect(screen.getAllByText('-')).toHaveLength(2);
     });
   });
+
+  it('names the requests a day and how long chats are kept before anything is shared', async () => {
+    enable([]);
+    renderApp();
+    expect(await screen.findByText('30 free requests a day per account. Switch back at any time.')).toBeInTheDocument();
+    expect(screen.getByText(
+      /Chats are kept for 30 days and may be reviewed to improve the service and prevent abuse\.$/,
+    )).toBeInTheDocument();
+    expect(screen.getByText(/Never enter your seed phrase/)).toBeInTheDocument();
+  });
+
+  it('shows the deposit address under the exchanges without asking the AI', async () => {
+    enable();
+    const tool = {
+      type: 'tool',
+      status: 'success',
+      id: 'card-1',
+      content: '{}',
+      artifact: {
+        kind: 'exchanges', chain_id: 'onyx-1', source_chain: 'onyx-1', items: [{ name: 'KuCoin', url: 'https://www.kucoin.com/x' }],
+      },
+    };
+    const listed = { type: 'ai', id: 'a2', content: 'GNOT is listed on these exchanges.' };
+    replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, listed] } });
+    renderApp('/ai/chat/t1');
+    const text = await screen.findByText(listed.content);
+    const exchange = screen.getByRole('button', { name: /KuCoin/ });
+    // The sentence of the answer comes first, above the exchanges it speaks of.
+    expect(text.compareDocumentPosition(exchange) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText(listed.content)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Show my deposit address' }));
+    expect(screen.getByText(OWNER)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show my deposit address' })).toBeNull();
+    expect(calls.some(call => call.includes('/runs') || call === 'POST /threads')).toBe(false);
+  });
+
+  it('says in the history what came of a chat, from the records of this device', async () => {
+    enable();
+    const now = new Date().toISOString();
+    const listed = (id: string, status = 'idle'): object =>
+      ({ thread_id: id, created_at: now, updated_at: now, status, metadata: { title: `Chat ${id}` } });
+    replies['POST /threads/search'] = json([listed('t1'), listed('t2'), listed('t3', 'busy')]);
+    const record = (threadId: string): object => ({
+      id: threadId,
+      proposalId: PROPOSAL_ID,
+      chainId: 'onyx-1',
+      owner: OWNER,
+      state: 'confirmed',
+      items: [{ kind: 'send', to: OTHER, amount: '1ugnot' }],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      threadId,
+    });
+    areas.local.set('ADENA_AI_ACTIVITY', [record('t1'), record('t3')]);
+    renderApp(RoutePath.AiHistory);
+    const line = await screen.findByText(/^Sent · confirmed \d/);
+    expect(line.closest('button')).toHaveTextContent('Chat t1');
+    expect(line).toHaveStyle({ color: theme.green._5 });
+    expect(screen.getByText('Chat t2').closest('button')?.textContent).toBe('Chat t2');
+    // A running answer says so instead.
+    expect(screen.getByText('Chat t3').closest('button')).toHaveTextContent('Answering...');
+    expect(screen.getAllByText(/^Sent · confirmed/)).toHaveLength(1);
+  });
 });
