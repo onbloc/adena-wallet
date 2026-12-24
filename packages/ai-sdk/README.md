@@ -31,7 +31,7 @@ for await (const event of ai.chat.send(identity, { text: 'What is my balance?' }
 
 - `ai.chat`: `send`, `resume`, `cancel`, `findActiveRun`
 - `ai.threads`: `list`, `getMessages`, `rename`, `delete`
-- `ai.getPromptSuggestions`, `ai.reportProposalResult`
+- `ai.getPromptSuggestions`, `ai.reportProposalResult`, `ai.renewProposal`
 - `ai.getRunLimits`, `ai.signIn`, `ai.signOut`, `ai.execute`
 
 A message is never sent twice after a lost response, because an accepted run counts
@@ -119,6 +119,11 @@ To add an action, add its definition to the registry and its handler to the wall
 Session accounts use the same action with a different `signer`. The service cannot sign
 them in yet, so `signIn` refuses them with `unsupported_account`.
 
+An expired proposal is never sent. `ai.renewProposal(identity, threadId, request)` checks the same
+transaction again without a run. A `renewed` one has the same id and messages with a new expiry;
+show it and let the user approve it again. With `new_proposal_required`, such as for a swap that
+needs a new quote, ask for it in the chat.
+
 ## Answer cards
 
 A successful tool result is a card when its own `artifact.kind` is one of `ANSWER_CARD_KINDS`.
@@ -129,6 +134,8 @@ the answer's text is enough without it. This also holds for the cards already in
 An `input_request` card is a form for a missing value or an unclear request. Send the text of
 `inputRequestMessage(card, answers)` as an ordinary message. The AI wrote the `request` and the
 option values, so show what will be sent. It approves nothing.
+
+A `deposit_address` card carries no address: draw the wallet's own one.
 
 To add a card, add its type and parser to [`src/cards/registry.ts`](src/cards/registry.ts) and
 its view to the wallet.

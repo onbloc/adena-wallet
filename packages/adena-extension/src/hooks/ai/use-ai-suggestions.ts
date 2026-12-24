@@ -10,6 +10,8 @@ import { useGnotQuote } from './use-gnot-quote';
 // The rest of the AI screens is English too.
 const LOCALE = 'en';
 
+export const SUGGESTIONS_STALE_MS = 60_000;
+
 interface UseAiSuggestionsOptions {
   portfolio: MainPortfolio;
   canChat: boolean;
@@ -29,7 +31,7 @@ export const useAiSuggestions = (
       return account.ai.getPromptSuggestions(account.identity, LOCALE, signal);
     },
     enabled: signedIn,
-    staleTime: 60_000,
+    staleTime: SUGGESTIONS_STALE_MS,
     retry: false,
   });
   const items = signedIn && !isError ? data : undefined;

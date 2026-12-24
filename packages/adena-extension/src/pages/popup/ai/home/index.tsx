@@ -2,13 +2,14 @@ import { AiSuggestion } from '@common/ai/suggestions';
 import { OfflineBanner } from '@components/atoms';
 import { AiComposer } from '@components/pages/ai/ai-composer';
 import { suggestionIcon } from '@components/pages/ai/ai-icons';
-import { AiLayout } from '@components/pages/ai/ai-layout';
+import { AiLabel, AiLayout } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiPortfolio } from '@components/pages/ai/ai-portfolio';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiComposerNote, AiOutOfRunsCard, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
 import { useAi } from '@hooks/ai/use-ai';
+import { useAiRecentChats } from '@hooks/ai/use-ai-recent-chats';
 import { useAiResume } from '@hooks/ai/use-ai-resume';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
 import { useAiSuggestions } from '@hooks/ai/use-ai-suggestions';
@@ -33,6 +34,7 @@ export const AiHome = (): ReactElement => {
   const { currentNetwork } = useNetwork();
   const portfolio = useMainPortfolio();
   const resume = useAiResume(account);
+  const recent = useAiRecentChats(account, resume?.threadId);
   const limits = useAiRunLimits(account);
   const [text, setText] = useState('');
   const outOfRuns = isOutOfRuns(limits);
@@ -107,8 +109,23 @@ export const AiHome = (): ReactElement => {
                 </Composer>
               )}
         </AiLoginGate>
-        {suggestions.length > 0 && (
-          <Suggestions aria-label='Suggested for this wallet'>
+        {recent.chats.length > 0 && (
+          <Rows aria-label='Recent chats'>
+            <AiLabel as='h2'>Recent</AiLabel>
+            {recent.chats.map(chat => (
+              <AiRow
+                key={chat.id}
+                icon='chat'
+                title={chat.title || 'Untitled chat'}
+                description={chat.isRunning ? 'Answering...' : undefined}
+                onClick={(): void => openChat(null, chat.id)}
+              />
+            ))}
+          </Rows>
+        )}
+        {/* A suggestion sends at once, so it must not move under a click when the chats arrive. */}
+        {!recent.loading && suggestions.length > 0 && (
+          <Rows aria-label='Suggested for this wallet'>
             {suggestions.map((suggestion, index) => (
               <AiRow
                 key={index}
@@ -118,7 +135,7 @@ export const AiHome = (): ReactElement => {
                 onClick={(): void => onClickSuggestion(suggestion)}
               />
             ))}
-          </Suggestions>
+          </Rows>
         )}
       </Stack>
     </AiLayout>
@@ -135,7 +152,11 @@ const Composer = styled.div`
   gap: 6px;
 `;
 
-const Suggestions = styled.section`
+const Rows = styled.section`
   ${mixins.flex({ align: 'stretch' })};
   gap: 6px;
+
+  h2 {
+    padding: 0 2px;
+  }
 `;

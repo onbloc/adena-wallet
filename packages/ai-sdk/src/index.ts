@@ -8,6 +8,7 @@ export {
   type StoredToken,
   type TokenStore,
 } from './auth/wallet-auth';
+export { type DepositAddressCard } from './cards/deposit-address';
 export { type ExchangesCard } from './cards/exchanges';
 export {
   type InputField,
@@ -36,6 +37,7 @@ export {
 export * from './client/create-adena-ai';
 export { type ChatMessage } from './client/messages';
 export { type ProgressStatus, type ProgressStep } from './client/progress';
+export { type ProposalRenewal } from './client/proposal-renewal';
 export { type ProposalReference, type ProposalResult, type RecordedResult } from './client/proposal-result';
 export { type PromptSuggestion } from './client/suggestions';
 export { type ChatThread, type RunLimits, type ThreadsClient } from './client/threads';

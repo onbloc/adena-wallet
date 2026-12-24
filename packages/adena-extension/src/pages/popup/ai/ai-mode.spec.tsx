@@ -309,7 +309,101 @@ describe('AI mode', () => {
     renderApp();
     expect(await screen.findByText('4 of 30')).toBeInTheDocument();
     expect(calls.filter(call => !call.includes('/auth/')).sort())
-      .toEqual(['GET /me/prompt-suggestions', 'GET /me/run-limits']);
+      .toEqual(['GET /me/prompt-suggestions', 'GET /me/run-limits', 'POST /threads/search']);
+  });
+
+  describe('the recent chats on the home', () => {
+    const listed = (id: string, status = 'idle'): object => {
+      const now = new Date().toISOString();
+      return { thread_id: id, created_at: now, updated_at: now, status, metadata: { title: `Chat ${id}` } };
+    };
+    const suggested = json({ items: [{ kind: 'gnot_price', icon: 'dice', title: 'Price', reason: 'why', prompt: 'Price?' }], ad: null });
+
+    it('are the latest three, between the input and the suggestions, and open', async () => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      replies['POST /threads/search'] = json([listed('t1'), listed('t2', 'busy'), listed('t3'), listed('t4')]);
+      renderApp();
+      const first = await screen.findByText('Chat t1');
+      expect(screen.getAllByText(/^Chat t/).map(({ textContent }) => textContent)).toEqual(['Chat t1', 'Chat t2', 'Chat t3']);
+      expect(screen.getAllByText('Answering...')).toHaveLength(1);
+      const isBefore = (a: HTMLElement, b: HTMLElement): boolean =>
+        Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(isBefore(screen.getByRole('textbox'), first)).toBe(true);
+      expect(isBefore(first, await screen.findByText('Price'))).toBe(true);
+      fireEvent.click(first);
+      expect(await screen.findByText('smart contract')).toBeInTheDocument();
+      expect(path).toBe('/ai/chat/t1');
+    });
+
+    it.each([['none', json([])], ['a failed read', json({}, 503)]])('leave no gap with %s', async (_, reply) => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      replies['POST /threads/search'] = reply;
+      renderApp();
+      expect(await screen.findByText('Price')).toBeInTheDocument();
+      expect(screen.queryByText('Recent')).toBeNull();
+    });
+
+    it.each([
+      ['a chat arrives', json([listed('t1')])],
+      ['a failed read recovers', json({}, 503)],
+    ])('hold back the suggestions of a second visit too, when %s', async (_, second) => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      replies['POST /threads/search'] = json([listed('t1')]);
+      renderApp();
+      const leaveAndReturn = async (): Promise<void> => {
+        fireEvent.click(await screen.findByText('Price'));
+        await waitFor(() => expect(path).toBe('/ai/chat/t1'));
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        await waitFor(() => expect(path).toBe(RoutePath.Wallet));
+      };
+      expect(await screen.findByText('Chat t1')).toBeInTheDocument();
+      replies['POST /threads/search'] = second;
+      await leaveAndReturn();
+      expect(await screen.findByText('Price')).toBeInTheDocument();
+
+      let arrive = (): void => undefined;
+      const waiting = new Promise<void>(resolve => (arrive = resolve));
+      replies['POST /threads/search'] = async init => waiting.then(() => json([listed('t2'), listed('t1')])(init));
+      await leaveAndReturn();
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText('Price')).toBeNull();
+      arrive();
+      expect(await screen.findByText('Chat t2')).toBeInTheDocument();
+      expect(screen.getByText('Price')).toBeInTheDocument();
+    });
+
+    it('are hidden when a later read fails', async () => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      replies['POST /threads/search'] = json([listed('t1')]);
+      renderApp();
+      fireEvent.click(await screen.findByText('Chat t1'));
+      await waitFor(() => expect(path).toBe('/ai/chat/t1'));
+      replies['POST /threads/search'] = json({}, 503);
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(await screen.findByText('Price')).toBeInTheDocument();
+      expect(screen.queryByText('Chat t1')).toBeNull();
+      expect(screen.queryByText('Recent')).toBeNull();
+    });
+
+    it('hold back the suggestions, so that none moves under a click', async () => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      let arrive = (): void => undefined;
+      const waiting = new Promise<void>(resolve => (arrive = resolve));
+      replies['POST /threads/search'] = async init => waiting.then(() => json([listed('t1')])(init));
+      renderApp();
+      await waitFor(() => expect(count('POST /threads/search')).toBe(1));
+      await waitFor(() => expect(count('GET /me/prompt-suggestions')).toBe(1));
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText('Price')).toBeNull();
+      arrive();
+      expect(await screen.findByText('Price')).toBeInTheDocument();
+      expect(screen.getByText('Chat t1')).toBeInTheDocument();
+    });
   });
 
   it('offers no input once every request is used', async () => {
@@ -329,7 +423,8 @@ describe('AI mode', () => {
     fireEvent.click(await screen.findByText('Deposit GNOT to get started'));
     expect(await screen.findByText('I want to deposit GNOT')).toBeInTheDocument();
     expect(screen.getByText(OWNER)).toBeInTheDocument();
-    expect(calls.some(call => call.includes('/threads'))).toBe(false);
+    expect(screen.getByText('Send only GNOT on Gno.land Onyx (testnet) to this address.')).toBeInTheDocument();
+    expect(calls.some(call => call.includes('/runs') || call === 'POST /threads')).toBe(false);
   });
 
   const cardOf = (kind: string, prompt: string): object =>
@@ -363,7 +458,21 @@ describe('AI mode', () => {
     fireEvent.click(await screen.findByText('<b>deposit_fees</b>'));
     expect(await screen.findByText(OWNER)).toBeInTheDocument();
     expect(screen.queryByText('<b>send</b>')).toBeNull();
-    expect(calls.some(call => call.includes('/threads'))).toBe(false);
+    expect(calls.some(call => call.includes('/runs') || call === 'POST /threads')).toBe(false);
+  });
+
+  it('draws its own address when the service asks for it, and none for another account', async () => {
+    enable();
+    const addressCard = (id: string, account: string): object => ({
+      type: 'tool', status: 'success', id, content: '{}', artifact: { kind: 'deposit_address', chain_id: 'onyx-1', account },
+    });
+    replies['GET /threads/t1/state'] = json({
+      values: { messages: [human, addressCard('c1', OTHER), addressCard('c2', OWNER), answer] },
+    });
+    renderApp('/ai/chat/t1');
+    expect(await screen.findByText(OWNER)).toBeInTheDocument();
+    expect(screen.getAllByText('Copy address')).toHaveLength(1);
+    expect(screen.queryByText(OTHER)).toBeNull();
   });
 
   it('keeps a price of the service that differs from the one of the wallet', async () => {
@@ -475,7 +584,7 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'token_price', 'exchanges', 'realms', 'input_request'] },
+      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());
@@ -1561,6 +1670,99 @@ describe('AI mode', () => {
       expect(requests()).toEqual([]);
     });
 
+    describe('checking an expired one again', () => {
+      const RENEWAL = `POST /session-reviews/t1/${PROPOSAL_ID}/renewal`;
+      const checkAgain = async (renewal: Reply): Promise<void> => {
+        await openChat(Date.now() - 1000);
+        replies[RENEWAL] = renewal;
+        fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+        await waitFor(() => expect(count(RENEWAL)).toBe(1));
+      };
+      const renewed = (amount = '1500000ugnot'): Reply => {
+        const { artifact } = proposal(Date.now() + 300_000) as { artifact: { messages: { type: string; value: object }[] } };
+        const messages = artifact.messages.map(({ type, value }) => ({ type, value: { ...value, amount } }));
+        return json({ status: 'renewed', proposal: { ...artifact, messages } });
+      };
+
+      it('signs the same transaction without a run', async () => {
+        await checkAgain(renewed());
+        // This device has no record of it, but another one may.
+        expect(await screen.findByText(/If you already signed it on another device/)).toBeInTheDocument();
+        fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+        await approve();
+        expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
+        expect(requests()).toMatchObject([{ request: { proposalId: PROPOSAL_ID } }]);
+        expect(count('POST /threads/t1/runs/stream')).toBe(0);
+      });
+
+      it('warns about other devices also after a rejection on this one', async () => {
+        await openChat(Date.now() - 1000);
+        await act(() => record('rejected'));
+        expect(await screen.findByText(/Nothing was sent from this device/)).toBeInTheDocument();
+        replies[RENEWAL] = renewed();
+        fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+        expect(await screen.findByText(/If you already signed it on another device/)).toBeInTheDocument();
+        expect(screen.queryByText(/Not sent yet/)).toBeNull();
+      });
+
+      it('starts the review over', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          knownSends([sendTo(OWNER)]);
+          reply = { ok: false, reason: 'approval_pending' };
+          await openChat(Date.now() + 60_000);
+          fireEvent.click(await screen.findByRole('checkbox'));
+          fireEvent.click(reviewButton());
+          await approve();
+          expect(await screen.findByRole('alert')).toHaveTextContent('Another approval is open');
+          fireEvent.click(reviewButton());
+          await screen.findByRole('button', { name: 'Approve' });
+          await act(() => vi.advanceTimersByTimeAsync(61_000));
+          replies[RENEWAL] = renewed();
+          fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+          expect(await screen.findByRole('checkbox')).not.toBeChecked();
+          expect(reviewButton()).toBeDisabled();
+          expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+          expect(screen.queryByRole('alert')).toBeNull();
+        }
+        finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('does not take another transaction', async () => {
+        await checkAgain(renewed('9500000ugnot'));
+        expect(await screen.findByRole('alert')).toHaveTextContent('couldn’t handle this request');
+        expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+      });
+
+      it.each([
+        ['finished', 'already finished'],
+        ['refused', 'would fail now'],
+      ])('says so when it is %s', async (status, text) => {
+        await checkAgain(json({ status, proposal: null }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(text);
+        expect(count('POST /threads/t1/runs/stream')).toBe(0);
+      });
+
+      it('is not mistaken for the request limit when asked too soon', async () => {
+        await checkAgain(json({}, 429));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Try again in a few seconds');
+      });
+
+      it('asks nothing after the chat was left', async () => {
+        let answerRenewal = (): void => undefined;
+        await checkAgain(() => new Promise((resolve) => {
+          answerRenewal = async (): Promise<void> => resolve(await json({ status: 'new_proposal_required' })({}));
+        }));
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        await waitFor(() => expect(path).toBe(RoutePath.Wallet));
+        answerRenewal();
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(count('POST /threads/t1/runs/stream')).toBe(0);
+      });
+    });
+
     it('says nothing was sent when this device knows the approval was rejected', async () => {
       await openChat(Date.now() - 1000);
       await act(() => record('rejected'));
@@ -1607,7 +1809,7 @@ describe('AI mode', () => {
         const followUp = { type: 'human', id: 'h2', content: 'Every day, please' };
         const send = await open([human, answer, followUp, order()]);
         fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
-        expect(screen.getByRole('textbox')).toHaveValue('Every day, please');
+        await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('Every day, please'));
         await act(() => new Promise(resolve => setTimeout(resolve, 20)));
         expect(send).not.toHaveBeenCalled();
       });
@@ -1675,6 +1877,64 @@ describe('AI mode', () => {
         unmount();
         renderApp();
         await waitFor(() => expect(count(ROUTE)).toBe(2));
+      });
+
+      describe('and the suggestions', () => {
+        const SUGGESTIONS = 'GET /me/prompt-suggestions';
+        const hash = 'ab'.repeat(32);
+        const open = async (): Promise<void> => {
+          enable();
+          replies[SUGGESTIONS] = json({ items: [], ad: null });
+          renderApp();
+          await waitFor(() => expect(count(SUGGESTIONS)).toBe(1));
+          await idle();
+          expect(count(SUGGESTIONS)).toBe(1);
+        };
+
+        it.each([200, 404, 503])('are read again once after a confirmation, also when its report returns %s', async (status) => {
+          await settle(settled('submitted', { hash }));
+          replies[ROUTE] = json({}, status);
+          await open();
+          await act(() => settle(settled('confirmed', { hash })));
+          await waitFor(() => expect(count(SUGGESTIONS)).toBe(2));
+          await act(() => settle(settled('confirmed', { hash, reported: 'confirmed' })));
+          await idle();
+          expect(count(SUGGESTIONS)).toBe(2);
+        });
+
+        it('are read again when another window reported it, and while a report hangs', async () => {
+          replies[ROUTE] = () => new Promise<Response>(() => undefined);
+          await open();
+          expect(count(ROUTE)).toBe(1);
+          await act(() => settle(settled('confirmed', { hash, reported: 'confirmed' })));
+          await waitFor(() => expect(count(SUGGESTIONS)).toBe(2));
+        });
+
+        it.each([
+          ['recent', (): number => Date.now(), 2],
+          ['older', (): number => Date.now() - 120_000, 1],
+        ])('are read once more after opening with a %s transaction', async (_, updatedAt, reads) => {
+          vi.useFakeTimers({ shouldAdvanceTime: true });
+          try {
+            await settle(settled('confirmed', { hash, reported: 'confirmed', updatedAt: updatedAt() }));
+            await open();
+            await act(() => vi.advanceTimersByTimeAsync(12_000));
+            expect(count(SUGGESTIONS)).toBe(reads);
+          }
+          finally {
+            vi.useRealTimers();
+          }
+        });
+
+        it('stay after a rejection', async () => {
+          await settle(settled('reviewing'));
+          replies[ROUTE] = json({});
+          await open();
+          await act(() => settle(settled('rejected', { updatedAt: Date.now() })));
+          await waitFor(() => expect(count(ROUTE)).toBe(1));
+          await idle();
+          expect(count(SUGGESTIONS)).toBe(1);
+        });
       });
 
       it('each account only its own outcomes', async () => {

@@ -3,8 +3,10 @@ import { ActionName, ActionResult, WalletActionHandlers } from '../actions/regis
 import { createWalletAuth, SignLogin, TokenStore, WalletAuth } from '../auth/wallet-auth';
 import { AnswerCardKind } from '../cards/registry';
 import { WalletIdentity } from '../identity';
+import { TransactionRequest } from '../proposal/transaction';
 import { createHttpTransport, FetchLike } from '../transport/http';
 import { ChatClient, createChatClient } from './chat';
+import { ProposalRenewal, renewProposal } from './proposal-renewal';
 import { ProposalReference, ProposalResult, RecordedResult, reportProposalResult } from './proposal-result';
 import { getPromptSuggestions, PromptSuggestion } from './suggestions';
 import { createThreadsClient, getRunLimits, RunLimits, ThreadsClient } from './threads';
@@ -45,6 +47,13 @@ export interface AdenaAi {
     result: ProposalResult,
     signal?: AbortSignal,
   ): Promise<RecordedResult>;
+  /** Checks an expired proposal again without a run. Show the result and let the user approve it. */
+  renewProposal(
+    identity: WalletIdentity,
+    threadId: string,
+    expired: TransactionRequest,
+    signal?: AbortSignal,
+  ): Promise<ProposalRenewal>;
   /** Runs a registered wallet action. See `executeAction` for when to call it. */
   execute<Name extends ActionName>(
     identity: WalletIdentity,
@@ -87,6 +96,8 @@ export const createAdenaAi = (options: AdenaAiOptions): AdenaAi => {
     getPromptSuggestions: (identity, locale, signal) => getPromptSuggestions(http, auth, identity, locale, signal),
     reportProposalResult: (identity, proposal, result, signal) =>
       reportProposalResult(http, auth, identity, proposal, result, signal),
+    renewProposal: (identity, threadId, expired, signal) =>
+      renewProposal(http, auth, identity, threadId, expired, signal),
     execute: (identity, request, { threadId } = {}) =>
       executeAction(options.handlers, request, { identity, now: now(), threadId }),
   };

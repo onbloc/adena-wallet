@@ -51,6 +51,8 @@ export interface AiTransactionsOptions {
 const LOOKUP_ATTEMPTS = 10;
 const LOOKUP_INTERVAL_MS = 2_000;
 const MAX_RECORDS = 100;
+// The service can renew an expired proposal this long.
+const RENEWAL_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
 const THREAD_ID = /^[\w-]{1,64}$/;
 
 const isUnsettled = ({ state }: AiActivity): boolean => state === 'reviewing' || state === 'submitted';
@@ -274,11 +276,12 @@ export class AiTransactions {
       return updated !== null;
     });
 
-  // An expired proposal cannot be opened again, so only those may be dropped.
+  // A record that may have been sent stays until the service knows of it or cannot renew it.
   private write = async (records: TransactionRecord[]): Promise<void> => {
     const now = this.now();
     const kept = records.filter((record, index) =>
-      index < MAX_RECORDS || isUnsettled(record) || record.expiresAt > now);
+      index < MAX_RECORDS || isUnsettled(record) || record.expiresAt > now
+      || (record.state !== 'rejected' && record.reported !== record.state && now - record.createdAt < RENEWAL_PERIOD_MS));
     await chrome.storage.local.set({ [AI_ACTIVITY_STORAGE_KEY]: kept });
   };
 

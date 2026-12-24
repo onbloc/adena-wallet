@@ -7,6 +7,11 @@
     "available_ugnot": "1200000",
     "shortfall_ugnot": "3800000"
   },
+  "deposit_address": {
+    "kind": "deposit_address",
+    "chain_id": "onyx-1",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe"
+  },
   "token_price": {
     "kind": "token_price",
     "chain_id": "onyx-1",

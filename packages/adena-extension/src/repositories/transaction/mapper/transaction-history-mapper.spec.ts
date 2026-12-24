@@ -184,6 +184,39 @@ describe('TransactionHistoryMapper package approval and unknown message types', 
   });
 });
 
+describe('TransactionHistoryMapper GnoSwap swaps', () => {
+  const call = (path: string, funcType: string): TransactionHistoryItem['func'][number] => ({
+    funcType,
+    messageType: '/vm.m_call',
+    pkgPath: `gno.land/r/${path}`,
+  });
+  const mapCalls = (...func: TransactionHistoryItem['func']): ReturnType<typeof mapOne> =>
+    mapOne(baseItem({ func, messageCount: func.length }));
+  const deposit = call('gnoland/wugnot', 'Deposit');
+  const approve = call('gnoland/wugnot', 'Approve');
+  const swap = call('gnoswap/router', 'ExactInSwapRoute');
+
+  it.each([
+    ['one funded with GNOT', [deposit, approve, swap]],
+    ['one of tokens', [approve, swap]],
+    ['a single call', [swap]],
+    ['a versioned router', [approve, call('gnoswap/v1/router', 'ExactOutSwapRoute')]],
+  ])('names %s a swap', (_name, func) => {
+    const mapped = mapCalls(...func);
+    expect(mapped).toMatchObject({ title: 'Swap', typeName: 'Swap' });
+    expect(mapped.extraInfo).toBe(func.length > 1 ? `+${func.length - 1}` : undefined);
+  });
+
+  it.each([
+    ['a wrap', [deposit, approve], 'Deposit'],
+    ['another action of the router', [approve, call('gnoswap/router', 'SetSwapFee')], 'Approve'],
+    ['another realm', [approve, call('x/router', 'ExactInSwapRoute')], 'Approve'],
+    ['a swap beside something else', [call('gnoswap/gns', 'Transfer'), approve, swap], 'Transfer'],
+  ])('keeps the title of %s', (_name, func, title) => {
+    expect(mapCalls(...func)).toMatchObject({ title, extraInfo: `+${func.length - 1}` });
+  });
+});
+
 describe('TransactionHistoryMapper GRC20 token-ID denom normalization', () => {
   it('strips the numeric sequence suffix from a full token ID denom', () => {
     expect(normalizeTokenDenom('gno.land/r/gnoswap/gns.GNS.0000000')).toBe(
