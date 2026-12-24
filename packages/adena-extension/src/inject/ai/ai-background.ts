@@ -128,6 +128,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
     getContext: () => getScheduleContext(memory),
     getSelection: () => getSelection(memory),
     getVaultKey: () => new InjectCore(memory).getAgentPolicyKey(),
+    getUnlockCheck: () => new InjectCore(memory).getUnlockCheck(),
     hasAccount: async (accountId) => {
       const core = new InjectCore(memory);
       const accounts = await core.getAccounts(await core.getInMemoryKey());
@@ -141,7 +142,10 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
     schedules.tick().catch(console.warn);
   };
   // Turning the AI off deletes the keys at once.
-  watchAiSettings(tick);
+  watchAiSettings(() => {
+    schedules.withdraw();
+    tick();
+  });
 
   const request = async (message: AiSendRequestMessage): Promise<AiTransactionReply> => {
     const { owner } = (message.request ?? {}) as { owner?: unknown };

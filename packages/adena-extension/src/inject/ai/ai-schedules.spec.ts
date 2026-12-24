@@ -34,6 +34,8 @@ describe('AiSchedules', () => {
   let rpcUrl: string;
   let allowed: boolean;
   let accounts: string[];
+  /** Runs while a check waits for its last read, whose answer is already fixed. */
+  let whileChecking: (() => unknown) | null;
   let vault: { password: string; salt: Uint8Array };
   let onChain: Map<string, 'confirmed' | 'failed'>;
   /** The sequence of each session on chain. */
@@ -98,7 +100,12 @@ describe('AiSchedules', () => {
       ? null
       : { accountId: 'a1', chainId: 'onyx-1', owner: OWNER, signer: OWNER, rpcUrl: 'https://rpc' } as AiWalletContext,
     getSelection: async () => ({ locked, accountId: 'a1', chainId: 'onyx-1', rpcUrl }),
-    getVaultKey: async () => (locked ? null : vault),
+    getVaultKey: async () => {
+      const key = locked ? null : vault;
+      await whileChecking?.();
+      return key;
+    },
+    getUnlockCheck: async () => (locked ? null : () => !locked),
     hasAccount: async id => !locked && accounts.includes(id),
     isAllowed: async () => allowed,
     chain,
@@ -128,6 +135,7 @@ describe('AiSchedules', () => {
     rpcUrl = 'https://rpc';
     allowed = true;
     accounts = ['a1'];
+    whileChecking = null;
     vault = { password: 'pw', salt: new Uint8Array(16) };
     onChain = new Map();
     sessions = new Map();
@@ -433,6 +441,55 @@ describe('AiSchedules', () => {
     land('h1');
     await schedules.tick();
     expect(await read()).toMatchObject({ completed: 1, lastHash: 'h1' });
+  });
+
+  it.each<[string, (schedules: AiSchedules, id: string) => unknown]>([
+    ['locked', () => { locked = true; }],
+    ['stopped', (schedules, id) => schedules.stop(id)],
+    ['cleared', schedules => schedules.clear()],
+    ['turned off', schedules => schedules.withdraw()],
+  ])('does not send a run that is %s while the check before a request is under way', async (_, change) => {
+    const schedules = worker();
+    const { id } = await start(schedules);
+    const answers: boolean[] = [];
+    chain.broadcast.mockReset().mockImplementation(async (__: AiSchedule, ___: string, maySend: () => Promise<boolean>) => {
+      answers.push(await maySend());
+      whileChecking = () => change(schedules, id);
+      answers.push(await maySend());
+      whileChecking = null;
+      throw new Error('Network Error');
+    });
+    await schedules.tick();
+    expect(answers).toEqual([true, false]);
+  });
+
+  it('does not send a run when the check read the schedules right before they were stopped', async () => {
+    const schedules = worker();
+    const { id } = await start(schedules);
+    const answers: boolean[] = [];
+    chain.broadcast.mockReset().mockImplementation(async (_: AiSchedule, __: string, maySend: () => Promise<boolean>) => {
+      const { local } = chrome.storage;
+      const set = local.set.bind(local);
+      let checked: Promise<boolean> | undefined;
+      let finish: () => void = () => undefined;
+      whileChecking = () => new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      // The check starts after the stop was asked for and before it is stored.
+      local.set = (async (values: Record<string, unknown>) => {
+        local.set = set;
+        checked = maySend();
+        await new Promise(resolve => setTimeout(resolve, 5));
+        await set(values);
+      }) as typeof local.set;
+      await schedules.stop(id);
+      finish();
+      answers.push(await checked!);
+      whileChecking = null;
+    });
+    await schedules.tick();
+    expect(answers).toEqual([false]);
+    expect(await read()).toMatchObject({ state: 'stopped' });
   });
 
   it('makes a run anew when the computer slept while it was stored', async () => {

@@ -33,7 +33,7 @@ import { NetworkMetainfo } from '@types';
 import { Account, AdenaWallet, ChainRegistry, createChainRegistry } from 'adena-module';
 import axios from 'axios';
 
-import { decryptPassword, getInMemoryKey } from '../commands/encrypt';
+import { decryptPassword, getInMemoryKey, isInMemoryKey } from '../commands/encrypt';
 
 export class InjectCore {
   private inMemoryProvider: MemoryProvider;
@@ -216,6 +216,15 @@ export class InjectCore {
     }
     const salt = await this.walletRepository.getKdfSalt();
     return salt ? { password, salt } : null;
+  }
+
+  /** Null while locked. The answer tells without waiting whether the wallet was locked since. */
+  public async getUnlockCheck(): Promise<(() => boolean) | null> {
+    const key = await this.getInMemoryKey();
+    if (!key || await this.isLockedBy(key)) {
+      return null;
+    }
+    return () => isInMemoryKey(this.inMemoryProvider, key);
   }
 
   public async isLockedBy(inMemoryKey: CryptoKey | null): Promise<boolean> {

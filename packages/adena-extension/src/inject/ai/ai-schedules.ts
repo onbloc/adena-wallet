@@ -53,6 +53,8 @@ export interface AiSchedulesOptions {
   getSelection: () => Promise<AiWalletSelection>;
   /** Null while locked. */
   getVaultKey: () => Promise<ScheduleVaultKey | null>;
+  /** Null while locked. The answer tells without waiting whether the wallet was locked since. */
+  getUnlockCheck: () => Promise<(() => boolean) | null>;
   hasAccount: (accountId: string) => Promise<boolean>;
   /** The AI features are on and the account agreed to them. */
   isAllowed: (owner: string) => Promise<boolean>;
@@ -78,6 +80,8 @@ type Change = Partial<AiSchedule>;
 export class AiSchedules {
   private ticking: Promise<void> | null = null;
   private isStale = false;
+  /** Counts what may take back the permission to send. A check that spans a change of it is void. */
+  private withdrawals = 0;
   private readonly now: () => number;
 
   constructor(private readonly options: AiSchedulesOptions) {
@@ -181,7 +185,7 @@ export class AiSchedules {
 
   /** Deletes the key, so nothing more can be signed. A run already sent cannot be taken back. */
   public stop = (id: string): Promise<boolean> =>
-    this.change(id, schedule => (isOver(schedule) ? null : { state: 'stopped' }));
+    this.withdrawn(() => this.change(id, schedule => (isOver(schedule) ? null : { state: 'stopped' })));
 
   /** The approval was closed before anything was broadcast. */
   public discard = async (id: string, sessionAddress: string): Promise<void> => {
@@ -193,7 +197,23 @@ export class AiSchedules {
     });
   };
 
-  public clear = clearSchedules;
+  public clear = (): Promise<void> => this.withdrawn(clearSchedules);
+
+  /** Voids every check for a send that is under way. */
+  public withdraw = (): void => {
+    this.withdrawals += 1;
+  };
+
+  /** Also counted after the write, as a check may have read the schedules right before it. */
+  private withdrawn = async <T>(write: () => Promise<T>): Promise<T> => {
+    this.withdraw();
+    try {
+      return await write();
+    }
+    finally {
+      this.withdraw();
+    }
+  };
 
   /** Called for every alarm. While the wallet is locked it only ends what is not allowed any more. */
   public tick = (): Promise<void> => {
@@ -327,13 +347,15 @@ export class AiSchedules {
 
   /**
    * Whether a stored run may be sent now. Asked right before every request, since the wallet may be
-   * locked or the schedule stopped at any time. The deadline comes last, with nothing awaited after it.
+   * locked or the schedule stopped at any time, also while this reads. So the last line awaits nothing.
    */
   private maySend = async ({ id }: AiSchedule, { hash, signedAt }: { hash: string; signedAt: number }): Promise<boolean> => {
     try {
+      const { withdrawals } = this;
+      const isStillUnlocked = await this.options.getUnlockCheck();
       const current = (await readSchedules()).find(item => item.id === id);
-      return current?.state === 'active' && current.pending?.hash === hash
-        && await this.mayRun(current) && this.isTimely(current, signedAt);
+      if (!isStillUnlocked || current?.state !== 'active' || current.pending?.hash !== hash || !(await this.mayRun(current))) return false;
+      return isStillUnlocked() && withdrawals === this.withdrawals && this.isTimely(current, signedAt);
     }
     catch {
       return false;
