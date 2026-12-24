@@ -1,5 +1,6 @@
 import type { AnswerCard, ProgressStep, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity, AiActivityState } from '@common/ai/ai-activity';
+import type { RecipientCheck } from '@common/ai/recipient-check';
 import { AiContext, AiContextProps } from '@common/provider/ai/ai-context';
 import { AiActivityList } from '@components/pages/ai/ai-activity-list';
 import { AiComposer } from '@components/pages/ai/ai-composer';
@@ -12,13 +13,15 @@ import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiPortfolio } from '@components/pages/ai/ai-portfolio';
 import { AiPriceCard } from '@components/pages/ai/ai-price-card';
 import { AiRow } from '@components/pages/ai/ai-row';
+import { AiButton } from '@components/pages/ai/ai-button';
 import { AiAnswerCard } from '@components/pages/ai/cards';
-import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
+import { AiEstimate, AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
+import { AiDonePanel } from '@components/pages/ai/ai-transaction-done';
 import { AiResultPanel } from '@components/pages/ai/ai-transaction-result';
-import { AiReviewPanel } from '@components/pages/ai/ai-transaction-review';
+import { AiApproveButtons, AiReviewPanel } from '@components/pages/ai/ai-transaction-review';
 import { AiWorkingCard } from '@components/pages/ai/ai-working';
 import { Labs } from '@pages/popup/certify/labs';
 import type { Meta, StoryObj } from '@storybook/react-vite';
@@ -391,22 +394,39 @@ const transactionResult = {
 
 const reviewFee = { fee: { gasWanted: 1_000_000, gasFee: 12_000, rpcUrl: 'https://rpc' }, loading: false, storageDeposit: 0, storageRefund: 0, error: null };
 
-const ProposalStory = (
-  { recipients = [known], ...props }: Partial<React.ComponentProps<typeof AiProposalCard>>,
-): ReactElement => (
+const estimate: AiEstimate = {
+  ...reviewFee, balance: 412_523_340, usesDevice: false, gnotPrice: 0.1409,
+};
+
+interface ProposalStoryProps extends Partial<React.ComponentProps<typeof AiProposalCard>> {
+  estimateOf?: AiEstimate;
+  title?: string;
+  text?: string;
+  placeholder?: string;
+}
+
+const ProposalStory = ({
+  recipients = [known], estimateOf = estimate, title = 'Send GNOT', text = 'Send 1.5 GNOT to g1pp...pppp',
+  placeholder = 'Change the amount or address', ...props
+}: ProposalStoryProps): ReactElement => (
   <AiThread
     networkName='Mainnet'
-    header={chatHeader('Send GNOT')}
-    footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
+    header={chatHeader(title)}
+    footer={<AiComposer compact value='' placeholder={placeholder} onChange={noop} onSend={noop} />}
     turns={[
       <React.Fragment key='1'>
-        <AiTurn messages={[{ ...question, text: 'Send 1.5 GNOT to g1pp...pppp' }]} renderProposal={noProposal} renderCard={noCard} />
+        <AiTurn messages={[{ ...question, text }]} renderProposal={noProposal} renderCard={noCard} />
         <AiProposalCard
           ready
+          latest
           request={sendRequest}
           recipients={recipients}
           onSend={noopAsync}
-          renderReview={(review): ReactElement => <AiReviewPanel {...review} {...reviewFee} usesDevice={false} />}
+          renderEstimate={(run, render): ReactElement => render(run ? estimateOf : null, noop)}
+          renderReview={({ estimate: _, ...review }): ReactElement => (
+            <AiApproveButtons {...review} fee={estimateOf.fee} usesDevice={false} />
+          )}
+          renderConfirmed={(): ReactElement => <DoneStory />}
           renderResult={({ hash = '' }): ReactElement => <AiResultPanel hash={hash} {...transactionResult} />}
           onOpenScanner={noop}
           onAskAgain={noop}
@@ -415,6 +435,21 @@ const ProposalStory = (
           {...props}
         />
       </React.Fragment>,
+    ]}
+  />
+);
+
+const DoneStory = (): ReactElement => (
+  <AiDonePanel
+    request={{ messages: [{ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: PAYEE, amount: '100000000ugnot' } }] }}
+    blockHeight={4_182_341}
+    details={<AiResultPanel hash='ab' {...transactionResult} />}
+    balance={312_522_340}
+    onOpenScanner={noop}
+    onAskAgain={noop}
+    next={[
+      { key: 'contact', icon: 'send', title: 'Save g153...1231 as a contact', description: 'You have sent there 7 times', onClick: noop },
+      { key: 'swap', icon: 'swap', title: 'Swap some GNOT for GNS', description: 'You used GnoSwap 14 times', onClick: noop },
     ]}
   />
 );
@@ -524,3 +559,142 @@ export const History: StoryObj = {
 };
 
 export const LabsPage: StoryObj = { render: () => <Labs /> };
+
+const PAYEE = `g153${'q'.repeat(32)}1231`;
+const PAYEE_TEXT = 'Send 100 GNOT to g153...1231';
+
+export const ProposalReadyToSend: StoryObj = {
+  render: () => (
+    <ProposalStory
+      text={PAYEE_TEXT}
+      display={{ verification: { ...verification, blockHeight: 4_182_330 } }}
+      request={proposal([{ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: PAYEE, amount: '100000000ugnot' } }])}
+      recipients={[{ ...known, address: PAYEE }]}
+      estimateOf={{ ...estimate, fee: { gasWanted: 1_000_000, gasFee: 1_000, rpcUrl: 'https://rpc' } }}
+    />
+  ),
+};
+
+const GNS = 'gno.land/r/gnoswap/gns.GNS';
+const swapToken = (path: string, symbol: string): { path: string; symbol: string; decimals: number } =>
+  ({ path, symbol, decimals: 6 });
+export const ProposalSwap: StoryObj = {
+  render: () => (
+    <ProposalStory
+      title='Swap on GnoSwap'
+      text='Swap 100 GNOT for GNS on GnoSwap'
+      placeholder='Change the amount or token'
+      recipients={[]}
+      tokens={(path): { symbol: string; decimals: number } => ({ symbol: path === GNS ? 'GNS' : 'GNOT', decimals: 6 })}
+      realmUses={(): { count: number; complete: boolean } => ({ count: 14, complete: true })}
+      display={{
+        verification: { ...verification, blockHeight: 4_182_352 },
+        estimatedOutput: { token: GNS, amount: '48250000', decimals: 6 },
+        calls: [{
+          app: 'GnoSwap',
+          args: [
+            { name: 'amountIn', role: 'pay', token: swapToken('ugnot', 'GNOT') },
+            { name: 'amountOutMin', role: 'receive_min', token: swapToken(GNS, 'GNS') },
+          ],
+        }],
+      }}
+      request={proposal([{
+        type: '/vm.m_call',
+        value: {
+          caller: OWNER, pkg_path: 'gno.land/r/gnoswap/router', func: 'SwapRoute',
+          args: ['100000000', '47760000'], send: '100000000ugnot', max_deposit: '',
+        },
+      }])}
+    />
+  ),
+};
+
+export const ProposalDone: StoryObj = {
+  render: () => <ProposalStory text={PAYEE_TEXT} placeholder='Ask a follow-up' activity={activityOf('1', 'confirmed')} />,
+};
+
+export const CardShortfall: StoryObj = {
+  render: () => (
+    <AiThread
+      networkName='Mainnet'
+      header={chatHeader('Send GNOT')}
+      footer={<AiComposer compact value='' placeholder='Change the amount' onChange={noop} onSend={noop} />}
+      turns={[
+        <React.Fragment key='1'>
+          <AiTurn messages={[{ ...question, text: 'Send 500 GNOT to g153...1231' }]} renderProposal={noProposal} renderCard={noCard} />
+          <AiAnswerCard
+            card={{
+              kind: 'balance_shortfall', recipient: PAYEE, asset: swapToken('ugnot', 'GNOT'),
+              required: '500000000', available: '412523340', shortfall: '87476660', reason: 'amount',
+            }}
+            chainId='gnoland-1'
+            latest
+            canAsk
+            onAsk={noop}
+            onOpenLink={noop}
+            recipientOf={(): RecipientCheck => ({ ...known, address: PAYEE })}
+            renderSendMax={(): ReactElement => <AiButton $primary $fill>Send max instead</AiButton>}
+          />
+        </React.Fragment>,
+      ]}
+    />
+  ),
+};
+
+const RunStory = ({ text, steps, understood, title = 'Send GNOT' }: {
+  title?: string;
+  text: string;
+  steps: ProgressStep[];
+  understood?: string;
+}): ReactElement => (
+  <AiThread
+    networkName='Mainnet'
+    header={chatHeader(title)}
+    footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} />}
+    turns={[<AiTurn key='1' messages={[{ ...question, text }]} renderProposal={noProposal} renderCard={noCard} />]}
+  >
+    <AiWorkingCard reconnecting={false} steps={steps} understood={understood} canEdit onEdit={noop} />
+  </AiThread>
+);
+const run = (...steps: [ProgressStep['status'], string, string?][]): ProgressStep[] =>
+  steps.map(([status, title, detail]) => ({ id: title, title, status, detail }));
+
+export const ProgressSearching: StoryObj = {
+  render: () => (
+    <RunStory
+      text={PAYEE_TEXT}
+      understood='send 100 GNOT to g153...1231'
+      steps={run(
+        ['active', 'Searching your history', 'Looking for g153...1231 in past transfers'],
+        ['pending', 'Check balance and fee'],
+        ['pending', 'Verify on-chain'],
+      )}
+    />
+  ),
+};
+export const ProgressVerifying: StoryObj = {
+  render: () => (
+    <RunStory
+      text={PAYEE_TEXT}
+      understood='send 100 GNOT to g153...1231'
+      steps={run(
+        ['done', 'Found g153...1231', 'You sent there 6 times · last on Dec 18'],
+        ['done', 'Balance and fee checked', '412.52334 GNOT available · fee 0.001 GNOT'],
+        ['active', 'Verifying on-chain', 'Simulating the transfer at block 4,182,330'],
+      )}
+    />
+  ),
+};
+export const ProgressRealm: StoryObj = {
+  render: () => (
+    <RunStory
+      title='Swap on GnoSwap'
+      text='Swap 100 GNOT for GNS on GnoSwap'
+      steps={run(
+        ['done', 'Matched GnoSwap', 'You used it 14 times from this account'],
+        ['active', 'Verifying realm path on-chain', 'gno.land/r/gnoswap/router'],
+        ['pending', 'Simulate the swap'],
+      )}
+    />
+  ),
+};

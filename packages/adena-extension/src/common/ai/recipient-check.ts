@@ -13,6 +13,8 @@ export interface RecipientCheck {
   complete: boolean;
   /** An earlier recipient with the same first and last characters. */
   lookAlike: string | null;
+  /** Sent to, but so was another address that looks the same when shortened. */
+  sharesEdges?: true;
 }
 
 // The part a shortened address shows.
@@ -76,5 +78,8 @@ export const checkRecipients = (
     lookAlike: counts.has(address)
       ? null
       : [...counts.keys()].find(known => edges(known) === edges(address)) ?? null,
+    ...(counts.has(address) && [...counts.keys()].some(known => known !== address && edges(known) === edges(address))
+      ? { sharesEdges: true as const }
+      : {}),
   }));
 };

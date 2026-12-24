@@ -9,6 +9,7 @@ const PATHS = {
   stop: 'M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z',
   plus: 'M12 5v14M5 12h14',
   close: 'M6 6l12 12M18 6L6 18',
+  blocked: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9 9l6 6M15 9l-6 6',
   back: 'M15 6l-6 6 6 6',
   right: 'M9 6l6 6-6 6',
   down: 'M6 9l6 6 6-6',
@@ -34,7 +35,7 @@ const PATHS = {
 export type AiIconName = keyof typeof PATHS;
 
 const SUGGESTION_ICONS: ReadonlyMap<string, AiIconName> = new Map([
-  ...(['send', 'deposit', 'cart', 'app', 'chart', 'sparkle', 'history', 'wallet', 'help'] as const)
+  ...(['send', 'swap', 'deposit', 'cart', 'app', 'chart', 'sparkle', 'history', 'wallet', 'help'] as const)
     .map(name => [name, name] as const),
   ['trend', 'chart'] as const,
 ]);

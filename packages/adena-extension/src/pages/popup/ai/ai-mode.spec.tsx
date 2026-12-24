@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   balance: 5_000_000,
   networkFee: {} as Record<string, unknown>,
   createDocument: vi.fn(),
+  initialized: true,
   createTransaction: vi.fn(),
   createWithLedger: vi.fn(),
   broadcast: vi.fn(),
@@ -74,6 +75,9 @@ vi.mock('@hooks/use-token-metainfo', () => ({
     resolveTransactionAmount: ({ value, denom }: { value: string; denom: string }) =>
       denom.endsWith('.GNS') ? { value: String(Number(value) / 1e6), denom: 'GNS', resolved: true } : { value, denom, resolved: false },
   }),
+}));
+vi.mock('@hooks/wallet/use-get-account-info', () => ({
+  useIsInitializedAccount: (): boolean => mocks.initialized,
 }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/wallet/use-network-fee', () => ({ useNetworkFee: (): unknown => mocks.networkFee }));
@@ -224,6 +228,7 @@ describe('AI mode', () => {
     areas.session.set('ENCRYPTED_PASSWORD', 'x');
     calls = [];
     mocks.account = accountOf('HD_WALLET');
+    mocks.initialized = true;
     mocks.chainId = 'onyx-1';
     mocks.rpcUrl = 'https://rpc';
     mocks.stored = {};
@@ -692,12 +697,32 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule'] },
+      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());
     expect(await screen.findByText('smart contract')).toBeInTheDocument();
     expect(screen.queryByText('Looking up data')).toBeNull();
+  });
+
+  it('gives the request back when the restated one is edited', async () => {
+    enable();
+    replies['POST /threads/t1/runs/stream'] = stream(
+      STARTED,
+      sse('custom', {
+        kind: 'progress',
+        understood: 'send 5 GNOT to a friend',
+        steps: [{ id: 'recipient', title: 'Searching your history', status: 'active', detail: 'Looking in past transfers' }],
+      }, 2),
+      new Promise(() => undefined),
+    );
+    renderApp();
+    await ask('send my friend five');
+    expect(await screen.findByText('Looking in past transfers')).toBeInTheDocument();
+    expect(screen.getByText('Step 1 of 1')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('send my friend five'));
   });
 
   describe('answer cards', () => {
@@ -799,6 +824,19 @@ describe('AI mode', () => {
         // Answered, so it cannot be sent again.
         expect(screen.getByText('How much?')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+      });
+
+      it.each([
+        ['1.234', `Send GNOT to ${OTHER}\n\nAmount: 1.2340 GNOT`],
+        [' 5 gnot ', `Send GNOT to ${OTHER}\n\nAmount: 5 GNOT`],
+        ['not now', 'not now'],
+        ['0.1234567', '0.1234567'],
+      ])('takes an amount typed in the chat as its answer: %s', async (typed, expected) => {
+        const sent = await openForm([amount], `Send GNOT to ${OTHER}`);
+        const composer = screen.getByPlaceholderText('Ask a follow-up');
+        fireEvent.change(composer, { target: { value: typed } });
+        fireEvent.keyDown(composer, { key: 'Enter' });
+        await waitFor(() => expect(sent).toEqual([expected.trim()]));
       });
 
       it('never sends a seed phrase', async () => {
@@ -1491,12 +1529,15 @@ describe('AI mode', () => {
     it('goes to the wallet only for a click, once', async () => {
       await openChat();
       expect(screen.queryByText(/airdrop/)).toBeNull();
-      expect(screen.getByText(OTHER)).toBeInTheDocument();
       expect(await screen.findByText('Sent once')).toBeInTheDocument();
-      expect(requests()).toEqual([]);
-      expect(mocks.createDocument).not.toHaveBeenCalled();
-      fireEvent.click(reviewButton());
+      // An address sent to before is shortened until the user goes on to sign.
+      expect(screen.getByText('g1pp...pppp')).toBeInTheDocument();
+      expect(screen.queryByText(OTHER)).toBeNull();
+      // The fee of the open card is simulated without a click; nothing is signed.
       expect(await screen.findByText('0.012 GNOT')).toBeInTheDocument();
+      expect(requests()).toEqual([]);
+      fireEvent.click(reviewButton());
+      expect(screen.getByText(OTHER)).toBeInTheDocument();
       expect(requests()).toEqual([]);
       const button = await screen.findByRole('button', { name: 'Approve' });
       fireEvent.click(button);
@@ -1517,6 +1558,79 @@ describe('AI mode', () => {
         gasFee: 12_000,
       });
       expect(path).toBe('/ai/chat/t1');
+    });
+
+    it('leaves an older proposal unsimulated until the user reviews it', async () => {
+      enable();
+      Object.assign(chrome.runtime, { sendMessage, connect });
+      const later = { type: 'human', id: 'h2', content: 'Thanks' };
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(), answer, later] } });
+      renderApp('/ai/chat/t1');
+      expect(await screen.findByText('Sent once')).toBeInTheDocument();
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(mocks.createDocument).not.toHaveBeenCalled();
+      fireEvent.click(reviewButton());
+      expect(await screen.findByText('0.012 GNOT')).toBeInTheDocument();
+    });
+
+    it('does not simulate by itself for an account that signs to simulate', async () => {
+      // It has sent nothing yet, so the simulation would sign the proposal.
+      mocks.initialized = false;
+      await openChat();
+      expect(await screen.findByText('Sent once')).toBeInTheDocument();
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(mocks.createDocument).not.toHaveBeenCalled();
+      fireEvent.click(reviewButton());
+      expect(await screen.findByText('0.012 GNOT')).toBeInTheDocument();
+      expect(mocks.createDocument).toHaveBeenCalled();
+    });
+
+    it('shows what is left after the send', async () => {
+      await openChat();
+      // 5 GNOT less 1.5 GNOT and the fee of 0.012 GNOT.
+      expect(await screen.findByText('3.488 GNOT')).toBeInTheDocument();
+      expect(screen.getByText('Balance after')).toBeInTheDocument();
+    });
+
+    it('reads the fee again when a proposal with a failed estimate is reviewed', async () => {
+      mocks.createDocument.mockRejectedValueOnce(new Error('offline'));
+      await openChat();
+      expect(await screen.findByText(/network fee could not be loaded/)).toBeInTheDocument();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      await waitFor(() => expect(requests()).toHaveLength(1));
+    });
+
+    it('says what comes next after a confirmation, and asks the AI only for a click', async () => {
+      const card = (kind: string, title: string): object =>
+        ({ kind, icon: 'swap', title, reason: 'why', prompt: `${title}, please` });
+      replies['GET /me/prompt-suggestions'] = json({
+        items: [card('send_gnot', 'Send GNOT again'), card('swap', 'Swap some GNOT')],
+        ad: null,
+      });
+      let body: unknown;
+      await openChat();
+      await act(() => record('confirmed', 'ab'));
+      expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
+      expect(screen.getByText('Save g1pp...pppp as a contact')).toBeInTheDocument();
+      const next = await screen.findByText('Swap some GNOT');
+      expect(screen.queryByText('Send GNOT again')).toBeNull();
+      expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'Ask a follow-up');
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        body = JSON.parse(String(init.body));
+        return stream(STARTED, FINISHED)(init);
+      };
+      expect(body).toBeUndefined();
+      fireEvent.click(next);
+      await waitFor(() => expect(JSON.stringify(body)).toContain('Swap some GNOT, please'));
+    });
+
+    it('opens the address book with the address of the recipient', async () => {
+      await openChat();
+      await act(() => record('confirmed', 'ab'));
+      fireEvent.click(await screen.findByText('Save g1pp...pppp as a contact'));
+      await waitFor(() => expect(path).toBe(RoutePath.AddAddress));
     });
 
     it('goes on with the chat after the result', async () => {
@@ -2004,6 +2118,7 @@ describe('AI mode', () => {
         await openChat();
         await act(() => record('confirmed', HASH));
         for (let opened = 0; opened < 2; opened++) {
+          fireEvent.click(await screen.findByRole('button', { name: /Confirmed on-chain/ }));
           expect(await screen.findByText('+19.216838 GNS')).toBeInTheDocument();
           expect(screen.getByText('-1.5 GNOT')).toBeInTheDocument();
           expect(screen.getByText('2,083,041')).toBeInTheDocument();
@@ -2029,6 +2144,7 @@ describe('AI mode', () => {
         nodeAnswers(() => (known ? rpc({ Events: events }) : { error: { data: 'could not find tx result' } }));
         await openChat();
         await act(() => record('confirmed', HASH));
+        fireEvent.click(await screen.findByRole('button', { name: /Confirmed on-chain/ }));
         expect(await screen.findByText(HASH)).toBeInTheDocument();
         expect(screen.getByText('Reading the details from the network...')).toBeInTheDocument();
         known = true;
@@ -2084,7 +2200,9 @@ describe('AI mode', () => {
 
       it('shows the storage deposit as an estimate', async () => {
         const storage_deposit = { status: 'simulated', gross_ugnot: '1250000', requires_wallet_recheck: true };
-        await open([human, order({ storage_deposit, expires_at: new Date(Date.now() + 600_000).toISOString() })]);
+        // The open card of the latest turn has the wallet's own estimate instead.
+        const later = { type: 'human', id: 'h2', content: 'Thanks' };
+        await open([human, order({ storage_deposit, expires_at: new Date(Date.now() + 600_000).toISOString() }), later]);
         expect(await screen.findByText('Storage deposit (estimate)')).toBeInTheDocument();
         expect(screen.getByText('1.25 GNOT')).toBeInTheDocument();
       });

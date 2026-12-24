@@ -26,3 +26,10 @@ export const isPositiveInteger = (value: unknown): value is number =>
 
 export const isLabel = (value: unknown, maxLength = 200): value is string =>
   typeof value === 'string' && value.trim() !== '' && value.length <= maxLength;
+
+// Line breaks are control characters too. U+FE0F only changes how an emoji looks.
+const HIDDEN = /(?!\ufe0f)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+/** One line with nothing in it that the user cannot see. */
+export const isLine = (value: unknown, maxLength = 200): value is string =>
+  isLabel(value, maxLength) && !HIDDEN.test(value);

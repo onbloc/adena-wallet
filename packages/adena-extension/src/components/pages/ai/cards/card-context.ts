@@ -1,4 +1,7 @@
 import type { AnswerCard } from '@adena-wallet/ai-sdk';
+import type { RecipientCheck } from '@common/ai/recipient-check';
+import type { TokenLookup } from '@common/ai/transaction-text';
+import type { ReactNode } from 'react';
 
 /** What a card may do. None of it approves or signs anything. */
 export interface AiCardContext {
@@ -10,6 +13,12 @@ export interface AiCardContext {
   canAsk: boolean;
   onAsk: (message: string) => void;
   onOpenLink: (url: string) => void;
+  /** The wallet's own token metadata. */
+  tokens?: TokenLookup;
+  /** What the wallet knows about an address the card names. */
+  recipientOf?: (address: string) => RecipientCheck | undefined;
+  /** The button that asks to send what the account can; only the wallet can say how much that is. */
+  renderSendMax?: (recipient: string) => ReactNode;
 }
 
 export type AiCardProps<Card extends AnswerCard> = AiCardContext & { card: Card };

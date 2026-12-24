@@ -19,6 +19,8 @@ export interface ChatSnapshot {
   status: ChatStatus;
   /** The steps of the running answer; empty unless the service sends them. */
   progress: ProgressStep[];
+  /** The request as the service restated it, while its steps are shown. */
+  understood: string | null;
   /** The run can be stopped once the service has confirmed it. */
   canStop: boolean;
   error: unknown;
@@ -35,6 +37,7 @@ export const EMPTY_CHAT: ChatSnapshot = {
   messages: [],
   status: 'idle',
   progress: [],
+  understood: null,
   canStop: false,
   error: null,
   incomplete: false,
@@ -371,6 +374,7 @@ export class ChatSession {
       messages: withText(request),
       status: 'answering',
       progress: [],
+      understood: null,
       canStop: false,
       error: null,
       incomplete: false,
@@ -428,6 +432,7 @@ export class ChatSession {
       ...this.snapshot,
       status: 'answering',
       progress: [],
+      understood: null,
       canStop: false,
       error: null,
       incomplete: false,
@@ -571,8 +576,8 @@ export class ChatSession {
           break;
         case 'progress':
           this.update(event.steps.length > 0
-            ? { progress: event.steps, status: 'answering' }
-            : { progress: [] });
+            ? { progress: event.steps, understood: event.understood ?? null, status: 'answering' }
+            : { progress: [], understood: null });
           break;
         case 'reconnecting':
           this.update({ status: 'reconnecting' });
@@ -661,7 +666,7 @@ export class ChatSession {
     if (patch.messages) this.noteAccepted(patch.messages);
     // However a run ends, its steps go with it.
     if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
-      this.snapshot = { ...this.snapshot, progress: [] };
+      this.snapshot = { ...this.snapshot, progress: [], understood: null };
     }
     this.listeners.forEach(listener => listener());
   };

@@ -26,7 +26,9 @@ const show = (message: object, saved: Partial<SavedAddress>[]): void => {
           request={request as unknown as TransactionRequest}
           recipients={[]}
           onSend={async (): Promise<void> => undefined}
+          renderEstimate={(_, render): React.ReactElement => render(null, () => undefined)}
           renderReview={(): null => null}
+          renderConfirmed={(): null => null}
           renderResult={(): null => null}
           onOpenScanner={vi.fn()}
           onAskAgain={vi.fn()}

@@ -3,22 +3,50 @@ import { AiActivity } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { RecipientCheck } from '@common/ai/recipient-check';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
-import { formatCoins, singleSend, transactionErrorText } from '@common/ai/transaction-text';
+import {
+  formatCoins,
+  formatTokenAmount,
+  shortenAddress,
+  singleSend,
+  TokenLookup,
+  transactionErrorText,
+} from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
+import { formatUSD } from '@common/utils/price-utils';
+import type { RealmUse } from '@hooks/ai/use-ai-wallet-facts';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import BigNumber from 'bignumber.js';
 import React, { ReactElement, ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
 import { AiButton, AiButtonRow } from './ai-button';
 import { AiIcon, AiIconName } from './ai-icons';
 import { AiNameOfAddress, AiSavedAddressContext } from './ai-saved-address';
+import { AiRealmBlock, AiValueRow, AiValueRows } from './ai-transaction-facts';
 
 export interface AiReviewProps {
   sending: boolean;
   onApprove: (fee: AiTransactionFee) => void;
   onCancel: () => void;
+}
+
+/** `auto`: the card is open and nothing was clicked. `review`: the user went on to sign. */
+export type AiEstimateRun = 'auto' | 'review' | null;
+
+/** The wallet's own simulation of the proposal that is open. */
+export interface AiEstimate {
+  /** Null until it can be approved. */
+  fee: AiTransactionFee | null;
+  loading: boolean;
+  /** Own GNOT and both storage amounts are in ugnot. */
+  balance: number | null;
+  storageDeposit: number;
+  storageRefund: number;
+  error: string | null;
+  usesDevice: boolean;
+  /** USD for one GNOT, when the wallet has its own price. */
+  gnotPrice: number | null;
 }
 
 export interface AiProposalCardProps {
@@ -32,11 +60,22 @@ export interface AiProposalCardProps {
   ready: boolean;
   /** What the wallet knows about the recipients; undefined while it is read. */
   recipients: RecipientCheck[] | undefined;
+  /** The last proposal of the latest turn; only that one is estimated before the user asks to sign. */
+  latest?: boolean;
+  tokens?: TokenLookup;
+  realmUses?: (path: string) => RealmUse;
   /** Signs and sends it here. Throws when nothing was sent. */
   onSend: (request: TransactionRequest, fee: AiTransactionFee, signal: AbortSignal) => Promise<void>;
-  /** The fees and the buttons to approve or cancel, shown after the user asked to sign. */
-  renderReview: (review: AiReviewProps) => ReactNode;
-  /** What the block says about a finished one. */
+  /** Simulates the proposal when it is run; `render` gets null while there is no simulation. */
+  renderEstimate: (
+    run: AiEstimateRun,
+    render: (estimate: AiEstimate | null, refresh: () => void) => ReactElement,
+  ) => ReactNode;
+  /** The buttons to approve or cancel, shown after the user asked to sign. */
+  renderReview: (review: AiReviewProps & { estimate: AiEstimate | null }) => ReactNode;
+  /** The whole card of a confirmed one. */
+  renderConfirmed: (activity: AiActivity) => ReactNode;
+  /** What the block says about a failed one. */
   renderResult: (activity: AiActivity) => ReactNode;
   onOpenScanner: (hash: string) => void;
   /** Asks the AI for a new proposal like this one. */
@@ -160,6 +199,7 @@ const useRecheck = (
 /** Drawn from the checked transaction itself, not from what the AI wrote about it. */
 export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null => {
   const { request, activity, ready, renderResult, onOpenScanner, onAskAgain, onCheckAgain, onEdit } = props;
+  const { latest = false, renderEstimate, renderConfirmed } = props;
   const now = useNow(request.expiresAt);
   const review = useReview(props);
   const recheck = useRecheck(onCheckAgain);
@@ -177,27 +217,12 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
   const signingHere = review.sending && activity?.state === 'reviewing';
   switch (signingHere ? undefined : activity?.state) {
     case 'confirmed':
-      return (
-        <AiSection>
-          <AiBadge icon='shield' tone='good'>Confirmed on-chain</AiBadge>
-          <Result
-            title={send ? `${send.amount} sent` : 'Transaction confirmed'}
-            text={send ? `to ${send.to}` : undefined}
-          />
-          {send && <AiNameOfAddress address={send.to} />}
-          {activity?.hash && renderResult(activity)}
-          {!send && <SignedDetails request={request} />}
-          <AiButtonRow>
-            {scanButton()}
-            {send && <AiButton $fill $height={38} onClick={onAskAgain}>Send again</AiButton>}
-          </AiButtonRow>
-        </AiSection>
-      );
+      return activity ? <>{renderConfirmed(activity)}</> : null;
     case 'failed':
       return (
         <AiSection>
           <AiBadge icon='close' tone='bad'>Failed</AiBadge>
-          <Result
+          <AiResult
             title={send ? 'Nothing was sent' : 'The transaction failed'}
             text='Its changes were not made. A network fee may still have been charged.'
           />
@@ -258,45 +283,79 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
       </AiSection>
     );
   }
+  const open = latest && !expired && (!activity || rejected);
+  const run: AiEstimateRun = review.open ? 'review' : open ? 'auto' : null;
   return (
-    <OpenProposal {...props} note={expiryText(request.expiresAt - now)} rejected={rejected} review={review} />
+    <>
+      {renderEstimate(run, (estimate, refresh) => (
+        <OpenProposal
+          {...props}
+          estimate={estimate}
+          refresh={refresh}
+          note={expiryText(request.expiresAt - now)}
+          rejected={rejected}
+          review={review}
+        />
+      ))}
+    </>
   );
 };
 
 const OpenProposal = ({
   request,
-  display: { verification, estimatedOutput } = {},
+  display = {},
   activity,
   renewed,
   recipients,
+  tokens = gnotOnly,
+  realmUses,
+  estimate,
+  refresh,
   onEdit,
   renderReview,
   note,
   rejected,
   review: { open, sending, error, checked, setChecked, start, approve, cancel },
-}: AiProposalCardProps & { note: string; rejected: boolean; review: Review }): ReactElement => {
+}: AiProposalCardProps & {
+  estimate: AiEstimate | null;
+  refresh: () => void;
+  note: string;
+  rejected: boolean;
+  review: Review;
+}): ReactElement => {
+  const { verification, estimatedOutput, calls } = display;
   const newRecipients = recipients?.filter(({ sentCount }) => sentCount === 0) ?? [];
   const canReview = recipients !== undefined && (newRecipients.length === 0 || checked);
+  // The estimate goes on while it signs; what is shown must stay what was approved.
+  const [approved, setApproved] = useState<AiEstimate | null>(null);
+  const shown = sending && approved ? approved : estimate;
+  const [message] = request.messages;
+  const single = request.messages.length === 1;
+  const call = single && message.type === '/vm.m_call' ? message.value : null;
+  const callDisplay = calls?.[0] ?? null;
+  const swap = call !== null && swapArguments(call.args ?? [], callDisplay) !== null;
+  const fees = feeRows(request, shown);
+  const badge = newRecipients.length === 0 && recipients !== undefined && verification;
 
   return (
     <AiSection aria-label='Proposed transaction'>
-      {newRecipients.length > 0
-        ? (
-            <>
-              <AiBadge icon='warning' tone='warn'>New address</AiBadge>
-              <AiLead title={newRecipientTitle(newRecipients)} text='Check every character.' />
-            </>
-          )
-        : (
-            <>
-              {recipients !== undefined && verification && (
-                <AiBadge icon='shield' tone='good'>
-                  {`Verified on-chain · block ${formatBlock(verification.blockHeight)}`}
-                </AiBadge>
-              )}
-              <AiLead title='Ready to review.' text='Adena never touches your keys. You approve.' />
-            </>
-          )}
+      {newRecipients.length > 0 && (
+        <>
+          <AiBadge icon='warning' tone='warn'>New address</AiBadge>
+          <AiLead title={newRecipientTitle(newRecipients)} text='Check every character.' />
+        </>
+      )}
+      {badge && (
+        <AiBadge icon='shield' tone='good' details={<AiMessages request={request} recipients={recipients} />}>
+          {`Verified on-chain · block ${formatBlock(badge.blockHeight)}`}
+        </AiBadge>
+      )}
+      {newRecipients.length === 0 && !call && (
+        <AiLead
+          title={single ? 'Ready to send.' : 'Ready to review.'}
+          text='Adena never touches your keys. You approve.'
+        />
+      )}
       {/* A rejection here says nothing about other devices. */}
       {renewed && (!activity || rejected) && (
         <AiWarning>
@@ -310,24 +369,60 @@ const OpenProposal = ({
           It starts and ends like an address you have sent to, but it is a different one.
         </AiWarning>
       )}
-      <AiMessages request={request} recipients={recipients} />
-      {request.storageDeposit && (
-        <>
-          <AiFacts>
-            <AiFactRow
-              name='Storage deposit (estimate)'
-              value={formatCoins(`${request.storageDeposit.grossUgnot}${GNOT_TOKEN.denom}`)}
-            />
-          </AiFacts>
-          {!open && <AiNote>You see the final storage deposit before you approve.</AiNote>}
-        </>
-      )}
+      {call
+        ? (
+            <>
+              <AiRealmBlock
+                path={call.pkg_path}
+                verified={Boolean(verification && callDisplay?.app)}
+                summary={realmSummary(call.func, callDisplay?.app ?? null, realmUses?.(call.pkg_path))}
+              />
+              <AiValueRows>
+                <CallRows
+                  call={call}
+                  owner={request.owner}
+                  display={callDisplay}
+                  estimatedOutput={estimatedOutput}
+                  tokens={tokens}
+                  full={open}
+                  gnotPrice={shown?.gnotPrice ?? null}
+                />
+                {fees}
+              </AiValueRows>
+              {!badge && callDisplay && <AllArguments request={request} />}
+            </>
+          )
+        : single && message.type === '/bank.MsgSend' && newRecipients.length === 0
+          ? (
+              <AiValueRows>
+                <SendRows
+                  to={message.value.to_address}
+                  amount={message.value.amount}
+                  recipient={recipients?.find(({ address }) => address === message.value.to_address)}
+                  full={open}
+                  gnotPrice={shown?.gnotPrice ?? null}
+                />
+                {fees}
+              </AiValueRows>
+            )
+          : (
+              <>
+                <AiMessages request={request} recipients={recipients} />
+                {fees && <AiValueRows aria-label='Fees'>{fees}</AiValueRows>}
+              </>
+            )}
+      {request.storageDeposit && !estimate && <AiNote>You see the final storage deposit before you approve.</AiNote>}
       {newRecipients.length > 0 && verification && (
         // Says nothing about who the recipient is, so it does not get the badge here.
         <AiNote>{`The transaction was simulated at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
       )}
-      {estimatedOutput && <EstimatedOutput output={estimatedOutput} />}
-      <AiNote>{rejected && !renewed ? `Not sent yet. ${note}` : note}</AiNote>
+      {estimatedOutput && !swap && <EstimatedOutput output={estimatedOutput} tokens={tokens} />}
+      {shown?.error && !sending && (
+        <AiWarning role='alert'>
+          <AiIcon name='warning' />
+          {shown.error}
+        </AiWarning>
+      )}
       {error && (
         <AiWarning role='alert'>
           <AiIcon name='warning' />
@@ -346,32 +441,245 @@ const OpenProposal = ({
         </AiCheck>
       )}
       {open
-        ? renderReview({ sending, onApprove: approve, onCancel: cancel })
+        ? renderReview({
+            estimate: shown,
+            sending,
+            onApprove: (fee) => {
+              setApproved(estimate);
+              approve(fee);
+            },
+            onCancel: cancel,
+          })
         : (
             <AiButtonRow>
-              <AiButton $primary $fill disabled={!canReview} onClick={start}>
+              <AiButton
+                $primary
+                $fill
+                disabled={!canReview}
+                onClick={(): void => {
+                  // An open card may have been read a while ago.
+                  refresh();
+                  start();
+                }}
+              >
                 {recipients === undefined ? 'Checking the address...' : 'Review and sign'}
                 {recipients !== undefined && <AiIcon name='right' size={14} />}
               </AiButton>
               <AiButton onClick={onEdit}>Edit</AiButton>
             </AiButtonRow>
           )}
+      <AiNote>{rejected && !renewed ? `Not sent yet. ${note}` : note}</AiNote>
     </AiSection>
   );
 };
 
+const gnotOnly: TokenLookup = path =>
+  (path === GNOT_TOKEN.denom ? { symbol: GNOT_TOKEN.symbol, decimals: GNOT_TOKEN.decimals } : null);
+
 const formatBlock = (height: number): string => height.toLocaleString('en-US');
 
-const EstimatedOutput = (
-  { output: { token, amount, decimals } }: { output: NonNullable<ProposalDisplay['estimatedOutput']> },
-): ReactElement => {
-  const isGnot = token === GNOT_TOKEN.denom;
-  const value = BigNumber(amount).shiftedBy(-decimals).toFormat();
+const ugnot = (amount: number | string): string => formatCoins(`${amount}${GNOT_TOKEN.denom}`);
+
+/** The dollar value of a plain GNOT amount. */
+const usdText = (coins: string, price: number | null): string | null => {
+  const [, amount] = /^(\d+)ugnot$/.exec(coins) ?? [];
+  return amount && price ? formatUSD(BigNumber(amount).shiftedBy(-GNOT_TOKEN.decimals).times(price).toNumber()) : null;
+};
+
+/** What is left after a proposal of sends only; null while any part is unknown. */
+const balanceAfter = (
+  { messages, owner }: TransactionRequest,
+  { fee, balance, storageDeposit, storageRefund }: AiEstimate,
+): number | null => {
+  if (!fee || balance === null) return null;
+  let sent = BigNumber(0);
+  for (const message of messages) {
+    if (message.type !== '/bank.MsgSend') return null;
+    if (message.value.to_address === owner) continue;
+    sent = sent.plus(/(?:^|,)(\d+)ugnot(?=,|$)/.exec(message.value.amount)?.[1] ?? 0);
+  }
+  const left = BigNumber(balance).minus(sent).minus(fee.gasFee).minus(storageDeposit).plus(storageRefund);
+  return left.isNegative() ? null : left.toNumber();
+};
+
+/** The wallet's own estimate; before it runs, only what the service says about storage. */
+const feeRows = (request: TransactionRequest, estimate: AiEstimate | null): ReactElement | null => {
+  if (!estimate) {
+    return request.storageDeposit
+      ? <AiValueRow name='Storage deposit (estimate)' value={ugnot(request.storageDeposit.grossUgnot)} />
+      : null;
+  }
+  const { fee, loading, storageDeposit, storageRefund } = estimate;
+  const left = balanceAfter(request, estimate);
+  return (
+    <>
+      <AiValueRow name='Network fee' value={fee ? ugnot(fee.gasFee) : loading ? 'Calculating...' : '-'} />
+      {!fee && storageDeposit === 0 && request.storageDeposit && (
+        <AiValueRow name='Storage deposit (estimate)' value={ugnot(request.storageDeposit.grossUgnot)} />
+      )}
+      {storageDeposit > 0 && <AiValueRow name='Storage deposit' value={ugnot(storageDeposit)} />}
+      {storageRefund > 0 && <AiValueRow name='Storage deposit refund' value={ugnot(storageRefund)} />}
+      {left !== null && <AiValueRow name='Balance after' value={ugnot(left)} />}
+    </>
+  );
+};
+
+const SendRows = ({ to, amount, recipient, full, gnotPrice }: {
+  to: string;
+  amount: string;
+  recipient: RecipientCheck | undefined;
+  full: boolean;
+  gnotPrice: number | null;
+}): ReactElement => (
+  <>
+    <AiToRow address={to} recipient={recipient} full={full} />
+    <AiValueRow name='Amount' prefix={usdText(amount, gnotPrice)} value={formatCoins(amount)} />
+  </>
+);
+
+type Call = Extract<TransactionMessage, { type: '/vm.m_call' }>['value'];
+type CallDisplay = NonNullable<NonNullable<ProposalDisplay['calls']>[number]>;
+type ArgumentToken = NonNullable<CallDisplay['args'][number]['token']>;
+
+const isAmount = (value: string): boolean => /^\d+$/.test(value);
+const isAddressText = (value: string): boolean => /^g1[a-z0-9]{38}$/.test(value);
+
+type Amount = { raw: string; token: ArgumentToken };
+
+/**
+ * What a call spends and at least receives. Null unless the service says what every
+ * amount is for and one is the signed minimum, so the shorter rows never leave it out.
+ */
+const swapArguments = (
+  args: readonly string[],
+  display: CallDisplay | null,
+): { pays: Amount[]; min: Amount } | null => {
+  const pays: Amount[] = [];
+  const mins: Amount[] = [];
+  for (const [index, { role, token }] of (display?.args ?? []).entries()) {
+    if (role === null && token === null) continue;
+    const raw = args[index] ?? '';
+    if (role === null || token === null || !isAmount(raw)) return null;
+    (role === 'pay' ? pays : mins).push({ raw, token });
+  }
+  return pays.length > 0 && mins.length === 1 ? { pays, min: mins[0] } : null;
+};
+
+const realmSummary = (func: string, app: string | null, use: RealmUse | undefined): string =>
+  [
+    app,
+    `function ${func}`,
+    use && use.count > 0
+    && `used ${use.count === 1 ? 'once' : `${use.count} times`}${use.complete ? '' : ' recently'}`,
+  ].filter(Boolean).join(' · ');
+
+/** The values are the signed ones; the service only names them. */
+const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, full }: {
+  call: Call;
+  owner: string;
+  display: CallDisplay | null;
+  estimatedOutput: ProposalDisplay['estimatedOutput'];
+  tokens: TokenLookup;
+  gnotPrice: number | null;
+  /** The user is about to sign, so nothing signed is left out. */
+  full: boolean;
+}): ReactElement => {
+  const args = call.args ?? [];
+  const swap = swapArguments(args, display);
+  const maxDeposit = (
+    <AiValueRow name='Max deposit' value={call.max_deposit ? formatCoins(call.max_deposit) : 'Not set'} />
+  );
+  if (swap) {
+    const { pays, min } = swap;
+    // A symbol alone does not tell two tokens apart.
+    const pathOf = (path: string, known: boolean): string | null =>
+      (!known || (full && path !== GNOT_TOKEN.denom) ? path : null);
+    const minimum = formatTokenAmount(min.raw, min.token, tokens);
+    const minimumPath = pathOf(min.token.path, minimum.known);
+    const estimated = estimatedOutput && formatTokenAmount(
+      estimatedOutput.amount,
+      { path: estimatedOutput.token, decimals: estimatedOutput.decimals },
+      tokens,
+    );
+    // Coins already listed as paid are not listed twice.
+    const sendsPay = pays.length === 1 && pays[0].token.path === GNOT_TOKEN.denom
+      && call.send === `${pays[0].raw}${GNOT_TOKEN.denom}`;
+    return (
+      <>
+        {pays.map(({ raw, token }, index) => {
+          const { text, known } = formatTokenAmount(raw, token, tokens);
+          return (
+            <AiValueRow
+              key={index}
+              name='You pay'
+              prefix={usdText(`${raw}${token.path}`, gnotPrice)}
+              value={text}
+              sub={pathOf(token.path, known)}
+            />
+          );
+        })}
+        {call.send && !sendsPay && <AiValueRow name='Send' value={formatCoins(call.send)} />}
+        {args.map((raw, index) => {
+          const { name, role } = display?.args[index] ?? {};
+          const label = name ?? `Arg ${index + 1}`;
+          if (role) return null;
+          if (isAddressText(raw) && raw !== owner) return <AiLongRow key={index} name={label} value={raw} />;
+          return full ? <Argument key={index} name={label} value={raw} row={AiValueRow} /> : null;
+        })}
+        {estimatedOutput && estimated
+          ? (
+              <AiValueRow
+                name='You receive'
+                prefix='est.'
+                value={estimated.text}
+                sub={[
+                  `min ${minimum.text}`,
+                  ...new Set([pathOf(estimatedOutput.token, estimated.known), minimumPath]),
+                ].filter(Boolean).join(' · ')}
+              />
+            )
+          : <AiValueRow name='You receive' value={`at least ${minimum.text}`} sub={minimumPath} />}
+        {full && maxDeposit}
+      </>
+    );
+  }
+  return (
+    <>
+      {args.map((raw, index) => {
+        const { name, token } = display?.args[index] ?? {};
+        const label = name ?? `Arg ${index + 1}`;
+        if (token && isAmount(raw)) {
+          const { text, known } = formatTokenAmount(raw, token, tokens);
+          return <AiValueRow key={index} name={label} value={text} sub={known ? null : token.path} />;
+        }
+        return <Argument key={index} name={label} value={raw} row={AiValueRow} />;
+      })}
+      {call.send && <AiValueRow name='Send' value={formatCoins(call.send)} />}
+      {maxDeposit}
+    </>
+  );
+};
+
+/** The signed message as it is, for what the rows leave out. */
+const AllArguments = ({ request }: { request: TransactionRequest }): ReactElement => (
+  <Details>
+    <summary>All arguments</summary>
+    <AiMessages request={request} />
+  </Details>
+);
+
+const EstimatedOutput = ({ output: { token, amount, decimals }, tokens }: {
+  output: NonNullable<ProposalDisplay['estimatedOutput']>;
+  tokens: TokenLookup;
+}): ReactElement => {
+  const { text, known } = formatTokenAmount(amount, { path: token, decimals }, tokens);
+  // Nothing here is signed, so without its own metadata the wallet scales it as the service says.
+  const value = known ? text : BigNumber(amount).shiftedBy(-decimals).toFormat();
   return (
     <>
       <AiFacts>
-        <AiFactRow name='You get (estimate)' value={isGnot ? `${value} ${GNOT_TOKEN.symbol}` : value} />
-        {!isGnot && <AiLongRow name='Token' value={token} />}
+        <AiFactRow name='You get (estimate)' value={value} />
+        {token !== GNOT_TOKEN.denom && <AiLongRow name='Token' value={token} />}
       </AiFacts>
       <AiNote>The amount can change. The minimum is in the transaction above.</AiNote>
     </>
@@ -441,10 +749,14 @@ const Message = ({
         </>
       );
 
-const Argument = ({ name, value }: { name: string; value: string }): ReactElement =>
+const Argument = ({ name, value, row: Row = AiFactRow }: {
+  name: string;
+  value: string;
+  row?: (props: { name: string; value: string }) => ReactElement;
+}): ReactElement =>
   useContext(AiSavedAddressContext).some(({ address }) => address === value)
     ? <AiLongRow name={name} value={value} />
-    : <AiFactRow name={name} value={value} />;
+    : <Row name={name} value={value} />;
 
 export const AiFactRow = ({ name, value }: { name: string; value: string }): ReactElement => (
   <div>
@@ -467,21 +779,65 @@ export const AiLongRow = ({ name, value, tag }: { name: string; value: string; t
 
 type Tone = 'good' | 'bad' | 'warn' | 'none';
 
-export const AiBadge = ({ icon, tone = 'none', children }: { icon: AiIconName; tone?: Tone; children: ReactNode }): ReactElement => (
-  <BadgeBox role='status' $tone={tone}>
-    <AiIcon name={icon} size={14} />
-    {children}
-  </BadgeBox>
-);
+export const AiBadge = ({ icon, tone = 'none', children, details }: {
+  icon: AiIconName;
+  tone?: Tone;
+  children: ReactNode;
+  /** Unfolds under the badge. */
+  details?: ReactNode;
+}): ReactElement => {
+  const [open, setOpen] = useState(false);
+  const content = (
+    <>
+      <AiIcon name={icon} size={14} />
+      {children}
+    </>
+  );
+  if (!details) return <BadgeBox role='status' $tone={tone}>{content}</BadgeBox>;
+  return (
+    <>
+      <BadgeButton type='button' $tone={tone} aria-expanded={open} onClick={(): void => setOpen(!open)}>
+        {content}
+        <AiIcon name={open ? 'up' : 'down'} size={12} />
+      </BadgeButton>
+      {open && details}
+    </>
+  );
+};
 
-export const AiLead = ({ title, text }: { title: string; text: string }): ReactElement => (
+export const AiLead = ({ title, text }: { title: string; text?: string }): ReactElement => (
   <LeadBox>
     <b>{title}</b>
-    <p>{text}</p>
+    {text && <p>{text}</p>}
   </LeadBox>
 );
 
-const Result = ({ title, text }: { title: string; text?: string }): ReactElement => (
+export const AiToRow = ({ address, recipient, full = false }: {
+  address: string;
+  recipient: RecipientCheck | undefined;
+  /** Shows the address in full even when it is a known one. */
+  full?: boolean;
+}): ReactElement => {
+  // Only an address sent to before, and unlike any other one, may be shortened.
+  if (full || !recipient || recipient.sentCount === 0 || recipient.sharesEdges) {
+    return <AiLongRow name='To' tag={sentText(recipient)} value={address} />;
+  }
+  return (
+    <AiValueRow
+      name='To'
+      tag={sentText(recipient)}
+      value={(
+        <>
+          <AiNameOfAddress address={address} />
+          {' '}
+          {shortenAddress(address)}
+        </>
+      )}
+    />
+  );
+};
+
+export const AiResult = ({ title, text }: { title: string; text?: string }): ReactElement => (
   <LeadBox className='result'>
     <b>{title}</b>
     {text && <p>{text}</p>}
@@ -570,7 +926,7 @@ const Tag = styled.span`
   background-color: ${getTheme('neutral', '_7')};
 `;
 
-const BadgeBox = styled.p<{ $tone: Tone }>`
+const badgeStyle = css<{ $tone: Tone }>`
   ${mixins.flex({ direction: 'row' })};
   align-self: flex-start;
   height: 28px;
@@ -583,9 +939,23 @@ const BadgeBox = styled.p<{ $tone: Tone }>`
   background-color: ${getTheme('neutral', '_7')};
 
   svg {
+    color: ${getTheme('neutral', '_3')};
+  }
+
+  svg:first-child {
     color: ${({ $tone, theme }): string =>
       ({ good: theme.green._5, bad: theme.red._4, warn: theme.red._8, none: theme.neutral._3 })[$tone]};
   }
+`;
+
+const BadgeBox = styled.p<{ $tone: Tone }>`
+  ${badgeStyle};
+`;
+
+const BadgeButton = styled.button<{ $tone: Tone }>`
+  ${badgeStyle};
+  white-space: nowrap;
+  cursor: pointer;
 `;
 
 const LeadBox = styled.div`

@@ -6,28 +6,37 @@ import { parseSimulateErrors } from '@common/utils/transaction-error-parser';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
+import { GET_ESTIMATE_GAS_KEY } from '@hooks/wallet/transaction-gas/use-get-estimate-gas';
 import { useFeeSufficiency } from '@hooks/wallet/use-fee-sufficiency';
 import { useNetworkFee } from '@hooks/wallet/use-network-fee';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 export interface AiTransactionFeeState {
   /** Null until it can be approved. */
   fee: AiTransactionFee | null;
   loading: boolean;
+  /** The own GNOT balance in ugnot; null until it is read. */
+  balance: number | null;
   /** Both in ugnot. */
   storageDeposit: number;
   storageRefund: number;
   error: string | null;
+  /** Reads the balance and simulates again, without keeping the earlier result. */
+  refresh: () => void;
 }
 
-/** Simulates a proposal. Mount it only after the user asked to sign. */
-export const useAiTransactionFee = (request: TransactionRequest): AiTransactionFeeState => {
+/** Simulates a proposal. Enable it only for the one the user is about to sign. */
+export const useAiTransactionFee = (
+  request: Pick<TransactionRequest, 'chainId' | 'owner' | 'messages'>,
+  enabled = true,
+): AiTransactionFeeState => {
   const { transactionService } = useAdenaContext();
   const { gnoProvider } = useWalletContext();
-  const { currentAccount } = useCurrentAccount();
+  const { currentAccount, currentAddress } = useCurrentAccount();
+  const queryClient = useQueryClient();
   const { currentNetwork } = useNetwork();
 
-  const { data, isError } = useQuery({
+  const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ['ai', 'transaction-review', currentAccount?.id, currentNetwork.rpcUrl, request],
     queryFn: async () => {
       if (!currentAccount || !gnoProvider) throw new Error('No account');
@@ -37,19 +46,20 @@ export const useAiTransactionFee = (request: TransactionRequest): AiTransactionF
       ]);
       return { document, balance };
     },
-    enabled: currentAccount !== null && !!gnoProvider,
+    enabled: enabled && currentAccount !== null && !!gnoProvider,
     // The balance may have changed since the last review.
     staleTime: 0,
     gcTime: 0,
   });
-  const document = data?.document;
+  // A disabled query keeps its data, and that document would still be simulated every few seconds.
+  const document = enabled ? data?.document : undefined;
   const networkFee = useNetworkFee(document, true);
   const { isErrorNetworkFee, isErrorStorageDeposit } = useFeeSufficiency(document, data?.balance, networkFee);
   const { currentGasInfo, currentGasFeeRawAmount, currentStorageDeposits, isSimulateError } = networkFee;
-  const loading = !isError && (!document || networkFee.isLoading);
+  const loading = !isError && (isFetching || !document || networkFee.isLoading);
 
   const errorOf = (): string | null => {
-    if (isError) return 'The network fee could not be loaded. Cancel and try again.';
+    if (isError) return 'The network fee could not be loaded. Try again.';
     if (loading || !document) return null;
     if (isErrorNetworkFee) return 'Not enough GNOT for the amount and the network fee.';
     if (isErrorStorageDeposit) return 'Not enough GNOT for the storage deposit.';
@@ -68,8 +78,16 @@ export const useAiTransactionFee = (request: TransactionRequest): AiTransactionF
       ? { gasWanted, gasFee: currentGasFeeRawAmount, rpcUrl: currentNetwork.rpcUrl }
       : null,
     loading,
+    balance: data?.balance ?? null,
     storageDeposit: currentStorageDeposits?.storageDeposit ?? 0,
     storageRefund: currentStorageDeposits?.unlockDeposit ?? 0,
     error,
+    refresh: () => {
+      // The gas estimate keeps an earlier success over a later failure, so it is dropped first.
+      queryClient
+        .resetQueries({ queryKey: [currentAccount?.id, currentAddress, GET_ESTIMATE_GAS_KEY] })
+        .catch(console.warn);
+      refetch().catch(console.warn);
+    },
   };
 };
