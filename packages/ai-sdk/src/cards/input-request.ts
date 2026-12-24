@@ -1,0 +1,88 @@
+import { asRecord, isLabel } from '../guards';
+import { CardParser } from './parser';
+
+export interface InputOption {
+  label: string;
+  /** What choosing it sends. Show it when it says more than the label. */
+  value: string;
+  description: string | null;
+}
+
+export interface InputField {
+  type: 'choice' | 'amount' | 'address' | 'text';
+  label: string;
+  /** The token of an amount, when it is known. */
+  unit: string | null;
+  /** Of a choice, beside which the host always offers a free answer. */
+  options: InputOption[];
+}
+
+/** A form for what the AI needs to go on. Answering it only sends a message. */
+export interface InputRequestCard {
+  kind: 'input_request';
+  question: string;
+  /** The request the answers complete. Null when the user picks between requests. */
+  request: string | null;
+  fields: InputField[];
+}
+
+const TYPES: readonly InputField['type'][] = ['choice', 'amount', 'address', 'text'];
+const MAX_FIELDS = 6;
+const MAX_OPTIONS = 6;
+// Marks that reorder text could show another address than the one that is sent.
+const REORDERING = /[\u202a-\u202e\u2066-\u2069]/;
+
+const isText = (value: unknown, maxLength: number): value is string =>
+  isLabel(value, maxLength) && !REORDERING.test(value);
+
+const parseOption = (input: unknown): InputOption | null => {
+  const { label, value, description } = asRecord(input) ?? {};
+  if (!isText(label, 120) || !isText(value, 400) || (description !== null && !isText(description, 200))) return null;
+  return { label, value, description };
+};
+
+const parseField = (input: unknown): InputField | null => {
+  const { type: rawType, label, unit, options: rawOptions } = asRecord(input) ?? {};
+  const type = TYPES.find(known => known === rawType);
+  if (!type || !isText(label, 60) || /[\n:]/.test(label) || !Array.isArray(rawOptions)) return null;
+  if (unit !== null && (!isText(unit, 200) || /\s/.test(unit))) return null;
+  if (type === 'choice' ? rawOptions.length < 2 || rawOptions.length > MAX_OPTIONS : rawOptions.length > 0) return null;
+  const options = rawOptions.map(parseOption).filter((option): option is InputOption => option !== null);
+  return options.length === rawOptions.length ? { type, label, unit, options } : null;
+};
+
+export const parseInputRequest: CardParser<InputRequestCard> = ({ question, request, fields: input }) => {
+  if (!isText(question, 300) || (request !== null && !isText(request, 1000))) return null;
+  if (!Array.isArray(input) || input.length === 0 || input.length > MAX_FIELDS) return null;
+  const fields = input.map(parseField).filter((field): field is InputField => field !== null);
+  if (fields.length !== input.length) return null;
+  // Without a request the answer is the whole message, so there can only be one.
+  if (request === null && (fields.length !== 1 || fields[0].type !== 'choice')) return null;
+  return { kind: 'input_request', question, request, fields };
+};
+
+/** The typed amount as it is sent, or null when it is not a positive decimal number with a point. */
+export const readAmountAnswer = (text: string): string | null => {
+  const match = /^(\d*)(?:\.(\d+))?$/.exec(text.trim());
+  if (!match || !/[1-9]/.test(match[0])) return null;
+  const whole = match[1].replace(/^0+(?=\d)/, '') || '0';
+  if (!match[2]) return whole;
+  // Three digits after the point could be read as thousands.
+  return `${whole}.${match[2].length === 3 ? `${match[2]}0` : match[2]}`;
+};
+
+/**
+ * The message that answers a form, with one answer per field in its order. Null
+ * while an answer is missing. The host checks addresses before.
+ */
+export const inputRequestMessage = ({ request, fields }: InputRequestCard, answers: readonly string[]): string | null => {
+  const values = fields.map(({ type, unit }, index) => {
+    const answer = (answers[index] ?? '').trim().replace(/\s+/g, ' ');
+    if (type !== 'amount') return answer;
+    const amount = readAmountAnswer(answer);
+    return amount && unit ? `${amount} ${unit}` : amount;
+  });
+  if (values.some(value => !value)) return null;
+  if (request === null) return values[0];
+  return `${request}\n\n${fields.map(({ label }, index) => `${label}: ${values[index]}`).join('\n')}`;
+};

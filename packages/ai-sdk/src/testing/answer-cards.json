@@ -51,5 +51,36 @@
     "not_found": [
       "gno.land/r/demo/missing"
     ]
+  },
+  "input_request": {
+    "kind": "input_request",
+    "chain_id": "onyx-1",
+    "question": "How much GNOT do you want to send?",
+    "request": "Send GNOT to g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "fields": [
+      {
+        "type": "amount",
+        "label": "Amount",
+        "unit": "GNOT",
+        "options": []
+      },
+      {
+        "type": "choice",
+        "label": "Token",
+        "unit": null,
+        "options": [
+          {
+            "label": "GNOT",
+            "value": "GNOT",
+            "description": "Native coin"
+          },
+          {
+            "label": "WUGNOT",
+            "value": "gno.land/r/gnoland/wugnot.wugnot",
+            "description": null
+          }
+        ]
+      }
+    ]
   }
 }

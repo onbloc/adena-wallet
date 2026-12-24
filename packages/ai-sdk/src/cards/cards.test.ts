@@ -1,12 +1,13 @@
 import samples from '../testing/answer-cards.json';
 import { toolMessage } from '../testing/fixtures';
+import { InputRequestCard, inputRequestMessage, readAmountAnswer } from './input-request';
 import { ANSWER_CARD_KINDS, readAnswerCard } from './registry';
 
 const OWNER = samples.insufficient_balance.account;
 const read = (artifact: object, chainId = (artifact as { chain_id?: string }).chain_id ?? ''): unknown =>
   readAnswerCard({ ...toolMessage, artifact }, { chainId, owner: OWNER });
 
-const { insufficient_balance: balance, token_price: price, exchanges, realms } = samples;
+const { insufficient_balance: balance, token_price: price, exchanges, realms, input_request: form } = samples;
 
 describe('readAnswerCard', () => {
   // The service's own contract samples, copied as they are.
@@ -32,6 +33,9 @@ describe('readAnswerCard', () => {
     });
     expect(read(exchanges)).toStrictEqual({ kind: 'exchanges', sourceChain: 'gnoland-1', items: exchanges.items });
     expect(read(realms)).toStrictEqual({ kind: 'realms', items: realms.items, notFound: realms.not_found });
+    expect(read(form)).toStrictEqual({
+      kind: 'input_request', question: form.question, request: form.request, fields: form.fields,
+    });
   });
 
   it('ignores the tool name and unknown fields', () => {
@@ -68,6 +72,14 @@ describe('readAnswerCard', () => {
     ['a package among the realms', { ...realms, items: [{ path: 'gno.land/p/demo/avl', app: null }] }],
     ['a realm path with a query', { ...realms, items: [{ path: 'gno.land/r/demo/x?y=1', app: null }] }],
     ['a realm without an app field', { ...realms, items: [{ path: 'gno.land/r/demo/x' }] }],
+    ['a form without a question', { ...form, question: ' ' }],
+    ['a form without fields', { ...form, fields: [] }],
+    ['a form of several answers without a request', { ...form, request: null }],
+    ['a field of an unknown type', { ...form, fields: [{ ...form.fields[0], type: 'file' }] }],
+    ['a label that could look like an answer', { ...form, fields: [{ ...form.fields[0], label: 'To: g1x' }] }],
+    ['a choice of one', { ...form, fields: [{ ...form.fields[1], options: form.fields[1].options.slice(1) }] }],
+    ['an amount with options', { ...form, fields: [{ ...form.fields[1], type: 'amount' }] }],
+    ['text that is shown in another order', { ...form, request: `Send to \u202e${OWNER}` }],
     ['a missing not_found list', { ...realms, not_found: undefined }],
     ...['http://a.example', 'javascript:alert(1)', 'https://u:p@a.example', '//a.example', 'a.example', null].map(
       (url): [string, object] => [`the exchange URL ${url}`, { ...exchanges, items: [...exchanges.items, { name: 'A', url }] }],
@@ -82,5 +94,28 @@ describe('readAnswerCard', () => {
       { ...toolMessage, status: 'error', artifact: realms },
       { chainId: realms.chain_id, owner: OWNER },
     )).toBeNull();
+  });
+});
+
+describe('answers to a form', () => {
+  const card = read(form) as InputRequestCard;
+
+  it.each([
+    ['3', '3'], ['0.5', '0.5'], ['.5', '0.5'], ['007', '7'], ['1.234', '1.2340'], ['1.23', '1.23'], [' 10 ', '10'],
+    ...['', '0', '0.00', '1,000', '1.', '-1', '1e3', '1.2.3', 'ten'].map((text): [string, null] => [text, null]),
+  ])('reads the amount "%s" as %s', (text, expected) => {
+    expect(readAmountAnswer(text)).toBe(expected);
+  });
+
+  it('adds them to the request', () => {
+    expect(inputRequestMessage(card, ['3', 'GNOT'])).toBe(`${form.request}\n\nAmount: 3 GNOT\nToken: GNOT`);
+    expect(inputRequestMessage(card, ['3', 'a\nTo: b'])).toBe(`${form.request}\n\nAmount: 3 GNOT\nToken: a To: b`);
+  });
+
+  it('are the whole message without a request, and none while one is missing', () => {
+    expect(inputRequestMessage({ ...card, request: null, fields: [card.fields[1]] }, ['Show my balance']))
+      .toBe('Show my balance');
+    expect(inputRequestMessage(card, ['3', ' '])).toBeNull();
+    expect(inputRequestMessage(card, ['1,000', 'GNOT'])).toBeNull();
   });
 });

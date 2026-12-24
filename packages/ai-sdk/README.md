@@ -110,6 +110,10 @@ When a proposal ends as `rejected`, `confirmed` or `failed`, tell the service wi
 `ai.reportProposalResult(identity, { threadId, proposalId }, result)`. The handler gets the
 `threadId` in its context.
 
+When the answer says `canFollowUp`, `ai.chat.followUp(identity, { threadId, proposalId })` lets
+the AI reply to that result without a new message. It is a run like any other and counts
+against the daily limit, so start it once, and only for a transaction the user just sent.
+
 To add an action, add its definition to the registry and its handler to the wallet.
 
 Session accounts use the same action with a different `signer`. The service cannot sign
@@ -121,6 +125,10 @@ A successful tool result is a card when its own `artifact.kind` is one of `ANSWE
 The service makes only the cards named in the `cards` option, and none without it. A card that
 is unknown, invalid, of another account or chain, or not named in `cards` is left out, because
 the answer's text is enough without it. This also holds for the cards already in a thread.
+
+An `input_request` card is a form for a missing value or an unclear request. Send the text of
+`inputRequestMessage(card, answers)` as an ordinary message. The AI wrote the `request` and the
+option values, so show what will be sent. It approves nothing.
 
 To add a card, add its type and parser to [`src/cards/registry.ts`](src/cards/registry.ts) and
 its view to the wallet.

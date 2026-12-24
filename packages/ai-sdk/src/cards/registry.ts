@@ -1,12 +1,13 @@
 import { readArtifact } from '../artifact';
 import { ExchangesCard, parseExchanges } from './exchanges';
+import { InputRequestCard, parseInputRequest } from './input-request';
 import { InsufficientBalanceCard, parseInsufficientBalance } from './insufficient-balance';
 import { CardOwner, CardParser } from './parser';
 import { parseRealms, RealmsCard } from './realms';
 import { parseTokenPrice, TokenPriceCard } from './token-price';
 
 /** To add a card, add its type here and its parser below. */
-export type AnswerCard = InsufficientBalanceCard | TokenPriceCard | ExchangesCard | RealmsCard;
+export type AnswerCard = InsufficientBalanceCard | TokenPriceCard | ExchangesCard | RealmsCard | InputRequestCard;
 export type AnswerCardKind = AnswerCard['kind'];
 export type AnswerCardOf<Kind extends AnswerCardKind> = Extract<AnswerCard, { kind: Kind }>;
 
@@ -15,6 +16,7 @@ const parsers: { [Kind in AnswerCardKind]: CardParser<AnswerCardOf<Kind>> } = {
   token_price: parseTokenPrice,
   exchanges: parseExchanges,
   realms: parseRealms,
+  input_request: parseInputRequest,
 };
 
 /** Every card this package can read. */
