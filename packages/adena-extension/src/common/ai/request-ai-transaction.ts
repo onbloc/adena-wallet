@@ -117,10 +117,11 @@ export const requestAiTransaction = async (
       const accepted = await submit(reply.requestKey, signed.hash);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!accepted) throw new AiTransactionError('refused');
-      // The wallet can change while the yes is on its way. Nothing may be awaited after this.
+      // The wallet can change while the yes is on its way. Nothing may be awaited after this read.
       const selected = await withTimeout(isStillSelected(), SELECTION_TIMEOUT_MS).catch(() => false);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!selected) throw new AiTransactionError('refused');
+      if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');
       answer = { outcome: 'failure' };
       try {
         await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS);
