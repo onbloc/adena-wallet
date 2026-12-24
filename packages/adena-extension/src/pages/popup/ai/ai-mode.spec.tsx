@@ -3407,6 +3407,34 @@ describe('AI mode', () => {
       expect(row('t2')).toHaveTextContent('Not sent');
     });
 
+    it('reads the pages again when a result written late moves a chat past them', async () => {
+      enable();
+      const start = Date.parse(now);
+      // Pages by the time the service keeps, which a write moves.
+      const times = Array.from({ length: 21 }, (_, index) => ({ id: `t${index + 1}`, at: start - (index + 1) * 1000 }));
+      const newestFirst = (): typeof times => [...times].sort((a, b) => b.at - a.at);
+      replies['POST /threads/search'] = async (init) => {
+        const { offset = 0, limit } = JSON.parse(String(init.body));
+        return json(newestFirst().slice(offset, offset + limit).map(({ id }) => listed(id, MARKED)))(init);
+      };
+      replies['GET /threads/t21'] = json(listed('t21', MARKED));
+      replies['PATCH /threads/t21'] = (init) => {
+        times[20].at = start;
+        return json({})(init);
+      };
+      renderApp(RoutePath.AiHistory);
+      await screen.findByText('Chat t20');
+      expect(screen.queryByText('Chat t21')).toBeNull();
+
+      await chrome.storage.local.set({
+        ADENA_AI_ACTIVITY: [{ ...sentRecord, threadId: 't21' }],
+      });
+      await waitFor(() => expect(calls).toContain('PATCH /threads/t21'));
+      fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+      await screen.findByText('Chat t21');
+      expect(screen.getAllByText(/^Chat t/)).toHaveLength(21);
+    });
+
     it('writes what this device sent on the thread of the chat', async () => {
       enable();
       let written: unknown;

@@ -20,7 +20,8 @@ export const AiExchangesCard = ({ card, chainId, answer, onOpenLink }: AiCardPro
           <Exchange key={index} type='button' onClick={(): void => onOpenLink(url)}>
             <span>
               <b>{name}</b>
-              <small>{pair ?? new URL(url).host}</small>
+              {pair && <small>{pair}</small>}
+              <small className='host'>{new URL(url).host}</small>
             </span>
             <AiIcon name='external' size={13} />
           </Exchange>
@@ -46,7 +47,7 @@ const Exchange = styled.button`
   width: 100%;
   min-height: 34px;
   gap: 10px;
-  padding: 0 12px;
+  padding: 6px 12px;
   border-radius: 10px;
   text-align: left;
   color: ${getTheme('neutral', '_1')};
@@ -58,8 +59,9 @@ const Exchange = styled.button`
 
   span {
     ${mixins.flex({ direction: 'row', align: 'baseline', justify: 'flex-start' })};
+    flex-wrap: wrap;
     min-width: 0;
-    gap: 8px;
+    column-gap: 8px;
   }
 
   b {
@@ -70,12 +72,20 @@ const Exchange = styled.button`
   }
 
   small {
+    min-width: 0;
     overflow: hidden;
     font-size: 11.5px;
     line-height: 15px;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: ${getTheme('neutral', '_3')};
+  }
+
+  // Where the link goes is never cut off: it takes its own line when it does not fit.
+  .host {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   svg {

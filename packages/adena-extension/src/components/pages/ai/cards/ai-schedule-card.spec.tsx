@@ -210,7 +210,7 @@ describe('AiScheduleCard', () => {
     chat.threadId = 't2';
     finish();
     expect(await screen.findByText(/Waiting for the permission/)).toBeInTheDocument();
-    await waitFor(() => expect(chat.acted).toHaveBeenCalledWith(expect.anything(), 't1'));
+    await waitFor(() => expect(chat.acted).toHaveBeenCalledWith(undefined, 't1'));
     expect(signal?.aborted).toBe(false);
     expect(mocks.discard).not.toHaveBeenCalled();
   });

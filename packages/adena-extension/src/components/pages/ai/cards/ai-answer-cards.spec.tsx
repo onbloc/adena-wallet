@@ -74,7 +74,7 @@ describe('the chips of a price', () => {
 });
 
 describe('the pairs of exchanges', () => {
-  it('shows the pair where one is set, else the host', () => {
+  it('shows the host of every link, after the pair where one is set', () => {
     const card: ExchangesCard = {
       kind: 'exchanges',
       sourceChain: 'onyx-1',
@@ -85,7 +85,7 @@ describe('the pairs of exchanges', () => {
     };
     show(<AiExchangesCard {...cardContext} card={card} />);
     expect(screen.getByRole('button', { name: /KuCoin/ })).toHaveTextContent('GNOT / USDT');
-    expect(screen.queryByText('www.kucoin.com')).toBeNull();
+    expect(screen.getByRole('button', { name: /KuCoin/ })).toHaveTextContent('www.kucoin.com');
     expect(screen.getByRole('button', { name: /MEXC/ })).toHaveTextContent('www.mexc.com');
   });
 });

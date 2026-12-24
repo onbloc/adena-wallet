@@ -1,11 +1,9 @@
-import type { TransactionOutcome } from '@adena-wallet/ai-sdk';
+import { AiServiceError, type TransactionOutcome } from '@adena-wallet/ai-sdk';
 import type { AiAccount } from '@common/provider/ai/ai-context';
 
 import { activityAction } from './activity-result-line';
 import { AiActivity, deviceActivitySource } from './ai-activity';
-
-// An outcome found while the wallet was closed is still written when it opens within this time.
-const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
+import { threadSyncStore } from './thread-sync-store';
 
 /** What the thread lacks of a record of this device, or null. */
 const missingOutcome = (
@@ -31,56 +29,57 @@ const missingOutcome = (
 };
 
 /**
- * Adds to the threads what the records of this device hold, for its other devices.
- * `written` remembers what was looked at, so a thread is read once for each change.
- * A failure is left for the next change.
+ * Adds to the threads what this device holds of them, for its other devices. A thread is
+ * read once for each change of its records, however long ago; a failure is left for the next call.
  */
 export const syncThreadResults = async (
-  { ai, identity }: Pick<AiAccount, 'ai' | 'identity'>,
-  written: Map<string, string>,
+  { ai, identity, key }: Pick<AiAccount, 'ai' | 'identity' | 'key'>,
   signal: AbortSignal,
 ): Promise<void> => {
   const threads = new Map<string, AiActivity[]>();
   for (const activity of await deviceActivitySource.list(identity)) {
-    const { threadId, state, updatedAt } = activity;
-    if (!threadId || state === 'reviewing' || Date.now() - updatedAt >= RECENT_MS) continue;
+    const { threadId, state } = activity;
+    if (!threadId || state === 'reviewing') continue;
     threads.set(threadId, [...(threads.get(threadId) ?? []), activity]);
   }
-  for (const [threadId, records] of threads) {
+  const acted = new Set(await threadSyncStore.listActed(key));
+  for (const threadId of new Set([...threads.keys(), ...acted])) {
+    const records = threads.get(threadId) ?? [];
     const seen = records.map(({ proposalId, state }) => `${proposalId}|${state}`).sort().join();
+    const marked = acted.has(threadId);
     if (signal.aborted) return;
-    if (written.get(threadId) === seen) continue;
+    if (!marked && await threadSyncStore.getSynced(key, threadId) === seen) continue;
     try {
       const { result, outcomes = [] } = await ai.threads.get(identity, threadId, signal);
       // A thread without a result is from an older wallet, which may have acted on it elsewhere.
-      for (const record of result ? records : []) {
-        const missing = missingOutcome(record, outcomes);
-        if (missing) await ai.threads.addOutcome(identity, threadId, missing, signal);
+      if (result) {
+        for (const record of records) {
+          const missing = missingOutcome(record, outcomes);
+          if (missing) await ai.threads.addOutcome(identity, threadId, missing, signal);
+        }
+        if (marked) await ai.threads.setActed(identity, threadId, signal);
       }
-      written.set(threadId, seen);
     }
     catch (error) {
-      if (!signal.aborted) console.warn(error);
+      // A deleted chat has nothing left to write on.
+      if (!(error instanceof AiServiceError && error.kind === 'not_found')) {
+        if (!signal.aborted) console.warn(error);
+        continue;
+      }
     }
+    if (marked) await threadSyncStore.clearActed(key, threadId);
+    if (records.length > 0) await threadSyncStore.setSynced(key, threadId, seen);
   }
 };
 
 /**
- * Something was approved in a chat that no transaction record describes, such as a
- * schedule, so the chat is no longer one where nothing was done. A thread without a
- * result is left alone: it is one of an older wallet.
+ * Something is being approved in a chat that no transaction record describes, such as a
+ * schedule, so the chat is no longer one where nothing was done. Written by the sync.
  */
 export const markThreadActed = async (
-  { ai, identity }: Pick<AiAccount, 'ai' | 'identity'>,
+  key: string,
   /** Read when the approval began: another chat can be open by the time it ends. */
   threadId: string | null,
 ): Promise<void> => {
-  if (!threadId) return;
-  try {
-    const { result } = await ai.threads.get(identity, threadId);
-    if (result) await ai.threads.setActed(identity, threadId);
-  }
-  catch (error) {
-    console.warn(error);
-  }
+  if (threadId) await threadSyncStore.markActed(key, threadId).catch(console.warn);
 };

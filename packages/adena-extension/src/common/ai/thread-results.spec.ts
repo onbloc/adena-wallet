@@ -1,6 +1,8 @@
-import type { AdenaAi, TransactionOutcome, WalletIdentity } from '@adena-wallet/ai-sdk';
+import { type AdenaAi, AiServiceError, type TransactionOutcome, type WalletIdentity } from '@adena-wallet/ai-sdk';
 
 import type { AiActivity, AiActivityState } from './ai-activity';
+import { aiLastChatStore } from './ai-last-chat';
+import { clearAiStorage } from './clear-ai-storage';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
 import { markThreadActed, syncThreadResults } from './thread-results';
 
@@ -25,7 +27,6 @@ describe('results kept on threads', () => {
   let areas: ReturnType<typeof installFakeChrome>;
   let kept: TransactionOutcome[];
   let marked: boolean;
-  let written: Map<string, string>;
   const get = vi.fn(async () => (marked ? { result: { state: 'viewed' }, outcomes: [...kept] } : {}));
   // The service keeps a key for each outcome and state, so another is never replaced.
   const addOutcome = vi.fn(async (_: WalletIdentity, __: string, added: TransactionOutcome) => {
@@ -37,17 +38,18 @@ describe('results kept on threads', () => {
   const setActed = vi.fn(async () => undefined);
   const ai = { threads: { get, addOutcome, setActed } } as unknown as AdenaAi;
 
+  const run = (): Promise<void> => syncThreadResults({ ai, identity, key: 'k' }, new AbortController().signal);
   const sync = (...records: AiActivity[]): Promise<void> => {
     areas.local.set('ADENA_AI_ACTIVITY', records);
-    return syncThreadResults({ ai, identity }, written, new AbortController().signal);
+    return run();
   };
+  const stored = (): string[] => [...areas.local.keys()].filter(name => name.startsWith('ADENA_AI_') && name.includes(':'));
   const states = (): string[] => kept.map(({ state, proposalId }) => `${state} ${proposalId}`);
 
   beforeEach(() => {
     areas = installFakeChrome();
     kept = [];
     marked = true;
-    written = new Map();
     get.mockClear();
     addOutcome.mockClear();
     setActed.mockClear();
@@ -73,7 +75,6 @@ describe('results kept on threads', () => {
     marked = false;
     await sync(record('p1', 'confirmed'));
     marked = true;
-    written.clear();
     await sync(record('p1', 'rejected'));
     expect(addOutcome).not.toHaveBeenCalled();
   });
@@ -108,11 +109,29 @@ describe('results kept on threads', () => {
     expect(states()).toEqual(['submitted p1', 'confirmed p1', 'unsent p1']);
   });
 
-  it('writes a result found within a week, and does not touch chats whose records are older', async () => {
-    await sync(record('p1', 'confirmed', Date.now() - 8 * 24 * HOUR));
-    expect(get).not.toHaveBeenCalled();
-    await sync(record('p1', 'confirmed', Date.now() - 6 * 24 * HOUR));
+  it('writes a result however long ago it was found, and reads a thread once across openings', async () => {
+    await sync(record('p1', 'confirmed', Date.now() - 80 * 24 * HOUR));
+    await run();
     expect(states()).toEqual(['confirmed p1']);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask again for a chat that is gone, and drops what was kept of it', async () => {
+    get.mockRejectedValueOnce(new AiServiceError('not_found', 'gone'));
+    await markThreadActed('k', 't1');
+    await sync(record('p1', 'confirmed'));
+    await run();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(stored()).toEqual(['ADENA_AI_SYNCED:k:t1']);
+    await aiLastChatStore.forget('k', 't1');
+    expect(stored()).toEqual([]);
+  });
+
+  it('keeps nothing of them after a wallet reset', async () => {
+    await sync(record('p1', 'confirmed'));
+    await markThreadActed('k', 't2');
+    await clearAiStorage();
+    expect(stored()).toEqual([]);
   });
 
   it('tries again after a failure', async () => {
@@ -126,11 +145,28 @@ describe('results kept on threads', () => {
   it.each([
     ['a chat of this wallet', true, 1],
     ['an older chat', false, 0],
-  ])('marks an approval without a record on %s, adding only that', async (_, isMarked, marks) => {
+  ])('marks an approval without a record on %s, adding only that, once', async (_, isMarked, marks) => {
     marked = isMarked;
-    await markThreadActed({ ai, identity }, 't1');
-    expect(get).toHaveBeenCalledWith(identity, 't1');
+    await markThreadActed('k', 't1');
+    await run();
+    await run();
+    expect(get).toHaveBeenCalledTimes(1);
     expect(setActed).toHaveBeenCalledTimes(marks);
     expect(addOutcome).not.toHaveBeenCalled();
+    expect(stored()).toEqual([]);
+  });
+
+  it.each([
+    ['read', get],
+    ['write', setActed],
+  ])('marks an approval at the next call after a failed %s', async (_, failing) => {
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined);
+    failing.mockRejectedValueOnce(new Error('offline'));
+    await markThreadActed('k', 't1');
+    await run();
+    expect(stored()).toEqual(['ADENA_AI_ACTED:k:t1']);
+    await run();
+    expect(setActed).toHaveBeenLastCalledWith(identity, 't1', expect.anything());
+    expect(stored()).toEqual([]);
   });
 });

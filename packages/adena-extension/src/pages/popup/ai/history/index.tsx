@@ -20,7 +20,7 @@ import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { RoutePath } from '@types';
-import React, { ReactElement, useMemo, useState } from 'react';
+import React, { ReactElement, useEffect, useMemo, useState } from 'react';
 import { generatePath, useNavigate } from 'react-router';
 import styled from 'styled-components';
 
@@ -68,11 +68,17 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
       ?? (activities === undefined ? undefined : threadResultLine(thread));
   };
 
-  const groups = useMemo(() => {
-    // Offsets move when a chat is added, so a page can repeat a thread.
-    const unique = new Map((threads.data?.pages.flat() ?? []).map(thread => [thread.id, thread]));
-    return groupThreadsByDay([...unique.values()], Date.now());
-  }, [threads.data]);
+  const loaded = useMemo(() => threads.data?.pages.flat() ?? [], [threads.data]);
+  // Offsets move when a chat does, so a page can repeat a thread.
+  const unique = useMemo(() => [...new Map(loaded.map(thread => [thread.id, thread])).values()], [loaded]);
+  const groups = useMemo(() => groupThreadsByDay(unique, Date.now()), [unique]);
+  const repeated = unique.length < loaded.length;
+  const { refetch } = threads;
+
+  // A repeat means a chat moved to the top, past the pages read, so they are read again.
+  useEffect(() => {
+    if (repeated) refetch().catch(console.warn);
+  }, [repeated, loaded, refetch]);
 
   const openChat = (threadId?: string): void => {
     if (!threadId) session.startNew();
