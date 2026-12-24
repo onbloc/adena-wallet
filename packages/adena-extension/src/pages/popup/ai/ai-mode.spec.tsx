@@ -600,6 +600,16 @@ describe('AI mode', () => {
         expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
       });
 
+      it('sends a transaction hash the AI offers, but not one that is typed', async () => {
+        const hash = 'ab'.repeat(32);
+        const sent = await openForm([{ ...choice, options: [option('The first one', hash), option('Price')] }], null);
+        fireEvent.click(screen.getByText('Something else'));
+        fireEvent.change(screen.getByLabelText('Other: Next'), { target: { value: `0x${hash}` } });
+        expect(screen.getByRole('alert')).toHaveTextContent('looks like a private key');
+        fireEvent.click(screen.getByText('The first one'));
+        await waitFor(() => expect(sent).toEqual([hash]));
+      });
+
       it('shows the label of an only choice that completes a request', async () => {
         const sent = await openForm([choice], 'Send 1 GNOT');
         expect(screen.getByText('Next')).toBeInTheDocument();

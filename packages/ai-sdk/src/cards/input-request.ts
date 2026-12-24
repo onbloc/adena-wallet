@@ -33,8 +33,11 @@ const MAX_OPTIONS = 6;
 // Line breaks, tabs and the emoji form of a character (U+FE0F) are harmless.
 const HIDDEN = /(?![\n\r\t]|\ufe0f)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
+// Joiners inside an emoji or a Persian word change how it looks, so they are seen.
+const VISIBLE_JOINERS = /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d(?=\p{Extended_Pictographic})|(?<=\p{Script=Arabic})\u200c(?=\p{Script=Arabic})/gu;
+
 const isText = (value: unknown, maxLength: number): value is string =>
-  isLabel(value, maxLength) && !HIDDEN.test(value);
+  isLabel(value, maxLength) && !HIDDEN.test(value.replace(VISIBLE_JOINERS, ''));
 
 const parseOption = (input: unknown): InputOption | null => {
   const { label, value, description } = asRecord(input) ?? {};

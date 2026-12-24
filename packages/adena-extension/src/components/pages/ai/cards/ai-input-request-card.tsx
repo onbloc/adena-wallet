@@ -23,7 +23,7 @@ const GNOT_DECIMALS = 6;
 const SEED_PHRASE_ERROR = 'This is a seed phrase. Never share it, not even with the AI.';
 
 /** Why an answer cannot be sent, or null. An empty one is only missing. */
-const answerError = ({ type, unit }: InputField, answer: string): string | null => {
+const answerError = ({ type, unit, options }: InputField, answer: string): string | null => {
   const text = answer.trim();
   if (!text) return null;
   if (holdsSeedPhrase(text)) return SEED_PHRASE_ERROR;
@@ -31,7 +31,8 @@ const answerError = ({ type, unit }: InputField, answer: string): string | null 
     return text.startsWith('g1') && addressValidationCheck(text) ? null : 'This is not a valid Gno.land address.';
   }
   if (type !== 'amount') {
-    return holdsPrivateKey(text)
+    // The AI wrote the options, so a hash among them is no secret of the user.
+    return holdsPrivateKey(text) && !options.some(({ value }) => value === answer)
       ? 'This looks like a private key. Never share one. If it is a transaction hash, ask about it in the chat.'
       : null;
   }
