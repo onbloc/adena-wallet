@@ -334,6 +334,34 @@ describe('AI mode', () => {
       expect(screen.queryByText('Recent')).toBeNull();
     });
 
+    it('are hidden when a later read fails, and come back without moving a suggestion', async () => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      replies['POST /threads/search'] = json([listed('t1')]);
+      renderApp();
+      const leaveAndReturn = async (): Promise<void> => {
+        fireEvent.click(await screen.findByText('Price'));
+        await waitFor(() => expect(path).toBe('/ai/chat/t1'));
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        await waitFor(() => expect(path).toBe(RoutePath.Wallet));
+      };
+      expect(await screen.findByText('Chat t1')).toBeInTheDocument();
+      replies['POST /threads/search'] = json({}, 503);
+      await leaveAndReturn();
+      await waitFor(() => expect(screen.queryByText('Chat t1')).toBeNull());
+      expect(screen.queryByText('Recent')).toBeNull();
+
+      let arrive = (): void => undefined;
+      const waiting = new Promise<void>(resolve => (arrive = resolve));
+      replies['POST /threads/search'] = async init => waiting.then(() => json([listed('t1')])(init));
+      await leaveAndReturn();
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText('Price')).toBeNull();
+      arrive();
+      expect(await screen.findByText('Chat t1')).toBeInTheDocument();
+      expect(screen.getByText('Price')).toBeInTheDocument();
+    });
+
     it('hold back the suggestions, so that none moves under a click', async () => {
       enable();
       replies['GET /me/prompt-suggestions'] = suggested;
@@ -1691,6 +1719,64 @@ describe('AI mode', () => {
         unmount();
         renderApp();
         await waitFor(() => expect(count(ROUTE)).toBe(2));
+      });
+
+      describe('and the suggestions', () => {
+        const SUGGESTIONS = 'GET /me/prompt-suggestions';
+        const hash = 'ab'.repeat(32);
+        const open = async (): Promise<void> => {
+          enable();
+          replies[SUGGESTIONS] = json({ items: [], ad: null });
+          renderApp();
+          await waitFor(() => expect(count(SUGGESTIONS)).toBe(1));
+          await idle();
+          expect(count(SUGGESTIONS)).toBe(1);
+        };
+
+        it.each([200, 404, 503])('are read again once after a confirmation, also when its report returns %s', async (status) => {
+          await settle(settled('submitted', { hash }));
+          replies[ROUTE] = json({}, status);
+          await open();
+          await act(() => settle(settled('confirmed', { hash })));
+          await waitFor(() => expect(count(SUGGESTIONS)).toBe(2));
+          await act(() => settle(settled('confirmed', { hash, reported: 'confirmed' })));
+          await idle();
+          expect(count(SUGGESTIONS)).toBe(2);
+        });
+
+        it('are read again when another window reported it, and while a report hangs', async () => {
+          replies[ROUTE] = () => new Promise<Response>(() => undefined);
+          await open();
+          expect(count(ROUTE)).toBe(1);
+          await act(() => settle(settled('confirmed', { hash, reported: 'confirmed' })));
+          await waitFor(() => expect(count(SUGGESTIONS)).toBe(2));
+        });
+
+        it.each([
+          ['recent', (): number => Date.now(), 2],
+          ['older', (): number => Date.now() - 120_000, 1],
+        ])('are read once more after opening with a %s transaction', async (_, updatedAt, reads) => {
+          vi.useFakeTimers({ shouldAdvanceTime: true });
+          try {
+            await settle(settled('confirmed', { hash, reported: 'confirmed', updatedAt: updatedAt() }));
+            await open();
+            await act(() => vi.advanceTimersByTimeAsync(12_000));
+            expect(count(SUGGESTIONS)).toBe(reads);
+          }
+          finally {
+            vi.useRealTimers();
+          }
+        });
+
+        it('stay after a rejection', async () => {
+          await settle(settled('reviewing'));
+          replies[ROUTE] = json({});
+          await open();
+          await act(() => settle(settled('rejected', { updatedAt: Date.now() })));
+          await waitFor(() => expect(count(ROUTE)).toBe(1));
+          await idle();
+          expect(count(SUGGESTIONS)).toBe(1);
+        });
       });
 
       it('each account only its own outcomes', async () => {

@@ -25,8 +25,6 @@ const toResult = ({ state, hash }: AiActivity): ProposalResult | null => {
 export const reportAiResults = async (
   { ai, identity, session }: Pick<AiAccount, 'ai' | 'identity' | 'session'>,
   signal: AbortSignal,
-  /** Called once the service knows that a transaction ended. */
-  onSettled?: () => void,
 ): Promise<void> => {
   // Read here, not from a screen, which can still hold another account's records.
   for (const activity of await deviceActivitySource.list(identity)) {
@@ -37,7 +35,6 @@ export const reportAiResults = async (
     if (!threadId || !result || (reported === state && !expected) || Date.now() - createdAt > REPORT_PERIOD_MS) continue;
     try {
       const { canFollowUp } = await ai.reportProposalResult(identity, { threadId, proposalId }, result, signal);
-      if (state !== 'rejected') onSettled?.();
       if (expected && canFollowUp) session.followUp(proposalId);
       else if (expected) session.dropResult(proposalId);
     }

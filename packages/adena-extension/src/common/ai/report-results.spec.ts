@@ -75,20 +75,6 @@ describe('reportAiResults', () => {
     expect(sendMessage).toHaveBeenCalledTimes(3);
   });
 
-  it('tells once a transaction ended, not after a rejection', async () => {
-    const onSettled = vi.fn();
-    store(recordOf('a', 'rejected'));
-    await reportAiResults(account, new AbortController().signal, onSettled);
-    expect(onSettled).not.toHaveBeenCalled();
-    store(recordOf('b', 'failed', { hash: HASH }));
-    report.mockImplementation(async () => {
-      expect(onSettled).not.toHaveBeenCalled();
-      return { canFollowUp: false };
-    });
-    await reportAiResults(account, new AbortController().signal, onSettled);
-    expect(onSettled).toHaveBeenCalledTimes(1);
-  });
-
   it('goes on only from a transaction sent here, also when another window reported it', async () => {
     store(recordOf('a', 'confirmed', { hash: HASH }), recordOf('b', 'confirmed', { hash: HASH, reported: 'confirmed' }));
     await run();
