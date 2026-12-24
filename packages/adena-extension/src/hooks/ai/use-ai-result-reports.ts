@@ -6,8 +6,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 
-// The service reads balances from an indexer, which can be behind the block.
-const INDEXER_DELAY_MS = 10_000;
+// The service reads balances from an indexer, which can be behind the block, and keeps them 10 s.
+const INDEXER_DELAY_MS = 12_000;
 
 /** Reports how proposals ended, when AI mode opens and when a record changes. Never on an approval screen. */
 export const useAiResultReports = (account: AiAccount | null, signedIn: boolean): void => {
