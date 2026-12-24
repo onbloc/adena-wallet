@@ -1559,6 +1559,11 @@ describe('AI mode', () => {
         expect(count('POST /threads/t1/runs/stream')).toBe(0);
       });
 
+      it('is not mistaken for the request limit when asked too soon', async () => {
+        await checkAgain(json({}, 429));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Try again in a few seconds');
+      });
+
       it('asks nothing after the chat was left', async () => {
         let answerRenewal = (): void => undefined;
         await checkAgain(() => new Promise((resolve) => {

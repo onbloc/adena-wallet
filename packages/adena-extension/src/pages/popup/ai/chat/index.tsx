@@ -3,6 +3,7 @@ import {
   type AnswerCard,
   type ChatMessage,
   type ProposalDisplay,
+  type ProposalRenewal,
   type TransactionRequest,
 } from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
@@ -125,9 +126,17 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     askAgain: () => void,
     signal: AbortSignal,
   ): Promise<string | null> => {
-    const renewal = threadId
-      ? await ai.renewProposal(identity, threadId, expired, signal)
-      : { status: 'new_proposal_required' as const };
+    let renewal: ProposalRenewal = { status: 'new_proposal_required' };
+    try {
+      if (threadId) renewal = await ai.renewProposal(identity, threadId, expired, signal);
+    }
+    catch (error) {
+      // Only a short pause between two checks, not the request limit.
+      if (error instanceof AiServiceError && error.kind === 'rate_limited') {
+        return 'It was checked a moment ago. Try again in a few seconds.';
+      }
+      throw error;
+    }
     if (signal.aborted) return null;
     switch (renewal.status) {
       case 'renewed':
