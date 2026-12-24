@@ -15,6 +15,7 @@ import { AiPriceCard } from '@components/pages/ai/ai-price-card';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiButton } from '@components/pages/ai/ai-button';
 import { AiAnswerCard } from '@components/pages/ai/cards';
+import { CardChip } from '@components/pages/ai/cards/card-parts';
 import { AiEstimate, AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiInputRequestCard } from '@components/pages/ai/cards/ai-input-request-card';
 import { AiRealmsCard, RealmCardWallet } from '@components/pages/ai/cards/ai-realms-card';
@@ -284,10 +285,38 @@ export const CardExchanges: StoryObj = {
         kind: 'exchanges',
         sourceChain: 'gnoland-1',
         items: [
-          { name: 'KuCoin', url: 'https://www.kucoin.com/trade/GNOT-USDT' },
-          { name: 'GnoSwap', url: 'https://gnoswap.io/' },
+          { name: 'KuCoin', url: 'https://www.kucoin.com/trade/GNOT-USDT', pair: 'GNOT / USDT' },
+          { name: 'Kraken', url: 'https://www.kraken.com/buy/gnot', pair: 'GNOT / USD' },
+          { name: 'MEXC', url: 'https://www.mexc.com/exchange/GNOT_USDT' },
+          { name: 'GnoSwap', url: 'https://gnoswap.io/', pair: 'Swap on Gno.land' },
         ],
       }}
+    />
+  ),
+};
+export const CardAlternatives: StoryObj = {
+  render: () => (
+    <AiThread
+      networkName='Mainnet'
+      header={chatHeader('Bridge')}
+      footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} onOpenPage={noop} />}
+      turns={[
+        <AiTurn
+          key='1'
+          messages={[
+            { kind: 'user', id: '1', text: 'Bridge my ETH to Gno.land' },
+            { kind: 'assistant', id: '3', text: 'I can\u2019t bridge from Ethereum yet. Here is the closest I can do.' },
+            {
+              kind: 'card', id: '2',
+              card: { kind: 'alternatives', items: ['exchanges', 'deposit_address', 'capabilities'] },
+            },
+          ]}
+          renderProposal={noProposal}
+          renderCard={(value): ReactElement => (
+            <AiAnswerCard card={value} chainId='onyx-1' latest canAsk onAsk={noop} onOpenLink={noop} />
+          )}
+        />,
+      ]}
     />
   ),
 };
@@ -319,6 +348,7 @@ export const ChatDeposit: StoryObj = {
           chainName='Gno.land Mainnet'
           symbols={['GNOT']}
         />
+        <CardChip>Where can I buy GNOT?</CardChip>
       </div>
     </AiLayout>
   ),
@@ -558,6 +588,8 @@ export const History: StoryObj = {
           <AiRow icon='chat' title='What is GnoSwap staking?' onClick={noop} />
           <AiIconButton icon='trash' label='Delete chat' onClick={noop} />
         </div>
+        <AiRow icon='chat' title='GNOT price' description='Viewed · no action taken' onClick={noop} />
+        <AiRow icon='chat' title='Send 100 GNOT to g153...1231' description='Sent · confirmed 2:14 PM' success onClick={noop} />
         <AiNotice tone='error' text='Can’t reach the AI service.' action={{ text: 'Try again', onClick: noop }} />
         <AiNotice text='Sign in with your Ledger to use AI mode. No transaction is sent.' action={{ text: 'Sign in with Ledger', onClick: noop }} />
       </div>
@@ -738,7 +770,7 @@ const WalletTurn = ({ title, placeholder = 'Ask a follow-up', messages, renderCa
 const ROUTER = 'gno.land/r/gnoswap/v1/router';
 const realmWallet: RealmCardWallet = {
   networkName: 'Mainnet',
-  usageOf: path => (path === ROUTER
+  usageOf: paths => (paths.includes(ROUTER)
     ? { count: 14, complete: true, never: false }
     : { count: 0, complete: true, never: true }),
   onOpenScanner: noop,
@@ -823,8 +855,12 @@ export const RealmNotFound: StoryObj = {
 };
 
 const PAID = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
-const RecipientStory = (): ReactElement => {
+const RecipientStory = ({ knownAmount, fee }: {
+  knownAmount?: { value: string; unit: string };
+  fee?: string;
+}): ReactElement => {
   const card: Extract<AnswerCard, { kind: 'input_request' }> = {
+    knownAmount,
     kind: 'input_request',
     question: 'Which address is Jin?',
     request: 'Send 50 GNOT',
@@ -839,6 +875,7 @@ const RecipientStory = (): ReactElement => {
         renderCard={(): ReactElement => (
           <AiInputRequestCard
             {...cardContext}
+            fee={fee}
             card={card}
             question='Send 50 GNOT to Jin'
             wallet={{
@@ -856,6 +893,12 @@ const RecipientStory = (): ReactElement => {
   );
 };
 export const RecentRecipients: StoryObj = { render: () => <RecipientStory /> };
+export const RecipientWithKnownAmount: StoryObj = {
+  render: () => <RecipientStory knownAmount={{ value: '50', unit: 'GNOT' }} fee='0.001' />,
+};
+export const RecipientWithKnownAmountNoFee: StoryObj = {
+  render: () => <RecipientStory knownAmount={{ value: '50', unit: 'GNOT' }} />,
+};
 
 export const PriceWithHolding: StoryObj = {
   render: () => (

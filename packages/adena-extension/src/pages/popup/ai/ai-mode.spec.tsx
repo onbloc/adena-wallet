@@ -701,7 +701,7 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall'] },
+      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall', 'alternatives'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());
@@ -982,17 +982,39 @@ describe('AI mode', () => {
         expect(screen.getByLabelText(/^Amount/)).toHaveValue('1');
       });
 
-      it('offers saved addresses and sends only the chosen one', async () => {
+      it('sends a chosen saved address at once, only once', async () => {
         const JIN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
         mocks.addressBook = [{ name: 'Jin', address: JIN }, { name: 'cosmos jin', address: 'atone1xyz' }];
         const sent = await openForm([{ type: 'address', label: 'To', unit: null, options: [] }], 'Send 1 GNOT to jim');
         expect(await screen.findByText('Did you mean one of these?')).toBeInTheDocument();
         expect(screen.queryByText('cosmos jin')).toBeNull();
         expect(screen.getByLabelText(/^To/)).toHaveValue('');
-        fireEvent.click(screen.getByText(JIN));
+        const candidate = screen.getByText(JIN);
+        fireEvent.click(candidate);
+        fireEvent.click(candidate);
+        await waitFor(() => expect(sent).toEqual([`Send 1 GNOT to jim\n\nTo: ${JIN}`]));
+        // Both taps were handled before the chat started to answer.
+        expect(sent).toHaveLength(1);
+        expect(screen.getByRole('textbox')).toHaveValue('');
+      });
+
+      it('only fills in the address of a form that asks for more', async () => {
+        const JIN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+        mocks.addressBook = [{ name: 'Jin', address: JIN }];
+        const to = { type: 'address', label: 'To', unit: null, options: [] };
+        const sent = await openForm([to, amount], 'Send to jin');
+        fireEvent.click(await screen.findByText(JIN));
+        expect(screen.getByLabelText(/^To/)).toHaveValue(JIN);
+        expect(sent).toEqual([]);
+      });
+
+      it('sends a typed address only with its button', async () => {
+        const JIN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+        const sent = await openForm([{ type: 'address', label: 'To', unit: null, options: [] }], 'Send 1 GNOT');
+        fireEvent.change(screen.getByLabelText(/^To/), { target: { value: JIN } });
         expect(sent).toEqual([]);
         fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-        await waitFor(() => expect(sent).toEqual([`Send 1 GNOT to jim\n\nTo: ${JIN}`]));
+        await waitFor(() => expect(sent).toEqual([`Send 1 GNOT\n\nTo: ${JIN}`]));
       });
 
       describe('the recipients sent to before', () => {
@@ -1025,7 +1047,6 @@ describe('AI mode', () => {
           const options = screen.getAllByText(/^g1/).map(node => node.textContent);
           expect(options).toEqual([PAID, JIN]);
           fireEvent.click(screen.getByText(PAID));
-          fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
           await waitFor(() => expect(sent).toEqual([`Send 50 GNOT\n\nRecipient: ${PAID}`]));
         });
 
@@ -2920,6 +2941,141 @@ describe('AI mode', () => {
       areas.session.set(`${HANDOFF}old`, { accountKey: 'another', path: '/wallet', text: 'old', at: Date.now() - 60_001 });
       await launch('half a question');
       expect(handoffs()).toMatchObject([{ text: 'half a question' }]);
+    });
+  });
+
+  describe('what the answer cards lead to', () => {
+    const toolOf = (artifact: object): object =>
+      ({ type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact: { chain_id: 'onyx-1', ...artifact } });
+    const openThread = async (messages: object[]): Promise<{ sent: string[] }> => {
+      enable();
+      replies['GET /threads/t1/state'] = json({ values: { messages } });
+      const sent: string[] = [];
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        sent.push(JSON.parse(String(init.body)).input.messages[0].content);
+        return stream(STARTED, FINISHED)(init);
+      };
+      renderApp('/ai/chat/t1');
+      await screen.findByText('smart contract');
+      return { sent };
+    };
+
+    it('puts the text above the alternatives and asks only from the ones that need the AI', async () => {
+      const card = toolOf({ kind: 'alternatives', items: ['exchanges', 'deposit_address', 'capabilities'] });
+      const { sent } = await openThread([human, card, answer]);
+      const choice = screen.getByRole('button', { name: /Buy GNOT on an exchange/ });
+      expect(screen.getByText('smart contract').compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING)
+        .toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /Show my deposit address/ }));
+      expect(screen.getByText(OWNER)).toBeInTheDocument();
+      expect(sent).toEqual([]);
+      fireEvent.click(choice);
+      await waitFor(() => expect(sent).toEqual(['Where can I buy GNOT?']));
+    });
+
+    it('offers where to buy GNOT under the deposit answer of the wallet', async () => {
+      enable();
+      mocks.portfolio.gnot = '0';
+      renderApp();
+      fireEvent.click(await screen.findByText('Deposit GNOT to get started'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Where can I buy GNOT?' }));
+      await waitFor(() => expect(calls).toContain('POST /threads/t1/runs/stream'));
+    });
+
+    const MISSING = 'gno.land/r/demo/missing';
+    const ROUTER = 'gno.land/r/gnoswap/v1/router';
+    const notFound = toolOf({
+      kind: 'realms',
+      purpose: 'not_found',
+      request: 'What functions does have?',
+      items: [{ path: ROUTER, app: 'GnoSwap', status: 'verified' }],
+      not_found: [MISSING],
+    });
+    const asked = { ...human, content: `What functions does https://${MISSING} have?` };
+
+    it.each<[string, () => void]>([
+      ['chosen', (): void => {
+        fireEvent.click(screen.getByText(ROUTER));
+      }],
+      ['pasted', (): void => {
+        const input = screen.getByRole('textbox');
+        fireEvent.change(input, { target: { value: ROUTER } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      }],
+    ])('sends the question with the %s realm in place of the wrong one', async (_, pick) => {
+      const { sent } = await openThread([asked, notFound, answer]);
+      expect(screen.queryByText(/^Choosing or pasting a realm sends/)).toBeNull();
+      pick();
+      await waitFor(() => expect(sent).toEqual([`What functions does ${ROUTER} have?`]));
+    });
+
+    const now = new Date().toISOString();
+    const listed = (id: string, result?: object): object => ({
+      thread_id: id,
+      created_at: now,
+      updated_at: now,
+      status: 'idle',
+      metadata: { title: `Chat ${id}`, ...(result && { wallet_result: result }) },
+    });
+    const sentRecord = {
+      id: 't1',
+      proposalId: PROPOSAL_ID,
+      chainId: 'onyx-1',
+      owner: OWNER,
+      state: 'confirmed',
+      items: [{ kind: 'send', to: OTHER, amount: '1ugnot' }],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      threadId: 't1',
+    };
+
+    it('shows the line of the thread for a chat this device has no record of', async () => {
+      enable();
+      replies['POST /threads/search'] = json([
+        listed('t1', { state: 'viewed' }),
+        listed('t2', { state: 'viewed' }),
+        listed('t3', { state: 'confirmed', at: 1, proposalId: 'p', action: 'call', func: 'Deposit' }),
+        listed('t4'),
+      ]);
+      areas.local.set('ADENA_AI_ACTIVITY', [sentRecord]);
+      renderApp(RoutePath.AiHistory);
+      const row = (id: string): HTMLElement | null => screen.getByText(`Chat ${id}`).closest('button');
+      expect(await screen.findByText('Called Deposit · confirmed')).toHaveStyle({ color: theme.green._5 });
+      expect(row('t1')).toHaveTextContent(/Sent · confirmed/);
+      expect(row('t2')).toHaveTextContent('Viewed · no action taken');
+      expect(row('t4')?.textContent).toBe('Chat t4');
+    });
+
+    it('shows what another device sent after it was declined here', async () => {
+      enable();
+      const declinedAt = Date.now() - 60_000;
+      replies['POST /threads/search'] = json([
+        listed('t1', { state: 'confirmed', at: declinedAt + 1, proposalId: PROPOSAL_ID, action: 'send' }),
+        listed('t2', { state: 'submitted', at: declinedAt - 1, proposalId: 'p2' }),
+      ]);
+      const declined = { ...sentRecord, state: 'rejected', createdAt: declinedAt, updatedAt: declinedAt };
+      areas.local.set('ADENA_AI_ACTIVITY', [declined, { ...declined, id: 't2', proposalId: 'p2', threadId: 't2' }]);
+      renderApp(RoutePath.AiHistory);
+      const row = (id: string): HTMLElement | null => screen.getByText(`Chat ${id}`).closest('button');
+      await waitFor(() => expect(row('t1')).toHaveTextContent(/Sent · confirmed/));
+      expect(row('t2')).toHaveTextContent('Not sent');
+    });
+
+    it('writes what this device sent on the thread of the chat', async () => {
+      enable();
+      let written: unknown;
+      replies['GET /threads/t1'] = json(listed('t1', { state: 'viewed' }));
+      replies['PATCH /threads/t1'] = (init) => {
+        written = JSON.parse(String(init.body));
+        return json({})(init);
+      };
+      areas.local.set('ADENA_AI_ACTIVITY', [sentRecord]);
+      renderApp(RoutePath.AiHistory);
+      await waitFor(() => expect(written).toEqual({
+        metadata: {
+          wallet_result: { state: 'confirmed', at: sentRecord.updatedAt, proposalId: PROPOSAL_ID, action: 'send' },
+        },
+      }));
     });
   });
 });

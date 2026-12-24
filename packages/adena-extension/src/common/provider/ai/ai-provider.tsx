@@ -35,6 +35,7 @@ import { requestAiTransaction } from '@common/ai/request-ai-transaction';
 import { loadSavedAddresses, SavedAddress, withRecipient } from '@common/ai/saved-addresses';
 import { signAiTransaction } from '@common/ai/sign-ai-transaction';
 import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
+import { useAiThreadResults } from '@hooks/ai/use-ai-thread-results';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
@@ -393,6 +394,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
         ? 'checking'
         : 'device_required';
   useAiResultReports(account, inAiMode && login === 'ready');
+  useAiThreadResults(account, inAiMode && login === 'ready');
 
   const value = useMemo<AiContextProps>(() => ({
     available: true,

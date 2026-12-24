@@ -16,11 +16,11 @@ export const AiExchangesCard = ({ card, chainId, answer, onOpenLink }: AiCardPro
     <Wrapper aria-label='Exchanges'>
       {answer}
       <CardSection as='div'>
-        {card.items.map(({ name, url }, index) => (
+        {card.items.map(({ name, url, pair }, index) => (
           <Exchange key={index} type='button' onClick={(): void => onOpenLink(url)}>
             <span>
               <b>{name}</b>
-              <small>{new URL(url).host}</small>
+              <small>{pair ?? new URL(url).host}</small>
             </span>
             <AiIcon name='external' size={13} />
           </Exchange>

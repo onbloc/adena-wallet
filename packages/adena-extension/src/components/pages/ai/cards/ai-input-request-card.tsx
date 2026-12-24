@@ -11,7 +11,7 @@ import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { addressValidationCheck } from '@common/utils/client-utils';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
-import React, { FormEvent, ReactElement, useContext, useState } from 'react';
+import React, { FormEvent, ReactElement, useContext, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 
 import { AiButton } from '../ai-button';
@@ -48,14 +48,23 @@ const isSplitSeedPhrase = (fields: InputField[], answers: string[]): boolean =>
 
 /** Answering only sends a message; a transaction it leads to is still reviewed and signed. */
 export const AiInputRequestCard = (
-  { card, latest, canAsk, onAsk, wallet, question: asked }: AiCardProps<InputRequestCard> & { wallet?: AddressWallet },
+  { card, latest, canAsk, onAsk, wallet, question: asked, fee }: AiCardProps<InputRequestCard> & {
+    wallet?: AddressWallet;
+    /** The estimated network fee of the known amount, in GNOT. */
+    fee?: string;
+  },
 ): ReactElement => {
-  const { question, request, fields } = card;
+  const { question, request, fields, knownAmount } = card;
   const saved = useContext(AiSavedAddressContext);
   // Kept here while the answer is on its way: the fields return when it is refused.
   const [answers, setAnswers] = useState<string[]>(() => fields.map(() => ''));
   // The chosen option of each field; null while its answer is typed.
   const [chosen, setChosen] = useState<(number | null)[]>(() => fields.map(() => null));
+  // A second tap can come before the card hears that the first was taken.
+  const sentRef = useRef(false);
+  useEffect(() => {
+    if (canAsk) sentRef.current = false;
+  }, [canAsk]);
   if (!latest) return <Question>{question}</Question>;
 
   const setAnswer = (index: number, answer: string, option: number | null = null): void => {
@@ -72,7 +81,9 @@ export const AiInputRequestCard = (
   // Every answer leaves the form here, after its check.
   const send = (values: string[]): void => {
     const checked = toMessage(values);
-    if (canAsk && checked) onAsk(checked);
+    if (!canAsk || !checked || sentRef.current) return;
+    sentRef.current = true;
+    onAsk(checked);
   };
   const onSubmit = (event: FormEvent): void => {
     event.preventDefault();
@@ -92,6 +103,14 @@ export const AiInputRequestCard = (
     const { likely, others } = addressCandidates([name, label, question].join(' '), saved, wallet.recent);
     return likely.length + others.length > 0 ? name : undefined;
   };
+  // With the address as the only field, a candidate is the whole answer.
+  const onPick = fields.length === 1 && fields[0].type === 'address'
+    ? (address: string): void => {
+        setAnswer(0, address);
+        send([address]);
+      }
+    : undefined;
+
   // Alone, the words about the name are the question.
   const isAsked = fields.length === 1 && missingName(fields[0]) !== undefined;
 
@@ -101,6 +120,13 @@ export const AiInputRequestCard = (
       {/* Not repeated under the words about the name when the user wrote it that way. */}
       {request !== null && !(isAsked && asked?.toLowerCase().includes(request.toLowerCase())) && (
         <CardNote>{request}</CardNote>
+      )}
+      {knownAmount && (
+        <CardNote>
+          {fee
+            ? `Amount and fee are ready: ${knownAmount.value} ${knownAmount.unit}, fee ${fee} ${GNOT_TOKEN.symbol}.`
+            : `Amount is ready: ${knownAmount.value} ${knownAmount.unit}.`}
+        </CardNote>
       )}
       {fields.map((field, index) => {
         const props = { field, answer: answers[index], onChange: (answer: string): void => setAnswer(index, answer) };
@@ -123,6 +149,8 @@ export const AiInputRequestCard = (
                 request={[field.name, request, question].join(' ')}
                 wallet={wallet}
                 missingName={missingName(field)}
+                onPick={onPick}
+                disabled={!canAsk}
               />
             );
       })}
@@ -141,10 +169,13 @@ interface FieldProps {
   onChange: (answer: string) => void;
 }
 
-const Input = ({ field, answer, onChange, request, wallet, missingName }: FieldProps & {
+const Input = ({ field, answer, onChange, request, wallet, missingName, onPick, disabled }: FieldProps & {
   request: string;
   wallet?: AddressWallet;
   missingName?: string;
+  /** Choosing a candidate sends it at once. */
+  onPick?: (address: string) => void;
+  disabled: boolean;
 }): ReactElement => {
   const [left, setLeft] = useState(false);
   const { type, label, unit } = field;
@@ -178,7 +209,9 @@ const Input = ({ field, answer, onChange, request, wallet, missingName }: FieldP
         value={answer}
         wallet={wallet}
         missingName={missingName}
-        onChoose={onChange}
+        sends={!!onPick}
+        disabled={!!onPick && disabled}
+        onChoose={onPick ?? onChange}
       />
       {input}
     </Options>

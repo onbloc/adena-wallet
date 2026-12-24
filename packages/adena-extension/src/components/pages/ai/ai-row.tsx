@@ -13,11 +13,12 @@ export interface AiRowProps {
   description?: string;
   /** Shows the description green, for something that was carried out. */
   success?: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }
 
-export const AiRow = ({ icon, title, tag, description, success, onClick }: AiRowProps): ReactElement => (
-  <Row type='button' onClick={onClick}>
+export const AiRow = ({ icon, title, tag, description, success, disabled, onClick }: AiRowProps): ReactElement => (
+  <Row type='button' disabled={disabled} onClick={onClick}>
     <IconBox>
       <AiIcon name={icon} size={14} />
     </IconBox>
@@ -46,8 +47,12 @@ const Row = styled.button`
   color: ${getTheme('neutral', '_4')};
   background-color: ${getTheme('neutral', '_9')};
 
-  &:hover {
+  &:hover:not(:disabled) {
     background-color: ${getTheme('neutral', '_7')};
+  }
+
+  &:disabled {
+    opacity: 0.5;
   }
 
   svg {

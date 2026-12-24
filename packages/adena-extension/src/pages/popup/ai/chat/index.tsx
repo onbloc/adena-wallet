@@ -15,7 +15,7 @@ import { toChatTurns } from '@common/ai/chat-turns';
 import type { RecipientCheck } from '@common/ai/recipient-check';
 import { withoutRecipient } from '@common/ai/saved-addresses';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
-import { AiDepositChain } from '@common/ai/suggestions';
+import { AiDepositChain, BUY_GNOT_MESSAGE } from '@common/ai/suggestions';
 import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { AiAccount } from '@common/provider/ai/ai-context';
@@ -42,6 +42,7 @@ import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
 import { AiAnswerCard } from '@components/pages/ai/cards';
 import { asksForRealm, realmMessage } from '@components/pages/ai/cards/ai-realms-card';
 import { NATIVE_ASSET } from '@components/pages/ai/cards/ai-token-price-card';
+import { CardChip } from '@components/pages/ai/cards/card-parts';
 import { useAi } from '@hooks/ai/use-ai';
 import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
@@ -83,6 +84,18 @@ const amountAnswer = (turn: readonly ChatMessage[], text: string): string | null
   if (!readAmountAnswer(number)) return null;
   if (unit === GNOT_TOKEN.symbol && (number.split('.')[1] ?? '').length > GNOT_TOKEN.decimals) return null;
   return inputRequestMessage(form, [number]);
+};
+
+/** The text of an answer stands above the alternatives it offers, though their card arrives first. */
+const withTextFirst = (turn: ChatMessage[]): ChatMessage[] => {
+  const ordered = [...turn];
+  for (let index = 1; index < ordered.length; index++) {
+    const before = ordered[index - 1];
+    if (ordered[index].kind !== 'assistant' || before.kind !== 'card' || before.card.kind !== 'alternatives') continue;
+    ordered[index - 1] = ordered[index];
+    ordered[index] = before;
+  }
+  return ordered;
 };
 
 /** What the input suggests while a card waits for an answer. */
@@ -137,13 +150,16 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const realmCard = lastTurn
     .flatMap(message => (message.kind === 'card' && message.card.kind === 'realms' ? [message.card] : []))
     .find(asksForRealm);
+  const lastQuestion = lastTurn.flatMap(message => (message.kind === 'user' ? [session.typedText(message)] : []))[0];
 
   const onSend = (message: string): boolean => {
     const typed = message.trim();
     const answer = status === 'idle' ? amountAnswer(lastTurn, typed) : null;
     let sent: boolean;
     // A pasted path or a typed amount answers the card; a refused one puts back what was typed.
-    if (realmCard && PASTED_PATH.test(typed)) sent = session.send(realmMessage(realmCard, typed), { offerBack: typed });
+    if (realmCard && PASTED_PATH.test(typed)) {
+      sent = session.send(realmMessage(realmCard, typed, lastQuestion), { offerBack: typed });
+    }
     else if (answer) sent = session.send(answer, { offerBack: typed });
     else sent = session.send(message, { typed: true });
     if (sent) {
@@ -334,7 +350,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     const part = (part: ChatMessage[]): ReactElement =>
       (
         <AiTurn
-          messages={part}
+          messages={withTextFirst(part)}
           unfinished={unfinished}
           renderProposal={renderProposal(turn, latest)}
           renderCard={renderCard(
@@ -358,7 +374,17 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       </React.Fragment>
     );
   });
-  if (deposit) turns.unshift(<DepositAnswer key='deposit' chain={deposit.chain} symbols={deposit.symbols} />);
+  if (deposit) {
+    turns.unshift(
+      <DepositAnswer
+        key='deposit'
+        chain={deposit.chain}
+        symbols={deposit.symbols}
+        canAsk={canAsk}
+        onAsk={onCardAsk}
+      />,
+    );
+  }
 
   useEffect(() => {
     if (routeThreadId && login === 'ready') session.open(routeThreadId).catch(console.warn);
@@ -522,10 +548,18 @@ const GnotPriceCard = ({ quotes, renderQuotes, canAsk, onAsk }: {
 };
 
 /** Answered by the wallet: nothing of it goes to the AI service. */
-const DepositAnswer = ({ chain, symbols }: { chain: AiDepositChain; symbols: string[] }): ReactElement => (
+const DepositAnswer = ({ chain, symbols, canAsk, onAsk }: {
+  chain: AiDepositChain;
+  symbols: string[];
+  canAsk: boolean;
+  onAsk: (message: string) => void;
+}): ReactElement => (
   <>
     <AiUserBubble>{`I want to deposit ${symbols.join(' and ')}`}</AiUserBubble>
     <AiAccountDeposit chain={chain} symbols={symbols} />
+    {symbols.includes(GNOT_TOKEN.symbol) && (
+      <CardChip disabled={!canAsk} onClick={(): void => onAsk(BUY_GNOT_MESSAGE)}>{BUY_GNOT_MESSAGE}</CardChip>
+    )}
   </>
 );
 

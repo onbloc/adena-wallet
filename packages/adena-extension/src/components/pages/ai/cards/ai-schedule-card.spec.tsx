@@ -36,7 +36,13 @@ vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
   quoteRevoke: mocks.revoke,
   hasSession: async (): Promise<boolean> => mocks.present,
 }));
-vi.mock('@hooks/ai/use-ai', () => ({ useAi: (): unknown => ({ account: { identity } }) }));
+const chat = vi.hoisted(() => ({ threadId: null as string | null, acted: vi.fn() }));
+vi.mock('@common/ai/thread-results', () => ({ markThreadActed: chat.acted }));
+vi.mock('@hooks/ai/use-ai', () => ({
+  useAi: (): unknown => ({
+    account: { identity, session: { getSnapshot: (): unknown => ({ threadId: chat.threadId }) } },
+  }),
+}));
 vi.mock('@hooks/ai/use-ai-activities', () => ({ useAiActivities: (): unknown => [] }));
 vi.mock('@hooks/ai/use-recipient-check', () => ({
   useRecipientCheck: () => ({ messages }: { messages: unknown[] }): unknown =>
@@ -191,6 +197,7 @@ describe('AiScheduleCard', () => {
         finish = resolve;
       });
     });
+    chat.threadId = 't1';
     showCard();
     fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
     await screen.findByText('60.12 GNOT');
@@ -199,8 +206,11 @@ describe('AiScheduleCard', () => {
     await chrome.storage.local.set({ [AI_SCHEDULE_STORAGE_KEY]: [schedule({ state: 'starting' })] });
     await waitFor(() => expect(mocks.approve).toHaveBeenCalledOnce());
     expect(signal?.aborted).toBe(false);
+    // Another chat is open by the time it ends: the mark still goes to the card's chat.
+    chat.threadId = 't2';
     finish();
     expect(await screen.findByText(/Waiting for the permission/)).toBeInTheDocument();
+    await waitFor(() => expect(chat.acted).toHaveBeenCalledWith(expect.anything(), 't1'));
     expect(signal?.aborted).toBe(false);
     expect(mocks.discard).not.toHaveBeenCalled();
   });

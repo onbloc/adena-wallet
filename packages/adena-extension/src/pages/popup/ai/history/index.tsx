@@ -1,5 +1,5 @@
 import type { ChatThread } from '@adena-wallet/ai-sdk';
-import { activityResultLines } from '@common/ai/activity-result-line';
+import { ActivityResultLine, activityResultLines, latestActivities, threadResultLine } from '@common/ai/activity-result-line';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { groupThreadsByDay } from '@common/ai/group-threads';
 import { AiAccount } from '@common/provider/ai/ai-context';
@@ -56,6 +56,16 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
   const limits = useAiRunLimits(account);
   const activities = useAiActivities(identity);
   const results = useMemo(() => activityResultLines(activities ?? []), [activities]);
+  const records = useMemo(() => latestActivities(activities ?? []), [activities]);
+  // This device's record first. The thread's result waits until the records are read.
+  const lineOf = ({ id, result }: ChatThread): ActivityResultLine | undefined => {
+    const record = records.get(id);
+    // What was declined here can have been sent from another device afterwards.
+    const sentSince = record?.state === 'rejected' && result && 'proposalId' in result
+      && result.at > record.updatedAt;
+    return (sentSince ? undefined : results.get(id))
+      ?? (activities === undefined ? undefined : threadResultLine(result));
+  };
 
   const groups = useMemo(() => {
     // Offsets move when a chat is added, so a page can repeat a thread.
@@ -156,8 +166,8 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
                             <AiRow
                               icon='chat'
                               title={thread.title || 'Untitled chat'}
-                              description={thread.isRunning ? 'Answering...' : results.get(thread.id)?.text}
-                              success={!thread.isRunning && results.get(thread.id)?.executed}
+                              description={thread.isRunning ? 'Answering...' : lineOf(thread)?.text}
+                              success={!thread.isRunning && lineOf(thread)?.executed}
                               onClick={(): void => openChat(thread.id)}
                             />
                             <AiIconButton

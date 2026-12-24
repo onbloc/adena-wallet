@@ -40,6 +40,8 @@ const setup = () => {
       list: vi.fn(async (): Promise<ChatThread[]> => []),
       getMessages: vi.fn(async (): Promise<ChatMessage[]> => [user, answer]),
       rename: vi.fn(),
+      get: vi.fn(),
+      setResult: vi.fn(),
       delete: vi.fn(),
     },
   };

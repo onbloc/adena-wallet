@@ -3,6 +3,7 @@ import type { PromptSuggestion } from '@adena-wallet/ai-sdk';
 export const SWAP_GNOT_MESSAGE = 'Swap GNOT on GnoSwap';
 export const BUY_GNOT_MESSAGE = 'Where can I buy GNOT?';
 export const SEND_GNOT_MESSAGE = 'Send GNOT';
+export const CAPABILITIES_MESSAGE = 'What can Adena AI do?';
 
 const GNOT_SYMBOL = 'GNOT';
 const DEPOSIT_KINDS = ['deposit', 'deposit_fees'];
