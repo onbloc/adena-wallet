@@ -49,11 +49,16 @@ export const AiInputRequestCard = (
   { card, latest, canAsk, onAsk }: AiCardProps<InputRequestCard>,
 ): ReactElement => {
   const { question, request, fields } = card;
+  // Kept here while the answer is on its way: the fields return when it is refused.
   const [answers, setAnswers] = useState<string[]>(() => fields.map(() => ''));
+  // The chosen option of each field; null while its answer is typed.
+  const [chosen, setChosen] = useState<(number | null)[]>(() => fields.map(() => null));
   if (!latest) return <Question>{question}</Question>;
 
-  const setAnswer = (index: number, answer: string): void =>
+  const setAnswer = (index: number, answer: string, option: number | null = null): void => {
     setAnswers(current => current.map((value, at) => (at === index ? answer : value)));
+    setChosen(current => current.map((value, at) => (at === index ? option : value)));
+  };
   const toMessage = (values: string[]): string | null =>
     fields.every((field, index) => answerError(field, values[index]) === null) && !isSplitSeedPhrase(fields, values)
       ? inputRequestMessage(card, values)
@@ -72,9 +77,10 @@ export const AiInputRequestCard = (
   };
   // One choice is an answer by itself.
   const onlyChoice = fields.length === 1 && fields[0].type === 'choice';
-  const onChoose = (index: number, value: string): void => {
+  const onChoose = (index: number, option: number): void => {
+    const { value } = fields[index].options[option];
     if (onlyChoice && toMessage([value])) send([value]);
-    else setAnswer(index, value);
+    else setAnswer(index, value, option);
   };
 
   return (
@@ -91,7 +97,8 @@ export const AiInputRequestCard = (
                 sends={onlyChoice}
                 showsLabel={!onlyChoice || request !== null}
                 disabled={!canAsk}
-                onChoose={(value): void => onChoose(index, value)}
+                chosen={chosen[index]}
+                onChoose={(option): void => onChoose(index, option)}
               />
             )
           : <Input key={field.label} {...props} request={[request, question].join(' ')} />;
@@ -145,17 +152,16 @@ const Input = ({ field, answer, onChange, request }: FieldProps & { request: str
   );
 };
 
-const Choice = ({ field, answer, onChange, sends, showsLabel, disabled, onChoose }: FieldProps & {
+const Choice = ({ field, answer, onChange, sends, showsLabel, disabled, chosen, onChoose }: FieldProps & {
   /** Choosing an option sends it at once. */
   sends: boolean;
   /** Set when the label is part of what is sent. */
   showsLabel: boolean;
   disabled: boolean;
-  onChoose: (value: string) => void;
+  chosen: number | null;
+  onChoose: (option: number) => void;
 }): ReactElement => {
   const { label, options } = field;
-  // The chosen option; null while the answer is typed.
-  const [chosen, setChosen] = useState<number | null>(null);
   const error = answerError(field, answer);
   return (
     <Options role='group' aria-label={label}>
@@ -165,10 +171,7 @@ const Choice = ({ field, answer, onChange, sends, showsLabel, disabled, onChoose
           key={index}
           aria-pressed={sends ? undefined : chosen === index}
           disabled={disabled}
-          onClick={(): void => {
-            setChosen(index);
-            onChoose(option.value);
-          }}
+          onClick={(): void => onChoose(index)}
         >
           <OptionText option={option} />
           {sends && <AiIcon name='right' size={14} />}
@@ -178,10 +181,7 @@ const Choice = ({ field, answer, onChange, sends, showsLabel, disabled, onChoose
         label={label}
         value={chosen === null ? answer : ''}
         invalid={chosen === null && error !== null}
-        onChange={(text): void => {
-          setChosen(null);
-          onChange(text);
-        }}
+        onChange={onChange}
       />
       {error && <Problem role='alert'>{error}</Problem>}
     </Options>

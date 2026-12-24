@@ -915,6 +915,18 @@ describe('AI mode', () => {
         expect(own).toHaveValue('');
       });
 
+      it('still shows the chosen option after a refused answer', async () => {
+        await openForm([choice, amount], 'Do it');
+        replies['POST /threads/t1/runs/stream'] = json({}, 422);
+        fireEvent.click(screen.getByRole('button', { name: /^Balance/ }));
+        fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '1' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+        await screen.findByRole('alert');
+        expect(screen.getByRole('button', { name: /^Balance/ })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByLabelText('Your own answer: Next')).toHaveValue('');
+        expect(screen.getByLabelText(/^Amount/)).toHaveValue('1');
+      });
+
       it('offers saved addresses and sends only the chosen one', async () => {
         const JIN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
         mocks.addressBook = [{ name: 'Jin', address: JIN }, { name: 'cosmos jin', address: 'atone1xyz' }];
