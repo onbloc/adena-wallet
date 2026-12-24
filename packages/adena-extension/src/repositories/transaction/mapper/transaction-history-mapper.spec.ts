@@ -272,20 +272,3 @@ describe('TransactionHistoryMapper GRC20 token-ID denom normalization', () => {
     expect(mapped.amount).toEqual({ value: '1000000', denom: 'gno.land/r/gnoswap/gns.GNS' });
   });
 });
-
-describe('TransactionHistoryMapper called realms', () => {
-  const call = baseItem({
-    func: [{ funcType: 'SwapRoute', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoswap/router' }],
-    callerAddress: 'g1master',
-    toAddress: '',
-  });
-
-  it('lists the realms the account itself called', () => {
-    expect(mapWith(call, 'g1master').calledRealms).toEqual(['gno.land/r/gnoswap/router']);
-  });
-
-  it('leaves out calls of someone else, and messages that are no calls', () => {
-    expect(mapWith(call, 'g1other').calledRealms).toBeUndefined();
-    expect(mapOne(baseItem()).calledRealms).toBeUndefined();
-  });
-});

@@ -1,3 +1,4 @@
+import { isAiTab, openAiTab } from '@common/ai/ai-tab';
 import { AiSuggestion } from '@common/ai/suggestions';
 import { OfflineBanner } from '@components/atoms';
 import { AiComposer } from '@components/pages/ai/ai-composer';
@@ -14,6 +15,7 @@ import { useAiRecentChats } from '@hooks/ai/use-ai-recent-chats';
 import { useAiResume } from '@hooks/ai/use-ai-resume';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
 import { useAiSuggestions } from '@hooks/ai/use-ai-suggestions';
+import { useAiTabHandoff } from '@hooks/ai/use-ai-tab-handoff';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useNetwork } from '@hooks/use-network';
 import { useHomeLifecycle } from '@hooks/wallet/use-home-lifecycle';
@@ -38,6 +40,11 @@ export const AiHome = (): ReactElement => {
   const recent = useAiRecentChats(account, resume?.threadId);
   const limits = useAiRunLimits(account);
   const [text, setText] = useState('');
+  useAiTabHandoff(account, handoff => setText(current => current || handoff.text));
+  const onOpenPage = (): void => {
+    if (!account) return;
+    openAiTab({ accountKey: account.key, path: RoutePath.Wallet, text }).catch(console.warn);
+  };
   const outOfRuns = isOutOfRuns(limits);
   const canChat = account !== null && login === 'ready' && !outOfRuns;
   const suggestions = useAiSuggestions(account, {
@@ -106,6 +113,7 @@ export const AiHome = (): ReactElement => {
                     placeholder='Ask or tell Adena what to do'
                     onChange={setText}
                     onSend={(message): void => startChat(message, { typed: true })}
+                    onOpenPage={isAiTab() ? undefined : onOpenPage}
                   />
                   <AiComposerNote limits={limits} />
                 </Composer>

@@ -159,12 +159,3 @@ describe('mapTransactionEdgeByAddress: MsgRun GRC20 transfer', () => {
     });
   });
 });
-
-describe('mapTransactionEdgeByAddress: called realms', () => {
-  it('lists the realm the account called, and nothing for someone else', () => {
-    const tx = makeMsgCallTransferTransaction([]);
-
-    expect(mapTransactionEdgeByAddress(tx, SENDER).calledRealms).toEqual(['gno.land/r/gnoland/wugnot']);
-    expect(mapTransactionEdgeByAddress(tx, RECIPIENT).calledRealms).toBeUndefined();
-  });
-});

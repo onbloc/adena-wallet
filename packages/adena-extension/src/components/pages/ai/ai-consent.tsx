@@ -27,7 +27,8 @@ const POINTS: { icon: AiIconName; title: string; text: string }[] = [
     text: 'Your messages, address, network, language, time zone and the results and hashes of '
       + 'transactions it prepared go to the Onbloc AI service. '
       + 'When you send to a saved name, that name and its address go too, never your whole Address Book. '
-      + 'What you ask and the wallet data it looks up also reach OpenAI.',
+      + 'What you ask and the wallet data it looks up also reach OpenAI. '
+      + 'Chats are kept for 30 days and may be reviewed to improve the service and prevent abuse.',
   },
 ];
 
@@ -81,8 +82,9 @@ export const AiConsent = ({ networkName }: { networkName: string }): ReactElemen
         </ul>
         <Hint>
           Never enter your seed phrase, private key or password. Adena signs in with this account; that
-          sends no transaction. Switch back at any time.
+          sends no transaction.
         </Hint>
+        <Hint>30 free requests a day per account. Switch back at any time.</Hint>
         {error && <Hint role='alert' className='error'>{error}</Hint>}
         <AiButtonRow>
           <AiButton

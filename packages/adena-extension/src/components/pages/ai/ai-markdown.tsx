@@ -1,8 +1,11 @@
 import { getTheme } from '@styles/theme';
 import React, { memo, ReactElement } from 'react';
 import Markdown, { Components } from 'react-markdown';
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
-import styled, { css, RuleSet } from 'styled-components';
+import styled, { css, keyframes, RuleSet } from 'styled-components';
+
+import { MASK_CLASS, rehypeMaskNumbers } from './ai-number-mask';
 
 // No images: loading one would tell its host who reads the answer.
 const ALLOWED_ELEMENTS = [
@@ -10,7 +13,11 @@ const ALLOWED_ELEMENTS = [
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
 ];
 
-const REMARK_PLUGINS = [remarkGfm];
+// CommonMark alone leaves `**` of Korean, Japanese and Chinese text on screen: `**1개(2)**입니다`.
+const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly];
+// Only the bars are spans, so they are let through only while numbers are hidden.
+const MASKED_ELEMENTS = [...ALLOWED_ELEMENTS, 'span'];
+const MASK_PLUGINS = [rehypeMaskNumbers];
 
 const hostOf = (href: string | undefined): string | null => {
   try {
@@ -41,12 +48,13 @@ const MAX_LEAD_LENGTH = 100;
 const hasLead = (text: string): boolean => text.trimStart().split('\n', 1)[0].length <= MAX_LEAD_LENGTH;
 
 /** Renders an answer. The text is untrusted: no HTML, no images, web links only. */
-export const AiMarkdown = memo(({ text }: { text: string }): ReactElement => (
+export const AiMarkdown = memo(({ text, maskNumbers = false }: { text: string; maskNumbers?: boolean }): ReactElement => (
   <Wrapper $lead={hasLead(text)}>
     <Markdown
       skipHtml
-      allowedElements={ALLOWED_ELEMENTS}
+      allowedElements={maskNumbers ? MASKED_ELEMENTS : ALLOWED_ELEMENTS}
       remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={maskNumbers ? MASK_PLUGINS : undefined}
       components={COMPONENTS}
     >
       {text}
@@ -65,6 +73,12 @@ const LEAD = css`
     strong {
       color: inherit;
     }
+  }
+`;
+
+const pulse = keyframes`
+  50% {
+    opacity: 0.45;
   }
 `;
 
@@ -145,5 +159,18 @@ const Wrapper = styled.div<{ $lead: boolean }>`
   hr {
     border: none;
     border-top: 1px solid ${getTheme('neutral', '_7')};
+  }
+
+  .${MASK_CLASS} {
+    display: inline-block;
+    height: 14px;
+    vertical-align: -2px;
+    border-radius: 5px;
+    background-color: ${getTheme('neutral', '_7')};
+    animation: ${pulse} 1.4s ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
   }
 `;

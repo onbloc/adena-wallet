@@ -19,7 +19,7 @@ export {
   readAmountAnswer,
 } from './cards/input-request';
 export { type InsufficientBalanceCard } from './cards/insufficient-balance';
-export { type RealmsCard } from './cards/realms';
+export { type RealmNextStep, type RealmsCard, type RealmStatus } from './cards/realms';
 export {
   ANSWER_CARD_KINDS,
   type AnswerCard,
@@ -34,7 +34,7 @@ export {
   type ScheduleDraft,
   type ScheduleTrigger,
 } from './cards/schedule';
-export { type TokenPriceCard } from './cards/token-price';
+export { type TokenPriceCard, type TokenPriceHistory } from './cards/token-price';
 export {
   type ChatClient,
   type ChatEvent,

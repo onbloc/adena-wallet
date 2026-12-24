@@ -93,6 +93,10 @@ const getChromeSidePanel = (): typeof chrome.sidePanel | undefined => {
 export const isSidePanelSurface = (): boolean =>
   typeof window !== 'undefined' && window.location.pathname.endsWith(`/${SIDE_PANEL_PAGE}`);
 
+/** Whether this document is the AI screen opened as a full page. */
+export const isAiTab = (): boolean =>
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'tab';
+
 export const isSidePanelSupported = (): boolean =>
   typeof getChromeSidePanel()?.open === 'function' || typeof getSidebarAction()?.open === 'function';
 

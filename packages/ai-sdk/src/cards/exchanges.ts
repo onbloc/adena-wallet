@@ -11,7 +11,7 @@ export interface ExchangesCard {
 
 const MAX_ITEMS = 20;
 
-const httpsUrl = (value: unknown): string | null => {
+export const httpsUrl = (value: unknown): string | null => {
   if (typeof value !== 'string') return null;
   try {
     const url = new URL(value);

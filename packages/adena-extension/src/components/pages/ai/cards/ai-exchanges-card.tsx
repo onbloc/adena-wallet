@@ -1,22 +1,85 @@
 import type { ExchangesCard } from '@adena-wallet/ai-sdk';
-import React, { ReactElement } from 'react';
+import mixins from '@styles/mixins';
+import { getTheme } from '@styles/theme';
+import React, { ReactElement, useState } from 'react';
+import styled from 'styled-components';
 
+import { AiAccountDeposit } from '../ai-account-deposit';
+import { AiIcon } from '../ai-icons';
 import { AiCardProps } from './card-context';
-import { CardNote, CardOption, CardOptionText, CardSection } from './card-parts';
+import { CardChip, CardNote, CardSection } from './card-parts';
 
-export const AiExchangesCard = ({ card, chainId, onOpenLink }: AiCardProps<ExchangesCard>): ReactElement => (
-  <CardSection aria-label='Exchanges'>
-    {card.items.map(({ name, url }, index) => (
-      <CardOption key={index} onClick={(): void => onOpenLink(url)}>
-        <CardOptionText>
-          {name}
-          <small>{new URL(url).host}</small>
-        </CardOptionText>
-        <span aria-hidden>↗</span>
-      </CardOption>
-    ))}
-    {card.sourceChain !== chainId && (
-      <CardNote>{`These sell GNOT of ${card.sourceChain}, not of the network you are on.`}</CardNote>
-    )}
-  </CardSection>
-);
+export const AiExchangesCard = ({ card, chainId, answer, onOpenLink }: AiCardProps<ExchangesCard>): ReactElement => {
+  // The wallet knows the address itself, so the service is not asked for it.
+  const [showAddress, setShowAddress] = useState(false);
+  return (
+    <Wrapper aria-label='Exchanges'>
+      {answer}
+      <CardSection as='div'>
+        {card.items.map(({ name, url }, index) => (
+          <Exchange key={index} type='button' onClick={(): void => onOpenLink(url)}>
+            <span>
+              <b>{name}</b>
+              <small>{new URL(url).host}</small>
+            </span>
+            <AiIcon name='external' size={13} />
+          </Exchange>
+        ))}
+        {card.sourceChain !== chainId && (
+          <CardNote>{`These sell GNOT of ${card.sourceChain}, not of the network you are on.`}</CardNote>
+        )}
+      </CardSection>
+      {showAddress
+        ? <AiAccountDeposit chain='gno' symbols={['GNOT']} />
+        : <CardChip onClick={(): void => setShowAddress(true)}>Show my deposit address</CardChip>}
+    </Wrapper>
+  );
+};
+
+const Wrapper = styled.section`
+  ${mixins.flex({ align: 'stretch' })};
+  gap: 10px;
+`;
+
+const Exchange = styled.button`
+  ${mixins.flex({ direction: 'row', justify: 'space-between' })};
+  width: 100%;
+  min-height: 34px;
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 10px;
+  text-align: left;
+  color: ${getTheme('neutral', '_1')};
+  background-color: ${getTheme('neutral', '_9')};
+
+  &:hover {
+    background-color: ${getTheme('neutral', '_7')};
+  }
+
+  span {
+    ${mixins.flex({ direction: 'row', align: 'baseline', justify: 'flex-start' })};
+    min-width: 0;
+    gap: 8px;
+  }
+
+  b {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 17px;
+    white-space: nowrap;
+  }
+
+  small {
+    overflow: hidden;
+    font-size: 11.5px;
+    line-height: 15px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: ${getTheme('neutral', '_3')};
+  }
+
+  svg {
+    flex-shrink: 0;
+    color: ${getTheme('neutral', '_3')};
+  }
+`;

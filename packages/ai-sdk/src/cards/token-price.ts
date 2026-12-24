@@ -1,5 +1,13 @@
-import { isLabel, parseZonedDate } from '../guards';
+import { asRecord, isLabel, isLine, isPositiveInteger, parseZonedDate } from '../guards';
 import { CardParser } from './parser';
+
+export interface TokenPriceHistory {
+  /** The span the points cover. */
+  days: number;
+  source: string;
+  /** Oldest first; `at` is Unix time in milliseconds. */
+  points: { at: number; price: string }[];
+}
 
 export interface TokenPriceCard {
   kind: 'token_price';
@@ -17,9 +25,28 @@ export interface TokenPriceCard {
   provider: string;
   /** The chain the price is from, which can differ from the wallet's. */
   sourceChain: string;
+  history?: TokenPriceHistory;
 }
 
 const PRICE = /^\d{1,30}(?:\.\d{1,40})?$/;
+const MAX_POINTS = 60;
+
+const isPrice = (value: unknown): value is string =>
+  typeof value === 'string' && PRICE.test(value) && /[1-9]/.test(value);
+
+const parseHistory = (input: unknown): TokenPriceHistory | null => {
+  const { days, source, points: rawPoints } = asRecord(input) ?? {};
+  if (!isPositiveInteger(days) || !isLine(source) || !Array.isArray(rawPoints)) return null;
+  if (rawPoints.length < 2 || rawPoints.length > MAX_POINTS) return null;
+  const points: TokenPriceHistory['points'] = [];
+  for (const point of rawPoints) {
+    const { at, price } = asRecord(point) ?? {};
+    const time = parseZonedDate(at);
+    if (time === null || !isPrice(price) || time < (points[points.length - 1]?.at ?? time)) return null;
+    points.push({ at: time, price });
+  }
+  return { days, source, points };
+};
 
 export const parseTokenPrice: CardParser<TokenPriceCard> = (artifact) => {
   const {
@@ -28,13 +55,14 @@ export const parseTokenPrice: CardParser<TokenPriceCard> = (artifact) => {
   const priceAt = parseZonedDate(price_at);
   if (
     !isLabel(asset) || (symbol !== null && !isLabel(symbol, 32)) || currency !== 'USD'
-    || typeof price !== 'string' || !PRICE.test(price) || !/[1-9]/.test(price)
+    || !isPrice(price)
     || (price_at !== null && priceAt === null)
     || (change !== null && !(typeof change === 'number' && Number.isFinite(change)))
     || typeof stale !== 'boolean' || !isLabel(provider) || !isLabel(sourceChain)
   ) {
     return null;
   }
+  const history = parseHistory(artifact.history);
   return {
     kind: 'token_price',
     asset,
@@ -46,5 +74,6 @@ export const parseTokenPrice: CardParser<TokenPriceCard> = (artifact) => {
     stale,
     provider,
     sourceChain,
+    ...(history && { history }),
   };
 };

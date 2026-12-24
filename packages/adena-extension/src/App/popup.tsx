@@ -1,3 +1,4 @@
+import { isAiTab } from '@common/ai/ai-tab';
 import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
 import {
   closeUnlessSidePanel,
@@ -47,7 +48,8 @@ const RunApp = (): ReactElement => {
   useApp();
   useInitWallet();
   useClosePopupBesideSidePanel();
-  useSidePanelSync(isSidePanelSurface());
+  // A tab stays open too while the wallet changes elsewhere.
+  useSidePanelSync(isSidePanelSurface() || isAiTab());
   const { pathname, search } = useLocation();
   const { existWallet, isLoadingExistWallet, isLoadingLockedWallet } = useWallet();
   useSidePanelApprovalHost(
@@ -103,7 +105,7 @@ const App = (): ReactElement => {
 
   return (
     <AppProvider>
-      <GlobalPopupStyle $pinPanelSize={pinPanelSize} $sidePanel={isSidePanelSurface()} />
+      <GlobalPopupStyle $pinPanelSize={pinPanelSize} $sidePanel={isSidePanelSurface()} $tab={isAiTab()} />
       <HashRouter>
         <RunApp />
       </HashRouter>

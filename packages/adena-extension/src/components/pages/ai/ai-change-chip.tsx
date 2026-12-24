@@ -4,8 +4,8 @@ import React, { ReactElement } from 'react';
 import styled from 'styled-components';
 
 /** The change rate on a neutral chip; only the value carries the colour. */
-export const AiChangeChip = ({ rate }: { rate: number }): ReactElement => (
-  <Chip>
+export const AiChangeChip = ({ rate, className }: { rate: number; className?: string }): ReactElement => (
+  <Chip className={className}>
     <TokenChangeRate rate={rate} />
   </Chip>
 );

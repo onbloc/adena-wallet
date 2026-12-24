@@ -10,11 +10,12 @@ import {
 } from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
+import { isAiTab, openAiTab } from '@common/ai/ai-tab';
 import { toChatTurns } from '@common/ai/chat-turns';
 import type { RecipientCheck } from '@common/ai/recipient-check';
 import { withoutRecipient } from '@common/ai/saved-addresses';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
-import { AiDepositChain, SWAP_GNOT_MESSAGE } from '@common/ai/suggestions';
+import { AiDepositChain } from '@common/ai/suggestions';
 import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { AiAccount } from '@common/provider/ai/ai-context';
@@ -25,7 +26,7 @@ import { AiIconButton, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiTurn, AiUserBubble } from '@components/pages/ai/ai-messages';
 import { AiNotice } from '@components/pages/ai/ai-notice';
-import { AiPriceCard, formatUnitPrice } from '@components/pages/ai/ai-price-card';
+import { AiPriceCard } from '@components/pages/ai/ai-price-card';
 import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiOutOfRunsInput, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
 import { AiSavedAddresses } from '@components/pages/ai/ai-saved-addresses';
@@ -34,12 +35,17 @@ import { AiThread } from '@components/pages/ai/ai-thread';
 import { AiTransactionDone } from '@components/pages/ai/ai-transaction-done';
 import { AiTransactionResult } from '@components/pages/ai/ai-transaction-result';
 import { AiApproveButtons, AiTransactionEstimate } from '@components/pages/ai/ai-transaction-review';
+import { AiWalletInputRequestCard } from '@components/pages/ai/ai-wallet-input-request-card';
+import { AiWalletPriceCard, useGnotPriceActions } from '@components/pages/ai/ai-wallet-price-card';
+import { AiWalletRealmsCard } from '@components/pages/ai/ai-wallet-realms-card';
 import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
 import { AiAnswerCard } from '@components/pages/ai/cards';
+import { asksForRealm, realmMessage } from '@components/pages/ai/cards/ai-realms-card';
 import { NATIVE_ASSET } from '@components/pages/ai/cards/ai-token-price-card';
 import { useAi } from '@hooks/ai/use-ai';
 import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
+import { useAiTabHandoff } from '@hooks/ai/use-ai-tab-handoff';
 import { useAiRealmUses, useAiTokenLookup } from '@hooks/ai/use-ai-wallet-facts';
 import { useChatSession } from '@hooks/ai/use-chat-session';
 import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
@@ -50,7 +56,7 @@ import { useNetwork } from '@hooks/use-network';
 import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import { getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
-import React, { ReactElement, useEffect, useRef, useState } from 'react';
+import React, { ReactElement, ReactNode, useEffect, useRef, useState } from 'react';
 import { generatePath, useNavigate, useParams } from 'react-router';
 import styled from 'styled-components';
 
@@ -58,6 +64,8 @@ import styled from 'styled-components';
 const openExternalLink = (url: string): void => {
   window.open(url, '_blank', 'noopener,noreferrer');
 };
+
+const PASTED_PATH = /^gno\.land\/[rp]\/[a-zA-Z0-9_/-]+$/;
 
 const isGnotPrice = (message: ChatMessage): boolean =>
   message.kind === 'card' && message.card.kind === 'token_price' && message.card.asset === NATIVE_ASSET;
@@ -93,12 +101,6 @@ const followUpPlaceholder = (
   return shortfall ? 'Change the amount' : 'Ask a follow-up';
 };
 
-/** Whether a quote of the service says nothing the wallet's own GNOT price does not. */
-const repeatsPrice = (message: ChatMessage, chainId: string, usd: number): boolean =>
-  message.kind === 'card' && message.card.kind === 'token_price'
-  && message.card.sourceChain === chainId && !message.card.stale
-  && formatUnitPrice(Number(message.card.price)) === formatUnitPrice(usd);
-
 export const AiChat = (): ReactElement => (
   <AiAccountRoute>
     {account => <AiSavedAddresses account={account}><AiChatView account={account} /></AiSavedAddresses>}
@@ -114,7 +116,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { login, sendTransaction } = useAi();
   const limits = useAiRunLimits(account);
   const {
-    threadId, messages, status, progress, understood, canStop, error, incomplete, unsentText, maybeSent,
+    threadId, messages, status, progress, understood, canStop, error, incomplete, unsentText, maybeSent, unfinished,
   } = useChatSession(session);
   const { openScannerLink } = useLink();
   const activities = useAiActivities(identity);
@@ -130,16 +132,38 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const showPrice = params?.showPrice === true;
   const deposit = params?.deposit;
 
+  // The card the last question is waiting on, when it asks which realm is meant.
+  const lastTurn = toChatTurns(messages).slice(-1)[0] ?? [];
+  const realmCard = lastTurn
+    .flatMap(message => (message.kind === 'card' && message.card.kind === 'realms' ? [message.card] : []))
+    .find(asksForRealm);
+
   const onSend = (message: string): boolean => {
-    const turns = toChatTurns(messages);
-    const answer = status === 'idle' ? amountAnswer(turns[turns.length - 1] ?? [], message) : null;
-    // An answer to the form goes as the form would send it.
-    const sent = answer ? session.send(answer, { draft: message }) : session.send(message, { typed: true });
+    const typed = message.trim();
+    const answer = status === 'idle' ? amountAnswer(lastTurn, typed) : null;
+    let sent: boolean;
+    // A pasted path or a typed amount answers the card; a refused one puts back what was typed.
+    if (realmCard && PASTED_PATH.test(typed)) sent = session.send(realmMessage(realmCard, typed), { offerBack: typed });
+    else if (answer) sent = session.send(answer, { offerBack: typed });
+    else sent = session.send(message, { typed: true });
     if (sent) {
       recalledRef.current = null;
       setText('');
     }
     return sent;
+  };
+
+  useAiTabHandoff(account, (handoff) => {
+    setText(current => current || handoff.text);
+    if (handoff.state) navigatePath(generatePath(RoutePath.AiChat, { threadId: routeThreadId }), { replace: true, state: handoff.state });
+  });
+  const onOpenPage = (): void => {
+    openAiTab({
+      accountKey: account.key,
+      path: generatePath(RoutePath.AiChat, { threadId: threadId ?? undefined }),
+      text,
+      state: params,
+    }).catch(console.warn);
   };
 
   const onChange = (value: string): void => {
@@ -263,44 +287,72 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       />
     );
   };
-  const renderCard = (latest: boolean) => (card: AnswerCard): ReactElement => (
-    <AiAnswerCard
-      card={card}
-      chainId={identity.chainId}
-      latest={latest}
-      canAsk={canAsk}
-      onAsk={(message): void => onAsk(message, { fromCard: true })}
-      onOpenLink={openExternalLink}
-      tokens={tokens}
-      recipientOf={(address): RecipientCheck | undefined => checkRecipients({
-        owner: identity.owner,
-        messages: [{ type: '/bank.MsgSend', value: { from_address: identity.owner, to_address: address, amount: '' } }],
-      })?.[0]}
-      renderSendMax={(recipient): ReactElement => (
-        <AiSendMax
-          chainId={identity.chainId}
-          owner={identity.owner}
-          recipient={recipient}
-          disabled={!canAsk}
-          onAsk={(message): void => onAsk(message, { fromCard: true })}
-        />
-      )}
-    />
-  );
+  const onCardAsk = (message: string): void => onAsk(message, { fromCard: true });
+  const renderCard = (latest: boolean, question?: string) => (
+    card: AnswerCard,
+    answer?: ReactNode,
+  ): ReactElement => {
+    const context = {
+      answer,
+      question,
+      answering: latest && answering,
+      chainId: identity.chainId,
+      latest,
+      canAsk,
+      onAsk: onCardAsk,
+      onOpenLink: openExternalLink,
+    };
+    // These also show what only the wallet knows.
+    if (card.kind === 'token_price') return <AiWalletPriceCard card={card} {...context} />;
+    if (card.kind === 'realms' && card.purpose) return <AiWalletRealmsCard card={card} {...context} />;
+    if (card.kind === 'input_request' && card.fields.some(({ type }) => type === 'address')) {
+      return <AiWalletInputRequestCard account={account} card={card} {...context} />;
+    }
+    return (
+      <AiAnswerCard
+        card={card}
+        {...context}
+        tokens={tokens}
+        recipientOf={(address): RecipientCheck | undefined => checkRecipients({
+          owner: identity.owner,
+          messages: [{ type: '/bank.MsgSend', value: { from_address: identity.owner, to_address: address, amount: '' } }],
+        })?.[0]}
+        renderSendMax={(recipient): ReactElement => (
+          <AiSendMax
+            chainId={identity.chainId}
+            owner={identity.owner}
+            recipient={recipient}
+            disabled={!canAsk}
+            onAsk={onCardAsk}
+          />
+        )}
+      />
+    );
+  };
   const turns = toChatTurns(messages).map((turn, index, all) => {
     const latest = index === all.length - 1;
     const part = (part: ChatMessage[]): ReactElement =>
-      <AiTurn messages={part} renderProposal={renderProposal(turn, latest)} renderCard={renderCard(latest)} />;
+      (
+        <AiTurn
+          messages={part}
+          unfinished={unfinished}
+          renderProposal={renderProposal(turn, latest)}
+          renderCard={renderCard(
+            latest,
+            turn.flatMap(message => (message.kind === 'user' ? [session.typedText(message)] : []))[0],
+          )}
+        />
+      );
     if (!showPrice || index > 0) return <React.Fragment key={index}>{part(turn)}</React.Fragment>;
-    // The wallet shows the GNOT price itself here, beside what the service says differently.
+    // The wallet shows the GNOT price itself here until the service sends one.
     return (
       <React.Fragment key={index}>
         {part(turn.slice(0, 1))}
         <GnotPriceCard
-          chainId={identity.chainId}
           quotes={turn.filter(isGnotPrice)}
           renderQuotes={part}
-          onClickSwap={(): void => onAsk(SWAP_GNOT_MESSAGE)}
+          canAsk={canAsk}
+          onAsk={onCardAsk}
         />
         {part(turn.slice(1).filter(message => !isGnotPrice(message)))}
       </React.Fragment>
@@ -364,17 +416,17 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   // An unchecked message can carry the 404 of its run while the chat is still there.
   const deleted = status === 'idle' && !maybeSent && error instanceof AiServiceError && error.kind === 'not_found';
 
-  const chatTurns = toChatTurns(messages);
   const isOpenProposal = (proposed: TransactionRequest): boolean => {
     const { proposalId, expiresAt } = renewals[proposed.proposalId]?.request ?? proposed;
     const state = activities?.find(({ id }) => id === aiActivityId(identity, proposalId))?.state;
     return Date.now() < expiresAt && (state === undefined || state === 'rejected');
   };
+  const idlePlaceholder = turns.length > 0
+    ? followUpPlaceholder(lastTurn, isOpenProposal)
+    : 'Ask or tell Adena what to do';
   const placeholder = answering
     ? 'Adena is working...'
-    : turns.length > 0
-      ? followUpPlaceholder(chatTurns[chatTurns.length - 1] ?? [], isOpenProposal)
-      : 'Ask or tell Adena what to do';
+    : realmCard ? 'Paste a realm path' : idlePlaceholder;
   const question = requests[requests.length - 1];
 
   return (
@@ -406,6 +458,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
                   }}
                   onSend={onSend}
                   onStop={onStop}
+                  onOpenPage={isAiTab() ? undefined : onOpenPage}
+                  // Until the run is confirmed, closing the popup could lose the message.
+                  openPageDisabled={answering && !canStop}
                 />
               )}
         </AiLoginGate>
@@ -450,31 +505,19 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   );
 };
 
-const GnotPriceCard = ({ chainId, quotes, renderQuotes, onClickSwap }: {
-  chainId: string;
+const GnotPriceCard = ({ quotes, renderQuotes, canAsk, onAsk }: {
   /** The GNOT price cards of the service in this answer. */
   quotes: ChatMessage[];
   renderQuotes: (quotes: ChatMessage[]) => ReactElement;
-  onClickSwap: () => void;
+  canAsk: boolean;
+  onAsk: (message: string) => void;
 }): ReactElement => {
-  const { navigate } = useAppNavigate();
-  const { openScannerLink } = useLink();
   const { token, price, balance, worth } = useGnotQuote(useMainPortfolio());
-  if (!token || !price) return renderQuotes(quotes);
+  const actions = useGnotPriceActions(canAsk, onAsk);
+  // One price is shown once, so a quote of the service takes the wallet's place.
+  if (quotes.length > 0 || !token || !price) return renderQuotes(quotes);
   return (
-    <>
-      <AiPriceCard
-        price={price.usd}
-        change24h={price.change24h}
-        balance={balance}
-        worth={worth}
-        onClickSwap={onClickSwap}
-        onClickSend={(): void =>
-          navigate(RoutePath.TransferInput, { state: { tokenBalance: token } })}
-        onClickScan={(): void => openScannerLink('')}
-      />
-      {renderQuotes(quotes.filter(quote => !repeatsPrice(quote, chainId, price.usd)))}
-    </>
+    <AiPriceCard price={price.usd} change24h={price.change24h} balance={balance} worth={worth} {...actions} />
   );
 };
 

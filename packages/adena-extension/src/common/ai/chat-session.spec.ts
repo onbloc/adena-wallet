@@ -578,15 +578,114 @@ describe('ChatSession', () => {
     expect(session.getSnapshot()).toMatchObject({ threadId: 't2', messages: [user, answer] });
   });
 
+  describe('while an answer streams', () => {
+    const streamed = (text: string): ChatEvent =>
+      ({ type: 'messages', messages: [user, { kind: 'assistant', id: 'a1', text }] });
+    const burst = (length: number): ChatEvent[] =>
+      Array.from({ length }, (_, index) => streamed(`text ${index}`));
+    const shown = (session: ChatSession): { texts: string[] } => {
+      const seen = { texts: [] as string[] };
+      session.subscribe(() => {
+        const [last] = session.getSnapshot().messages.slice(-1);
+        if (last?.kind === 'assistant') seen.texts.push(last.text);
+      });
+      return seen;
+    };
+    const pause = new Promise<void>(() => undefined);
+
+    it('tells the screen far less often than text arrives, and still shows the last text', async () => {
+      const { ai, session } = setup();
+      const seen = shown(session);
+      ai.chat.send.mockImplementation(events(thread, run, ...burst(400), pause));
+      session.send('hi');
+      await vi.waitFor(() => expect(seen.texts.slice(-1)).toEqual(['text 399']));
+      expect(seen.texts.length).toBeLessThan(10);
+    });
+
+    it('tells the screen nothing once it was disposed', async () => {
+      const { ai, session } = setup();
+      const seen = shown(session);
+      ai.chat.send.mockImplementation(events(thread, run, ...burst(3), pause));
+      session.send('hi');
+      await vi.waitFor(() => expect(session.getSnapshot().messages.slice(-1)).toMatchObject([{ text: 'text 2' }]));
+      const count = seen.texts.length;
+      session.dispose();
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(seen.texts).toHaveLength(count);
+    });
+
+    it('does not record a failure of the screen as a failed answer', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { ai, session, settled } = setup();
+      let failed = false;
+      const seen: string[] = [];
+      session.subscribe(() => {
+        if (session.getSnapshot().messages.some(({ kind }) => kind === 'assistant') && !failed) {
+          failed = true;
+          throw new Error('Maximum update depth exceeded');
+        }
+        seen.push(session.getSnapshot().status);
+      });
+      ai.chat.send.mockImplementation(events(thread, run, messages, end()));
+      session.send('hi');
+      await settled();
+      expect(failed).toBe(true);
+      expect(session.getSnapshot()).toMatchObject({ error: null, messages: [user, answer] });
+      expect(seen.slice(-1)).toEqual(['idle']);
+      warn.mockRestore();
+    });
+  });
+
+  it('marks only the answers of the running run as unfinished', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, run, messages, end()));
+    session.send('hi');
+    await settled();
+    expect(session.getSnapshot().unfinished).toEqual([]);
+
+    const next: ChatMessage = { kind: 'assistant', id: 'a2', text: 'So 5' };
+    let finish = (): void => undefined;
+    ai.chat.send.mockImplementation(events(
+      run,
+      { type: 'messages', messages: [user, answer, { ...user, id: 'h2' }, next] },
+      new Promise<void>(resolve => (finish = resolve)),
+      end({ status: 'interrupted' }),
+    ));
+    session.send('more');
+    // The answer before it was shown already, so it is not hidden again.
+    await vi.waitFor(() => expect(session.getSnapshot().unfinished).toEqual(['a2']));
+    finish();
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({ unfinished: [], incomplete: true });
+  });
+
+  it('spaces out a changing restated request with the steps, and shows the last one', async () => {
+    const { ai, session } = setup();
+    const progress = (understood: string): ChatEvent =>
+      ({ type: 'progress', steps: [{ id: 'a', title: 'A', status: 'active' }], understood });
+    ai.chat.send.mockImplementation(events(
+      thread, run, progress('send'), progress('send 1'), progress('send 1 GNOT'), new Promise(() => undefined),
+    ));
+    const seen: (string | null)[] = [];
+    session.subscribe(() => seen.push(session.getSnapshot().understood));
+    session.send('hi');
+
+    await vi.waitFor(() => expect(seen.slice(-1)).toEqual(['send 1 GNOT']));
+    expect(seen).not.toContain('send 1');
+  });
+
   it('replaces the steps of a run and drops them however it ends', async () => {
     const { ai, session, settled } = setup();
     const seen: unknown[] = [];
     session.subscribe(() => seen.push(session.getSnapshot().progress[0]?.status));
     const step = (status: 'active' | 'done'): ChatEvent => ({ type: 'progress', steps: [{ id: 'a', title: 'A', status }] });
-    ai.chat.send.mockImplementation(events(
-      thread, run, step('active'), step('done'), { type: 'reconnecting', attempt: 1 }, step('active'),
-      new AiServiceError('rejected', 'x'),
-    ));
+    // Steps reach the screen at intervals, so each one is given the time to.
+    const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 120));
+    ai.chat.send.mockImplementation(async function* () {
+      yield* events(thread, run, step('active'), later(), step('done'), later())();
+      yield* events({ type: 'reconnecting', attempt: 1 }, step('active'), later())();
+      yield* events(new AiServiceError('rejected', 'x'))();
+    });
     session.send('hi');
     await settled();
     expect(seen.filter((status, index) => status !== seen[index - 1]))
@@ -624,6 +723,18 @@ describe('ChatSession', () => {
     await settled();
     expect(session.getSnapshot()).toMatchObject({ messages: [user, answer], unsentText: 'more', error: { kind: 'not_found' } });
     await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
+  });
+
+  it.each<[string, 'unavailable' | 'not_found', string]>([
+    ['refused', 'unavailable', '5'],
+    ['of a deleted chat', 'not_found', 'Send GNOT\n\nAmount: 5'],
+  ])('offers back for an answer %s what fits where it goes', async (_name, kind, unsentText) => {
+    const { ai, session, settled } = setup();
+    await session.open('t1');
+    ai.chat.send.mockImplementation(events(new AiServiceError(kind, 'no')));
+    session.send('Send GNOT\n\nAmount: 5', { offerBack: '5' });
+    await settled();
+    expect(session.getSnapshot().unsentText).toBe(unsentText);
   });
 
   it('keeps a chat that was left while a refused message was looked into', async () => {

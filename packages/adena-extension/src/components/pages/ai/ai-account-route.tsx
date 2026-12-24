@@ -14,7 +14,9 @@ export const AiAccountRoute = ({
   children: (account: AiAccount) => ReactNode;
 }): ReactElement => {
   const { loaded, active, account } = useAi();
-  const [openedKey] = useState(account?.key);
+  const [openedKey, setOpenedKey] = useState(account?.key);
+  // A screen opened as a page of its own shows before the account is known.
+  if (openedKey === undefined && account) setOpenedKey(account.key);
   if (!loaded) return <main />;
   if (!active || !account || (openedKey !== undefined && account.key !== openedKey)) {
     return <Navigate replace to={RoutePath.Wallet} />;

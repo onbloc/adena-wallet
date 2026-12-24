@@ -19,6 +19,12 @@ export interface AiCardContext {
   recipientOf?: (address: string) => RecipientCheck | undefined;
   /** The button that asks to send what the account can; only the wallet can say how much that is. */
   renderSendMax?: (recipient: string) => ReactNode;
+  /** The text of the answer, for a card that shows it between its own parts. */
+  answer?: ReactNode;
+  /** What the user wrote that this card answers. */
+  question?: string;
+  /** The text of this answer may still arrive. */
+  answering?: boolean;
 }
 
 export type AiCardProps<Card extends AnswerCard> = AiCardContext & { card: Card };

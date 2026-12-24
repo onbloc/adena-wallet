@@ -1,13 +1,12 @@
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
-import React, { KeyboardEvent, ReactElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { KeyboardEvent, ReactElement, useEffect, useLayoutEffect, useRef } from 'react';
 import styled from 'styled-components';
 
 import { AiIcon } from './ai-icons';
 
 const MAX_LENGTH = 4_000;
 const MAX_INPUT_HEIGHT = 100;
-const EXPANDED_INPUT_HEIGHT = 180;
 
 export interface AiComposerProps {
   value: string;
@@ -23,8 +22,11 @@ export interface AiComposerProps {
   onRecall?: (text: string) => void;
   /** Changing it moves the focus into the input. */
   focusKey?: number;
-  /** One line until it is expanded. */
+  /** One line, as under a chat. */
   compact?: boolean;
+  /** Opens AI mode as a full page. Left out where this is the full page. */
+  onOpenPage?: () => void;
+  openPageDisabled?: boolean;
 }
 
 export const AiComposer = ({
@@ -39,10 +41,10 @@ export const AiComposer = ({
   onRecall,
   focusKey = 0,
   compact = false,
+  onOpenPage,
+  openPageDisabled = false,
 }: AiComposerProps): ReactElement => {
-  const [expanded, setExpanded] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const inline = compact && !expanded;
   const canSend = !answering && value.trim() !== '';
 
   useEffect(() => {
@@ -54,14 +56,11 @@ export const AiComposer = ({
     const input = inputRef.current;
     if (!input) return;
     input.style.height = 'auto';
-    input.style.height = expanded
-      ? `${EXPANDED_INPUT_HEIGHT}px`
-      : `${Math.min(input.scrollHeight, MAX_INPUT_HEIGHT)}px`;
-  }, [value, expanded]);
+    input.style.height = `${Math.min(input.scrollHeight, MAX_INPUT_HEIGHT)}px`;
+  }, [value]);
 
   const send = (): void => {
     if (!canSend) return;
-    setExpanded(false);
     onSend(value.trim());
   };
 
@@ -91,14 +90,16 @@ export const AiComposer = ({
       onKeyDown={onKeyDown}
     />
   );
-  const expandButton = (
-    <ExpandButton
+  const pageButton = onOpenPage && (
+    <PageButton
       type='button'
-      aria-label={expanded ? 'Shrink input' : 'Expand input'}
-      onClick={(): void => setExpanded(!expanded)}
+      aria-label='Open in full page'
+      title='Open in full page'
+      disabled={openPageDisabled}
+      onClick={onOpenPage}
     >
       <AiIcon name='expand' />
-    </ExpandButton>
+    </PageButton>
   );
   const sendButton = answering
     ? (
@@ -112,19 +113,18 @@ export const AiComposer = ({
         </SendButton>
       );
 
-  // The input keeps its place in the tree, so expanding does not drop the focus.
   return (
-    <Box $inline={inline}>
-      {inline && expandButton}
-      <InputRow key='input'>
+    <Box $inline={compact} $bare={!pageButton}>
+      {compact && pageButton}
+      <InputRow>
         {!compact && <Sparkle><AiIcon name='sparkle' size={14} /></Sparkle>}
         {input}
       </InputRow>
-      {inline
+      {compact
         ? sendButton
         : (
             <Actions>
-              {expandButton}
+              {pageButton || <span />}
               {sendButton}
             </Actions>
           )}
@@ -144,7 +144,7 @@ export const AiComposerDisabled = styled.div`
   background-color: ${getTheme('neutral', '_9')};
 `;
 
-const Box = styled.div<{ $inline: boolean }>`
+const Box = styled.div<{ $inline: boolean; $bare: boolean }>`
   ${({ $inline }): ReturnType<typeof mixins.flex> =>
     $inline
       ? mixins.flex({ direction: 'row' })
@@ -152,7 +152,8 @@ const Box = styled.div<{ $inline: boolean }>`
   gap: ${({ $inline }): string => ($inline ? '6px' : '0')};
   width: 100%;
   min-height: ${({ $inline }): string => ($inline ? '48px' : '72px')};
-  padding: ${({ $inline }): string => ($inline ? '9px 10px 9px 6px' : '12px 10px 10px 14px')};
+  padding: ${({ $inline, $bare }): string =>
+    ($inline ? `9px 10px 9px ${$bare ? '14px' : '6px'}` : '12px 10px 10px 14px')};
   border: 1px solid ${getTheme('neutral', 'b')};
   border-radius: ${({ $inline }): string => ($inline ? '16px' : '18px')};
   background-color: ${getTheme('neutral', '_9')};
@@ -199,12 +200,16 @@ const Actions = styled.div`
   margin-left: -6px;
 `;
 
-const ExpandButton = styled.button`
+const PageButton = styled.button`
   ${mixins.flex()};
   flex-shrink: 0;
   width: 28px;
   height: 28px;
   color: ${getTheme('neutral', '_3')};
+
+  &:disabled {
+    opacity: 0.4;
+  }
 `;
 
 const SendButton = styled.button`
