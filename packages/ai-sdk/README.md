@@ -140,6 +140,9 @@ option values, so show what will be sent. It approves nothing.
 
 A `deposit_address` card carries no address: draw the wallet's own one.
 
+A `verification_stopped` card comes instead of a proposal when the node could not simulate it. There
+is nothing to sign, so offer to ask again.
+
 To add a card, add its type and parser to [`src/cards/registry.ts`](src/cards/registry.ts) and
 its view to the wallet.
 

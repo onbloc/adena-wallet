@@ -70,7 +70,7 @@ export const AiApproveButtons = ({ sending, onApprove, onCancel, fee, usesDevice
 /** The fees with the buttons, for an approval whose card does not show them. */
 export const AiReviewPanel = ({
   sending, onApprove, onCancel, loading, error, usesDevice, ...current
-}: AiReviewProps & Omit<AiTransactionFeeState, 'balance' | 'refresh'> & { usesDevice: boolean }): ReactElement => {
+}: AiReviewProps & Omit<AiTransactionFeeState, 'balance' | 'estimatedGasFee' | 'refresh'> & { usesDevice: boolean }): ReactElement => {
   // The estimate goes on while it signs; what is shown must stay what was approved.
   const [approved, setApproved] = useState(current);
   const { fee, storageDeposit, storageRefund } = sending ? approved : current;

@@ -36,6 +36,7 @@ export {
   type ScheduleTrigger,
 } from './cards/schedule';
 export { type TokenPriceCard, type TokenPriceHistory } from './cards/token-price';
+export { type VerificationStoppedCard } from './cards/verification-stopped';
 export {
   type ChatClient,
   type ChatEvent,

@@ -99,9 +99,11 @@ const readChanges = (events: RpcEvent[], owner: string, tokenPackages: readonly 
     .map(([asset, amount]) => ({ asset: toTokenKey(asset), amount: amount.toFixed() }));
 };
 
+export const OUT_OF_GAS = 'It ran out of gas.';
+
 const readFailure = (error: { '@type'?: string; value?: unknown }, log: string): string => {
   const known: Record<string, string> = {
-    '/std.OutOfGasError': 'It ran out of gas.',
+    '/std.OutOfGasError': OUT_OF_GAS,
     '/std.InsufficientFundsError': 'The account did not have enough balance.',
     '/std.InsufficientCoinsError': 'The account did not have enough balance.',
     '/std.InsufficientFeeError': 'The network fee was too low.',

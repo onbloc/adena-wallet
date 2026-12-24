@@ -9,7 +9,7 @@ import { useLocation } from 'react-router';
 import { SUGGESTIONS_STALE_MS } from './use-ai-suggestions';
 
 // The service reads balances from an indexer, which can be behind the block, and keeps them 10 s.
-const INDEXER_DELAY_MS = 12_000;
+export const INDEXER_DELAY_MS = 12_000;
 
 /**
  * Reports how proposals ended and reads the suggestions again after a transaction,

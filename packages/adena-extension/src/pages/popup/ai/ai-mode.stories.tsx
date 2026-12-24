@@ -1,6 +1,7 @@
 import type { AnswerCard, ProgressStep, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity, AiActivityState } from '@common/ai/ai-activity';
 import type { RecipientCheck } from '@common/ai/recipient-check';
+import { ROUTER_ADDRESS } from '@common/ai/schedule-swap';
 import { AiContext, AiContextProps } from '@common/provider/ai/ai-context';
 import { AiActivityList } from '@components/pages/ai/ai-activity-list';
 import { AiComposer } from '@components/pages/ai/ai-composer';
@@ -15,6 +16,7 @@ import { AiPriceCard } from '@components/pages/ai/ai-price-card';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiButton } from '@components/pages/ai/ai-button';
 import { AiAnswerCard } from '@components/pages/ai/cards';
+import { AiShortfallCard } from '@components/pages/ai/cards/ai-balance-card';
 import { CardChip } from '@components/pages/ai/cards/card-parts';
 import { AiEstimate, AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiInputRequestCard } from '@components/pages/ai/cards/ai-input-request-card';
@@ -23,10 +25,11 @@ import { AiSavedAddressContext } from '@components/pages/ai/ai-saved-address';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
-import { AiDonePanel } from '@components/pages/ai/ai-transaction-done';
+import { AiDonePanel, AiNextList } from '@components/pages/ai/ai-transaction-done';
 import { AiResultPanel } from '@components/pages/ai/ai-transaction-result';
 import { AiSendMaxButton } from '@components/pages/ai/ai-send-max';
 import { AiApproveButtons, AiReviewPanel } from '@components/pages/ai/ai-transaction-review';
+import { AiStoppedPanel } from '@components/pages/ai/ai-transaction-stopped';
 import { AiWorkingCard } from '@components/pages/ai/ai-working';
 import { Labs } from '@pages/popup/certify/labs';
 import type { Meta, StoryObj } from '@storybook/react-vite';
@@ -632,6 +635,7 @@ export const ProposalSwap: StoryObj = {
         calls: [{
           app: 'GnoSwap',
           args: [
+            { name: 'outputToken', role: null, token: null },
             { name: 'amountIn', role: 'pay', token: swapToken('ugnot', 'GNOT') },
             { name: 'amountOutMin', role: 'receive_min', token: swapToken(GNS, 'GNS') },
           ],
@@ -641,7 +645,7 @@ export const ProposalSwap: StoryObj = {
         type: '/vm.m_call',
         value: {
           caller: OWNER, pkg_path: 'gno.land/r/gnoswap/router', func: 'SwapRoute',
-          args: ['100000000', '47760000'], send: '100000000ugnot', max_deposit: '',
+          args: [GNS, '100000000', '47760000'], send: '100000000ugnot', max_deposit: '',
         },
       }])}
     />
@@ -976,5 +980,132 @@ export const HistoryResults: StoryObj = {
         <AiRow icon='chat' title='GNOT price' onClick={noop} />
       </div>
     </AiLayout>
+  ),
+};
+
+const WUGNOT = 'gno.land/r/gnoland/wugnot';
+const callOf = (pkg_path: string, func: string, args: string[] | null, send = ''): TransactionRequest['messages'][number] =>
+  ({ type: '/vm.m_call', value: { caller: OWNER, pkg_path, func, args, send, max_deposit: '' } });
+const named = (...names: string[]): { name: string; role: null; token: null }[] =>
+  names.map(name => ({ name, role: null, token: null }));
+const WrappedSwapStory = ({ approved = '100000000' }: { approved?: string }): ReactElement => (
+  <ProposalStory
+    title='Swap on GnoSwap'
+    text='Swap 100 GNOT for GNS on GnoSwap'
+    placeholder='Change the amount or token'
+    recipients={[]}
+    tokens={(path): { symbol: string; decimals: number } | null =>
+      (path === GNS ? { symbol: 'GNS', decimals: 6 } : path === 'ugnot' ? { symbol: 'GNOT', decimals: 6 } : null)}
+    realmUses={(): { count: number; complete: boolean } => ({ count: 14, complete: true })}
+    display={{
+      verification: { ...verification, blockHeight: 4_182_352 },
+      estimatedOutput: { token: GNS, amount: '48250000', decimals: 6 },
+      calls: [
+        { app: null, args: [] },
+        {
+          app: null,
+          args: [...named('spender'), { name: 'amount', role: null, token: swapToken(`${WUGNOT}.wugnot`, 'wugnot') }],
+        },
+        {
+          app: 'GnoSwap',
+          args: [
+            ...named('inputToken', 'outputToken'),
+            { name: 'amountIn', role: 'pay', token: swapToken('ugnot', 'GNOT') },
+            ...named('routeArr', 'quoteArr'),
+            { name: 'amountOutMin', role: 'receive_min', token: swapToken(GNS, 'GNS') },
+            ...named('deadline', 'referrer'),
+          ],
+        },
+      ],
+    }}
+    request={proposal([
+      callOf(WUGNOT, 'Deposit', null, '100000000ugnot'),
+      callOf(WUGNOT, 'Approve', [ROUTER_ADDRESS, approved]),
+      callOf('gno.land/r/gnoswap/router', 'ExactInSwapRoute', [
+        `${WUGNOT}.wugnot`, GNS, '100000000', `${WUGNOT}.wugnot:${GNS}:3000`, '100', '47760000', '1799999999', '',
+      ]),
+    ])}
+  />
+);
+export const ProposalSwapWrapped: StoryObj = { render: () => <WrappedSwapStory /> };
+export const ProposalSwapLargeApproval: StoryObj = { render: () => <WrappedSwapStory approved='9223372036854775807' /> };
+
+const StoppedStory = (props: Partial<React.ComponentProps<typeof AiStoppedPanel>>): ReactElement => (
+  <WalletTurn
+    title='Send GNOT'
+    placeholder='Ask something else'
+    messages={[
+      { kind: 'user', id: '1', text: PAYEE_TEXT },
+      { kind: 'card', id: '2', card: { kind: 'verification_stopped', reason: 'timeout', transfer: true } },
+    ]}
+    renderCard={(): ReactElement => (
+      <AiStoppedPanel reason='timeout' transfer onTryAgain={noop} onSendInWallet={noop} {...props} />
+    )}
+  />
+);
+export const VerificationStopped: StoryObj = { render: () => <StoppedStory /> };
+export const VerificationStoppedCall: StoryObj = { render: () => <StoppedStory reason='stale' transfer={false} /> };
+export const VerificationStoppedRenewal: StoryObj = { render: () => <StoppedStory reason={null} maybeSent /> };
+
+export const ProposalFailedNext: StoryObj = {
+  render: () => (
+    <ProposalStory
+      text={PAYEE_TEXT}
+      placeholder='Ask a follow-up'
+      activity={activityOf('1', 'failed')}
+      renderResult={({ hash = '' }): ReactElement => (
+        <AiResultPanel
+          hash={hash}
+          {...transactionResult}
+          result={{ ...transactionResult.result, success: false, failure: 'It ran out of gas.', changes: [] }}
+        />
+      )}
+      renderFailedNext={(): ReactElement => (
+        <AiNextList
+          items={[
+            { key: 'explain', icon: 'chart', title: 'Why did it run out of gas?', description: 'Explain this failure', onClick: noop },
+            { key: 'wallet', icon: 'send', title: 'Send in Wallet instead', description: 'Open the manual send screen', onClick: noop },
+          ]}
+        />
+      )}
+    />
+  ),
+};
+
+export const ProposalExpiredVerified: StoryObj = {
+  render: () => (
+    <ProposalStory
+      request={{ ...sendRequest, expiresAt: 1 }}
+      display={{ verification: { ...verification, checkedAt: Date.now() - 6 * 60_000 } }}
+    />
+  ),
+};
+
+export const CardShortfallWithFee: StoryObj = {
+  render: () => (
+    <WalletTurn
+      title='Send GNOT'
+      placeholder='Change the amount'
+      messages={[
+        { kind: 'user', id: '1', text: 'Send 500 GNOT to g153...1231' },
+        {
+          kind: 'card', id: '2', card: {
+            kind: 'balance_shortfall', recipient: PAYEE, asset: swapToken('ugnot', 'GNOT'),
+            required: '500000000', available: '412523340', shortfall: '87476660', reason: 'amount',
+          },
+        },
+      ]}
+      renderCard={(card): ReactElement | null => (card.kind === 'balance_shortfall'
+        ? (
+            <AiShortfallCard
+              {...cardContext}
+              card={card}
+              fee='1000'
+              recipientOf={(): RecipientCheck => ({ ...known, address: PAYEE })}
+              renderSendMax={(): ReactElement => <AiSendMaxButton onClick={noop} />}
+            />
+          )
+        : null)}
+    />
   ),
 };
