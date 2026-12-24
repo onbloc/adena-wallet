@@ -334,7 +334,8 @@ export const openApprovalInSidePanel = async (options: {
 }): Promise<SidePanelApproval | null> => {
   const agent = options.agent === true;
   const source = agent ? undefined : takeRequestWindow(options.key);
-  const port = !options.key
+  // Also asked again below: a page may have started to sign meanwhile.
+  const port = !options.key || panelKeepers.size > 0
     ? undefined
     : agent
       ? await resolveAgentPanel()
