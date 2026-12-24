@@ -39,8 +39,11 @@ describe('readAnswerCard', () => {
     });
   });
 
-  it('reads a form with line breaks and emoji', () => {
-    const request = 'Send 1 GNOT\n\u26a0\ufe0f today';
+  it.each([
+    'Send 1 GNOT\n\u26a0\ufe0f today',
+    'For \u{1f468}\u{1f3fd}\u200d\u{1f4bb} and \u2764\ufe0f\u200d\u{1f525}',
+    '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645',
+  ])('reads a form with line breaks, emoji and Persian: %j', (request) => {
     expect(read({ ...form, request })).toMatchObject({ request });
   });
 
@@ -86,7 +89,7 @@ describe('readAnswerCard', () => {
     ['a label that could look like an answer', { ...form, fields: [{ ...form.fields[0], label: 'To: g1x' }] }],
     ['a choice of one', { ...form, fields: [{ ...form.fields[1], options: form.fields[1].options.slice(1) }] }],
     ['an amount with options', { ...form, fields: [{ ...form.fields[1], type: 'amount' }] }],
-    ...['\u200b', '\u200e', '\u061c', '\u2060', '\ufeff', '\u{e0041}', '\u{e0100}', '\u3164', '\u0000'].map((hidden): [string, object] => [
+    ...['\u200b', '\u200c', '\u200d', '\u200e', '\u061c', '\u2060', '\ufeff', '\u{e0041}', '\u{e0100}', '\u3164', '\u0000'].map((hidden): [string, object] => [
       `the hidden character ${JSON.stringify(hidden)}`, { ...form, request: `Send${hidden} 1 GNOT` },
     ]),
     ['a hidden character in a label', { ...form, fields: [{ ...form.fields[0], label: 'To\u200b' }] }],
