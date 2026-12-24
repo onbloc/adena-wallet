@@ -23,6 +23,19 @@ function isHistoryItemBankMsgSend(
   return historyItem.func?.[0].messageType === '/bank.MsgSend';
 }
 
+function calledRealmsOf(
+  { func, callerAddress, fromAddress }: TransactionHistoryItem,
+  viewer: string,
+): { calledRealms?: string[] } {
+  if ((callerAddress || fromAddress) !== viewer) {
+    return {};
+  }
+  const paths = (func ?? [])
+    .filter(({ messageType, pkgPath }) => messageType === '/vm.m_call' && !!pkgPath)
+    .map(({ pkgPath }) => pkgPath);
+  return paths.length > 0 ? { calledRealms: paths } : {};
+}
+
 function isHistoryItemVmMCall(
   historyItem: TransactionHistoryItem,
 ): historyItem is TransactionHistoryItem {
@@ -213,6 +226,7 @@ export class TransactionHistoryMapper {
         denom: normalizeTokenDenom(mapped.amount.denom),
       },
       ...(isGnoSwapSwap(historyItem) ? { title: 'Swap', typeName: 'Swap' } : {}),
+      ...calledRealmsOf(historyItem, callerAddress),
       callerAddress: historyItem.callerAddress || '',
       sessionAddress: historyItem.sessionAddress || '',
     };

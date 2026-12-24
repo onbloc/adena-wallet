@@ -162,6 +162,19 @@ export function mapTransactionEdgeByAddress(
   address: string,
   grc20?: Grc20MapperContext,
 ): TransactionInfo {
+  const calledRealms = (transaction?.messages ?? []).flatMap(({ value }) => {
+    const call = value as { caller?: string; pkg_path?: string; func?: string } | undefined;
+    return call?.caller === address && call.pkg_path && call.func ? [call.pkg_path] : [];
+  });
+  const mapped = mapByAddress(transaction, address, grc20);
+  return calledRealms.length > 0 ? { ...mapped, calledRealms } : mapped;
+}
+
+function mapByAddress(
+  transaction: TransactionResponse<any>,
+  address: string,
+  grc20?: Grc20MapperContext,
+): TransactionInfo {
   if (!transaction?.messages?.length || transaction?.messages?.length > 1) {
     return mapVMTransaction(transaction, grc20, undefined, address);
   }

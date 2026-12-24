@@ -26,6 +26,8 @@ export interface TransactionInfo {
     value: string;
     denom: string;
   };
+  /** Realm paths this account called itself; absent when it signed no call. */
+  calledRealms?: string[];
   /** The amount is in base units: no source knew the token's decimals. */
   amountUnresolved?: boolean;
   valueType: 'DEFAULT' | 'ACTIVE' | 'BLUR';
