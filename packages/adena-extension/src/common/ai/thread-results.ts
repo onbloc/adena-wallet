@@ -30,12 +30,14 @@ const missingOutcome = (
 
 /**
  * Adds to the threads what this device holds of them, for its other devices. A thread is
- * read once for each change of its records, however long ago; a failure is left for the next call.
+ * read once for each change of its records, however long ago. False when one failed and is
+ * left for another call.
  */
 export const syncThreadResults = async (
   { ai, identity, key }: Pick<AiAccount, 'ai' | 'identity' | 'key'>,
   signal: AbortSignal,
-): Promise<void> => {
+): Promise<boolean> => {
+  let complete = true;
   const threads = new Map<string, AiActivity[]>();
   for (const activity of await deviceActivitySource.list(identity)) {
     const { threadId, state } = activity;
@@ -47,7 +49,7 @@ export const syncThreadResults = async (
     const records = threads.get(threadId) ?? [];
     const seen = records.map(({ proposalId, state }) => `${proposalId}|${state}`).sort().join();
     const marked = acted.has(threadId);
-    if (signal.aborted) return;
+    if (signal.aborted) break;
     if (!marked && await threadSyncStore.getSynced(key, threadId) === seen) continue;
     try {
       const { result, outcomes = [] } = await ai.threads.get(identity, threadId, signal);
@@ -64,21 +66,23 @@ export const syncThreadResults = async (
       // A deleted chat has nothing left to write on.
       if (!(error instanceof AiServiceError && error.kind === 'not_found')) {
         if (!signal.aborted) console.warn(error);
+        complete = false;
         continue;
       }
     }
     if (marked) await threadSyncStore.clearActed(key, threadId);
     if (records.length > 0) await threadSyncStore.setSynced(key, threadId, seen);
   }
+  return complete;
 };
 
 /**
- * Something is being approved in a chat that no transaction record describes, such as a
+ * Something approved in a chat is being sent that no transaction record describes, such as a
  * schedule, so the chat is no longer one where nothing was done. Written by the sync.
  */
 export const markThreadActed = async (
   key: string,
-  /** Read when the approval began: another chat can be open by the time it ends. */
+  /** Read when the approval began: another chat can be open by the time it is sent. */
   threadId: string | null,
 ): Promise<void> => {
   if (threadId) await threadSyncStore.markActed(key, threadId).catch(console.warn);

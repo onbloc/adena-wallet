@@ -191,10 +191,13 @@ describe('AiScheduleCard', () => {
   it('goes on with the approval when the record changes to started meanwhile', async () => {
     let signal: AbortSignal | undefined;
     let finish: () => void = () => undefined;
-    mocks.approve.mockImplementation((_: unknown, __: unknown, given: AbortSignal) => {
+    mocks.approve.mockImplementation((_: unknown, __: unknown, given: AbortSignal, onSending: () => void) => {
       signal = given;
       return new Promise<void>((resolve) => {
-        finish = resolve;
+        finish = (): void => {
+          onSending();
+          resolve();
+        };
       });
     });
     chat.threadId = 't1';
@@ -206,7 +209,8 @@ describe('AiScheduleCard', () => {
     await chrome.storage.local.set({ [AI_SCHEDULE_STORAGE_KEY]: [schedule({ state: 'starting' })] });
     await waitFor(() => expect(mocks.approve).toHaveBeenCalledOnce());
     expect(signal?.aborted).toBe(false);
-    // Another chat is open by the time it ends: the mark still goes to the card's chat.
+    // Nothing is noted before it is sent. Another chat is open by then: the mark still goes to the card's chat.
+    expect(chat.acted).not.toHaveBeenCalled();
     chat.threadId = 't2';
     finish();
     expect(await screen.findByText(/Waiting for the permission/)).toBeInTheDocument();

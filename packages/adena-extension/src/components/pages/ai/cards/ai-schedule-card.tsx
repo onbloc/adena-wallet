@@ -82,9 +82,9 @@ const KnownSchedule = ({ card, account, schedule }: {
   const approval = useScheduleApproval({
     quote: signing => quoteSchedule(signing, card, account.identity),
     approve: async (signing, quote, signal) => {
-      // Noted before it is sent, as this window can close meanwhile. Not waited for.
-      void markThreadActed(account.key, account.session.getSnapshot().threadId);
-      await approveSchedule(signing, quote, signal);
+      const { threadId } = account.session.getSnapshot();
+      // Noted as it is sent: a refused approval did nothing, and this window can close after it.
+      await approveSchedule(signing, quote, signal, () => void markThreadActed(account.key, threadId));
     },
     discard: ({ schedule: unused }) => discardSchedule(unused),
   });

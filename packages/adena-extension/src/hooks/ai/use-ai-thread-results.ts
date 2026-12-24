@@ -6,6 +6,9 @@ import { isApprovalPathname } from '@common/utils/side-panel';
 import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 
+// After a failed write, before it waits for the next change or reconnect.
+const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
+
 /**
  * Writes what came of a chat on its thread, when AI mode opens and when a record or an
  * approval changes. Beside signing and sending, never in their way. Never on an approval screen.
@@ -18,15 +21,19 @@ export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean)
     const controller = new AbortController();
     let running = false;
     let again = false;
+    let retries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     // One at a time, so an earlier state is never written over a later one.
     const run = async (): Promise<void> => {
       again = true;
       if (running) return;
       running = true;
+      clearTimeout(timer);
+      let complete = false;
       try {
         while (again && !controller.signal.aborted) {
           again = false;
-          await syncThreadResults(account, controller.signal);
+          complete = await syncThreadResults(account, controller.signal);
         }
       }
       catch (error) {
@@ -35,16 +42,23 @@ export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean)
       finally {
         running = false;
       }
+      if (complete || controller.signal.aborted || retries >= RETRY_DELAYS_MS.length) return;
+      timer = setTimeout(() => void run(), RETRY_DELAYS_MS[retries++]);
     };
+    // Something new to write, or the network is back: the retries start over.
     const start = (): void => {
+      retries = 0;
       void run();
     };
     const unwatch = deviceActivitySource.watch(start);
     const unwatchActed = threadSyncStore.watchActed(start);
+    window.addEventListener('online', start);
     start();
     return (): void => {
       unwatch();
       unwatchActed();
+      window.removeEventListener('online', start);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [account, enabled]);

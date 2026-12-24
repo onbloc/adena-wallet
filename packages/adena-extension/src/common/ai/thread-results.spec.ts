@@ -38,8 +38,8 @@ describe('results kept on threads', () => {
   const setActed = vi.fn(async () => undefined);
   const ai = { threads: { get, addOutcome, setActed } } as unknown as AdenaAi;
 
-  const run = (): Promise<void> => syncThreadResults({ ai, identity, key: 'k' }, new AbortController().signal);
-  const sync = (...records: AiActivity[]): Promise<void> => {
+  const run = (): Promise<boolean> => syncThreadResults({ ai, identity, key: 'k' }, new AbortController().signal);
+  const sync = (...records: AiActivity[]): Promise<boolean> => {
     areas.local.set('ADENA_AI_ACTIVITY', records);
     return run();
   };
