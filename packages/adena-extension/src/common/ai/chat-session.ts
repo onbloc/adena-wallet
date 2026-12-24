@@ -46,6 +46,8 @@ const LOCAL_MESSAGE_ID = 'local-user-message';
 // A run the stream was lost for is watched by asking for it.
 const RUNNING_CHECK_MS = 3_000;
 const MAX_RUNNING_CHECKS = 200;
+// React gives up when events of one read each update the screen, so streaming ones are spaced out.
+const STREAM_NOTIFY_MS = 50;
 
 // A card comes beside an answer, so a chat that ends with one still waits for its text.
 const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
@@ -80,6 +82,18 @@ const withEarlier = (messages: ChatMessage[], before: readonly ChatMessage[]): C
   if (messages.some(({ kind }) => kind === 'user')) return messages;
   const ids = new Set(messages.map(({ id }) => id));
   return [...before.filter(({ id }) => !ids.has(id)), ...messages];
+};
+
+const isSameButText = (before: ChatMessage, after: ChatMessage): boolean =>
+  before === after || (before.kind === 'assistant' && after.kind === 'assistant' && before.id === after.id);
+
+/** Only the steps or the text of the running answer changed, which the screen can show a little later. */
+const isStreamUpdate = (previous: ChatSnapshot, next: ChatSnapshot): boolean => {
+  if (previous.status !== 'answering') return false;
+  const keys = Object.keys(next) as (keyof ChatSnapshot)[];
+  if (keys.some(key => key !== 'messages' && key !== 'progress' && previous[key] !== next[key])) return false;
+  return previous.messages.length === next.messages.length
+    && next.messages.every((message, index) => isSameButText(previous.messages[index], message));
 };
 
 export interface ChatSessionOptions {
@@ -121,6 +135,8 @@ export class ChatSession {
   // Sent with an added address, until the chat holds the message. Dropped when it is refused.
   private enriched: Pick<UncheckedMessage, 'text' | 'request' | 'known'> | null = null;
   private disposed = false;
+  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private notifyPending = false;
   private storing: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: ChatSessionOptions) {
@@ -139,6 +155,7 @@ export class ChatSession {
     this.disposed = true;
     this.controller?.abort();
     this.controller = null;
+    this.stopNotifyTimer();
     this.listeners.clear();
   };
 
@@ -657,12 +674,53 @@ export class ChatSession {
 
   private update = (patch: Partial<ChatSnapshot>): void => {
     if (this.disposed) return;
+    const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
     if (patch.messages) this.noteAccepted(patch.messages);
     // However a run ends, its steps go with it.
     if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
       this.snapshot = { ...this.snapshot, progress: [] };
     }
-    this.listeners.forEach(listener => listener());
+    if (isStreamUpdate(previous, this.snapshot)) {
+      this.notifySoon();
+      return;
+    }
+    // Anything else is shown at once, and takes what was waiting along.
+    this.stopNotifyTimer();
+    this.notify();
+  };
+
+  /** At once after a quiet moment, then at most once per interval. */
+  private notifySoon = (): void => {
+    if (this.notifyTimer !== null) {
+      this.notifyPending = true;
+      return;
+    }
+    this.notify();
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      if (!this.notifyPending) return;
+      this.notifyPending = false;
+      this.notifySoon();
+    }, STREAM_NOTIFY_MS);
+  };
+
+  private stopNotifyTimer = (): void => {
+    if (this.notifyTimer !== null) clearTimeout(this.notifyTimer);
+    this.notifyTimer = null;
+    this.notifyPending = false;
+  };
+
+  /** A screen that fails to update must not end the answer; it is told once more. */
+  private notify = (retry = true): void => {
+    this.listeners.forEach((listener) => {
+      try {
+        listener();
+      }
+      catch (error) {
+        console.warn(error);
+        if (retry) setTimeout(() => this.notify(false), STREAM_NOTIFY_MS);
+      }
+    });
   };
 }

@@ -578,15 +578,76 @@ describe('ChatSession', () => {
     expect(session.getSnapshot()).toMatchObject({ threadId: 't2', messages: [user, answer] });
   });
 
+  describe('while an answer streams', () => {
+    const streamed = (text: string): ChatEvent =>
+      ({ type: 'messages', messages: [user, { kind: 'assistant', id: 'a1', text }] });
+    const burst = (length: number): ChatEvent[] =>
+      Array.from({ length }, (_, index) => streamed(`text ${index}`));
+    const shown = (session: ChatSession): { texts: string[] } => {
+      const seen = { texts: [] as string[] };
+      session.subscribe(() => {
+        const last = session.getSnapshot().messages.at(-1);
+        if (last?.kind === 'assistant') seen.texts.push(last.text);
+      });
+      return seen;
+    };
+    const pause = new Promise<void>(() => undefined);
+
+    it('tells the screen far less often than text arrives, and still shows the last text', async () => {
+      const { ai, session } = setup();
+      const seen = shown(session);
+      ai.chat.send.mockImplementation(events(thread, run, ...burst(400), pause));
+      session.send('hi');
+      await vi.waitFor(() => expect(seen.texts.at(-1)).toBe('text 399'));
+      expect(seen.texts.length).toBeLessThan(10);
+    });
+
+    it('tells the screen nothing once it was disposed', async () => {
+      const { ai, session } = setup();
+      const seen = shown(session);
+      ai.chat.send.mockImplementation(events(thread, run, ...burst(3), pause));
+      session.send('hi');
+      await vi.waitFor(() => expect(session.getSnapshot().messages.at(-1)).toMatchObject({ text: 'text 2' }));
+      const count = seen.texts.length;
+      session.dispose();
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(seen.texts).toHaveLength(count);
+    });
+
+    it('does not record a failure of the screen as a failed answer', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { ai, session, settled } = setup();
+      let failed = false;
+      const seen: string[] = [];
+      session.subscribe(() => {
+        if (session.getSnapshot().messages.some(({ kind }) => kind === 'assistant') && !failed) {
+          failed = true;
+          throw new Error('Maximum update depth exceeded');
+        }
+        seen.push(session.getSnapshot().status);
+      });
+      ai.chat.send.mockImplementation(events(thread, run, messages, end()));
+      session.send('hi');
+      await settled();
+      expect(failed).toBe(true);
+      expect(session.getSnapshot()).toMatchObject({ error: null, messages: [user, answer] });
+      expect(seen.at(-1)).toBe('idle');
+      warn.mockRestore();
+    });
+  });
+
   it('replaces the steps of a run and drops them however it ends', async () => {
     const { ai, session, settled } = setup();
     const seen: unknown[] = [];
     session.subscribe(() => seen.push(session.getSnapshot().progress[0]?.status));
     const step = (status: 'active' | 'done'): ChatEvent => ({ type: 'progress', steps: [{ id: 'a', title: 'A', status }] });
-    ai.chat.send.mockImplementation(events(
-      thread, run, step('active'), step('done'), { type: 'reconnecting', attempt: 1 }, step('active'),
-      new AiServiceError('rejected', 'x'),
-    ));
+    // Steps reach the screen at intervals, so each one is given the time to.
+    const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 120));
+    ai.chat.send.mockImplementation(async function* () {
+      yield* events(thread, run, step('active'), later(), step('done'), later())();
+      yield* events({ type: 'reconnecting', attempt: 1 }, step('active'), later())();
+      yield* events(new AiServiceError('rejected', 'x'))();
+    });
     session.send('hi');
     await settled();
     expect(seen.filter((status, index) => status !== seen[index - 1]))

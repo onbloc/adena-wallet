@@ -2317,4 +2317,33 @@ describe('AI mode', () => {
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Switch to AI mode' })).toBeNull();
   });
+
+  // The events of one read reach the screen with no time to render in between.
+  it.each([60, 400])('shows an answer of which %i deltas arrive at once', async (total) => {
+    enable();
+    // Without `act`, updates are scheduled the way a browser does it.
+    const globals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const actEnvironment = globals.IS_REACT_ACT_ENVIRONMENT;
+    globals.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const deltas = Array.from({ length: total }, (_, index) =>
+        sse('messages', [{ type: 'AIMessageChunk', id: 'a1', content: `word${index} ` }, {}], index + 2));
+      const rest = [
+        sse('values', { messages: [human, answer] }, total + 2),
+        sse('end', { status: 'success' }, total + 3),
+      ];
+      replies['POST /threads/t1/runs/stream'] = stream(STARTED, [...deltas, ...rest].join(''));
+      renderApp(RoutePath.AiChat.replace('/:threadId?', ''));
+      await ask();
+
+      await vi.waitFor(
+        () => expect(document.body.textContent).toMatch(/smart contract|Something went wrong/),
+        { timeout: 3_000 },
+      );
+      expect(document.body.textContent).not.toContain('Something went wrong');
+    }
+    finally {
+      globals.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+    }
+  });
 });
