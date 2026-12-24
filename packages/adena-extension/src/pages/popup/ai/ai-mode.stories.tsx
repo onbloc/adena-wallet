@@ -21,6 +21,7 @@ import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from '@components/pages/
 import { AiThread } from '@components/pages/ai/ai-thread';
 import { AiDonePanel } from '@components/pages/ai/ai-transaction-done';
 import { AiResultPanel } from '@components/pages/ai/ai-transaction-result';
+import { AiSendMaxButton } from '@components/pages/ai/ai-send-max';
 import { AiApproveButtons, AiReviewPanel } from '@components/pages/ai/ai-transaction-review';
 import { AiWorkingCard } from '@components/pages/ai/ai-working';
 import { Labs } from '@pages/popup/certify/labs';
@@ -613,32 +614,38 @@ export const ProposalDone: StoryObj = {
   render: () => <ProposalStory text={PAYEE_TEXT} placeholder='Ask a follow-up' activity={activityOf('1', 'confirmed')} />,
 };
 
+const ShortfallStory = ({ problem }: { problem?: string }): ReactElement => (
+  <AiThread
+    networkName='Mainnet'
+    header={chatHeader('Send GNOT')}
+    footer={<AiComposer compact value='' placeholder='Change the amount' onChange={noop} onSend={noop} />}
+    turns={[
+      <React.Fragment key='1'>
+        <AiTurn messages={[{ ...question, text: 'Send 500 GNOT to g153...1231' }]} renderProposal={noProposal} renderCard={noCard} />
+        <AiAnswerCard
+          card={{
+            kind: 'balance_shortfall', recipient: PAYEE, asset: swapToken('ugnot', 'GNOT'),
+            required: '500000000', available: '412523340', shortfall: '87476660', reason: 'amount',
+          }}
+          chainId='gnoland-1'
+          latest
+          canAsk
+          onAsk={noop}
+          onOpenLink={noop}
+          recipientOf={(): RecipientCheck => ({ ...known, address: PAYEE })}
+          renderSendMax={(): ReactElement => <AiSendMaxButton problem={problem} onClick={noop} />}
+        />
+      </React.Fragment>,
+    ]}
+  />
+);
+
 export const CardShortfall: StoryObj = {
-  render: () => (
-    <AiThread
-      networkName='Mainnet'
-      header={chatHeader('Send GNOT')}
-      footer={<AiComposer compact value='' placeholder='Change the amount' onChange={noop} onSend={noop} />}
-      turns={[
-        <React.Fragment key='1'>
-          <AiTurn messages={[{ ...question, text: 'Send 500 GNOT to g153...1231' }]} renderProposal={noProposal} renderCard={noCard} />
-          <AiAnswerCard
-            card={{
-              kind: 'balance_shortfall', recipient: PAYEE, asset: swapToken('ugnot', 'GNOT'),
-              required: '500000000', available: '412523340', shortfall: '87476660', reason: 'amount',
-            }}
-            chainId='gnoland-1'
-            latest
-            canAsk
-            onAsk={noop}
-            onOpenLink={noop}
-            recipientOf={(): RecipientCheck => ({ ...known, address: PAYEE })}
-            renderSendMax={(): ReactElement => <AiButton $primary $fill>Send max instead</AiButton>}
-          />
-        </React.Fragment>,
-      ]}
-    />
-  ),
+  render: () => <ShortfallStory />,
+};
+
+export const CardShortfallNothingLeft: StoryObj = {
+  render: () => <ShortfallStory problem='Nothing is left to send after the network fee.' />,
 };
 
 const RunStory = ({ text, steps, understood, title = 'Send GNOT' }: {

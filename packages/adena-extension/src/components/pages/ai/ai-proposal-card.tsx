@@ -589,11 +589,11 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
   const maxDeposit = (
     <AiValueRow name='Max deposit' value={call.max_deposit ? formatCoins(call.max_deposit) : 'Not set'} />
   );
+  // A symbol alone does not tell two tokens apart.
+  const pathOf = (path: string, known: boolean): string | null =>
+    (!known || (full && path !== GNOT_TOKEN.denom) ? path : null);
   if (swap) {
     const { pays, min } = swap;
-    // A symbol alone does not tell two tokens apart.
-    const pathOf = (path: string, known: boolean): string | null =>
-      (!known || (full && path !== GNOT_TOKEN.denom) ? path : null);
     const minimum = formatTokenAmount(min.raw, min.token, tokens);
     const minimumPath = pathOf(min.token.path, minimum.known);
     const estimated = estimatedOutput && formatTokenAmount(
@@ -650,7 +650,7 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
         const label = name ?? `Arg ${index + 1}`;
         if (token && isAmount(raw)) {
           const { text, known } = formatTokenAmount(raw, token, tokens);
-          return <AiValueRow key={index} name={label} value={text} sub={known ? null : token.path} />;
+          return <AiValueRow key={index} name={label} value={text} sub={pathOf(token.path, known)} />;
         }
         return <Argument key={index} name={label} value={raw} row={AiValueRow} />;
       })}

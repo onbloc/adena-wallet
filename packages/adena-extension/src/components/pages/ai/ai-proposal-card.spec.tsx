@@ -210,4 +210,15 @@ describe('the open proposal card', () => {
     expect(screen.queryByText('Storage deposit (estimate)')).toBeNull();
     expect(screen.getByText('Storage deposit')).toBeInTheDocument();
   });
+
+  it('names the token path at review when the call is not shown as a swap', () => {
+    const token = { path: GNS, symbol: 'GNS', decimals: 6 };
+    const calls = [{ app: 'GnoSwap', args: [{ name: 'amount', role: 'pay' as const, token }] }];
+    const request = requestOf(swap(['5000000']));
+    render(card({ request, recipients: [], display: { verification, calls }, tokens: gnotAndGns }));
+    expect(screen.getByText('5 GNS')).toBeInTheDocument();
+    expect(screen.queryByText(GNS)).toBeNull();
+    review();
+    expect(screen.getByText(GNS)).toBeInTheDocument();
+  });
 });

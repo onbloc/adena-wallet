@@ -92,6 +92,8 @@ const Shortfall = ({
 
 /** Deposit fills the row when there is nothing to send. */
 const Buttons = styled(AiButtonRow)`
+  flex-wrap: wrap;
+
   > button:only-child {
     flex: 1 1 0;
   }

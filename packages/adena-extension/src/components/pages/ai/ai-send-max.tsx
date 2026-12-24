@@ -36,18 +36,15 @@ export const AiSendMax = ({ disabled, onAsk, ...send }: SendMaxProps & {
   if (initialized === false) return null;
   return (
     <>
-      <AiButton
-        $primary
-        $fill
+      <AiSendMaxButton
+        asked={asked}
         disabled={disabled || asked || !initialized}
+        problem={problem}
         onClick={(): void => {
           setProblem(null);
           setAsked(true);
         }}
-      >
-        {asked ? 'Checking...' : 'Send max instead'}
-      </AiButton>
-      {problem && <Problem role='alert'>{problem}</Problem>}
+      />
       {/* Mounted per click, so every amount comes from a balance read just now. */}
       {asked && (
         <MaxAmount
@@ -63,6 +60,20 @@ export const AiSendMax = ({ disabled, onAsk, ...send }: SendMaxProps & {
     </>
   );
 };
+
+export const AiSendMaxButton = ({ asked = false, disabled = false, problem, onClick }: {
+  asked?: boolean;
+  disabled?: boolean;
+  problem?: string | null;
+  onClick: () => void;
+}): ReactElement => (
+  <>
+    <AiButton $primary $fill disabled={disabled} onClick={onClick}>
+      {asked ? 'Checking...' : 'Send max instead'}
+    </AiButton>
+    {problem && <Problem role='alert'>{problem}</Problem>}
+  </>
+);
 
 const MaxAmount = ({ chainId, owner, recipient, onResult }: SendMaxProps & {
   /** The amount in GNOT, null when nothing is left, or why it is not known. */
@@ -100,7 +111,8 @@ const MaxAmount = ({ chainId, owner, recipient, onResult }: SendMaxProps & {
   return null;
 };
 
+/** On its own line, under both buttons. */
 const Problem = styled(AiNote)`
-  flex: 1;
-  align-self: center;
+  flex: 1 0 100%;
+  order: 1;
 `;
