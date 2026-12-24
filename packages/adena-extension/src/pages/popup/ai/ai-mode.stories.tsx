@@ -13,6 +13,9 @@ import { AiPortfolio } from '@components/pages/ai/ai-portfolio';
 import { AiPriceCard } from '@components/pages/ai/ai-price-card';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiAnswerCard } from '@components/pages/ai/cards';
+import { AiInputRequestCard } from '@components/pages/ai/cards/ai-input-request-card';
+import { AiRealmsCard, RealmCardWallet } from '@components/pages/ai/cards/ai-realms-card';
+import { AiSavedAddressContext } from '@components/pages/ai/ai-saved-address';
 import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from '@components/pages/ai/ai-run-limits';
@@ -236,7 +239,9 @@ const CardStory = ({ text, card, chainId = 'gnoland-1' }: { text: string; card: 
         key='1'
         messages={[{ ...question, text }, { kind: 'card', id: '2', card }, { kind: 'assistant', id: '3', text: 'Here is what I found.' }]}
         renderProposal={noProposal}
-        renderCard={(value): ReactElement => <AiAnswerCard card={value} chainId={chainId} latest canAsk onAsk={noop} onOpenLink={noop} />}
+        renderCard={(value, held): ReactElement => (
+            <AiAnswerCard card={value} answer={held} chainId={chainId} latest canAsk onAsk={noop} onOpenLink={noop} />
+          )}
       />,
     ]}
   />
@@ -525,3 +530,227 @@ export const History: StoryObj = {
 };
 
 export const LabsPage: StoryObj = { render: () => <Labs /> };
+
+const cardContext = {
+  chainId: 'onyx-1',
+  latest: true,
+  canAsk: true,
+  onAsk: noop,
+  onDeposit: noop,
+  onOpenLink: noop,
+};
+
+const WalletTurn = ({ title, placeholder = 'Ask a follow-up', messages, renderCard }: {
+  title: string;
+  placeholder?: string;
+  messages: React.ComponentProps<typeof AiTurn>['messages'];
+  renderCard: React.ComponentProps<typeof AiTurn>['renderCard'];
+}): ReactElement => (
+  <AiThread
+    networkName='Mainnet'
+    header={chatHeader(title)}
+    footer={<AiComposer compact value='' placeholder={placeholder} onChange={noop} onSend={noop} onOpenPage={noop} />}
+    turns={[<AiTurn key='1' messages={messages} renderProposal={noProposal} renderCard={renderCard} />]}
+  />
+);
+
+const ROUTER = 'gno.land/r/gnoswap/v1/router';
+const realmWallet: RealmCardWallet = {
+  networkName: 'Mainnet',
+  usageOf: path => (path === ROUTER
+    ? { count: 14, complete: true, never: false }
+    : { count: 0, complete: true, never: true }),
+  onOpenScanner: noop,
+};
+
+const RealmStory = ({ title, text, card, answer: reply, placeholder }: {
+  title: string;
+  text: string;
+  card: Extract<AnswerCard, { kind: 'realms' }>;
+  answer?: string;
+  placeholder?: string;
+}): ReactElement => (
+  <WalletTurn
+    title={title}
+    placeholder={placeholder}
+    messages={[
+      { kind: 'user', id: '1', text },
+      { kind: 'card', id: '2', card },
+      ...(reply ? [{ kind: 'assistant', id: '3', text: reply } as const] : []),
+    ]}
+    renderCard={(_, held): ReactElement => (
+      <AiRealmsCard {...cardContext} card={card} answer={held} question={text} wallet={realmWallet} />
+    )}
+  />
+);
+
+export const RealmInfo: StoryObj = {
+  render: () => (
+    <RealmStory
+      title='Swap router'
+      text='What is the swap router?'
+      answer='**GnoSwap router.** It swaps tokens through the pools of GnoSwap.'
+      card={{
+        kind: 'realms',
+        purpose: 'info',
+        items: [{ path: ROUTER, app: 'GnoSwap', status: 'verified' }],
+        notFound: [],
+        links: { website: 'https://gnoswap.io', docs: 'https://docs.gnoswap.io' },
+        next: [{ title: 'Swap GNOT for GNS', reason: 'Uses this router', prompt: 'Swap 50 GNOT for GNS' }],
+      }}
+    />
+  ),
+};
+
+export const RealmChoose: StoryObj = {
+  render: () => (
+    <RealmStory
+      title='Find a realm'
+      text='Open the gnoswap realm'
+      placeholder='Paste a realm path'
+      card={{
+        kind: 'realms',
+        purpose: 'choose',
+        items: [
+          { path: ROUTER, app: 'GnoSwap', status: 'verified' },
+          { path: 'gno.land/r/gnoswap/v1/pool', app: 'GnoSwap', status: 'verified' },
+          { path: 'gno.land/r/gnoswapp/v1/router', app: null, status: 'look_alike' },
+        ],
+        notFound: [],
+      }}
+    />
+  ),
+};
+
+export const RealmNotFound: StoryObj = {
+  render: () => (
+    <RealmStory
+      title='Find a realm'
+      text='Open gno.land/r/gnoswap/v1/routerr'
+      placeholder='Paste a realm path'
+      card={{
+        kind: 'realms',
+        purpose: 'not_found',
+        items: [
+          { path: ROUTER, app: 'GnoSwap', status: 'verified' },
+          { path: 'gno.land/r/gnoswap/v1/pool', app: null, status: null },
+        ],
+        notFound: ['gno.land/r/gnoswap/v1/routerr'],
+      }}
+    />
+  ),
+};
+
+const PAID = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
+const RecipientStory = (): ReactElement => {
+  const card: Extract<AnswerCard, { kind: 'input_request' }> = {
+    kind: 'input_request',
+    question: 'Which address is Jin?',
+    request: 'Send 50 GNOT',
+    fields: [{ type: 'address', label: 'Recipient', unit: null, options: [], name: 'Jin' }],
+  };
+  return (
+    <AiSavedAddressContext value={[]}>
+      <WalletTurn
+        title='Send GNOT'
+        placeholder='Ask a follow-up'
+        messages={[{ kind: 'user', id: '1', text: 'Send 50 GNOT to Jin' }, { kind: 'card', id: '2', card }]}
+        renderCard={(): ReactElement => (
+          <AiInputRequestCard
+            {...cardContext}
+            card={card}
+            question='Send 50 GNOT to Jin'
+            wallet={{
+              complete: true,
+              savedRead: true,
+              recent: [
+                { address: PAID, count: 6, lastAt: Date.UTC(2026, 11, 18, 12), height: null },
+                { address: FRIEND, count: 1, lastAt: Date.UTC(2026, 11, 2, 12), height: null },
+              ],
+            }}
+          />
+        )}
+      />
+    </AiSavedAddressContext>
+  );
+};
+export const RecentRecipients: StoryObj = { render: () => <RecipientStory /> };
+
+export const PriceWithHolding: StoryObj = {
+  render: () => (
+    <WalletTurn
+      title='GNOT price'
+      messages={[
+        { kind: 'user', id: '1', text: 'GNOT price' },
+        { kind: 'assistant', id: '2', text: 'GNOT is **$0.1409**, up 0.72% over 24 hours.' },
+        { kind: 'card', id: '3', card: { kind: 'exchanges', sourceChain: 'onyx-1', items: [] } },
+      ]}
+      renderCard={(): ReactElement => (
+        <AiPriceCard
+          price={0.1409}
+          change24h={0.72}
+          balance='412.52334'
+          worth={58.12}
+          history={{
+            days: 7,
+            source: 'GnoSwap',
+            points: [0.131, 0.133, 0.129, 0.135, 0.138, 0.137, 0.1409]
+              .map((price, day) => ({ at: Date.UTC(2026, 11, 17 + day), price: String(price) })),
+          }}
+          onClickSwap={noop}
+          onClickBuy={noop}
+          onClickSend={noop}
+          onClickScan={noop}
+        />
+      )}
+    />
+  ),
+};
+
+export const ExchangesWithDeposit: StoryObj = {
+  render: () => (
+    <CardStory
+      text='Where can I buy GNOT?'
+      chainId='onyx-1'
+      card={{
+        kind: 'exchanges',
+        sourceChain: 'onyx-1',
+        items: [
+          { name: 'KuCoin', url: 'https://www.kucoin.com/trade/GNOT-USDT' },
+          { name: 'GnoSwap', url: 'https://gnoswap.io/' },
+        ],
+      }}
+    />
+  ),
+};
+
+export const StreamingNumbers: StoryObj = {
+  render: () => (
+    <AiThread
+      networkName='Mainnet'
+      header={chatHeader('GNOT price')}
+      footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} onOpenPage={noop} />}
+      turns={[
+        <AiTurn
+          key='1'
+          unfinished={['2']}
+          renderProposal={noProposal}
+          renderCard={noCard}
+          messages={[question, { kind: 'assistant', id: '2', text: answer }]}
+        />,
+      ]}
+    />
+  ),
+};
+
+export const HistoryResults: StoryObj = {
+  render: () => (
+    <AiLayout networkName='Mainnet' header={<AiPageHeader title='History' onBack={noop} />}>
+      <div style={column(6)}>
+        <AiRow icon='chat' title='Send 50 GNOT to Jin' description='Sent · confirmed 2:14 PM' success onClick={noop} />
+        <AiRow icon='chat' title='Swap 50 GNOT for GNS' description='Swapped on GnoSwap · confirmed' success onClick={noop} />
+        <AiRow icon='chat' title='GNOT price' onClick={noop} />
+      </div>
+    </AiLayout>
+  ),
+};

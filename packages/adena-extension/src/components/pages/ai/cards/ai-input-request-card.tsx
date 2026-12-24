@@ -48,7 +48,7 @@ const isSplitSeedPhrase = (fields: InputField[], answers: string[]): boolean =>
 
 /** Answering only sends a message; a transaction it leads to is still reviewed and signed. */
 export const AiInputRequestCard = (
-  { card, latest, canAsk, onAsk, wallet }: AiCardProps<InputRequestCard> & { wallet?: AddressWallet },
+  { card, latest, canAsk, onAsk, wallet, question: asked }: AiCardProps<InputRequestCard> & { wallet?: AddressWallet },
 ): ReactElement => {
   const { question, request, fields } = card;
   const saved = useContext(AiSavedAddressContext);
@@ -98,7 +98,10 @@ export const AiInputRequestCard = (
   return (
     <Form aria-label={question} onSubmit={onSubmit}>
       {!isAsked && <Question>{question}</Question>}
-      {request !== null && <CardNote>{request}</CardNote>}
+      {/* Not repeated under the words about the name when the user wrote it that way. */}
+      {request !== null && !(isAsked && asked?.toLowerCase().includes(request.toLowerCase())) && (
+        <CardNote>{request}</CardNote>
+      )}
       {fields.map((field, index) => {
         const props = { field, answer: answers[index], onChange: (answer: string): void => setAnswer(index, answer) };
         return field.type === 'choice'

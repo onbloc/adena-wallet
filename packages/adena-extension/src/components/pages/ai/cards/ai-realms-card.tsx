@@ -237,7 +237,7 @@ const RealmChoice = (props: RealmsProps): ReactElement => {
       {request && !question?.toLowerCase().includes(request.toLowerCase()) && (
         <CardNote>{`Choosing or pasting a realm sends: ${request}`}</CardNote>
       )}
-      {latest && items.length > 0 && <CardNote>None of these? Paste the full realm path below.</CardNote>}
+      {latest && !missing && items.length > 0 && <CardNote>None of these? Paste the full realm path below.</CardNote>}
     </Stack>
   );
 };
