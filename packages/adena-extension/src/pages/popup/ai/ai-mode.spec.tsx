@@ -533,6 +533,22 @@ describe('AI mode', () => {
         expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
       });
 
+      it('never sends a seed phrase', async () => {
+        const seed = `${'abandon '.repeat(11)}about`;
+        const text = { type: 'text', label: 'Recovery phrase', unit: null, options: [] };
+        await openForm([text], 'Restore my wallet');
+        expect(screen.getByText(/Never enter a seed phrase, private key or password/)).toBeInTheDocument();
+        const input = screen.getByLabelText(/^Recovery phrase/);
+        for (const answer of [seed, `  ${seed.toUpperCase().replace(/ /g, '\t')} `, seed.replace(/ /g, ', ')]) {
+          fireEvent.change(input, { target: { value: answer } });
+          fireEvent.blur(input);
+          expect(screen.getByRole('alert')).toHaveTextContent('This is a seed phrase');
+          expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+        }
+        fireEvent.change(input, { target: { value: 'about the wallet I made last year' } });
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+      });
+
       it('refuses an address that is not valid', async () => {
         await openForm([{ type: 'address', label: 'To', unit: null, options: [] }], 'Send 1 GNOT');
         fireEvent.change(screen.getByLabelText(/^To/), { target: { value: 'g1typo' } });

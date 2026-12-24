@@ -9,6 +9,7 @@ import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { addressValidationCheck } from '@common/utils/client-utils';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
+import { EnglishMnemonic } from 'adena-module';
 import React, { FormEvent, ReactElement, useState } from 'react';
 import styled from 'styled-components';
 
@@ -19,10 +20,20 @@ import { CardNote, CardOption, CardOptionText, CardPath, CardSection } from './c
 
 const GNOT_DECIMALS = 6;
 
+const isSeedPhrase = (answer: string): boolean => {
+  try {
+    return Boolean(new EnglishMnemonic((answer.toLowerCase().match(/[a-z]+/g) ?? []).join(' ')));
+  }
+  catch {
+    return false;
+  }
+};
+
 /** Why an answer cannot be sent, or null. An empty one is only missing. */
 const answerError = ({ type, unit }: InputField, answer: string): string | null => {
   const text = answer.trim();
   if (!text) return null;
+  if (isSeedPhrase(text)) return 'This is a seed phrase. Never share it, not even with the AI.';
   if (type === 'address') {
     return text.startsWith('g1') && addressValidationCheck(text) ? null : 'This is not a valid Gno.land address.';
   }
@@ -75,6 +86,7 @@ export const AiInputRequestCard = (
             )
           : <Input key={field.label} {...props} />;
       })}
+      <CardNote>Answers go to the AI service. Never enter a seed phrase, private key or password.</CardNote>
       {(!onlyChoice || message) && (
         <SubmitButton $primary disabled={!canAsk || !message}>Continue</SubmitButton>
       )}
@@ -123,6 +135,7 @@ const Choice = ({ field, answer, onChange, sends, disabled, onChoose }: FieldPro
 }): ReactElement => {
   const { label, options } = field;
   const [other, setOther] = useState(false);
+  const error = other ? answerError(field, answer) : null;
   return (
     <Options role='group' aria-label={label}>
       {!sends && <span>{label}</span>}
@@ -142,7 +155,7 @@ const Choice = ({ field, answer, onChange, sends, disabled, onChoose }: FieldPro
       ))}
       {other
         ? (
-            <InputBox $invalid={false}>
+            <InputBox $invalid={error !== null}>
               <input
                 type='text'
                 autoFocus
@@ -164,6 +177,7 @@ const Choice = ({ field, answer, onChange, sends, disabled, onChoose }: FieldPro
               <CardOptionText>Something else</CardOptionText>
             </Option>
           )}
+      {error && <Problem role='alert'>{error}</Problem>}
     </Options>
   );
 };

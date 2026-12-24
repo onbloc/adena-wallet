@@ -227,7 +227,7 @@ export class ChatSession {
 
   /**
    * Has the AI reply to a result the service has recorded, at most once. It costs
-   * a request, so not when the user has left the chat or gone on in it.
+   * a request, so not when another chat is open or the user has gone on in this one.
    */
   public followUp = (proposalId: string): void => {
     const expected = this.expected.get(proposalId);
