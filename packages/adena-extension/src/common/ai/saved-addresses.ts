@@ -83,17 +83,18 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/
 
 // Requests are matched as a whole, so a word that changes the meaning is never passed over.
 const TOKEN = String.raw`[a-z][a-z0-9]{1,11}`;
-// Right beside the name any other word can be a part of it, as in "kim jin".
+// Any other word can mean something else without a quantity, or be a part of the name beside it.
 const KNOWN_TOKEN = `(?:${ASSETS.join('|')})`;
 const QUANTITY = String.raw`\d[\d,]*(?:\.\d+)?`;
 const KOREAN_FIRST = String.raw`(?:(?:지금|바로|다시|그럼|그리고)\s+)*`;
-const koreanAmount = (token: string): string => String.raw`(?:(?:내\s+)?${token}(?:[을를])?(?:\s+(?:${QUANTITY}\s*개?|전부|모두|다|절반|반)(?:[을를])?(?:만)?)?`
+const koreanAmount = (token: string): string => String.raw`(?:(?:내\s+)?${KNOWN_TOKEN}(?:[을를])?(?:\s+(?:전부|모두|다|절반|반)(?:[을를])?(?:만)?)?`
+  + String.raw`|(?:내\s+)?${token}(?:[을를])?\s+${QUANTITY}\s*개?(?:[을를])?(?:만)?`
   + String.raw`|${QUANTITY}\s*${token}(?:[을를])?(?:만)?)`;
 const KOREAN_TO = String.raw`\s*(?:님|씨)?\s*(?:(?:한테|에게|께)(?:로|만)?|(?:의\s*)?(?:주소|계좌|계정|지갑)(?:으로|로|에))`;
 const KOREAN_SEND = String.raw`(?:지금\s+|바로\s+)?(?:보내(?:기|자|라|요)?|(?:전송|송금|이체)(?:을|를)?(?:\s*(?:해|하자|하기|할래|할게))?|쏴)`
   + String.raw`(?:\s*(?:줘|줘요|줄래|줄래요|주세요|주라|주십시오|주시겠어요|줄\s*수\s*있어|줄\s*수\s*있어요|고\s*싶어|고\s*싶어요|부탁해|부탁해요|부탁드려요|부탁드립니다))?`;
 const ENGLISH_FIRST = String.raw`(?:(?:please|now|(?:can|could|would|will)\s+you|i\s+want\s+to|i\s+need\s+to|i(?:['’]d|\s+would)\s+like\s+to|let['’]s),?\s+)*`;
-const englishAmount = (token: string): string => String.raw`(?:${QUANTITY}\s*${token}|(?:(?:all|half)\s+)?(?:of\s+)?(?:my\s+|some\s+)?${token})`;
+const englishAmount = (token: string): string => String.raw`(?:${QUANTITY}\s*${token}|(?:(?:all|half)\s+)?(?:of\s+)?(?:my\s+|some\s+)?${KNOWN_TOKEN})`;
 const ENGLISH_LAST = String.raw`(?:,?\s+(?:please|now|thanks|thank\s+you))*`;
 const END = String.raw`\s*[.!?~]*$`;
 
@@ -148,7 +149,7 @@ export const withRecipient = (request: string, saved: readonly SavedAddress[]): 
   return recipient ? `${request}\n\nRecipient: ${recipient.typed} (${recipient.address})` : request;
 };
 
-/** Without the added line, also under a form: its address can be out of date when it is sent again. */
+/** To name a request on screen. What is sent again keeps a line that the user may have typed. */
 export const withoutRecipient = (request: string): string => request.replace(RECIPIENT_LINE, '');
 
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;

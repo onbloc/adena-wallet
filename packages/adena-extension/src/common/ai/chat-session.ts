@@ -10,7 +10,6 @@ import {
 } from '@adena-wallet/ai-sdk';
 
 import { AiLastChatStore } from './ai-last-chat';
-import { withoutRecipient } from './saved-addresses';
 
 export type ChatStatus = 'idle' | 'loading' | 'answering' | 'reconnecting';
 
@@ -52,10 +51,17 @@ const MAX_RUNNING_CHECKS = 200;
 const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
   [...messages].reverse().find(({ kind }) => kind !== 'card')?.kind === 'user';
 
+interface SendOptions {
+  typed?: boolean;
+  fromCard?: boolean;
+}
+
 /** A message whose response was lost, with the ids the chat had before it. */
 interface UncheckedMessage {
   threadId: string;
   text: string;
+  /** Before the wallet added the address of a saved name. */
+  request: string;
   known: ReadonlySet<string>;
   error: unknown;
 }
@@ -110,6 +116,8 @@ export class ChatSession {
   // Counts the times a chat was asked for, to tell whether one is wanted again.
   private opens = 0;
   private discarding = false;
+  // What the user typed, by the message it was sent as with the address of a saved name.
+  private readonly typedTexts = new Map<string, string>();
   private disposed = false;
   private storing: Promise<void> = Promise.resolve();
 
@@ -181,7 +189,7 @@ export class ChatSession {
         this.forget(threadId);
         // The chat is gone, so a message lost on the way to it can be sent to a new one.
         if (this.unchecked?.threadId === threadId) {
-          this.update({ unsentText: withoutRecipient(this.unchecked.text) });
+          this.update({ unsentText: this.unchecked.request });
           this.unchecked = null;
         }
       }
@@ -220,14 +228,18 @@ export class ChatSession {
 
   /**
    * Returns false when the message was not taken because an answer is still coming.
-   * Saved names are looked up only in what the user typed.
+   * Saved names are looked up only in what the user typed. A card keeps its own answer,
+   * so one that is refused is not offered in the input.
    */
-  public send = (text: string, { typed = false }: { typed?: boolean } = {}): boolean => {
+  public send = (text: string, { typed = false, fromCard = false }: SendOptions = {}): boolean => {
     const trimmed = text.trim();
     if (this.disposed || !trimmed || this.snapshot.status !== 'idle') return false;
-    this.sendMessage(trimmed, typed).catch(() => undefined);
+    this.sendMessage(trimmed, typed, fromCard).catch(() => undefined);
     return true;
   };
+
+  /** Without the line this session added; one that may have been typed stays. */
+  public typedText = (text: string): string => this.typedTexts.get(text) ?? text;
 
   /** The user sends this proposal from here, so the chat goes on once its result is known. */
   public expectResult = (proposalId: string): void => {
@@ -336,7 +348,7 @@ export class ChatSession {
     await this.storing;
   };
 
-  private sendMessage = async (request: string, typed: boolean): Promise<void> => {
+  private sendMessage = async (request: string, typed: boolean, fromCard: boolean): Promise<void> => {
     const { ai, identity, locale, timezone } = this.options;
     // An unchecked message is left to the service, whose messages hold it if it arrived.
     const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
@@ -366,6 +378,8 @@ export class ChatSession {
       }
       if (text !== request) this.update({ messages: withText(text) });
     }
+    if (text === request) this.typedTexts.delete(text);
+    else this.typedTexts.set(text, request);
     try {
       await this.follow(
         ai.chat.send(
@@ -379,13 +393,14 @@ export class ChatSession {
     catch (error) {
       if (!this.owns(controller)) return;
       if (error instanceof AiServiceError && error.runMayExist) {
-        await this.checkSent(text, previous, error, controller);
+        await this.checkSent({ text, request }, previous, error, controller);
         return;
       }
+      // The service deletes chats after a while, and the cards in them cannot be used then.
+      const deleted = threadId !== null && error instanceof AiServiceError && error.kind === 'not_found';
       // A confirmed run has the message: offering the text again would send it twice.
-      if (!this.runId) this.update({ messages: previous, unsentText: withoutRecipient(text) });
-      // The service deletes chats after a while.
-      if (threadId && error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
+      if (!this.runId) this.update({ messages: previous, unsentText: fromCard && !deleted ? null : request });
+      if (deleted) this.forget(threadId);
       this.fail(error);
     }
     finally {
@@ -446,13 +461,13 @@ export class ChatSession {
    * does not show that it was refused, so the text is not offered for a resend.
    */
   private checkSent = async (
-    text: string,
+    { text, request }: Pick<UncheckedMessage, 'text' | 'request'>,
     previous: readonly ChatMessage[],
     error: unknown,
     controller: AbortController,
   ): Promise<void> => {
     const { threadId } = this.snapshot;
-    const sent = { text, known: new Set(previous.map(({ id }) => id)) };
+    const sent = { text, request, known: new Set(previous.map(({ id }) => id)) };
     const local = this.snapshot.messages.filter(({ id }) => id === LOCAL_MESSAGE_ID);
     try {
       if (!threadId) throw error;
@@ -471,7 +486,7 @@ export class ChatSession {
       if (threadId && reason instanceof AiServiceError && reason.kind === 'not_found') {
         // The chat is gone together with whatever answered it.
         this.forget(threadId);
-        this.update({ messages: [...previous], unsentText: withoutRecipient(text) });
+        this.update({ messages: [...previous], unsentText: request });
         this.fail(reason);
         return;
       }

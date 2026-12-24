@@ -156,17 +156,31 @@ export const readTransactionResult = (
   };
 };
 
-const readRpc = async <Result>(rpcUrl: string, path: string): Promise<Result> => {
+const readNode = async <Result>(rpcUrl: string, path: string): Promise<Result> => {
   const response = await fetch(`${rpcUrl.replace(/\/$/, '')}${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   const body = await response.json() as { result?: Result };
   if (!body.result) throw new Error('The node does not know the transaction yet');
   return body.result;
 };
 
-const fetchBlockTime = async (rpcUrl: string, height: number): Promise<string | null> => {
+/** From the first node that has it. */
+const readRpc = async <Result>(rpcUrls: readonly string[], path: string): Promise<Result> => {
+  let failure: unknown;
+  for (const rpcUrl of rpcUrls) {
+    try {
+      return await readNode<Result>(rpcUrl, path);
+    }
+    catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
+};
+
+const fetchBlockTime = async (rpcUrls: readonly string[], height: number): Promise<string | null> => {
   try {
     const { block_metas } = await readRpc<{ block_metas?: { header?: { time?: string } }[] }>(
-      rpcUrl, `/blockchain?minHeight=${height}&maxHeight=${height}`,
+      rpcUrls, `/blockchain?minHeight=${height}&maxHeight=${height}`,
     );
     const time = block_metas?.[0]?.header?.time;
     return time && !Number.isNaN(Date.parse(time)) ? time : null;
@@ -177,10 +191,10 @@ const fetchBlockTime = async (rpcUrl: string, height: number): Promise<string | 
 };
 
 export const fetchTransactionResult = async (
-  rpcUrl: string,
+  rpcUrls: readonly string[],
   options: { hash: string; owner: string; tokenPackages: readonly Grc20TokenPackage[] },
 ): Promise<AiTransactionResult> => {
-  const transaction = await readRpc<RpcTransaction>(rpcUrl, `/tx?hash=${makeRpcHashParam(options.hash)}`);
+  const transaction = await readRpc<RpcTransaction>(rpcUrls, `/tx?hash=${makeRpcHashParam(options.hash)}`);
   const result = readTransactionResult(transaction, options);
-  return { ...result, time: await fetchBlockTime(rpcUrl, result.height) };
+  return { ...result, time: await fetchBlockTime(rpcUrls, result.height) };
 };

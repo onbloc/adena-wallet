@@ -117,7 +117,7 @@ describe('fetchTransactionResult', () => {
     const time = '2026-12-24T06:12:10.481896153Z';
     const fetch = vi.fn(async (url: string) => json({ result: url.includes('/tx?') ? answer() : { block_metas: [{ header: { time } }] } }));
     vi.stubGlobal('fetch', fetch);
-    expect(await fetchTransactionResult('https://rpc/', options)).toMatchObject({ height: 2083041, time });
+    expect(await fetchTransactionResult(['https://rpc/'], options)).toMatchObject({ height: 2083041, time });
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       `https://rpc/tx?hash=0x${HASH}`, 'https://rpc/blockchain?minHeight=2083041&maxHeight=2083041',
     ]);
@@ -125,11 +125,20 @@ describe('fetchTransactionResult', () => {
 
   it('keeps the result when the block cannot be read', async () => {
     vi.stubGlobal('fetch', async (url: string) => json(url.includes('/tx?') ? { result: answer() } : { error: {} }));
-    expect(await fetchTransactionResult('https://rpc', options)).toMatchObject({ height: 2083041, time: null });
+    expect(await fetchTransactionResult(['https://rpc'], options)).toMatchObject({ height: 2083041, time: null });
+  });
+
+  it('reads from the next node when one fails', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('https://down')) throw new TypeError('Failed to fetch');
+      return json(url.includes('/tx?') ? { result: answer() } : { result: { block_metas: [{ header: { time: '2026-12-24T06:12:10Z' } }] } });
+    });
+    expect(await fetchTransactionResult(['https://down', 'https://rpc'], options))
+      .toMatchObject({ height: 2083041, time: '2026-12-24T06:12:10Z' });
   });
 
   it('throws while the node does not know the transaction', async () => {
     vi.stubGlobal('fetch', async () => json({ error: { data: 'could not find tx result' } }));
-    await expect(fetchTransactionResult('https://rpc', options)).rejects.toThrow();
+    await expect(fetchTransactionResult(['https://rpc'], options)).rejects.toThrow();
   });
 });

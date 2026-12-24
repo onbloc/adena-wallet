@@ -11,7 +11,8 @@ describe('findRecipient', () => {
     'jin 한테 10 GNS 전송해', 'jin한테 10 GNS 전송해', 'JIN에게 10 GNOT 보내줘', '10 GNS를 jin님께 보내줘', '지금 jin한테 1 GNOT 보내',
     '10 GNOT jin한테 보내줘', 'jin의 주소로 10 GNOT 보내줘', 'Send 10 GNS to jin', 'I want to send 10 GNS to Jin, please.',
     'send 1 GNOT to jin\'s address', 'send jin 10 GNOT', 'Please pay jin 1,000.5 GNOT now', 'Can you send all my GNOT to jin?',
-    'jin한테 GNOT 전부 보내줘', 'jin에게 GNS 10개 보내 줄 수 있어?', 'jin 계좌로 10 GNOT 송금 부탁해', 'jin한테 보내줘', 'ｊｉｎ한테 1 GNOT 보내줘',
+    'jin한테 GNOT 전부 보내줘', 'jin에게 GNS 10개 보내 줄 수 있어?', 'jin 계좌로 10 GNOT 송금 부탁해',
+    'send 10 FOO to jin', 'jin한테 10 foo 보내줘', 'jin에게 FOO 10개 보내줘', 'jin한테 보내줘', 'ｊｉｎ한테 1 GNOT 보내줘',
   ])('uses the only entry with that name: %s', (text) => {
     expect(findRecipient(text, [jin, entry('bob', address('p'))])?.address).toBe(JIN);
   });
@@ -21,6 +22,7 @@ describe('findRecipient', () => {
     '친구jin한테 1 GNOT 보내줘', 'jin한테서 10 GNS 받았어', 'Who is jin?', 'send 1 GNOT to jin and zed', '5 GNOT to zed, 10 GNOT to jin',
     'Send 10 GNS to jin.lee', 'Send 10 GNS to jin.gno', 'Send 10 GNS to jin 2', 'Send 10 GNS to jin 2 (cold)', 'kim.jin한테 10 GNS 보내줘',
     'kim jin한테 보내줘', 'mr jin에게 전송해', '10 kim jin한테 보내줘', 'pay jin lee', 'send jin lee please', 'tip jin kim now', 'send jin 2 lee',
+    'send nothing to jin', 'send back to jin', 'send lunch to jin', 'jin한테 sms 보내줘', 'jin한테 email 전부 보내줘',
     'J. jin한테 10 GNS 보내줘', 'jin한테 말고 zed 주소로 10 GNS 보내줘', 'jin한테 빌린 10 GNS를 zed 지갑으로 보내줘',
     'Send 10 GNS to jin. Actually, make that zed', 'jin에게 10 GNS 보내지 마', 'jin한테 10 GNS 보냈어?', 'Do not send 10 GNS to jin',
     'Swap 10 GNOT to jin', 'jin에게 받은 10 GNS 스왑해줘', 'What did I send to jin?', 'jin한테 10 GNS 보내줘\n아니 취소',

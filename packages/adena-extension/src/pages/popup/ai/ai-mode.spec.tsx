@@ -575,6 +575,24 @@ describe('AI mode', () => {
       await waitFor(() => expect(sent.bodies[1]).toBe(REQUEST));
     });
 
+    it('typed with its address is kept as it is, also after a failure', async () => {
+      const typed = `Send 10 GNS to jin\n\nRecipient: jin (${OTHER})`;
+      mocks.addressBook = [{ name: 'jin', address: JIN }];
+      const sent = chat();
+      const accept = replies['POST /threads/t1/runs/stream'];
+      replies['POST /threads/t1/runs/stream'] = json({}, 422);
+      await ask(typed);
+      await screen.findByRole('alert');
+      expect(screen.getByRole('textbox')).toHaveValue(typed);
+
+      replies['POST /threads/t1/runs/stream'] = accept;
+      await ask(typed);
+      await waitFor(() => expect(sent.bodies).toEqual([typed]));
+      await screen.findByRole('button', { name: 'Send' });
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowUp' });
+      expect(screen.getByRole('textbox')).toHaveValue(typed);
+    });
+
     it('that is only similar sends no address', async () => {
       mocks.addressBook = [{ name: 'jim', address: JIN }];
       const sent = chat();
@@ -684,6 +702,30 @@ describe('AI mode', () => {
       fireEvent.change(input, { target: { value: 'gno.land/r/demo/other' } });
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
       await waitFor(() => expect(sent.join()).toContain('Use gno.land/r/demo/other'));
+    });
+
+    it.each([
+      ['a realm', realms, 'Your own answer: Realm', 'gno.land/r/demo/other'],
+      ['a form', {
+        kind: 'input_request',
+        question: 'Which token?',
+        request: 'Show the price',
+        fields: [{ type: 'text', label: 'Token', unit: null, options: [] }],
+      }, 'Token', 'FOO'],
+    ])('gives a refused answer back to %s, beside what is typed in the chat', async (_, card, label, value) => {
+      await openWith(card);
+      let refuse = (): void => undefined;
+      const waiting = new Promise<void>(resolve => (refuse = resolve));
+      replies['POST /threads/t1/runs/stream'] = async init => waiting.then(() => json({}, 422)(init));
+      const composer = screen.getByPlaceholderText('Ask a follow-up');
+      fireEvent.change(composer, { target: { value: 'another question' } });
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(screen.queryByLabelText(label)).toBeNull());
+      await act(async () => refuse());
+      await screen.findByRole('alert');
+      expect(screen.getByLabelText(label)).toHaveValue(value);
+      expect(composer).toHaveValue('another question');
     });
 
     describe('a form', () => {

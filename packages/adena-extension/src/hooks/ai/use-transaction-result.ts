@@ -14,17 +14,19 @@ export interface TransactionResultState {
   retry: () => void;
 }
 
-/** What the node of the wallet says about a finished transaction. */
+/** What the nodes of the wallet say about a finished transaction. */
 export const useTransactionResult = (
   { chainId, owner, hash, state }: Pick<AiActivity, 'chainId' | 'owner' | 'hash' | 'state'>,
 ): TransactionResultState => {
   const { currentNetwork } = useNetwork();
+  const { rpcUrl, fallbackRPCUrl } = currentNetwork;
+  const rpcUrls = fallbackRPCUrl ? [rpcUrl, fallbackRPCUrl] : [rpcUrl];
   const enabled = !!hash && currentNetwork.chainId === chainId;
   const { data, isFetching, refetch } = useQuery({
-    queryKey: ['ai', 'transaction-result', currentNetwork.rpcUrl, chainId, owner, hash, state],
+    queryKey: ['ai', 'transaction-result', rpcUrls, chainId, owner, hash, state],
     queryFn: async () => {
       const { tokenPackages } = getGrc20RegConfig(chainId);
-      const result = await fetchTransactionResult(currentNetwork.rpcUrl, { hash: hash ?? '', owner, tokenPackages });
+      const result = await fetchTransactionResult(rpcUrls, { hash: hash ?? '', owner, tokenPackages });
       if (result.success !== (state === 'confirmed')) throw new Error('The node and the record do not agree');
       return result;
     },

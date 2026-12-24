@@ -108,8 +108,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     setEdits(count => count + 1);
   };
 
-  const onAsk = (message: string, typed = false): void => {
-    if (!session.send(message, { typed })) offer(message);
+  const onAsk = (message: string, options?: { typed?: boolean; fromCard?: boolean }): void => {
+    if (!session.send(message, options)) offer(message);
   };
 
   // The only place an action runs, and only for the user's click.
@@ -154,19 +154,24 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     }
   };
 
-  const requests = messages.flatMap(message => (message.kind === 'user' ? [withoutRecipient(message.text)] : []));
+  const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
   const renderProposal = (turn: ChatMessage[]) => (
     proposed: TransactionRequest,
     proposedDisplay: ProposalDisplay,
   ): ReactElement => {
     const { request, display } = renewals[proposed.proposalId] ?? { request: proposed, display: proposedDisplay };
     const question = turn.find(message => message.kind === 'user');
-    const questionText = question?.kind === 'user' ? withoutRecipient(question.text) : '';
+    const questionText = question?.kind === 'user' ? session.typedText(question.text) : '';
     // Calls hold arguments the AI worked out, which may be out of date: ask in the user's words.
     const askAgain = (): void => {
       if (singleSend(request)) onAsk(repeatRequestText(request));
-      // A later question can lean on earlier ones, so the user completes it.
-      else if (questionText && question === messages.find(message => message.kind === 'user')) onAsk(questionText, true);
+      // A later question can lean on earlier ones, and an address in it can be out of date: the user completes it.
+      else if (
+        questionText && question === messages.find(message => message.kind === 'user')
+        && withoutRecipient(questionText) === questionText
+      ) {
+        onAsk(questionText, { typed: true });
+      }
       else offer(questionText);
     };
     return (
@@ -193,7 +198,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       chainId={identity.chainId}
       latest={latest}
       canAsk={status === 'idle' && login === 'ready' && !isOutOfRuns(limits)}
-      onAsk={(message): void => onAsk(message)}
+      onAsk={(message): void => onAsk(message, { fromCard: true })}
       onOpenLink={openExternalLink}
     />
   );
@@ -267,7 +272,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     setText('');
   };
 
-  const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : requests[0] ?? 'New chat';
+  const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : withoutRecipient(requests[0] ?? 'New chat');
   const lastMessage = messages[messages.length - 1];
   const reconnecting = status === 'reconnecting';
   // An unchecked message can carry the 404 of its run while the chat is still there.
@@ -299,7 +304,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
                   answering={answering}
                   canStop={canStop}
                   focusKey={edits}
-                  lastRequest={requests[requests.length - 1]}
+                  lastRequest={requests.length > 0 ? session.typedText(requests[requests.length - 1]) : undefined}
                   onChange={onChange}
                   onRecall={(request): void => {
                     recalledRef.current = request;

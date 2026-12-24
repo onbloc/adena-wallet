@@ -12,31 +12,39 @@ import { CardOption, CardOptionText, CardPath, CardSection } from './card-parts'
 const REALM_PATH = /^[a-z0-9.-]+\/[rp]\/\S+$/i;
 
 /** Choosing a realm only asks a new question with its full path. */
-export const AiRealmsCard = ({ card, latest, canAsk, onAsk }: AiCardProps<RealmsCard>): ReactElement => (
-  <CardSection aria-label='Realms'>
-    {card.items.map(({ path, app }) => (
-      <CardOption key={path} onClick={(): void => onAsk(`Use ${path}`)}>
-        <CardOptionText>
-          <CardPath>{path}</CardPath>
-          {app && <small>{app}</small>}
-        </CardOptionText>
-        <AiIcon name='right' size={14} />
-      </CardOption>
-    ))}
-    {card.notFound.map((path, index) => (
-      <AiCard key={index}>
-        <CardOptionText>
-          <AiLabel>Not found on this network</AiLabel>
-          <CardPath>{path}</CardPath>
-        </CardOptionText>
-      </AiCard>
-    ))}
-    {latest && <OtherRealm canAsk={canAsk} onAsk={onAsk} />}
-  </CardSection>
-);
-
-const OtherRealm = ({ canAsk, onAsk }: { canAsk: boolean; onAsk: (message: string) => void }): ReactElement => {
+export const AiRealmsCard = ({ card, latest, canAsk, onAsk }: AiCardProps<RealmsCard>): ReactElement => {
+  // Kept here while the answer is on its way: the input returns when it is refused.
   const [answer, setAnswer] = useState('');
+  return (
+    <CardSection aria-label='Realms'>
+      {card.items.map(({ path, app }) => (
+        <CardOption key={path} onClick={(): void => onAsk(`Use ${path}`)}>
+          <CardOptionText>
+            <CardPath>{path}</CardPath>
+            {app && <small>{app}</small>}
+          </CardOptionText>
+          <AiIcon name='right' size={14} />
+        </CardOption>
+      ))}
+      {card.notFound.map((path, index) => (
+        <AiCard key={index}>
+          <CardOptionText>
+            <AiLabel>Not found on this network</AiLabel>
+            <CardPath>{path}</CardPath>
+          </CardOptionText>
+        </AiCard>
+      ))}
+      {latest && <OtherRealm answer={answer} canAsk={canAsk} onChange={setAnswer} onAsk={onAsk} />}
+    </CardSection>
+  );
+};
+
+const OtherRealm = ({ answer, canAsk, onChange, onAsk }: {
+  answer: string;
+  canAsk: boolean;
+  onChange: (answer: string) => void;
+  onAsk: (message: string) => void;
+}): ReactElement => {
   const text = answer.trim();
   const error = secretError(text);
   const onSubmit = (event: FormEvent): void => {
@@ -45,7 +53,7 @@ const OtherRealm = ({ canAsk, onAsk }: { canAsk: boolean; onAsk: (message: strin
   };
   return (
     <Form onSubmit={onSubmit}>
-      <OwnAnswer label='Realm' value={answer} invalid={error !== null} onChange={setAnswer} />
+      <OwnAnswer label='Realm' value={answer} invalid={error !== null} onChange={onChange} />
       {error && <Problem role='alert'>{error}</Problem>}
       {text && <SendButton $primary disabled={!canAsk || error !== null}>Continue</SendButton>}
     </Form>
