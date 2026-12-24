@@ -57,6 +57,10 @@ describe('AiSchedules', () => {
     kind: 'messages',
     messages: [{ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: to, amount } }],
   });
+  const call = (func: string, args: string[]): ScheduleDraft['action'] => ({
+    kind: 'messages',
+    messages: [{ type: '/vm.m_call', value: { caller: OWNER, pkg_path: 'gno.land/r/demo/x', func, args, send: '', max_deposit: '' } }],
+  });
   /** Every minute, `runs` times. */
   const draft = ({ runs = 3, ...change }: Partial<ScheduleDraft> & { runs?: number } = {}): ScheduleDraft => ({
     id: 'd1',
@@ -112,7 +116,7 @@ describe('AiSchedules', () => {
   };
   const start = async (schedules: AiSchedules, change?: Parameters<typeof draft>[0]): Promise<AiSchedule> => {
     const schedule = await prepare(schedules, change);
-    expect(await schedules.approve(schedule.id, schedule.sessionAddress, CREATE_HASH)).toBe(true);
+    expect(await schedules.approve(schedule.id, schedule.sessionAddress, CREATE_HASH, [])).toBe(true);
     sessions.set(schedule.sessionAddress, 0);
     return schedule;
   };
@@ -173,7 +177,7 @@ describe('AiSchedules', () => {
     expect(chain.sign).not.toHaveBeenCalled();
 
     sessions.clear();
-    await schedules.approve(schedule.id, schedule.sessionAddress, CREATE_HASH);
+    await schedules.approve(schedule.id, schedule.sessionAddress, CREATE_HASH, []);
     await schedules.tick();
     expect(chain.sign).not.toHaveBeenCalled();
   });
@@ -196,6 +200,10 @@ describe('AiSchedules', () => {
     ['too much in total', { action: send('34000000ugnot') }],
     ['another coin', { action: send('1foo') }],
     ['a negative amount', { action: send('-1ugnot') }],
+    ['a token approval', { action: call('Approve', [TO, '1']) }],
+    ['a transfer of the tokens of others', { action: call('TransferFrom', [OWNER, TO, '1']) }],
+    ['a token transfer without a plain amount', { action: call('Transfer', [TO, '-1']) }],
+    ['a token transfer of another form', { action: call('Transfer', ['A', TO, '1']) }],
     ['a bad address', { action: send('1ugnot', 'g1x') }],
     ['a swap that accepts any rate', { ...watch, action: { ...watch.action, slippageBps: 10_000 } as ScheduleDraft['action'] }],
     ['a condition of a later version', { trigger: { kind: 'later' } as unknown as ScheduleDraft['trigger'] }],
@@ -230,11 +238,63 @@ describe('AiSchedules', () => {
     const schedules = worker();
     const [first, second] = [await prepare(schedules, watch), await prepare(schedules, { ...watch, id: 'd2' })];
     now += 1;
-    expect(await schedules.approve(first.id, first.sessionAddress, CREATE_HASH)).toBe(true);
-    expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(first.id, first.sessionAddress, CREATE_HASH, [GNS])).toBe(true);
+    expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH, [GNS])).toBe(false);
     now += 1;
     const again = await prepare(schedules, { ...watch, id: 'd2' });
-    expect(await schedules.approve(again.id, again.sessionAddress, CREATE_HASH)).toBe(true);
+    expect(await schedules.approve(again.id, again.sessionAddress, CREATE_HASH, [GNS])).toBe(true);
+  });
+
+  it('approves nothing that would lower the allowance of a swap approved after it was prepared', async () => {
+    const schedules = worker();
+    // It takes back what an earlier swap of the token was allowed, in the same transaction.
+    const cleaning = await prepare(schedules, { id: 'd2' });
+    now += 1;
+    const swap = await prepare(schedules, watch);
+    expect(await schedules.approve(swap.id, swap.sessionAddress, CREATE_HASH, [GNS])).toBe(true);
+    expect(await schedules.approve(cleaning.id, cleaning.sessionAddress, CREATE_HASH, [GNS])).toBe(false);
+    expect(await schedules.approve(cleaning.id, cleaning.sessionAddress, CREATE_HASH, [WUGNOT])).toBe(true);
+  });
+
+  it.each([[2, 0], [0, 1]])('sends the last run only before its window ends (%i s of signing)', async (seconds, sent) => {
+    const schedules = worker();
+    await start(schedules, { ...watch, intervalSeconds: 60, checks: 3 });
+    check = { met: false };
+    await schedules.tick();
+    check = { met: true };
+    now = START + 179_000;
+    chain.sign.mockImplementation(async () => {
+      now += seconds * 1000;
+      return { hash: 'h1', tx: 'h1' };
+    });
+    await schedules.tick();
+    expect(chain.sign).toHaveBeenCalledOnce();
+    expect(sentHashes()).toHaveLength(sent);
+    now = START + 181_000;
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'done', completed: sent });
+    expect(chain.sign).toHaveBeenCalledOnce();
+  });
+
+  it('sends a run again only before its window ends, and still finds it afterwards', async () => {
+    const schedules = worker();
+    await start(schedules, { ...watch, intervalSeconds: 60, checks: 3 });
+    check = { met: false };
+    await schedules.tick();
+    check = { met: true };
+    chain.broadcast.mockReset().mockResolvedValue(undefined);
+    now = START + 170_000;
+    await schedules.tick();
+    now = START + 175_000;
+    await schedules.tick();
+    expect(sentHashes()).toEqual(['h1', 'h1']);
+    now = START + 180_000;
+    await schedules.tick();
+    expect(sentHashes()).toHaveLength(2);
+    land('h1');
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'done', completed: 1, lastHash: 'h1' });
+    expect(chain.sign).toHaveBeenCalledOnce();
   });
 
   it('starts one draft once, and three schedules at most', async () => {
@@ -247,17 +307,17 @@ describe('AiSchedules', () => {
     const waiting = await prepare(schedules, { id: 'late' });
     for (const id of ['d2', 'd3', 'd4']) await start(schedules, { id });
     expect(await schedules.prepare(draft({ id: 'd5' }), LIMITS)).toEqual({ ok: false, reason: 'too_many' });
-    expect(await schedules.approve(waiting.id, waiting.sessionAddress, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(waiting.id, waiting.sessionAddress, CREATE_HASH, [])).toBe(false);
   });
 
   it('approves only the key that the last window prepared', async () => {
     const schedules = worker();
     const first = await prepare(schedules);
     const second = await prepare(schedules);
-    expect(await schedules.approve(first.id, first.sessionAddress, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(first.id, first.sessionAddress, CREATE_HASH, [])).toBe(false);
     await schedules.discard(first.id, first.sessionAddress);
-    expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH)).toBe(true);
-    expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH, [])).toBe(true);
+    expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH, [])).toBe(false);
     await schedules.discard(second.id, second.sessionAddress);
     expect((await read()).state).toBe('starting');
   });
@@ -266,17 +326,17 @@ describe('AiSchedules', () => {
     const schedules = worker();
     const { id, sessionAddress } = await prepare(schedules);
     rpcUrl = 'https://other';
-    expect(await schedules.approve(id, sessionAddress, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [])).toBe(false);
   });
 
   it('does not approve after ten minutes or for a wallet that got locked', async () => {
     const schedules = worker();
     const { id, sessionAddress } = await prepare(schedules);
     locked = true;
-    expect(await schedules.approve(id, sessionAddress, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [])).toBe(false);
     locked = false;
     now += 10 * MINUTE;
-    expect(await schedules.approve(id, sessionAddress, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [])).toBe(false);
     await schedules.tick();
     expect(await readSchedules()).toEqual([]);
     expect(secrets()).toEqual([]);

@@ -3,7 +3,7 @@ import { SimulationRefusedError } from '@common/provider/gno/gno-provider';
 
 import type { AiSchedule } from './ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from './ai-schedule-store';
-import { AiScheduleWallet, approveSchedule, quoteRevoke, quoteSchedule } from './start-ai-schedule';
+import { AiScheduleWallet, approveSchedule, quoteRevoke, quoteSchedule, revokeSession } from './start-ai-schedule';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
 
 const mocks = vi.hoisted(() => ({ sign: vi.fn(), broadcast: vi.fn(), release: vi.fn() }));
@@ -197,6 +197,50 @@ describe('starting a schedule', () => {
       await expect(quoteRevoke(signing, over)).rejects.toMatchObject({ reason: 'fee' });
       expect(calls).toBe(1);
     }
+  });
+
+  it.each([['3000', 3], ['3001', 3]])('holds the tokens of all runs of a transfer (%s of 9000, %i times)', async (amount, maxRuns) => {
+    const value = { caller: OWNER, pkg_path: 'gno.land/r/a/t', func: 'Transfer', args: [ROUTER, amount], send: '', max_deposit: '' };
+    const made = quote({ ...draft, maxRuns, action: { kind: 'messages', messages: [{ type: '/vm.m_call', value }] } });
+    if (amount === '3000') {
+      await expect(made).resolves.toMatchObject({ allowances: [] });
+    }
+    else {
+      await expect(made).rejects.toMatchObject({ reason: 'token_balance' });
+      expect(posted).toEqual([]);
+    }
+  });
+
+  it('adds up the transfers of one run, and starts nothing when the balance is unknown', async () => {
+    const value = { caller: OWNER, pkg_path: 'gno.land/r/a/t', func: 'Transfer', args: [ROUTER, '1501'], send: '', max_deposit: '' };
+    const twice = { type: '/vm.m_call' as const, value };
+    const input: ScheduleDraft = { ...draft, action: { kind: 'messages', messages: [twice, twice] } };
+    await expect(quote(input)).rejects.toMatchObject({ reason: 'token_balance' });
+    balanceOf = 'unknown';
+    await expect(quote(input)).rejects.toThrow();
+    expect(posted).toEqual([]);
+  });
+
+  it('tells the background about every allowance it sets, also of a cleanup', async () => {
+    const over = { ...schedule, ...watch, id: 'over', state: 'done', sessionAddress: 'over', tokenCap: '5' } as unknown as AiSchedule;
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
+    present = ['over'];
+    await approveSchedule(signing, await quote(), new AbortController().signal);
+    expect(posted.find(({ type }) => type.endsWith('APPROVE'))).toMatchObject({ allowances: [GNS] });
+  });
+
+  it('does not lower the allowance of a swap approved after a cleanup was worked out', async () => {
+    const over = { ...schedule, ...watch, id: 'over', state: 'done', tokenCap: '5' } as unknown as AiSchedule;
+    const made = await quoteRevoke(signing, over);
+    const swap = { ...over, id: 'new', state: 'starting', approvedAt: Date.now() };
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over, swap]);
+    await expect(revokeSession(signing, made, new AbortController().signal)).rejects.toMatchObject({ reason: 'refused' });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledOnce();
+
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over, { ...swap, approvedAt: made.quotedAt - 1 }]);
+    await revokeSession(signing, made, new AbortController().signal);
+    expect(mocks.broadcast).toHaveBeenCalledOnce();
   });
 
   it('drops the key when it was made for another account', async () => {

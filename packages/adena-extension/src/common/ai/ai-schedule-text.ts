@@ -56,6 +56,8 @@ export const LIMIT_TEXT: Record<AiScheduleLimit, string> = {
   coins: 'A schedule can send no coins other than GNOT.',
   slippage: 'A scheduled swap can allow 10% slippage at most.',
   all: 'Swapping everything you hold can run only once.',
+  allowance: 'A schedule cannot let others spend your tokens.',
+  transfer: 'Adena cannot check how many tokens this schedule sends.',
   total: 'One schedule can cost 100 GNOT at most, network fees and storage deposits included.',
 };
 
@@ -89,13 +91,13 @@ export const scheduleErrorText = (error: unknown): string => {
     case 'balance':
       return 'Not enough GNOT for all runs and their costs.';
     case 'token_balance':
-      return 'This account does not hold enough of the token to swap.';
+      return 'This account does not hold enough of the token for every run.';
     case 'swap_quote':
       return 'GnoSwap gives no quote for this swap now. Ask the AI for a new one.';
     case 'swap_rate':
       return `The swap is more than ${MAX_RATE_LOSS_PERCENT}% below the market price now, or that price is unknown.`;
     case 'refused':
-      return 'Nothing was started. The approval expired, or the account, network, lock state or another schedule changed. Try again.';
+      return 'Nothing was sent. The approval expired, or the account, network, lock state or another schedule changed. Try again.';
     case 'limit':
       return error.limit ? LIMIT_TEXT[error.limit] : refusalText('limit');
     default:

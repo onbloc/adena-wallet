@@ -15,8 +15,10 @@ import {
   AiScheduleRunLimits,
   allowPaths,
   brokenLimit,
+  isAllowanceStale,
   isOver,
   isRunning,
+  sentTokens,
   totalUgnot,
 } from './ai-schedule';
 import {
@@ -32,7 +34,7 @@ import {
 import { readSchedules } from './ai-schedule-store';
 import { AiTransactionError } from './ai-transaction-messages';
 import { limitDeposit } from './schedule-run';
-import { approveMessage, marketFloor, quoteSwap, readBalance, SwapAction, swapMessage } from './schedule-swap';
+import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage } from './schedule-swap';
 import { AiSigningWallet, AiTransactionFee, signAiTransaction } from './sign-ai-transaction';
 
 export interface AiScheduleWallet extends AiSigningWallet {
@@ -51,6 +53,9 @@ export interface AiScheduleQuote {
   storageDeposit: number;
   /** Permissions of finished schedules that the transaction removes. */
   removed: number;
+  /** The tokens whose allowance the messages set, and when that was worked out. */
+  allowances: string[];
+  quotedAt: number;
   /** The token refuses to take back what GnoSwap may still spend. */
   keepsAllowance?: boolean;
   /** What a swap would give now. */
@@ -128,13 +133,15 @@ const reservedOf = (schedules: AiSchedule[], token: string): bigint =>
     return sum + (action.amount === 'all' ? BigInt(tokenCap ?? 0) : BigInt(action.amount) * BigInt(maxRuns - completed));
   }, BigInt(0));
 
+const tokensOf = (schedules: AiSchedule[]): string[] =>
+  [...new Set(schedules.flatMap(({ action }) => (action.kind === 'swap' ? [action.inputToken] : [])))];
+
 /** Takes back what a finished schedule was allowed, except for what others still need. */
 const cleanupMessages = (over: AiSchedule[], own: AiSchedule[], keptToken?: string): unknown[] => {
   if (over.length === 0) return [];
-  const tokens = new Set(over.flatMap(({ action }) => (action.kind === 'swap' ? [action.inputToken] : [])));
   return [
     ...over.map(revokeMessage),
-    ...[...tokens].filter(token => token !== keptToken)
+    ...tokensOf(over).filter(token => token !== keptToken)
       .map(token => limitDeposit(approveMessage(over[0].owner, token, reservedOf(own, token)), MIN_DEPOSIT)),
   ];
 };
@@ -176,6 +183,21 @@ const planSwap = async (
   };
 };
 
+/** Only one run is simulated, so the tokens for the later ones are checked here. */
+const planMessages = async (
+  gnoProvider: GnoProvider,
+  action: Extract<ScheduleDraft['action'], { kind: 'messages' }>,
+  maxRuns: number,
+  owner: string,
+): Promise<RunPlan> => {
+  for (const [realm, amount] of sentTokens(action) ?? []) {
+    if (await readTokenBalance(gnoProvider, realm, owner) < amount * BigInt(maxRuns)) {
+      throw new AiScheduleError('token_balance');
+    }
+  }
+  return { messages: action.messages };
+};
+
 const limitsOf = async (
   signing: AiScheduleWallet, chainId: string, draft: ScheduleDraft, plan: RunPlan,
 ): Promise<AiScheduleRunLimits> => {
@@ -213,7 +235,7 @@ export const quoteSchedule = async (
   const { action, maxRuns } = draft;
   const plan = action.kind === 'swap'
     ? await planSwap(gnoProvider, action, maxRuns, chainId, owner)
-    : { messages: action.messages };
+    : await planMessages(gnoProvider, action, maxRuns, owner);
   const limits = await limitsOf(signing, chainId, draft, plan);
   const limit = brokenLimit(draft, limits);
   if (limit) throw new AiScheduleError('limit', limit);
@@ -244,8 +266,9 @@ export const quoteSchedule = async (
     const plans = [leftovers, ...(leftovers.length > 0 ? [[]] : [])].map(over => ({
       messages: [...cleanupMessages(over, own, token), ...start],
       removed: over.length,
+      allowances: [...new Set([...tokensOf(over), ...(token ? [token] : [])])],
     }));
-    const [{ messages, removed, gasUsed, gasPrice, storageDeposit }, balance] = await Promise.all([
+    const [{ messages, removed, allowances, gasUsed, gasPrice, storageDeposit }, balance] = await Promise.all([
       simulateWithCleanup(signing, chainId, plans),
       gnoProvider.getBalance(owner, DENOM),
     ]);
@@ -253,7 +276,7 @@ export const quoteSchedule = async (
     if (BigInt(balance) < totalUgnot(schedule) + BigInt(fee.gasFee) + BigInt(storageDeposit)) {
       throw new AiScheduleError('balance');
     }
-    return { schedule, messages, fee, storageDeposit, removed, swap: plan.swap };
+    return { schedule, messages, fee, storageDeposit, removed, allowances, quotedAt: schedule.createdAt, swap: plan.swap };
   }
   catch (error) {
     await discardSchedule(schedule);
@@ -268,7 +291,7 @@ export const discardSchedule = async ({ id, sessionAddress }: AiSchedule): Promi
 /** Signs the one approval. Throws only when nothing was sent. */
 export const approveSchedule = async (
   signing: AiScheduleWallet,
-  { schedule, messages, fee }: AiScheduleQuote,
+  { schedule, messages, fee, allowances }: AiScheduleQuote,
   signal: AbortSignal,
 ): Promise<void> => {
   const { id, sessionAddress, chainId } = schedule;
@@ -276,7 +299,7 @@ export const approveSchedule = async (
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
     if (signal.aborted) throw new AiTransactionError('cancelled');
-    const reply = await post({ type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash });
+    const reply = await post({ type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
     if (signal.aborted) {
       await stopSchedule(schedule);
@@ -296,22 +319,35 @@ export const stopSchedule = async ({ id }: AiSchedule): Promise<void> => {
 };
 
 export const quoteRevoke = async (signing: AiScheduleWallet, schedule: AiSchedule): Promise<AiScheduleQuote> => {
+  const quotedAt = Date.now();
   const all = cleanupMessages([schedule], await readOwn(schedule));
   const { messages, gasUsed, gasPrice, storageDeposit } = await simulateWithCleanup(signing, schedule.chainId, [
     { messages: all }, ...(all.length > 1 ? [{ messages: all.slice(0, 1) }] : []),
   ]);
-  return { schedule, messages, fee: { ...feeOf(gasUsed * GAS_MARGIN, gasPrice), rpcUrl: schedule.rpcUrl }, storageDeposit, removed: 1, keepsAllowance: messages.length < all.length };
+  const keepsAllowance = messages.length < all.length;
+  return {
+    schedule,
+    messages,
+    fee: { ...feeOf(gasUsed * GAS_MARGIN, gasPrice), rpcUrl: schedule.rpcUrl },
+    storageDeposit,
+    removed: 1,
+    allowances: keepsAllowance ? [] : tokensOf([schedule]),
+    quotedAt,
+    keepsAllowance,
+  };
 };
 
 /** Takes the permission off the chain. The key is gone since the schedule ended. */
 export const revokeSession = async (
   signing: AiScheduleWallet,
-  { schedule, messages, fee }: AiScheduleQuote,
+  { schedule, messages, fee, allowances, quotedAt }: AiScheduleQuote,
   signal: AbortSignal,
 ): Promise<void> => {
   const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
+    // Read after signing: a swap approved from here on uses the same or a later account sequence.
+    if (isAllowanceStale(await readSchedules(), schedule, allowances, quotedAt)) throw new AiScheduleError('refused');
     if (signal.aborted) throw new AiTransactionError('cancelled');
     await signed.broadcast();
   }

@@ -12,7 +12,7 @@ export const AI_SCHEDULE_TICK = 'ADENA_AI_SCHEDULE_TICK';
 
 export type AiScheduleMessage
   = | { type: typeof AI_SCHEDULE_PREPARE; draft: ScheduleDraft; limits: AiScheduleRunLimits }
-    | { type: typeof AI_SCHEDULE_APPROVE; id: string; sessionAddress: string; hash: string }
+    | { type: typeof AI_SCHEDULE_APPROVE; id: string; sessionAddress: string; hash: string; allowances: string[] }
     | { type: typeof AI_SCHEDULE_DISCARD; id: string; sessionAddress: string }
     | { type: typeof AI_SCHEDULE_STOP; id: string }
     | { type: typeof AI_SCHEDULE_TICK };

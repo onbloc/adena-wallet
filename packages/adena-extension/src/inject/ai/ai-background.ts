@@ -261,7 +261,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
             .then(sendResponse);
           return;
         case AI_SCHEDULE_APPROVE:
-          schedules.approve(message.id, message.sessionAddress, message.hash)
+          schedules.approve(message.id, message.sessionAddress, message.hash, message.allowances)
             .catch(() => false)
             .then(accepted => sendResponse({ accepted }));
           return;

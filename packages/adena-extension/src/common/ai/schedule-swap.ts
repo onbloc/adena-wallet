@@ -28,8 +28,11 @@ const readInteger = async (reader: Reader, path: string, name: string, args: str
   return BigInt(result.value);
 };
 
+export const readTokenBalance = (reader: Reader, path: string, owner: string): Promise<bigint> =>
+  readInteger(reader, path, 'BalanceOf', [owner]);
+
 export const readBalance = (reader: Reader, key: string, owner: string): Promise<bigint> =>
-  readInteger(reader, tokenPath(key), 'BalanceOf', [owner]);
+  readTokenBalance(reader, tokenPath(key), owner);
 
 export const readAllowance = (reader: Reader, key: string, owner: string): Promise<bigint> =>
   readInteger(reader, tokenPath(key), 'Allowance', [owner, ROUTER_ADDRESS]);

@@ -7,9 +7,11 @@ import {
   AiScheduleTerms,
   AiScheduleWait,
   brokenLimit,
+  isAllowanceStale,
   isOver,
   isRunning,
   MAX_RUNNING_SCHEDULES,
+  windowEnd,
 } from '@common/ai/ai-schedule';
 import type { AiSchedulePrepareReply } from '@common/ai/ai-schedule-messages';
 import {
@@ -70,12 +72,6 @@ const FRESH_MS = 60_000;
 const HASH = /^[0-9a-f]{64}$/i;
 
 type Change = Partial<AiSchedule>;
-
-/** The approval sets one allowance for all of them, worked out when the draft was prepared. */
-const sharesAllowance = (first: AiSchedule, second: AiSchedule): boolean =>
-  first.action.kind === 'swap' && second.action.kind === 'swap'
-  && first.action.inputToken === second.action.inputToken
-  && first.owner === second.owner && first.chainId === second.chainId;
 
 /** The only writer of schedules apart from a password change, and the only signer for them. */
 export class AiSchedules {
@@ -156,9 +152,12 @@ export class AiSchedules {
     return refusal ? { ok: false, reason: refusal } : { ok: true, schedule };
   };
 
-  /** The gate right before the session is created: broadcast only when it returned true. */
-  public approve = async (id: string, sessionAddress: string, hash: string): Promise<boolean> => {
-    if (!HASH.test(hash)) return false;
+  /**
+   * The gate right before the session is created: broadcast only when it returned true.
+   * `allowances` are the tokens whose allowance the same transaction sets, cleanups included.
+   */
+  public approve = async (id: string, sessionAddress: string, hash: string, allowances: string[]): Promise<boolean> => {
+    if (!HASH.test(hash) || !Array.isArray(allowances)) return false;
     return this.change(id, async (schedule, all) => {
       const allowed = await this.options.isAllowed(schedule.owner);
       const selection = await this.options.getSelection();
@@ -171,8 +170,7 @@ export class AiSchedules {
         && selection.accountId === schedule.accountId
         && selection.chainId === schedule.chainId
         && selection.rpcUrl === schedule.rpcUrl
-        && !all.some(other => isRunning(other) && sharesAllowance(other, schedule)
-          && (other.approvedAt ?? 0) >= schedule.createdAt)
+        && !isAllowanceStale(all, schedule, allowances, schedule.createdAt)
         ? { state: 'starting', createHash: hash, approvedAt: this.now() }
         : null;
     });
@@ -303,7 +301,8 @@ export class AiSchedules {
       await this.change(schedule.id, async (current) => {
         if (!same(current)) return null;
         // It may have been stopped or locked while the chain was asked.
-        again = !landed && isFresh && current.state === 'active' && await this.mayRun(current);
+        again = !landed && isFresh && current.state === 'active' && await this.mayRun(current)
+          && this.now() < windowEnd(current);
         return { pending: { ...pending, attempts: pending.attempts + 1 } };
       });
       if (again) await chain.broadcast(schedule, pending.tx).catch(() => undefined);
@@ -378,7 +377,7 @@ export class AiSchedules {
         current.state !== 'active' || current.nextSlot !== schedule.nextSlot
         || current.pending?.hash !== pending?.hash || !(await this.mayRun(current))
         // The computer may have slept while it signed.
-        || this.now() - began > FRESH_MS
+        || this.now() - began > FRESH_MS || this.now() >= windowEnd(current)
       ) {
         return null;
       }

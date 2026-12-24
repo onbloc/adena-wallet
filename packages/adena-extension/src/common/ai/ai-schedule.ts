@@ -125,6 +125,36 @@ export const sentUgnot = (action: ScheduleAction): bigint =>
 const callCount = (action: ScheduleAction): number =>
   action.kind === 'swap' ? 1 : action.messages.filter(({ type }) => type === '/vm.m_call').length;
 
+/** What these hand over is spent later by others, so no number of runs limits it. */
+const ALLOWANCES = ['Approve', 'IncreaseAllowance', 'SetApprovalForAll', 'TransferFrom'];
+
+/** The tokens one run sends by their realm, or null when a transfer is not a GRC20 `Transfer(to, amount)`. */
+export const sentTokens = (action: ScheduleAction): Map<string, bigint> | null => {
+  const sent = new Map<string, bigint>();
+  if (action.kind !== 'messages') return sent;
+  for (const { type, value } of action.messages) {
+    if (type !== '/vm.m_call' || value.func !== 'Transfer') continue;
+    const amount = value.args?.length === 2 ? value.args[1] : '';
+    if (!/^[1-9]\d{0,18}$/.test(amount)) return null;
+    sent.set(value.pkg_path, (sent.get(value.pkg_path) ?? BigInt(0)) + BigInt(amount));
+  }
+  return sent;
+};
+
+/** When its last check is over. Nothing may be sent for it from then on. */
+export const windowEnd = ({ startAt = 0, intervalSeconds, checks }: AiSchedule): number =>
+  startAt + intervalSeconds * checks * 1000;
+
+/** Whether an allowance worked out at `since` would take away what a schedule approved later needs. */
+export const isAllowanceStale = (
+  schedules: AiSchedule[],
+  { chainId, owner }: Pick<AiScheduleTerms, 'chainId' | 'owner'>,
+  tokens: string[],
+  since: number,
+): boolean =>
+  schedules.some(item => isRunning(item) && item.chainId === chainId && item.owner === owner
+    && item.action.kind === 'swap' && tokens.includes(item.action.inputToken) && (item.approvedAt ?? 0) >= since);
+
 export const totalUgnot = (
   { action, maxRuns, gasFee, maxDeposit }: Pick<AiScheduleTerms, 'action' | 'maxRuns' | 'gasFee' | 'maxDeposit'>,
 ): bigint => (sentUgnot(action) + BigInt(gasFee) + BigInt(maxDeposit) * BigInt(callCount(action))) * BigInt(maxRuns);
@@ -136,7 +166,7 @@ export const allowPaths = (action: ScheduleAction): string[] =>
     : [...new Set(action.messages.map(({ type, value }) =>
         type === '/bank.MsgSend' ? 'bank/send' : `vm/exec:${value.pkg_path}`))];
 
-export type AiScheduleLimit = 'interval' | 'count' | 'duration' | 'watch' | 'messages' | 'coins' | 'slippage' | 'total' | 'all';
+export type AiScheduleLimit = 'interval' | 'count' | 'duration' | 'watch' | 'messages' | 'coins' | 'slippage' | 'total' | 'all' | 'allowance' | 'transfer';
 
 /** The limit the terms break, or null. Checked by the card and again by the background. */
 export const brokenLimit = (
@@ -153,6 +183,10 @@ export const brokenLimit = (
     return 'watch';
   }
   if (action.kind === 'messages' && action.messages.length > MAX_MESSAGES) return 'messages';
+  if (action.kind === 'messages' && action.messages.some(({ type, value }) => type === '/vm.m_call' && ALLOWANCES.includes(value.func))) {
+    return 'allowance';
+  }
+  if (!sentTokens(action)) return 'transfer';
   // A second run would have no approved amount left.
   if (action.kind === 'swap' && action.amount === 'all' && maxRuns !== 1) return 'all';
   if (action.kind === 'swap' && action.slippageBps > MAX_SLIPPAGE_BPS) return 'slippage';
