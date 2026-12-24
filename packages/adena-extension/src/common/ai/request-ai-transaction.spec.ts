@@ -3,7 +3,7 @@ import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import { requestAiTransaction, SignedAiTransaction } from './request-ai-transaction';
 
 const HASH = 'ab'.repeat(32);
-const request = { proposalId: 'p1' } as TransactionRequest;
+const request = { proposalId: 'p1', expiresAt: 1_600_000 } as TransactionRequest;
 
 describe('requestAiTransaction', () => {
   let posted: Record<string, unknown>[];
@@ -20,7 +20,7 @@ describe('requestAiTransaction', () => {
   const answers = (): unknown[] => posted.filter(({ type }) => type === 'answer');
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: 1_000_000 });
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     posted = [];
     disconnect.mockReset();
@@ -104,6 +104,23 @@ describe('requestAiTransaction', () => {
     await expect(send(undefined, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
     expect(broadcast).not.toHaveBeenCalled();
     expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it.each([
+    ['sends just before the proposal expires', 1_599_999, 1],
+    ['sends nothing when it expires while the wallet is read', 1_600_000, 0],
+  ])('%s', async (_name, now, sent) => {
+    isStillSelected.mockImplementation(async () => {
+      vi.setSystemTime(now);
+      return true;
+    });
+    const result = send();
+    if (sent) await result;
+    else await expect(result).rejects.toMatchObject({ reason: 'expired' });
+    expect(broadcast).toHaveBeenCalledTimes(sent);
+    expect(answers()).toEqual([sent
+      ? { type: 'answer', outcome: 'success' }
+      : { type: 'answer', outcome: 'failure', notSent: true }]);
   });
 
   it('does not wait forever for a node and never says it was not sent', async () => {

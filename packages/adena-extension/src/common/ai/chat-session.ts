@@ -384,9 +384,10 @@ export class ChatSession {
       incomplete: false,
     });
     try {
-      // Another window can have gone on in this chat.
-      const active = await ai.chat.findActiveRun(identity, threadId, controller.signal);
+      // Another window can have gone on in this chat. The run is looked for last: a question
+      // sent while the messages are read is not in them, but its run is already there.
       const messages = await ai.threads.getMessages(identity, threadId, controller.signal);
+      const active = await ai.chat.findActiveRun(identity, threadId, controller.signal);
       if (!this.owns(controller)) return;
       this.update({ messages });
       if (active || this.discarding || questionCount(messages) !== questions) {

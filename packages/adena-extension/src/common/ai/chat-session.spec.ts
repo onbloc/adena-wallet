@@ -205,6 +205,18 @@ describe('ChatSession', () => {
       expect(session.getSnapshot()).toMatchObject({ messages: elsewhere, error: null });
     });
 
+    it('does not go on when another window asks while the chat is read', async () => {
+      const { ai, session, settled } = await start();
+      ai.threads.getMessages.mockImplementationOnce(async () => {
+        // Accepted, but not in the messages yet.
+        ai.chat.findActiveRun.mockResolvedValueOnce({ threadId: 't1', runId: 'r9' });
+        return [user, answer];
+      });
+      session.followUp('p1');
+      await settled();
+      expect(ai.chat.followUp).not.toHaveBeenCalled();
+    });
+
     it('keeps a result that comes while its chat is read again', async () => {
       const { ai, session } = await start();
       const reading = session.open('t1', true);

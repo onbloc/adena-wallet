@@ -65,7 +65,8 @@ export type AiTransactionRefusal
   = InvalidRequestReason | 'disabled' | 'wallet_locked' | 'unsupported_account' | 'approval_pending' | 'refused' | 'failed';
 
 /** Why a page stopped after the background agreed. Nothing was sent. */
-export type AiSigningFailure = 'cancelled' | 'device_rejected' | 'device_mismatch' | 'device_unreadable';
+export type AiSigningFailure
+  = 'cancelled' | 'device_rejected' | 'device_mismatch' | 'device_unreadable' | 'device_failed';
 
 export type AiTransactionReply
   = | { ok: true; status: 'started'; requestKey: string }
