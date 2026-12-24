@@ -204,7 +204,8 @@ export const TopMenu = ({ disabled }: { disabled?: boolean }): JSX.Element => {
     if (anchor) {
       const rect = anchor.getBoundingClientRect();
       const iconCenterX = rect.left + rect.width / 2;
-      const caretRight = window.innerWidth - SESSION_POPOVER_RIGHT_MARGIN - iconCenterX;
+      const pageRight = anchor.closest('header')?.getBoundingClientRect().right ?? window.innerWidth;
+      const caretRight = pageRight - SESSION_POPOVER_RIGHT_MARGIN - iconCenterX;
       setSessionPosition({ caretRight, y: rect.bottom + 16 });
     }
     sessionPopover.setOpen(true);

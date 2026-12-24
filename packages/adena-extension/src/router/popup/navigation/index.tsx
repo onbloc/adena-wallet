@@ -11,7 +11,6 @@ import { useMatch, useNavigate } from 'react-router';
 import styled from 'styled-components';
 
 const Wrapper = styled.nav`
-  width: 100%;
   height: 60px;
   ${mixins.flex({ direction: 'row', justify: 'space-between' })};
   background-color: ${getTheme('neutral', '_8')};
@@ -20,6 +19,8 @@ const Wrapper = styled.nav`
   gap: 40px;
   position: fixed;
   bottom: 0px;
+  left: var(--adena-page-inset, 0px);
+  right: var(--adena-page-inset, 0px);
   /* Skeleton pulse pseudo-elements set z-index: 8 inside their own stacking
      context, which would otherwise bleed through this fixed footer when the
      wallet-main list scrolls underneath. Keep this above 8. */

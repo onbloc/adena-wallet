@@ -36,8 +36,8 @@ const ButtonWrap = styled.div<{ fill: string }>`
   ${mixins.flex({ direction: 'row' })};
   position: fixed;
   bottom: 0px;
-  left: 0px;
-  width: 100%;
+  left: var(--adena-page-inset, 0px);
+  right: var(--adena-page-inset, 0px);
   height: 96px;
   padding: 0px 20px;
   z-index: 1;

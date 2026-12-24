@@ -35,7 +35,7 @@ export const SideMenuContent = styled.div<{ open: boolean }>`
   background-color: ${getTheme('neutral', '_8')};
   position: fixed;
   top: 0px;
-  left: ${({ open }): '0px' | '-100%' => (open ? '0px' : '-100%')};
+  left: ${({ open }): string => (open ? 'var(--adena-page-inset, 0px)' : '-100%')};
   width: 270px;
   height: 100%;
   z-index: 99;
