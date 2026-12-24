@@ -29,11 +29,12 @@ export interface InputRequestCard {
 const TYPES: readonly InputField['type'][] = ['choice', 'amount', 'address', 'text'];
 const MAX_FIELDS = 6;
 const MAX_OPTIONS = 6;
-// Marks that reorder text could show another address than the one that is sent.
-const REORDERING = /[\u202a-\u202e\u2066-\u2069]/;
+// What the user cannot see, or sees in another order, must not be sent in their name.
+// Line breaks, tabs and the emoji form of a character (U+FE0F) are harmless.
+const HIDDEN = /(?![\n\r\t]|\ufe0f)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
 const isText = (value: unknown, maxLength: number): value is string =>
-  isLabel(value, maxLength) && !REORDERING.test(value);
+  isLabel(value, maxLength) && !HIDDEN.test(value);
 
 const parseOption = (input: unknown): InputOption | null => {
   const { label, value, description } = asRecord(input) ?? {};
