@@ -50,17 +50,6 @@ const UGNOT_AMOUNT_PATTERN = /^([0-9]+)ugnot$/;
 
 export const AGENT_REQUEST_PROTOCOL = 'agent:';
 
-// Requests of Adena's own AI mode. Web pages always carry their own protocol.
-export const AI_REQUEST_PROTOCOL = 'adena-ai:';
-
-// Approvals no web page's request may close or replace, answered only from the
-// window they opened in.
-const PROTECTED_PROTOCOLS: readonly string[] = [AGENT_REQUEST_PROTOCOL, AI_REQUEST_PROTOCOL];
-export const isProtectedProtocol = (protocol: string | undefined): boolean =>
-  protocol !== undefined && PROTECTED_PROTOCOLS.includes(protocol);
-export const PROTECTED_URL_MARKS: readonly string[]
-  = PROTECTED_PROTOCOLS.map(protocol => `&protocol=${protocol}&`);
-
 export type AgentHostMethod
   = | 'ping'
     | 'get_status'

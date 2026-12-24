@@ -1,6 +1,6 @@
 import { GlobalPopupStyle } from '@styles/global-style';
 import theme from '@styles/theme';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 import { NetworkFeeSettingType } from '@types';
 import { Provider as JotaiProvider } from 'jotai';
 import React from 'react';
@@ -106,32 +106,5 @@ const show = (props: Partial<ApproveTransactionProps> = {}): void => {
 describe('ApproveTransaction Component', () => {
   it('ApproveTransaction render', () => {
     show();
-  });
-
-  it('explains a blocked AI proposal whose transaction was never read', () => {
-    const onClickCancel = vi.fn();
-    const onClickConfirm = vi.fn();
-    show({
-      loading: false,
-      contracts: [],
-      transactionData: undefined,
-      networkFee: null,
-      aiProposalBannerMessage: 'The network was changed.',
-      onClickCancel,
-      onClickConfirm,
-    });
-    expect(screen.getByText('The network was changed.')).toBeInTheDocument();
-    expect(screen.queryByText('Insufficient Fees')).toBeNull();
-    fireEvent.click(screen.getByText('Approve'));
-    expect(onClickConfirm).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('Cancel'));
-    expect(onClickCancel).toHaveBeenCalled();
-  });
-
-  it('cannot approve a blocked AI proposal that was read before', () => {
-    const onClickConfirm = vi.fn();
-    show({ loading: false, aiProposalBannerMessage: 'This proposal has expired.', onClickConfirm });
-    fireEvent.click(screen.getByText('Approve'));
-    expect(onClickConfirm).not.toHaveBeenCalled();
   });
 });

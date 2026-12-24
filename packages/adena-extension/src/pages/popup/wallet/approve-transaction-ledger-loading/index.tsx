@@ -3,7 +3,6 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
-import { AI_NOT_SENT_MESSAGE, readAiApproval, submitAiTransaction } from '@common/ai/ai-approval';
 import {
   beginAnsweringApproval,
   closeApprovalSurface,
@@ -39,7 +38,6 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
     const value = requestData?.data?.signerAccountId;
     return typeof value === 'string' && value.length > 0 ? value : null;
   }, [requestData?.data?.signerAccountId]);
-  const aiApproval = useMemo(() => readAiApproval(requestData), [requestData]);
   const shouldBroadcastCommit = requestData?.data?.commit === true;
   // Like the non-Ledger approval: show the result first, answer the dApp when
   // the user leaves it, unless the dApp asked to skip the result.
@@ -121,16 +119,6 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
           broadcastingRef.current = true;
           setBroadcasting(true);
           const hash = transactionService.createHash(signed);
-          if (aiApproval && !(await submitAiTransaction(requestData?.key, hash))) {
-            respondWithResult(
-              InjectionMessageInstance.failure(
-                WalletResponseRejectType.TRANSACTION_REJECTED,
-                { error: AI_NOT_SENT_MESSAGE, notSent: true },
-                requestData?.key,
-              ),
-            );
-            return true;
-          }
           const response = await transactionService
             .sendTransactionByLedger(ledgerConnector, signingAccount, signed, shouldBroadcastCommit)
             .catch((error: TM2Error | Error) => {

@@ -1,8 +1,8 @@
 import type { TransactionMessage } from '@adena-wallet/ai-sdk';
 
 /**
- * - reviewing: an approval is open.
- * - rejected: ended before anything was sent; the proposal can be opened again.
+ * - reviewing: a chat signs it right now.
+ * - rejected: ended before anything was sent; the proposal can be signed again.
  * - submitted: about to be broadcast or waiting for its block.
  * - unknown: sent, but its result was not found.
  */
@@ -60,12 +60,6 @@ export const readAiActivities = async <Activity extends AiActivity>(): Promise<A
   const value = (await chrome.storage.local.get(AI_ACTIVITY_STORAGE_KEY))[AI_ACTIVITY_STORAGE_KEY];
   return Array.isArray(value) ? value as Activity[] : [];
 };
-
-/** Popup windows of AI approvals that have not ended. Unlike worker memory, this survives a restart. */
-export const readAiApprovalWindows = async (): Promise<number[]> =>
-  (await readAiActivities<AiActivity & { windowId?: number }>())
-    .filter(({ state }) => state === 'reviewing' || state === 'submitted')
-    .flatMap(({ windowId }) => windowId ?? []);
 
 /** Records the background keeps on this device. Only the background writes them. */
 export const deviceActivitySource: AiActivitySource = {

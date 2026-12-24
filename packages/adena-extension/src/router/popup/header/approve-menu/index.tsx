@@ -1,6 +1,5 @@
 import IconCopy from '@assets/icon-copy';
 import IconCopyCheck from '@assets/icon-copy-check';
-import { AI_REQUESTER_NAME } from '@common/ai/ai-approval';
 import {
   decodeParameter,
   formatNickname,
@@ -14,7 +13,6 @@ import { useAccountName } from '@hooks/use-account-name';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
-import { AI_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
@@ -222,9 +220,6 @@ const ApproveMenu = (): JSX.Element => {
   }, [scheduleClose]);
 
   const displayHostname = useMemo(() => {
-    if (requestData?.protocol === AI_REQUEST_PROTOCOL) {
-      return AI_REQUESTER_NAME;
-    }
     const h = requestData?.hostname ?? '';
     if (h.startsWith('moz-extension')) {
       return 'moz-extension';
@@ -233,7 +228,7 @@ const ApproveMenu = (): JSX.Element => {
       return 'chrome-extension';
     }
     return h;
-  }, [requestData?.hostname, requestData?.protocol]);
+  }, [requestData?.hostname]);
 
   return (
     <Wrapper>
