@@ -464,7 +464,7 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'token_price', 'exchanges', 'realms'] },
+      context: { cards: ['insufficient_balance', 'token_price', 'exchanges', 'realms', 'input_request'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());
@@ -493,6 +493,75 @@ describe('AI mode', () => {
       };
       fireEvent.click(screen.getByText(REALM));
       await waitFor(() => expect(JSON.stringify(body)).toContain(`Use ${REALM}`));
+    });
+
+    describe('a form', () => {
+      const amount = { type: 'amount', label: 'Amount', unit: 'GNOT', options: [] };
+      const option = (label: string, value = label): object => ({ label, value, description: null });
+      const choice = { type: 'choice', label: 'Next', unit: null, options: [option('Balance', 'Show my balance'), option('Price')] };
+      const openForm = async (fields: object[], request: string | null): Promise<string[]> => {
+        const sent: string[] = [];
+        enable();
+        const form = { chain_id: 'onyx-1', kind: 'input_request', question: 'How much?', request, fields };
+        const tool = { type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact: form };
+        replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, { ...answer, content: 'How much?' }] } });
+        replies['POST /threads/t1/runs/stream'] = (init) => {
+          sent.push((JSON.parse(String(init.body)) as { input: { messages: { content: string }[] } }).input.messages[0].content);
+          return stream(STARTED, new Promise(() => undefined))(init);
+        };
+        renderApp('/ai/chat/t1');
+        await screen.findByText('How much?');
+        return sent;
+      };
+
+      it('sends the amount with the pending request', async () => {
+        const sent = await openForm([amount], `Send GNOT to ${OTHER}`);
+        expect(screen.getByText(`Send GNOT to ${OTHER}`)).toBeInTheDocument();
+        const input = screen.getByLabelText(/^Amount/);
+        const button = screen.getByRole('button', { name: 'Continue' });
+        for (const [text, error] of [['1,5', /number above 0/], ['0.1234567', /up to 6 decimals/]] as const) {
+          fireEvent.change(input, { target: { value: text } });
+          fireEvent.blur(input);
+          expect(screen.getByText(error)).toBeInTheDocument();
+          expect(button).toBeDisabled();
+        }
+        fireEvent.change(input, { target: { value: '1.234' } });
+        fireEvent.click(button);
+        await waitFor(() => expect(sent).toEqual([`Send GNOT to ${OTHER}\n\nAmount: 1.2340 GNOT`]));
+        // Answered, so it cannot be sent again.
+        expect(screen.getByText('How much?')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+      });
+
+      it('refuses an address that is not valid', async () => {
+        await openForm([{ type: 'address', label: 'To', unit: null, options: [] }], 'Send 1 GNOT');
+        fireEvent.change(screen.getByLabelText(/^To/), { target: { value: 'g1typo' } });
+        fireEvent.blur(screen.getByLabelText(/^To/));
+        expect(screen.getByText('This is not a valid Gno.land address.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+      });
+
+      it('shows what an option sends and sends it at once', async () => {
+        const sent = await openForm([choice], null);
+        fireEvent.click(screen.getByText('Show my balance'));
+        await waitFor(() => expect(sent).toEqual(['Show my balance']));
+      });
+
+      it('takes another answer than the options', async () => {
+        const sent = await openForm([choice], null);
+        fireEvent.click(screen.getByText('Something else'));
+        fireEvent.change(screen.getByLabelText('Other: Next'), { target: { value: 'Swap 1 GNOT for GNS' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(sent).toEqual(['Swap 1 GNOT for GNS']));
+      });
+
+      it('sends nothing without requests left', async () => {
+        replies['GET /me/run-limits'] = limitsOf(0);
+        const sent = await openForm([choice], null);
+        await screen.findByText(/No free requests left/);
+        fireEvent.click(screen.getByText('Show my balance'));
+        expect(sent).toEqual([]);
+      });
     });
 
     it('says what is missing without a way to sign', async () => {
@@ -948,7 +1017,7 @@ describe('AI mode', () => {
           }
           if (message.type === 'answer') {
             mocks.steps.push(`answer ${message.outcome}${message.notSent ? ' not sent' : ''}`);
-            await (message.notSent ? record('rejected') : record(message.outcome === 'success' ? 'confirmed' : 'submitted', 'ab'));
+            await (message.notSent ? record('rejected') : record(message.outcome === 'success' ? 'confirmed' : 'submitted', 'ab'.repeat(32)));
           }
         },
       };
@@ -985,9 +1054,10 @@ describe('AI mode', () => {
         state,
         items: [{ kind: 'send', to: OTHER, amount: '1500000ugnot' }],
         expiresAt: 1,
-        createdAt: 1,
+        createdAt: Date.now(),
         updatedAt: 1,
         hash,
+        threadId: 't1',
       }],
     });
     const requests = (): unknown[] => posted.filter(({ type }) => type === 'request');
@@ -1078,6 +1148,30 @@ describe('AI mode', () => {
       expect(await screen.findByText('Done')).toBeInTheDocument();
       await waitFor(() => expect(calls).toContain('POST /threads/t1/runs/stream'));
       expect(screen.getByText('1.5 GNOT sent')).toBeInTheDocument();
+    });
+
+    it.each([true, false])('replies to the result when the service can: %s', async (canContinue) => {
+      await openChat();
+      await screen.findByText('Sent once');
+      replies[`PUT /session-reviews/t1/${PROPOSAL_ID}`] = json({ can_continue: canContinue });
+      const bodies: unknown[] = [];
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return stream(
+          STARTED,
+          sse('values', { messages: [human, proposal(), answer, { ...answer, id: 'a2', content: 'It arrived.' }] }, 2),
+          sse('end', { status: 'success' }, 3),
+        )(init);
+      };
+      fireEvent.click(reviewButton());
+      await approve();
+      await screen.findByText('1.5 GNOT sent');
+      await waitFor(() => expect(count(`PUT /session-reviews/t1/${PROPOSAL_ID}`)).toBeGreaterThan(0));
+      if (canContinue) await screen.findByText('It arrived.');
+      else await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      expect(bodies).toMatchObject(canContinue
+        ? [{ input: { messages: [] }, context: { finished_proposal: PROPOSAL_ID, locale: 'en' } }]
+        : []);
     });
 
     it('sends nothing without the yes of the background, and says so', async () => {

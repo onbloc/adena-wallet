@@ -234,7 +234,7 @@ const CardStory = ({ text, card, chainId = 'gnoland-1' }: { text: string; card: 
         key='1'
         messages={[{ ...question, text }, { kind: 'card', id: '2', card }, { kind: 'assistant', id: '3', text: 'Here is what I found.' }]}
         renderProposal={noProposal}
-        renderCard={(value): ReactElement => <AiAnswerCard card={value} chainId={chainId} onAsk={noop} onOpenLink={noop} />}
+        renderCard={(value): ReactElement => <AiAnswerCard card={value} chainId={chainId} latest canAsk onAsk={noop} onOpenLink={noop} />}
       />,
     ]}
   />

@@ -31,6 +31,7 @@ const setup = () => {
   const ai = {
     chat: {
       send: vi.fn(events()),
+      followUp: vi.fn(events()),
       resume: vi.fn(events()),
       cancel: vi.fn(async () => undefined),
       findActiveRun: vi.fn(async (): Promise<RunReference | null> => null),
@@ -85,6 +86,64 @@ describe('ChatSession', () => {
     await vi.waitFor(() => expect(session.getSnapshot().messages).toMatchObject([
       user, answer, { kind: 'user', text: 'more' }, text,
     ]));
+  });
+
+  describe('after a transaction', () => {
+    const reply: ChatMessage = { kind: 'assistant', id: 'a2', text: 'Sent' };
+    const start = async () => {
+      const context = setup();
+      await context.session.open('t1');
+      context.ai.chat.followUp.mockImplementation(events(
+        { ...run, runId: 'r2' } as ChatEvent, { type: 'messages', messages: [user, answer, reply] }, end(),
+      ));
+      context.session.expectResult('p1');
+      return context;
+    };
+
+    it('goes on from its result, once', async () => {
+      const { ai, session, settled } = await start();
+      session.followUp('p1');
+      session.followUp('p1');
+      expect(session.getSnapshot()).toMatchObject({ status: 'answering', messages: [user, answer] });
+      await settled();
+      expect(session.getSnapshot().messages).toEqual([user, answer, reply]);
+      session.followUp('p1');
+      expect(ai.chat.followUp).toHaveBeenCalledTimes(1);
+      expect(ai.chat.followUp).toHaveBeenCalledWith(
+        identity, expect.objectContaining({ threadId: 't1', proposalId: 'p1' }), expect.anything(),
+      );
+    });
+
+    it.each<[string, (context: Awaited<ReturnType<typeof start>>) => unknown]>([
+      ['was not sent from here', ({ session }) => session.dropResult('p1')],
+      ['belongs to a chat that was left', ({ session }) => session.startNew()],
+      ['came after a newer question', async ({ ai, session, settled }) => {
+        ai.chat.send.mockImplementation(events(
+          { type: 'messages', messages: [user, answer, { ...user, id: 'h2' }, reply] }, end(),
+        ));
+        session.send('hi');
+        await settled();
+      }],
+      ['comes during another answer', ({ ai, session }) => {
+        ai.chat.send.mockImplementation(events(new Promise(() => undefined)));
+        session.send('hi');
+      }],
+    ])('does not go on when the transaction %s', async (_name, prepare) => {
+      const context = await start();
+      await prepare(context);
+      context.session.followUp('p1');
+      expect(context.ai.chat.followUp).not.toHaveBeenCalled();
+    });
+
+    it.each([new AiServiceError('rate_limited', 'limit'), lost()])('leaves the chat as it was after %s', async (error) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { ai, session, settled } = await start();
+      ai.chat.followUp.mockImplementation(events(error));
+      session.followUp('p1');
+      await settled();
+      expect(session.getSnapshot()).toMatchObject({ messages: [user, answer], error: null, unsentText: null });
+      expect(ai.chat.followUp).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('takes one message at a time', async () => {

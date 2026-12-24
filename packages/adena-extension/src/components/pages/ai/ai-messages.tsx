@@ -6,6 +6,9 @@ import styled from 'styled-components';
 import { AiMarkdown } from './ai-markdown';
 import { AiNotice } from './ai-notice';
 
+const isQuestionOf = (previous: ChatMessage | undefined, text: string): boolean =>
+  previous?.kind === 'card' && previous.card.kind === 'input_request' && previous.card.question === text;
+
 /** One question and what answers it. */
 export const AiTurn = ({
   messages,
@@ -17,11 +20,13 @@ export const AiTurn = ({
   renderCard: (card: AnswerCard) => ReactNode;
 }): ReactElement => (
   <>
-    {messages.map((message) => {
+    {messages.map((message, index) => {
       switch (message.kind) {
         case 'user':
           return <AiUserBubble key={message.id}>{message.text}</AiUserBubble>;
         case 'assistant':
+          // The service repeats the question of a form as text, for clients without forms.
+          if (isQuestionOf(messages[index - 1], message.text)) return null;
           return <AiMarkdown key={message.id} text={message.text} />;
         case 'proposal':
           return message.proposal.status === 'valid'

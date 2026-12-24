@@ -252,7 +252,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       onChanged: () => {
         queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, key] });
       },
-      locale: navigator.language || undefined,
+      // AI mode is in English, and the answers follow the language of the question.
+      locale: 'en',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
     });
     return { key, identity, ai, session };
@@ -304,12 +305,19 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     const approvals = approvalsRef.current;
     if (!account || approvals.has(request.proposalId)) return;
     approvals.set(request.proposalId, options);
+    // Before it is sent: the record can change before the send returns.
+    account.session.expectResult(request.proposalId);
     try {
-      await account.ai.execute(
+      const { status } = await account.ai.execute(
         account.identity,
         { name: 'requestTransaction', version: 1, params: request },
         { threadId: options.threadId },
       );
+      if (status === 'already_started') account.session.dropResult(request.proposalId);
+    }
+    catch (error) {
+      account.session.dropResult(request.proposalId);
+      throw error;
     }
     finally {
       approvals.delete(request.proposalId);

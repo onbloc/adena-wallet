@@ -23,25 +23,31 @@ const toResult = ({ state, hash }: AiActivity): ProposalResult | null => {
  * sent in, so an outcome that changed meanwhile is sent again.
  */
 export const reportAiResults = async (
-  { ai, identity }: Pick<AiAccount, 'ai' | 'identity'>,
+  { ai, identity, session }: Pick<AiAccount, 'ai' | 'identity' | 'session'>,
   signal: AbortSignal,
 ): Promise<void> => {
   // Read here, not from a screen, which can still hold another account's records.
   for (const activity of await deviceActivitySource.list(identity)) {
     const { id, state, proposalId, threadId, reported, createdAt } = activity;
     const result = toResult(activity);
-    if (!threadId || !result || reported === state || Date.now() - createdAt > REPORT_PERIOD_MS) continue;
+    // Another window can have reported it first; saying it again tells whether the chat can go on.
+    const expected = state !== 'rejected' && session.expectsResult(proposalId);
+    if (!threadId || !result || (reported === state && !expected) || Date.now() - createdAt > REPORT_PERIOD_MS) continue;
     try {
-      await ai.reportProposalResult(identity, { threadId, proposalId }, result, signal);
+      const { canFollowUp } = await ai.reportProposalResult(identity, { threadId, proposalId }, result, signal);
+      if (expected && canFollowUp) session.followUp(proposalId);
+      else if (expected) session.dropResult(proposalId);
     }
     catch (error) {
       if (!(error instanceof AiServiceError)) throw error;
       const isFinal = error.status === 404 || error.status === 409;
       if (!isFinal && error.kind !== 'rejected') throw error;
       console.warn(error);
+      session.dropResult(proposalId);
       // Refused as it is, so the others go on and this one is tried again later.
       if (!isFinal) continue;
     }
+    if (reported === state) continue;
     const message: AiActivityReportedMessage = { type: AI_ACTIVITY_REPORTED, id, state };
     await chrome.runtime.sendMessage(message);
   }

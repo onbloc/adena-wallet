@@ -155,11 +155,19 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       />
     );
   };
-  const renderCard = (card: AnswerCard): ReactElement =>
-    <AiAnswerCard card={card} chainId={identity.chainId} onAsk={onAsk} onOpenLink={openExternalLink} />;
-  const turns = toChatTurns(messages).map((turn, index) => {
+  const renderCard = (latest: boolean) => (card: AnswerCard): ReactElement => (
+    <AiAnswerCard
+      card={card}
+      chainId={identity.chainId}
+      latest={latest}
+      canAsk={status === 'idle' && login === 'ready' && !isOutOfRuns(limits)}
+      onAsk={onAsk}
+      onOpenLink={openExternalLink}
+    />
+  );
+  const turns = toChatTurns(messages).map((turn, index, all) => {
     const part = (part: ChatMessage[]): ReactElement =>
-      <AiTurn messages={part} renderProposal={renderProposal(turn)} renderCard={renderCard} />;
+      <AiTurn messages={part} renderProposal={renderProposal(turn)} renderCard={renderCard(index === all.length - 1)} />;
     if (!showPrice || index > 0) return <React.Fragment key={index}>{part(turn)}</React.Fragment>;
     // The wallet shows the GNOT price itself here, beside what the service says differently.
     return (

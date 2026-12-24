@@ -59,6 +59,9 @@ interface UncheckedMessage {
   error: unknown;
 }
 
+const questionCount = (messages: readonly ChatMessage[]): number =>
+  messages.filter(({ kind }) => kind === 'user').length;
+
 const holds = (
   messages: readonly ChatMessage[],
   { text, known }: Pick<UncheckedMessage, 'text' | 'known'>,
@@ -97,6 +100,8 @@ export class ChatSession {
   private stopping: string | null = null;
   // Kept until the chat holds it: a lost request may still be on its way.
   private unchecked: UncheckedMessage | null = null;
+  // Transactions sent from here by their proposal, with the number of questions at that time.
+  private readonly expected = new Map<string, { threadId: string; questions: number }>();
   // Counts the times a chat was asked for, to tell whether one is wanted again.
   private opens = 0;
   private disposed = false;
@@ -210,6 +215,29 @@ export class ChatSession {
     return true;
   };
 
+  /** The user sends this proposal from here, so the chat goes on once its result is known. */
+  public expectResult = (proposalId: string): void => {
+    const { threadId, messages } = this.snapshot;
+    if (threadId) this.expected.set(proposalId, { threadId, questions: questionCount(messages) });
+  };
+
+  public dropResult = (proposalId: string): void => void this.expected.delete(proposalId);
+
+  public expectsResult = (proposalId: string): boolean => this.expected.has(proposalId);
+
+  /**
+   * Has the AI reply to a result the service has recorded, at most once. It costs
+   * a request, so not when the user has left the chat or gone on in it.
+   */
+  public followUp = (proposalId: string): void => {
+    const expected = this.expected.get(proposalId);
+    this.expected.delete(proposalId);
+    const { threadId, status, messages } = this.snapshot;
+    if (this.disposed || !expected || expected.threadId !== threadId || status !== 'idle' || this.unchecked) return;
+    if (questionCount(messages) !== expected.questions) return;
+    this.runFollowUp(threadId, proposalId).catch(console.warn);
+  };
+
   public stop = async (): Promise<void> => {
     const { threadId } = this.snapshot;
     const { runId, controller } = this;
@@ -296,6 +324,36 @@ export class ChatSession {
       // The service deletes chats after a while.
       if (threadId && error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
       this.fail(error);
+    }
+  };
+
+  /** Nothing the user wrote is lost when it fails, and the result is on screen, so no error is shown. */
+  private runFollowUp = async (threadId: string, proposalId: string): Promise<void> => {
+    const { ai, identity, locale, timezone } = this.options;
+    this.runId = null;
+    const controller = this.begin({
+      ...this.snapshot,
+      status: 'answering',
+      progress: [],
+      canStop: false,
+      error: null,
+      incomplete: false,
+    });
+    try {
+      await this.follow(
+        ai.chat.followUp(identity, { threadId, proposalId, locale, timezone }, controller.signal),
+        controller,
+      );
+    }
+    catch (error) {
+      if (!this.owns(controller)) return;
+      console.warn(error);
+      if (error instanceof AiServiceError && error.runMayExist) {
+        await this.recover(threadId, controller).catch(console.warn);
+        if (!this.owns(controller)) return;
+      }
+      this.update({ status: 'idle', canStop: false });
+      this.options.onChanged?.();
     }
   };
 
