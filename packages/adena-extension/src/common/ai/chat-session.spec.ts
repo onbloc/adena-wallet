@@ -42,6 +42,7 @@ const setup = () => {
       rename: vi.fn(),
       get: vi.fn(),
       setResult: vi.fn(),
+      setActed: vi.fn(),
       delete: vi.fn(),
     },
   };

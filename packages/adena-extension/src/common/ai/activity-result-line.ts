@@ -1,4 +1,4 @@
-import type { ThreadResult } from '@adena-wallet/ai-sdk';
+import type { ChatThread } from '@adena-wallet/ai-sdk';
 
 import type { AiActivity } from './ai-activity';
 import { ACTIVITY_STATE_TEXT } from './transaction-text';
@@ -36,9 +36,13 @@ const toLine = (activity: AiActivity): ActivityResultLine => activity.state === 
   : { text: ACTIVITY_STATE_TEXT[activity.state], executed: false };
 
 /** The line of the result kept on a thread, for a chat this device has no record of. */
-export const threadResultLine = (result: ThreadResult | undefined): ActivityResultLine | undefined => {
-  if (!result || result.state === 'other') return undefined;
-  if (result.state === 'viewed') return { text: 'Viewed · no action taken', executed: false };
+export const threadResultLine = (
+  { result, acted }: Pick<ChatThread, 'result' | 'acted'>,
+): ActivityResultLine | undefined => {
+  if (!result) return undefined;
+  if (result.state === 'viewed') {
+    return acted ? undefined : { text: 'Viewed · no action taken', executed: false };
+  }
   if (result.state === 'confirmed') return confirmedLine(result, result.at);
   return { text: ACTIVITY_STATE_TEXT[result.state], executed: false };
 };

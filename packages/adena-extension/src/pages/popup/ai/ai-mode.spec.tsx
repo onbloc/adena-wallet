@@ -3046,6 +3046,21 @@ describe('AI mode', () => {
       expect(row('t4')?.textContent).toBe('Chat t4');
     });
 
+    it('says nothing of a chat where something without a record was approved', async () => {
+      enable();
+      replies['POST /threads/search'] = json([
+        {
+          ...listed('t2'),
+          metadata: { title: 'Chat t2', wallet_result: { state: 'viewed' }, wallet_acted: true },
+        },
+        listed('t3', { state: 'viewed' }),
+      ]);
+      renderApp(RoutePath.AiHistory);
+      const row = (id: string): HTMLElement | null => screen.getByText(`Chat ${id}`).closest('button');
+      await waitFor(() => expect(row('t3')).toHaveTextContent('Viewed · no action taken'));
+      expect(row('t2')?.textContent).toBe('Chat t2');
+    });
+
     it('shows what another device sent after it was declined here', async () => {
       enable();
       const declinedAt = Date.now() - 60_000;

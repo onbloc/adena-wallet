@@ -74,8 +74,9 @@ export const syncThreadResults = async (
 };
 
 /**
- * Something was approved in the open chat that no transaction record describes, such
- * as a schedule, so the chat is no longer one where nothing was done.
+ * Something was approved in a chat that no transaction record describes, such as a
+ * schedule, so the chat is no longer one where nothing was done. A thread without a
+ * result is left alone: it is one of an older wallet.
  */
 export const markThreadActed = async (
   { ai, identity }: Pick<AiAccount, 'ai' | 'identity'>,
@@ -85,8 +86,7 @@ export const markThreadActed = async (
   if (!threadId) return;
   try {
     const { result } = await ai.threads.get(identity, threadId);
-    if (result?.state !== 'viewed') return;
-    await ai.threads.setResult(identity, threadId, { state: 'other', at: Date.now() });
+    if (result) await ai.threads.setActed(identity, threadId);
   }
   catch (error) {
     console.warn(error);

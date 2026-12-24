@@ -58,13 +58,14 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
   const results = useMemo(() => activityResultLines(activities ?? []), [activities]);
   const records = useMemo(() => latestActivities(activities ?? []), [activities]);
   // This device's record first. The thread's result waits until the records are read.
-  const lineOf = ({ id, result }: ChatThread): ActivityResultLine | undefined => {
+  const lineOf = (thread: ChatThread): ActivityResultLine | undefined => {
+    const { id, result } = thread;
     const record = records.get(id);
     // What was declined here can have been sent from another device afterwards.
     const sentSince = record?.state === 'rejected' && result && 'proposalId' in result
       && result.at > record.updatedAt;
     return (sentSince ? undefined : results.get(id))
-      ?? (activities === undefined ? undefined : threadResultLine(result));
+      ?? (activities === undefined ? undefined : threadResultLine(thread));
   };
 
   const groups = useMemo(() => {

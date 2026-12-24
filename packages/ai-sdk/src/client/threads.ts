@@ -8,18 +8,18 @@ import { ChatMessage, readMessages } from './messages';
 
 /**
  * What came of a chat, which the host keeps on the thread for its other devices.
- * `viewed`: nothing was approved. `other`: something no line describes. Times are
- * Unix time in milliseconds.
+ * `viewed`: no transaction of it was sent. Times are Unix time in milliseconds.
  */
 export type ThreadResult
   = | { state: 'viewed' }
-    | { state: 'other'; at: number }
     | { state: 'submitted' | 'failed' | 'unknown'; at: number; proposalId: string }
     | { state: 'confirmed'; at: number; proposalId: string; action: 'send' | 'swap' }
     | { state: 'confirmed'; at: number; proposalId: string; action: 'call'; func: string };
 
 /** The key of the thread's metadata that holds it. */
 export const THREAD_RESULT_KEY = 'wallet_result';
+// Its own key, so marking an approval can never replace a result written meanwhile.
+const THREAD_ACTED_KEY = 'wallet_acted';
 
 const FUNCTION_NAME = /^[A-Za-z_]\w{0,63}$/;
 // The last time a Date holds; a later one cannot be formatted.
@@ -30,7 +30,6 @@ const toThreadResult = (input: unknown): ThreadResult | null => {
   const { state, at, proposalId, action, func } = asRecord(input) ?? {};
   if (state === 'viewed') return { state };
   if (!isPositiveInteger(at) || at > MAX_TIME) return null;
-  if (state === 'other') return { state, at };
   if (!isLabel(proposalId)) return null;
   if (state === 'submitted' || state === 'failed' || state === 'unknown') return { state, at, proposalId };
   if (state !== 'confirmed') return null;
@@ -49,6 +48,8 @@ export interface ChatThread {
   isRunning: boolean;
   /** Missing on a thread of an older host, which may have acted on it. */
   result?: ThreadResult;
+  /** Something was approved in it that no result describes. */
+  acted?: boolean;
 }
 
 export type RunLimits
@@ -67,6 +68,8 @@ export interface ThreadsClient {
   rename(identity: WalletIdentity, threadId: string, title: string, signal?: AbortSignal): Promise<void>;
   /** Keeps the title, and moves the thread to the top of the list. */
   setResult(identity: WalletIdentity, threadId: string, result: ThreadResult, signal?: AbortSignal): Promise<void>;
+  /** Marks an approval in it, and moves the thread to the top of the list. */
+  setActed(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<void>;
   delete(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<void>;
 }
 
@@ -95,6 +98,7 @@ const toThread = (input: unknown): ChatThread => {
     updatedAt,
     isRunning: thread?.status === 'busy',
     ...(result && { result }),
+    ...(metadata?.[THREAD_ACTED_KEY] === true && { acted: true }),
   };
 };
 
@@ -146,6 +150,14 @@ export const createThreadsClient = (
       await call(identity, threadPath(threadId), {
         method: 'PATCH',
         body: { metadata: { [THREAD_RESULT_KEY]: result } },
+        signal,
+      });
+    },
+
+    setActed: async (identity, threadId, signal) => {
+      await call(identity, threadPath(threadId), {
+        method: 'PATCH',
+        body: { metadata: { [THREAD_ACTED_KEY]: true } },
         signal,
       });
     },

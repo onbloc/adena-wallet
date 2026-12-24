@@ -611,16 +611,18 @@ describe('AI service client over HTTP', () => {
       { ...sent, func: 'Deposit now' }, { ...sent, at: '5' }, { ...sent, at: 9e15 }, { ...sent, proposalId: '' },
     ];
     routes['GET /threads/thread-1'] = [sent, { ...sent, extra: 1 }, ...refused].map(result => json(thread(result)));
-    routes['PATCH /threads/thread-1'] = [json({})];
+    routes['PATCH /threads/thread-1'] = [json({}), json({})];
 
     expect((await ai.threads.get(identity, 'thread-1')).result).toStrictEqual(sent);
     expect((await ai.threads.get(identity, 'thread-1')).result).toStrictEqual(sent);
     for (const result of refused) {
       expect(await ai.threads.get(identity, 'thread-1'), JSON.stringify(result)).not.toHaveProperty('result');
     }
-    await ai.threads.setResult(identity, 'thread-1', { state: 'other', at: 5 });
+    await ai.threads.setActed(identity, 'thread-1');
+    expect(calls[calls.length - 1].body).toStrictEqual({ metadata: { wallet_acted: true } });
+    await ai.threads.setResult(identity, 'thread-1', { state: 'viewed' });
     expect(calls[calls.length - 1]).toMatchObject({
-      method: 'PATCH', body: { metadata: { wallet_result: { state: 'other', at: 5 } } },
+      method: 'PATCH', body: { metadata: { wallet_result: { state: 'viewed' } } },
     });
   });
 

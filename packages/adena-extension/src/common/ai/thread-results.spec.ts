@@ -29,7 +29,8 @@ describe('results kept on threads', () => {
   const setResult = vi.fn(async (_: WalletIdentity, __: string, result: ThreadResult) => {
     kept = result;
   });
-  const ai = { threads: { get, setResult } } as unknown as AdenaAi;
+  const setActed = vi.fn(async () => undefined);
+  const ai = { threads: { get, setResult, setActed } } as unknown as AdenaAi;
 
   const sync = (...records: AiActivity[]): Promise<void> => {
     areas.local.set('ADENA_AI_ACTIVITY', records);
@@ -42,6 +43,7 @@ describe('results kept on threads', () => {
     written = new Map();
     get.mockClear();
     setResult.mockClear();
+    setActed.mockClear();
   });
 
   afterEach(removeFakeChrome);
@@ -82,10 +84,8 @@ describe('results kept on threads', () => {
     expect(kept).toEqual({ state: 'confirmed', at, proposalId: 'p1', action: 'send' });
   });
 
-  it.each<ThreadResult>([
-    { state: 'other', at: 1 },
-    { state: 'confirmed', at: 1, proposalId: 'p0', action: 'send' },
-  ])('keeps an earlier $state result when a later transaction was not sent', async (earlier) => {
+  it('keeps an earlier result when a later transaction was not sent', async () => {
+    const earlier: ThreadResult = { state: 'confirmed', at: 1, proposalId: 'p0', action: 'send' };
     kept = earlier;
     const at = Date.now();
     await sync(record('p1', 'submitted', at));
@@ -121,13 +121,29 @@ describe('results kept on threads', () => {
 
   it.each<[string, ThreadResult | undefined, number]>([
     ['a chat where nothing was done', { state: 'viewed' }, 1],
-    ['a chat with a result', { state: 'other', at: 1 }, 0],
+    ['a chat with a result', { state: 'confirmed', at: 1, proposalId: 'p1', action: 'send' }, 1],
     ['an older chat', undefined, 0],
-  ])('marks an approval without a record on %s', async (_, result, writes) => {
+  ])('marks an approval without a record on %s, never over its result', async (_, result, marks) => {
     kept = result;
     await markThreadActed({ ai, identity }, 't1');
     expect(get).toHaveBeenCalledWith(identity, 't1');
-    expect(setResult).toHaveBeenCalledTimes(writes);
-    if (writes > 0) expect(kept).toMatchObject({ state: 'other' });
+    expect(setActed).toHaveBeenCalledTimes(marks);
+    expect(setResult).not.toHaveBeenCalled();
+  });
+
+  it('keeps a result written while an approval was being marked', async () => {
+    let release: () => void = () => undefined;
+    get.mockImplementationOnce(async () => {
+      const read = { result: kept };
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return read;
+    });
+    const marking = markThreadActed({ ai, identity }, 't1');
+    await sync(record('p1', 'confirmed'));
+    release();
+    await marking;
+    expect(kept).toMatchObject({ state: 'confirmed' });
   });
 });
