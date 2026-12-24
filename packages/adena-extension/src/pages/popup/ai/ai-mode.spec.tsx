@@ -1,6 +1,8 @@
 const mocks = vi.hoisted(() => ({
   account: null as unknown,
   chainId: 'onyx-1',
+  rpcUrl: 'https://rpc',
+  stored: {} as { accountId?: string; rpcUrl?: string },
   sign: vi.fn(),
   signWithLedger: vi.fn(),
   openLedger: vi.fn(),
@@ -26,7 +28,7 @@ vi.mock('@hooks/use-current-account', () => ({
 }));
 vi.mock('@hooks/use-network', () => ({
   useNetwork: (): unknown => ({
-    currentNetwork: { chainId: mocks.chainId, networkId: mocks.chainId, networkName: 'Onyx' },
+    currentNetwork: { chainId: mocks.chainId, rpcUrl: mocks.rpcUrl, networkId: mocks.chainId, networkName: 'Onyx' },
   }),
 }));
 vi.mock('@hooks/use-context', () => ({
@@ -35,6 +37,10 @@ vi.mock('@hooks/use-context', () => ({
     gnoProvider: { getBalance: async (): Promise<number> => mocks.balance },
   }),
   useAdenaContext: (): unknown => ({
+    accountService: { getCurrentAccountId: async () => mocks.stored.accountId ?? (mocks.account as { id: string }).id },
+    chainService: {
+      getCurrentNetwork: async () => ({ chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl }),
+    },
     transactionService: {
       signArbitraryDoc: mocks.sign,
       signArbitraryDocWithLedger: mocks.signWithLedger,
@@ -42,8 +48,11 @@ vi.mock('@hooks/use-context', () => ({
       createTransaction: mocks.createTransaction,
       createTransactionWithLedger: mocks.createWithLedger,
       createHash: (): string => 'ab'.repeat(32),
-      sendTransaction: mocks.broadcast,
-      sendTransactionByLedger: mocks.broadcast,
+      encodeTransaction: (): string => 'tx',
+      // Like the real service, each one keeps the node it was made for.
+      getGnoProvider: ((rpcUrl: string) => (): object => ({
+        sendTransactionCommit: (tx: string): unknown => mocks.broadcast(tx, rpcUrl),
+      }))(mocks.rpcUrl),
     },
     transactionHistoryService: { supported: true, supportedApi: mocks.historyApi, fetchAllTransactionHistory: mocks.history },
   }),
@@ -208,6 +217,8 @@ describe('AI mode', () => {
     calls = [];
     mocks.account = accountOf('HD_WALLET');
     mocks.chainId = 'onyx-1';
+    mocks.rpcUrl = 'https://rpc';
+    mocks.stored = {};
     mocks.portfolio.gnot = null;
     mocks.portfolio.tokenPrices = {};
     mocks.sign.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
@@ -1085,11 +1096,12 @@ describe('AI mode', () => {
         },
       };
     };
+    let update = (): void => undefined;
     const openChat = async (expiresAt?: number, display: object = {}): Promise<void> => {
       enable();
       Object.assign(chrome.runtime, { sendMessage, connect });
       replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(expiresAt, display), answer] } });
-      renderApp('/ai/chat/t1');
+      ({ update } = renderApp('/ai/chat/t1'));
       await screen.findByText('1.5 GNOT');
     };
     const reviewButton = (): HTMLElement => screen.getByRole('button', { name: 'Review and sign' });
@@ -1182,7 +1194,7 @@ describe('AI mode', () => {
       expect(mocks.steps).toEqual(['sign', 'submit', 'broadcast', 'answer success']);
       expect(requests()).toHaveLength(1);
       expect(requests()[0]).toMatchObject({
-        request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, threadId: 't1',
+        request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, rpcUrl: 'https://rpc', threadId: 't1',
       });
       expect(requests()[0]).not.toHaveProperty('request.threadId');
       // Signed are the messages of the proposal with the fee that was on screen.
@@ -1247,6 +1259,43 @@ describe('AI mode', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was sent.');
       expect(mocks.steps).toEqual(['sign', 'submit', 'answer failure not sent']);
       expect(reviewButton()).toBeEnabled();
+    });
+
+    it.each([
+      ['the account changes', () => (mocks.stored.accountId = 'other')],
+      ['the node changes', () => (mocks.stored.rpcUrl = 'https://other')],
+      ['the wallet is locked', () => areas.session.delete('ENCRYPTED_PASSWORD')],
+    ])('sends nothing when %s after the yes of the background', async (_name, change) => {
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        await record('submitted', 'ab');
+        change();
+        return { accepted: true };
+      });
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was sent.');
+      expect(mocks.steps).toEqual(['sign', 'answer failure not sent']);
+    });
+
+    it('sends through the approved node although the page moved to another one', async () => {
+      let sign = (): void => undefined;
+      mocks.createTransaction.mockImplementation(() =>
+        new Promise(resolve => (sign = (): void => resolve({ signed: {} }))));
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      await waitFor(() => expect(mocks.createTransaction).toHaveBeenCalled());
+      // Moved and back in storage, while this page still renders the other one.
+      mocks.stored.rpcUrl = 'https://rpc';
+      mocks.rpcUrl = 'https://other';
+      update();
+      await act(async () => sign());
+      await waitFor(() => expect(mocks.steps).toContain('answer success'));
+      expect(mocks.broadcast).toHaveBeenCalledExactlyOnceWith('tx', 'https://rpc');
     });
 
     it('does not sign what was already sent', async () => {

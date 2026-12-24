@@ -376,7 +376,7 @@ const sendRequest = proposal([
 
 const known = { address: FRIEND, sentCount: 6, complete: true, lookAlike: null };
 
-const reviewFee = { fee: { gasWanted: 1_000_000, gasFee: 12_000 }, loading: false, storageDeposit: 0, storageRefund: 0, error: null };
+const reviewFee = { fee: { gasWanted: 1_000_000, gasFee: 12_000, rpcUrl: 'https://rpc' }, loading: false, storageDeposit: 0, storageRefund: 0, error: null };
 
 const ProposalStory = (
   { recipients = [known], ...props }: Partial<React.ComponentProps<typeof AiProposalCard>>,

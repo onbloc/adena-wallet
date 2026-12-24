@@ -68,13 +68,20 @@ export class AiTransactions {
   }
 
   /** Records that a page is about to sign. One proposal is signed or sent at most once at a time. */
-  public request = async (input: unknown, signer: string, threadId?: unknown): Promise<AiTransactionReply> => {
+  public request = async (
+    input: unknown,
+    signer: string,
+    rpcUrl: string,
+    threadId?: unknown,
+  ): Promise<AiTransactionReply> => {
     try {
       const request = parseTransactionRequest(input);
       const context = await this.options.getContext();
       if (!context) throw new AiTransactionError('wallet_locked');
       assertTransactionRequestUsable(request, context, this.now());
       if (context.signer !== signer) throw new AiTransactionError('account_mismatch');
+      // The page would sign and send through another node than the one recorded here.
+      if (context.rpcUrl !== rpcUrl) throw new AiTransactionError('refused');
       await this.reconcile();
       return await this.start(request, context, threadId);
     }
@@ -132,7 +139,6 @@ export class AiTransactions {
   public markSubmitted = async (requestKey: string, hash: string): Promise<boolean> => {
     if (!/^[0-9a-f]{64}$/i.test(hash)) return false;
     return this.enqueue(async () => {
-      const selection = await this.options.getSelection();
       const records = await readAiActivities<TransactionRecord>();
       const record = records.find(item => item.requestKey === requestKey);
       const now = this.now();
@@ -140,17 +146,27 @@ export class AiTransactions {
         !record
         || record.state !== 'reviewing'
         || now >= record.expiresAt
-        || selection.locked
-        || selection.accountId !== record.accountId
-        || selection.chainId !== record.chainId
-        || selection.rpcUrl !== record.rpcUrl
+        || !(await this.isStillSelected(record))
       ) {
         return false;
       }
       await this.write(records.map(item =>
         item === record ? { ...item, state: 'submitted', hash, updatedAt: now } : item));
-      return true;
+      // The write takes time, so the wallet may have changed during it.
+      if (await this.isStillSelected(record).catch(() => false)) return true;
+      // Read again: a wallet reset may have removed the records meanwhile.
+      const current = await readAiActivities<TransactionRecord>();
+      await this.write(current.map(item => (item.requestKey === requestKey ? record : item)));
+      return false;
     });
+  };
+
+  private isStillSelected = async (record: TransactionRecord): Promise<boolean> => {
+    const { locked, accountId, chainId, rpcUrl } = await this.options.getSelection();
+    return !locked
+      && accountId === record.accountId
+      && chainId === record.chainId
+      && rpcUrl === record.rpcUrl;
   };
 
   /** What an answer means depends on how far the transaction got, not on its type. */

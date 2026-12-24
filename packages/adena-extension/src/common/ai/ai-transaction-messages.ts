@@ -16,6 +16,8 @@ export interface AiSendRequestMessage {
   type: 'request';
   request: unknown;
   signer: string;
+  /** The node the user approved the fee for. */
+  rpcUrl: string;
   /** The chat of the proposal. Kept outside `request`, which only holds the transaction. */
   threadId?: string;
 }
@@ -60,10 +62,10 @@ export type AiBackgroundMessage
     | AiActivityClearMessage;
 
 export type AiTransactionRefusal
-  = InvalidRequestReason | 'disabled' | 'wallet_locked' | 'unsupported_account' | 'approval_pending' | 'failed';
+  = InvalidRequestReason | 'disabled' | 'wallet_locked' | 'unsupported_account' | 'approval_pending' | 'refused' | 'failed';
 
 /** Why a page stopped after the background agreed. Nothing was sent. */
-export type AiSigningFailure = 'cancelled' | 'refused' | 'device_rejected' | 'device_mismatch' | 'device_unreadable';
+export type AiSigningFailure = 'cancelled' | 'device_rejected' | 'device_mismatch' | 'device_unreadable';
 
 export type AiTransactionReply
   = | { ok: true; status: 'started'; requestKey: string }

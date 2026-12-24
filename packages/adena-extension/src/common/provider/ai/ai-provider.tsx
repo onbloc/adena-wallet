@@ -37,6 +37,7 @@ import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
+import type { TransactionService } from '@services/index';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AdenaLedgerConnector, isLedgerAccount } from 'adena-module';
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -48,6 +49,11 @@ const AI_QUERY_KEY = 'ai';
 const TOKEN_MARGIN_MS = 60_000;
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
+
+interface AiApproval extends AiSendTransactionOptions {
+  accountId: string;
+  transactionService: TransactionService;
+}
 
 interface AiProviderProps {
   children: ReactNode;
@@ -72,7 +78,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   fetch,
 }) => {
   const queryClient = useQueryClient();
-  const { transactionService } = useAdenaContext();
+  const { accountService, chainService, transactionService } = useAdenaContext();
   const { wallet } = useWalletContext();
   const { currentAccount, currentAddress, currentFundingAddress } = useCurrentAccount();
   const { currentNetwork } = useNetwork();
@@ -145,9 +151,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   }, []);
 
   // Read when a login is signed, which can be long after the client was made.
-  const signerRef = useRef({ wallet, currentAccount, transactionService });
+  const signer = {
+    wallet, currentAccount, accountService, chainService, transactionService, rpcUrl: currentNetwork.rpcUrl,
+  };
+  const signerRef = useRef(signer);
   useEffect(() => {
-    signerRef.current = { wallet, currentAccount, transactionService };
+    signerRef.current = signer;
   });
   const deviceLoginRef = useRef(false);
 
@@ -182,17 +191,34 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   }, [queryClient]);
 
   // What the user approved, for the handler that runs once the request passed its checks.
-  const approvalsRef = useRef(new Map<string, AiSendTransactionOptions>());
+  const approvalsRef = useRef(new Map<string, AiApproval>());
   const requestTransaction = useCallback<NonNullable<WalletActionHandlers['requestTransaction']>>(
     async (request, { identity, threadId }) => {
       const approval = approvalsRef.current.get(request.proposalId);
       if (!approval) throw new AiTransactionError('cancelled');
-      const { fee, signal } = approval;
+      const { fee, signal, accountId } = approval;
+      const isStillSelected = async (): Promise<boolean> => {
+        const { accountService, chainService } = signerRef.current;
+        const [selectedId, network] = await Promise.all([
+          accountService.getCurrentAccountId(),
+          chainService.getCurrentNetwork(),
+        ]);
+        return selectedId === accountId
+          && network.chainId === request.chainId
+          && network.rpcUrl === fee.rpcUrl
+          && isWalletUnlocked();
+      };
       return requestAiTransaction(request, {
         signer: identity.signer,
+        rpcUrl: fee.rpcUrl,
         threadId,
         signal,
-        sign: () => signAiTransaction(signerRef.current, request, identity.signer, fee, signal),
+        isStillSelected,
+        sign: () => {
+          const { wallet, currentAccount } = signerRef.current;
+          const signing = { wallet, currentAccount, transactionService: approval.transactionService };
+          return signAiTransaction(signing, request, identity.signer, fee, signal);
+        },
       });
     },
     [],
@@ -304,7 +330,10 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   ): Promise<void> => {
     const approvals = approvalsRef.current;
     if (!account || approvals.has(request.proposalId)) return;
-    approvals.set(request.proposalId, options);
+    const { currentAccount, transactionService, rpcUrl } = signerRef.current;
+    if (!currentAccount || rpcUrl !== options.fee.rpcUrl) throw new AiTransactionError('refused');
+    // The service keeps its node, so a later network change cannot move the send to another one.
+    approvals.set(request.proposalId, { ...options, accountId: currentAccount.id, transactionService });
     // Before it is sent: the record can change before the send returns.
     account.session.expectResult(request.proposalId);
     try {

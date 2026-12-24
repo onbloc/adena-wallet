@@ -61,7 +61,7 @@ describe('AI transactions in the background', () => {
 
   const page = { id: 'adena', url: `${TEST_ORIGIN}/sidepanel.html#/x` };
   const webPage = { id: 'adena', url: 'https://evil.example/', tab: { windowId: 1 } };
-  const open = { type: 'request', request, signer: OWNER };
+  const open = { type: 'request', request, signer: OWNER, rpcUrl: 'https://rpc' };
 
   // A worker keeps nothing in memory from the one before it.
   const startWorker = async () => {

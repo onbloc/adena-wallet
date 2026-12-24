@@ -65,7 +65,7 @@ export const useAiTransactionFee = (request: TransactionRequest): AiTransactionF
 
   return {
     fee: !loading && !error && gasWanted > 0 && currentGasFeeRawAmount > 0
-      ? { gasWanted, gasFee: currentGasFeeRawAmount }
+      ? { gasWanted, gasFee: currentGasFeeRawAmount, rpcUrl: currentNetwork.rpcUrl }
       : null,
     loading,
     storageDeposit: currentStorageDeposits?.storageDeposit ?? 0,

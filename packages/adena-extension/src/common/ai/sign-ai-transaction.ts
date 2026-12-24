@@ -1,4 +1,5 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+import type { Tx } from '@gnolang/tm2-js-client';
 import type { TransactionService } from '@services/index';
 import { Account, AdenaLedgerConnector, Document, isLedgerAccount, LedgerAccount, LedgerError, Wallet } from 'adena-module';
 
@@ -18,7 +19,13 @@ export interface AiSigningWallet {
 export interface AiTransactionFee {
   gasWanted: number;
   gasFee: number;
+  /** The node it was estimated on. The transaction is sent to no other one. */
+  rpcUrl: string;
 }
+
+/** Needs no key or device, so nothing delays it after the last check. */
+const broadcastSigned = (transactionService: TransactionService, signed: Tx): Promise<unknown> =>
+  transactionService.getGnoProvider().sendTransactionCommit(transactionService.encodeTransaction(signed));
 
 const assertDeviceCanGoOn = (request: TransactionRequest, signal: AbortSignal): void => {
   if (signal.aborted) throw new AiTransactionError('cancelled');
@@ -45,7 +52,7 @@ const signWithLedger = async (
         const { signed } = await transactionService.createTransactionWithLedger(connector, account, document);
         return {
           hash: transactionService.createHash(signed),
-          broadcast: () => transactionService.sendTransactionByLedger(connector, account, signed, true),
+          broadcast: () => broadcastSigned(transactionService, signed),
           release,
         };
       }
@@ -84,6 +91,6 @@ export const signAiTransaction = async (
   const { signed } = await transactionService.createTransaction(signingWallet, account, document);
   return {
     hash: transactionService.createHash(signed),
-    broadcast: () => transactionService.sendTransaction(signingWallet, account, signed, true),
+    broadcast: () => broadcastSigned(transactionService, signed),
   };
 };
