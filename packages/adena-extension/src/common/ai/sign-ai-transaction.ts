@@ -8,6 +8,21 @@ import { AiTransactionError } from './ai-transaction-messages';
 import type { SignedAiTransaction } from './request-ai-transaction';
 
 const DEVICE_RETRY_MS = 1_000;
+// What the user can still change on the device. Anything else would fail again.
+const WAITING_KINDS: readonly LedgerError['kind'][] = ['DeviceLocked', 'AppNotOpen', 'Timeout', 'TransportFailed'];
+
+const deviceFailure = ({ kind }: LedgerError): AiTransactionError => {
+  switch (kind) {
+    case 'UserRejected':
+      return new AiTransactionError('device_rejected');
+    case 'AccountMismatch':
+      return new AiTransactionError('device_mismatch');
+    case 'DataRejected':
+      return new AiTransactionError('device_unreadable');
+    default:
+      return new AiTransactionError('device_failed');
+  }
+};
 
 export interface AiSigningWallet {
   wallet: Wallet | null;
@@ -32,7 +47,7 @@ const assertDeviceCanGoOn = (request: TransactionRequest, signal: AbortSignal): 
   if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');
 };
 
-/** Asks again until the device answers, the user cancels or the proposal expires. */
+/** Waits for a device that is not ready until the user cancels or the proposal expires. */
 const signWithLedger = async (
   { transactionService }: AiSigningWallet,
   account: LedgerAccount,
@@ -58,12 +73,9 @@ const signWithLedger = async (
       }
       catch (error) {
         await release();
-        if (error instanceof AiTransactionError) throw error;
-        if (error instanceof LedgerError && error.kind === 'UserRejected') throw new AiTransactionError('device_rejected');
-        if (error instanceof LedgerError && error.kind === 'AccountMismatch') throw new AiTransactionError('device_mismatch');
-        // The same bytes never succeed, so trying again would only wait.
-        if (error instanceof LedgerError && error.kind === 'DataRejected') throw new AiTransactionError('device_unreadable');
+        if (!(error instanceof LedgerError)) throw error;
         console.warn(error);
+        if (!WAITING_KINDS.includes(error.kind)) throw deviceFailure(error);
       }
     }
     await new Promise(resolve => setTimeout(resolve, DEVICE_RETRY_MS));
