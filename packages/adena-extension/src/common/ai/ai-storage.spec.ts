@@ -15,14 +15,20 @@ describe('AI beta storage', () => {
 
   afterEach(removeFakeChrome);
 
-  it('is off by default and restores the last mode', async () => {
-    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false, consents: [] });
-    await setAiLabsEnabled(true);
+  it('is on by default, in the wallet without a consent, and restores the last mode', async () => {
+    expect(await getAiSettings()).toEqual({ labsEnabled: true, aiMode: false, consents: [] });
     await setAiMode(true);
     expect(await getAiSettings()).toEqual({ labsEnabled: true, aiMode: true, consents: [] });
   });
 
+  it('stays off once it was turned off', async () => {
+    await setAiLabsEnabled(false);
+    await setAiMode(true);
+    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false, consents: [] });
+  });
+
   it('keeps consent per address until the beta is turned off', async () => {
+    await setAiLabsEnabled(false);
     await addAiConsent('g1a');
     expect((await getAiSettings()).consents).toEqual([]);
     await setAiLabsEnabled(true);
@@ -84,10 +90,10 @@ describe('AI beta storage', () => {
     expect(listener.mock.calls).toEqual([[false], [true]]);
   });
 
-  it('removes everything on a wallet reset and nothing else', async () => {
+  it.each([true, false])('removes everything on a wallet reset and nothing else, with the beta %s', async (enabled) => {
     areas.session.set('ENCRYPTED_PASSWORD', 'x');
     areas.local.set('NETWORKS', 'kept');
-    await setAiLabsEnabled(true);
+    await setAiLabsEnabled(enabled);
     await setAiMode(true);
     await addAiConsent('g1a');
     await aiTokenStore.set('a', token);
@@ -96,8 +102,8 @@ describe('AI beta storage', () => {
 
     await clearAiStorage();
 
-    expect(await getAiSettings()).toEqual({ labsEnabled: false, aiMode: false, consents: [] });
-    expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([]);
+    expect(await getAiSettings()).toEqual({ labsEnabled: true, aiMode: false, consents: [] });
+    expect(areas.local.has('ADENA_AI_CONSENTS')).toBe(false);
     expect(await aiTokenStore.get('a')).toBeNull();
     expect(await aiLastChatStore.getThread('a')).toBeNull();
     expect(await aiLastChatStore.getRun('a', 't')).toBeNull();

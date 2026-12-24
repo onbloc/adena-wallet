@@ -20,7 +20,7 @@ import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { RoutePath } from '@types';
-import React, { ReactElement, useMemo, useState } from 'react';
+import React, { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { generatePath, useNavigate } from 'react-router';
 import styled from 'styled-components';
 
@@ -33,7 +33,7 @@ export const AiHistory = (): ReactElement => (
 const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
   const { key, identity, ai, session } = account;
   const { currentNetwork } = useNetwork();
-  const { login } = useAi();
+  const { login, setMode } = useAi();
   const { navigate } = useAppNavigate();
   const navigatePath = useNavigate();
   const queryClient = useQueryClient();
@@ -62,6 +62,16 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
     const unique = new Map((threads.data?.pages.flat() ?? []).map(thread => [thread.id, thread]));
     return groupThreadsByDay([...unique.values()], Date.now());
   }, [threads.data]);
+
+  // Only once this screen is gone: leaving AI mode while it shows leads to the wallet home.
+  const openingWalletRef = useRef(false);
+  useEffect(() => (): void => {
+    if (openingWalletRef.current) setMode(false).catch(console.warn);
+  }, [setMode]);
+  const openWalletHistory = (): void => {
+    openingWalletRef.current = true;
+    navigate(RoutePath.History);
+  };
 
   const openChat = (threadId?: string): void => {
     if (!threadId) session.startNew();
@@ -94,7 +104,7 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
         </AiPageHeader>
       )}
       footer={(
-        <FullHistoryButton type='button' onClick={(): void => navigate(RoutePath.History)}>
+        <FullHistoryButton type='button' onClick={openWalletHistory}>
           Open full history in Wallet
           <AiIcon name='right' size={14} />
         </FullHistoryButton>
