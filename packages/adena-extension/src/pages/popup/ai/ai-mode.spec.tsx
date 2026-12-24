@@ -298,7 +298,57 @@ describe('AI mode', () => {
     renderApp();
     expect(await screen.findByText('4 of 30')).toBeInTheDocument();
     expect(calls.filter(call => !call.includes('/auth/')).sort())
-      .toEqual(['GET /me/prompt-suggestions', 'GET /me/run-limits']);
+      .toEqual(['GET /me/prompt-suggestions', 'GET /me/run-limits', 'POST /threads/search']);
+  });
+
+  describe('the recent chats on the home', () => {
+    const listed = (id: string, status = 'idle'): object => {
+      const now = new Date().toISOString();
+      return { thread_id: id, created_at: now, updated_at: now, status, metadata: { title: `Chat ${id}` } };
+    };
+    const suggested = json({ items: [{ kind: 'gnot_price', icon: 'dice', title: 'Price', reason: 'why', prompt: 'Price?' }], ad: null });
+
+    it('are the latest three, between the input and the suggestions, and open', async () => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      replies['POST /threads/search'] = json([listed('t1'), listed('t2', 'busy'), listed('t3'), listed('t4')]);
+      renderApp();
+      const first = await screen.findByText('Chat t1');
+      expect(screen.getAllByText(/^Chat t/).map(({ textContent }) => textContent)).toEqual(['Chat t1', 'Chat t2', 'Chat t3']);
+      expect(screen.getAllByText('Answering...')).toHaveLength(1);
+      const isBefore = (a: HTMLElement, b: HTMLElement): boolean =>
+        Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(isBefore(screen.getByRole('textbox'), first)).toBe(true);
+      expect(isBefore(first, await screen.findByText('Price'))).toBe(true);
+      fireEvent.click(first);
+      expect(await screen.findByText('smart contract')).toBeInTheDocument();
+      expect(path).toBe('/ai/chat/t1');
+    });
+
+    it.each([['none', json([])], ['a failed read', json({}, 503)]])('leave no gap with %s', async (_, reply) => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      replies['POST /threads/search'] = reply;
+      renderApp();
+      expect(await screen.findByText('Price')).toBeInTheDocument();
+      expect(screen.queryByText('Recent')).toBeNull();
+    });
+
+    it('hold back the suggestions, so that none moves under a click', async () => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      let arrive = (): void => undefined;
+      const waiting = new Promise<void>(resolve => (arrive = resolve));
+      replies['POST /threads/search'] = async init => waiting.then(() => json([listed('t1')])(init));
+      renderApp();
+      await waitFor(() => expect(count('POST /threads/search')).toBe(1));
+      await waitFor(() => expect(count('GET /me/prompt-suggestions')).toBe(1));
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText('Price')).toBeNull();
+      arrive();
+      expect(await screen.findByText('Price')).toBeInTheDocument();
+      expect(screen.getByText('Chat t1')).toBeInTheDocument();
+    });
   });
 
   it('offers no input once every request is used', async () => {
@@ -319,7 +369,7 @@ describe('AI mode', () => {
     expect(await screen.findByText('I want to deposit GNOT')).toBeInTheDocument();
     expect(screen.getByText(OWNER)).toBeInTheDocument();
     expect(screen.getByText('Send only GNOT on Gno.land Onyx (testnet) to this address.')).toBeInTheDocument();
-    expect(calls.some(call => call.includes('/threads'))).toBe(false);
+    expect(calls.some(call => call.includes('/runs') || call === 'POST /threads')).toBe(false);
   });
 
   const cardOf = (kind: string, prompt: string): object =>
@@ -353,7 +403,7 @@ describe('AI mode', () => {
     fireEvent.click(await screen.findByText('<b>deposit_fees</b>'));
     expect(await screen.findByText(OWNER)).toBeInTheDocument();
     expect(screen.queryByText('<b>send</b>')).toBeNull();
-    expect(calls.some(call => call.includes('/threads'))).toBe(false);
+    expect(calls.some(call => call.includes('/runs') || call === 'POST /threads')).toBe(false);
   });
 
   it('draws its own address when the service asks for it, and none for another account', async () => {
@@ -1485,6 +1535,8 @@ describe('AI mode', () => {
 
       it('signs the same transaction without a run', async () => {
         await checkAgain(renewed());
+        // This device has no record of it, but another one may.
+        expect(await screen.findByText(/If you already signed it on another device/)).toBeInTheDocument();
         fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
         await approve();
         expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
