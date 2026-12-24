@@ -479,7 +479,7 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'token_price', 'exchanges', 'realms', 'input_request'] },
+      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());
@@ -1566,7 +1566,7 @@ describe('AI mode', () => {
         const followUp = { type: 'human', id: 'h2', content: 'Every day, please' };
         const send = await open([human, answer, followUp, order()]);
         fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
-        expect(screen.getByRole('textbox')).toHaveValue('Every day, please');
+        await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('Every day, please'));
         await act(() => new Promise(resolve => setTimeout(resolve, 20)));
         expect(send).not.toHaveBeenCalled();
       });

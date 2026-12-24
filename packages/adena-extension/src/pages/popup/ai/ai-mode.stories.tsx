@@ -395,6 +395,7 @@ const ProposalStory = (
           onSend={noopAsync}
           renderReview={(review): ReactElement => <AiReviewPanel {...review} {...reviewFee} usesDevice={false} />}
           onOpenScanner={noop}
+          onAskAgain={noop}
           onCheckAgain={async (): Promise<string | null> => null}
           onEdit={noop}
           {...props}

@@ -175,6 +175,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         onSend={onSendTransaction}
         renderReview={review => <AiTransactionReview request={request} {...review} />}
         onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
+        onAskAgain={askAgain}
         onCheckAgain={(signal): Promise<string | null> => renew(request, askAgain, signal)}
         onEdit={(): void => offer(questionText)}
       />

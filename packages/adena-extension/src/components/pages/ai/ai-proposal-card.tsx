@@ -34,6 +34,8 @@ export interface AiProposalCardProps {
   /** The fees and the buttons to approve or cancel, shown after the user asked to sign. */
   renderReview: (review: AiReviewProps) => ReactNode;
   onOpenScanner: (hash: string) => void;
+  /** Asks the AI for a new proposal like this one. */
+  onAskAgain: () => void;
   /** Checks an expired one again. Resolves to why it cannot be signed, or null. */
   onCheckAgain: (signal: AbortSignal) => Promise<string | null>;
   onEdit: () => void;
@@ -143,7 +145,7 @@ const useRecheck = (
 
 /** Drawn from the checked transaction itself, not from what the AI wrote about it. */
 export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null => {
-  const { request, activity, ready, onOpenScanner, onCheckAgain, onEdit } = props;
+  const { request, activity, ready, onOpenScanner, onAskAgain, onCheckAgain, onEdit } = props;
   const now = useNow(request.expiresAt);
   const review = useReview(props);
   const recheck = useRecheck(onCheckAgain);
