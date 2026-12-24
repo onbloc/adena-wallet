@@ -1,3 +1,4 @@
+import { reencryptSchedules } from '@common/ai/ai-schedule-store';
 import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
@@ -345,6 +346,7 @@ export class WalletService {
       const salt = await this.walletRepository.getKdfSalt();
       if (salt) {
         await reencryptAgentStorage(previous, { password, salt });
+        await reencryptSchedules(previous, { password, salt });
       }
       else {
         await clearAgentStorage();

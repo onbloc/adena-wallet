@@ -639,7 +639,7 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request'] },
+      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());

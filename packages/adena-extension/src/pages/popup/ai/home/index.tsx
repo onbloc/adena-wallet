@@ -8,6 +8,7 @@ import { AiPortfolio } from '@components/pages/ai/ai-portfolio';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiRow } from '@components/pages/ai/ai-row';
 import { AiComposerNote, AiOutOfRunsCard, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
+import { AiRunningSchedules } from '@components/pages/ai/ai-running-schedules';
 import { useAi } from '@hooks/ai/use-ai';
 import { useAiRecentChats } from '@hooks/ai/use-ai-recent-chats';
 import { useAiResume } from '@hooks/ai/use-ai-resume';
@@ -79,6 +80,7 @@ export const AiHome = (): ReactElement => {
           onClickHistory={(): void => navigate(RoutePath.AiHistory)}
           historyDisabled={!account}
         />
+        <AiRunningSchedules />
         {resume && (
           <AiResumeCard
             state={resume.state}

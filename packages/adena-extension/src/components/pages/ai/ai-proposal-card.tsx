@@ -46,7 +46,7 @@ export interface AiProposalCardProps {
   onEdit: () => void;
 }
 
-const useNow = (until: number): number => {
+export const useNow = (until: number): number => {
   const [now, setNow] = useState(Date.now);
   const expired = now >= until;
   useEffect(() => {
@@ -57,7 +57,7 @@ const useNow = (until: number): number => {
   return now;
 };
 
-const expiryText = (milliseconds: number): string => {
+export const expiryText = (milliseconds: number): string => {
   const minutes = Math.floor(milliseconds / 60_000);
   if (minutes < 1) return 'Expires in less than a minute';
   if (minutes < 60) return `Expires in ${minutes} min`;
@@ -178,8 +178,8 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
   switch (signingHere ? undefined : activity?.state) {
     case 'confirmed':
       return (
-        <Section>
-          <Badge icon='shield' tone='good'>Confirmed on-chain</Badge>
+        <AiSection>
+          <AiBadge icon='shield' tone='good'>Confirmed on-chain</AiBadge>
           <Result
             title={send ? `${send.amount} sent` : 'Transaction confirmed'}
             text={send ? `to ${send.to}` : undefined}
@@ -191,12 +191,12 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
             {scanButton()}
             {send && <AiButton $fill $height={38} onClick={onAskAgain}>Send again</AiButton>}
           </AiButtonRow>
-        </Section>
+        </AiSection>
       );
     case 'failed':
       return (
-        <Section>
-          <Badge icon='close' tone='bad'>Failed</Badge>
+        <AiSection>
+          <AiBadge icon='close' tone='bad'>Failed</AiBadge>
           <Result
             title={send ? 'Nothing was sent' : 'The transaction failed'}
             text='Its changes were not made. A network fee may still have been charged.'
@@ -207,42 +207,42 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
             <AiButton $primary $fill $height={38} onClick={onAskAgain}>Try again</AiButton>
             {scanButton()}
           </AiButtonRow>
-        </Section>
+        </AiSection>
       );
     case 'unknown':
       return (
-        <Section>
-          <Badge icon='warning' tone='warn'>Result not found</Badge>
-          <Lead title='It may have been sent.' text='Check it before you ask for it again.' />
-          <Messages request={request} />
+        <AiSection>
+          <AiBadge icon='warning' tone='warn'>Result not found</AiBadge>
+          <AiLead title='It may have been sent.' text='Check it before you ask for it again.' />
+          <AiMessages request={request} />
           <AiButtonRow>{scanButton()}</AiButtonRow>
-        </Section>
+        </AiSection>
       );
     case 'submitted':
     case 'reviewing':
       return (
-        <Section>
-          <Badge icon='history'>
+        <AiSection>
+          <AiBadge icon='history'>
             {activity?.state === 'submitted' ? 'Sent, waiting for the result' : 'Being signed in another window'}
-          </Badge>
-          <Messages request={request} />
+          </AiBadge>
+          <AiMessages request={request} />
           <AiButtonRow>{scanButton()}</AiButtonRow>
-        </Section>
+        </AiSection>
       );
   }
 
   const rejected = activity?.state === 'rejected';
   if (expired && !review.sending) {
     return (
-      <Section>
-        <Badge icon='history'>Expired</Badge>
-        <Lead
+      <AiSection>
+        <AiBadge icon='history'>Expired</AiBadge>
+        <AiLead
           title='This proposal is out of date.'
           text={rejected
             ? 'Nothing was sent from this device. Check it again before you sign.'
             : 'If you already signed it, look in your transactions before you ask again.'}
         />
-        <Messages request={request} />
+        <AiMessages request={request} />
         {recheck.error && (
           <AiWarning role='alert'>
             <AiIcon name='warning' />
@@ -255,7 +255,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
           </AiButton>
           <AiButton onClick={onEdit}>Edit</AiButton>
         </AiButtonRow>
-      </Section>
+      </AiSection>
     );
   }
   return (
@@ -279,22 +279,22 @@ const OpenProposal = ({
   const canReview = recipients !== undefined && (newRecipients.length === 0 || checked);
 
   return (
-    <Section aria-label='Proposed transaction'>
+    <AiSection aria-label='Proposed transaction'>
       {newRecipients.length > 0
         ? (
             <>
-              <Badge icon='warning' tone='warn'>New address</Badge>
-              <Lead title={newRecipientTitle(newRecipients)} text='Check every character.' />
+              <AiBadge icon='warning' tone='warn'>New address</AiBadge>
+              <AiLead title={newRecipientTitle(newRecipients)} text='Check every character.' />
             </>
           )
         : (
             <>
               {recipients !== undefined && verification && (
-                <Badge icon='shield' tone='good'>
+                <AiBadge icon='shield' tone='good'>
                   {`Verified on-chain · block ${formatBlock(verification.blockHeight)}`}
-                </Badge>
+                </AiBadge>
               )}
-              <Lead title='Ready to review.' text='Adena never touches your keys. You approve.' />
+              <AiLead title='Ready to review.' text='Adena never touches your keys. You approve.' />
             </>
           )}
       {/* A rejection here says nothing about other devices. */}
@@ -310,7 +310,7 @@ const OpenProposal = ({
           It starts and ends like an address you have sent to, but it is a different one.
         </AiWarning>
       )}
-      <Messages request={request} recipients={recipients} />
+      <AiMessages request={request} recipients={recipients} />
       {request.storageDeposit && (
         <>
           <AiFacts>
@@ -335,7 +335,7 @@ const OpenProposal = ({
         </AiWarning>
       )}
       {newRecipients.length > 0 && (
-        <Check>
+        <AiCheck>
           <input
             type='checkbox'
             checked={checked}
@@ -343,7 +343,7 @@ const OpenProposal = ({
             onChange={(event): void => setChecked(event.target.checked)}
           />
           I checked the full address
-        </Check>
+        </AiCheck>
       )}
       {open
         ? renderReview({ sending, onApprove: approve, onCancel: cancel })
@@ -356,7 +356,7 @@ const OpenProposal = ({
               <AiButton onClick={onEdit}>Edit</AiButton>
             </AiButtonRow>
           )}
-    </Section>
+    </AiSection>
   );
 };
 
@@ -371,14 +371,14 @@ const EstimatedOutput = (
     <>
       <AiFacts>
         <AiFactRow name='You get (estimate)' value={isGnot ? `${value} ${GNOT_TOKEN.symbol}` : value} />
-        {!isGnot && <LongRow name='Token' value={token} />}
+        {!isGnot && <AiLongRow name='Token' value={token} />}
       </AiFacts>
       <AiNote>The amount can change. The minimum is in the transaction above.</AiNote>
     </>
   );
 };
 
-const newRecipientTitle = (recipients: RecipientCheck[]): string => {
+export const newRecipientTitle = (recipients: RecipientCheck[]): string => {
   const plural = recipients.length > 1;
   if (!recipients.every(({ complete }) => complete)) {
     return plural ? 'Some addresses are not in your recent sends.' : 'This address is not in your recent sends.';
@@ -386,7 +386,7 @@ const newRecipientTitle = (recipients: RecipientCheck[]): string => {
   return plural ? 'You have never sent GNOT to some of these addresses.' : 'You have never sent GNOT to this address.';
 };
 
-const sentText = (check: RecipientCheck | undefined): string | null =>
+export const sentText = (check: RecipientCheck | undefined): string | null =>
   check && check.sentCount > 0
     ? `Sent ${check.sentCount === 1 ? 'once' : `${check.sentCount} times`}${check.complete ? '' : ' recently'}`
     : null;
@@ -395,15 +395,15 @@ const sentText = (check: RecipientCheck | undefined): string | null =>
 const SignedDetails = ({ request }: { request: TransactionRequest }): ReactElement => (
   <Details>
     <summary>What you signed</summary>
-    <Messages request={request} />
+    <AiMessages request={request} />
   </Details>
 );
 
-const Messages = ({
+export const AiMessages = ({
   request: { messages },
   recipients,
 }: {
-  request: TransactionRequest;
+  request: Pick<TransactionRequest, 'messages'>;
   recipients?: RecipientCheck[];
 }): ReactElement => (
   <>
@@ -423,7 +423,7 @@ const Message = ({
   type === '/bank.MsgSend'
     ? (
         <>
-          <LongRow
+          <AiLongRow
             name='To'
             tag={sentText(recipients?.find(({ address }) => address === value.to_address))}
             value={value.to_address}
@@ -433,7 +433,7 @@ const Message = ({
       )
     : (
         <>
-          <LongRow name='Realm' value={value.pkg_path} />
+          <AiLongRow name='Realm' value={value.pkg_path} />
           <AiFactRow name='Function' value={value.func} />
           {(value.args ?? []).map((arg, index) => <Argument key={index} name={`Arg ${index + 1}`} value={arg} />)}
           {value.send && <AiFactRow name='Send' value={formatCoins(value.send)} />}
@@ -443,7 +443,7 @@ const Message = ({
 
 const Argument = ({ name, value }: { name: string; value: string }): ReactElement =>
   useContext(AiSavedAddressContext).some(({ address }) => address === value)
-    ? <LongRow name={name} value={value} />
+    ? <AiLongRow name={name} value={value} />
     : <AiFactRow name={name} value={value} />;
 
 export const AiFactRow = ({ name, value }: { name: string; value: string }): ReactElement => (
@@ -454,7 +454,7 @@ export const AiFactRow = ({ name, value }: { name: string; value: string }): Rea
 );
 
 /** An address or a path, always in full. */
-const LongRow = ({ name, value, tag }: { name: string; value: string; tag?: string | null }): ReactElement => (
+export const AiLongRow = ({ name, value, tag }: { name: string; value: string; tag?: string | null }): ReactElement => (
   <div className='long'>
     <dt>
       {name}
@@ -467,14 +467,14 @@ const LongRow = ({ name, value, tag }: { name: string; value: string; tag?: stri
 
 type Tone = 'good' | 'bad' | 'warn' | 'none';
 
-const Badge = ({ icon, tone = 'none', children }: { icon: AiIconName; tone?: Tone; children: ReactNode }): ReactElement => (
+export const AiBadge = ({ icon, tone = 'none', children }: { icon: AiIconName; tone?: Tone; children: ReactNode }): ReactElement => (
   <BadgeBox role='status' $tone={tone}>
     <AiIcon name={icon} size={14} />
     {children}
   </BadgeBox>
 );
 
-const Lead = ({ title, text }: { title: string; text: string }): ReactElement => (
+export const AiLead = ({ title, text }: { title: string; text: string }): ReactElement => (
   <LeadBox>
     <b>{title}</b>
     <p>{text}</p>
@@ -488,7 +488,7 @@ const Result = ({ title, text }: { title: string; text?: string }): ReactElement
   </LeadBox>
 );
 
-const Section = styled.section`
+export const AiSection = styled.section`
   ${mixins.flex({ align: 'stretch' })};
   gap: 10px;
 `;
@@ -630,7 +630,7 @@ export const AiWarning = styled.p`
   }
 `;
 
-const Check = styled.label`
+export const AiCheck = styled.label`
   ${mixins.flex({ direction: 'row', justify: 'flex-start' })};
   gap: 8px;
   font-size: 13px;

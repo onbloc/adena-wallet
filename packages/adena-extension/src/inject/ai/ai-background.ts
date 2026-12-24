@@ -1,5 +1,15 @@
 import { AI_CHAIN_IDS, AI_SERVICE_URL, aiUnsupportedReason } from '@common/ai/ai-config';
-import { getAiSettings } from '@common/ai/ai-settings';
+import type { AiSchedule } from '@common/ai/ai-schedule';
+import {
+  AI_SCHEDULE_APPROVE,
+  AI_SCHEDULE_DISCARD,
+  AI_SCHEDULE_PREPARE,
+  AI_SCHEDULE_STOP,
+  AI_SCHEDULE_TICK,
+  AiScheduleMessage,
+} from '@common/ai/ai-schedule-messages';
+import { scheduleNotice } from '@common/ai/ai-schedule-text';
+import { getAiSettings, watchAiSettings } from '@common/ai/ai-settings';
 import {
   AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
@@ -15,19 +25,26 @@ import {
 } from '@common/ai/ai-transaction-messages';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { getWalletFundingAddress } from '@common/utils/account-address';
+import { isSessionMasterAccount, isSessionSupportedNetwork } from '@common/utils/account-session';
 import { takeApprovalSlot } from '@inject/message/approval-slot';
 import { InjectCore } from '@inject/message/methods/core';
+import { createNotification } from '@inject/message/methods/notification';
 import { keepSidePanels } from '@inject/side-panel/side-panel-host';
 
+import { AiSchedules } from './ai-schedules';
 import { AiTransactions, AiWalletContext, AiWalletSelection } from './ai-transactions';
 import { lookupTransaction } from './lookup-transaction';
+import { createScheduleChain } from './schedule-chain';
 
 const KEY_PREFIX = 'adena-ai-';
 
 const AI_MESSAGE_TYPES: readonly unknown[]
-  = [AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_CLEAR];
+  = [
+    AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_CLEAR,
+    AI_SCHEDULE_PREPARE, AI_SCHEDULE_APPROVE, AI_SCHEDULE_DISCARD, AI_SCHEDULE_STOP, AI_SCHEDULE_TICK,
+  ];
 
-export const isAiBackgroundMessage = (message: unknown): message is AiBackgroundMessage =>
+export const isAiBackgroundMessage = (message: unknown): message is AiBackgroundMessage | AiScheduleMessage =>
   AI_MESSAGE_TYPES.includes((message as { type?: unknown } | null | undefined)?.type);
 
 /** Content scripts run for web pages, so they are refused like the pages themselves. */
@@ -61,9 +78,30 @@ const getSelection = async (memory: MemoryProvider): Promise<AiWalletSelection> 
   return { locked, accountId, chainId: network?.chainId ?? '', rpcUrl: network?.rpcUrl ?? '' };
 };
 
+const getScheduleContext = async (memory: MemoryProvider): Promise<AiWalletContext | null> => {
+  const core = new InjectCore(memory);
+  const [context, account, network] = await Promise.all([
+    getContext(memory),
+    core.getInMemoryKey().then(key => core.getCurrentAccount(key)),
+    core.getCurrentNetwork(),
+  ]);
+  if (!context || !account) return null;
+  if (!isSessionMasterAccount(account) || !isSessionSupportedNetwork(network) || account.id !== context.accountId) {
+    throw new AiTransactionError('unsupported_account');
+  }
+  return context;
+};
+
+const notifySchedule = (schedule: AiSchedule): void => {
+  const { title, text } = scheduleNotice(schedule);
+  createNotification(`adena-ai-schedule-${schedule.sessionAddress}`, title, text);
+};
+
 export interface AiBackground {
+  /** Call it for every alarm. */
+  tick(): void;
   handleMessage(
-    message: AiBackgroundMessage,
+    message: AiBackgroundMessage | AiScheduleMessage,
     sender: chrome.runtime.MessageSender,
     sendResponse: (response: unknown) => void,
   ): void;
@@ -82,12 +120,36 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
 
   if (serviceUrl) reconcile();
 
-  const request = async (message: AiSendRequestMessage): Promise<AiTransactionReply> => {
+  const isAllowed = async (owner: unknown): Promise<boolean> => {
     const { labsEnabled, consents } = await getAiSettings();
+    return Boolean(serviceUrl) && labsEnabled && consents.some(address => address === owner);
+  };
+  const schedules = new AiSchedules({
+    getContext: () => getScheduleContext(memory),
+    getSelection: () => getSelection(memory),
+    getVaultKey: () => new InjectCore(memory).getAgentPolicyKey(),
+    getUnlockCheck: () => new InjectCore(memory).getUnlockCheck(),
+    hasAccount: async (accountId) => {
+      const core = new InjectCore(memory);
+      const accounts = await core.getAccounts(await core.getInMemoryKey());
+      return accounts?.some(({ id }) => id === accountId) ?? false;
+    },
+    isAllowed,
+    chain: createScheduleChain(new InjectCore(memory).walletService),
+    notify: notifySchedule,
+  });
+  const tick = (): void => {
+    schedules.tick().catch(console.warn);
+  };
+  // Turning the AI off deletes the keys at once.
+  watchAiSettings(() => {
+    schedules.withdraw();
+    tick();
+  });
+
+  const request = async (message: AiSendRequestMessage): Promise<AiTransactionReply> => {
     const { owner } = (message.request ?? {}) as { owner?: unknown };
-    if (!serviceUrl || !labsEnabled || !consents.some(address => address === owner)) {
-      return { ok: false, reason: 'disabled' };
-    }
+    if (!(await isAllowed(owner))) return { ok: false, reason: 'disabled' };
     return transactions.request(message.request, message.signer, message.rpcUrl, message.threadId);
   };
 
@@ -165,6 +227,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
   });
 
   return {
+    tick,
     handleMessage: (message, sender, sendResponse) => {
       if (!isAdenaPage(sender)) {
         sendResponse(undefined);
@@ -189,7 +252,36 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
             .then(() => sendResponse(undefined));
           return;
         case AI_ACTIVITY_CLEAR:
-          transactions.clear().catch(console.warn).then(() => sendResponse(undefined));
+          Promise.all([transactions.clear(), schedules.clear()])
+            .catch(console.warn)
+            .then(() => sendResponse(undefined));
+          return;
+        case AI_SCHEDULE_PREPARE:
+          schedules.prepare(message.draft, message.limits)
+            .catch((error) => {
+              console.warn(error);
+              return { ok: false, reason: error instanceof AiTransactionError ? 'unsupported' : 'failed' };
+            })
+            .then(sendResponse);
+          return;
+        case AI_SCHEDULE_APPROVE:
+          schedules.approve(message.id, message.sessionAddress, message.hash, message.allowances)
+            .catch(() => false)
+            .then(accepted => sendResponse({ accepted }));
+          return;
+        case AI_SCHEDULE_DISCARD:
+          schedules.discard(message.id, message.sessionAddress)
+            .catch(console.warn)
+            .then(() => sendResponse(undefined));
+          return;
+        case AI_SCHEDULE_STOP:
+          schedules.stop(message.id)
+            .catch(() => false)
+            .then(stopped => sendResponse({ stopped }));
+          return;
+        case AI_SCHEDULE_TICK:
+          tick();
+          sendResponse(undefined);
       }
     },
   };

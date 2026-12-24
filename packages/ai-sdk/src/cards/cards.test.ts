@@ -7,7 +7,9 @@ const OWNER = samples.insufficient_balance.account;
 const read = (artifact: object, chainId = (artifact as { chain_id?: string }).chain_id ?? ''): unknown =>
   readAnswerCard({ ...toolMessage, artifact }, { chainId, owner: OWNER });
 
-const { insufficient_balance: balance, token_price: price, exchanges, realms, input_request: form } = samples;
+const { insufficient_balance: balance, token_price: price, exchanges, realms, input_request: form, schedule } = samples;
+const GNS = 'gno.land/r/gnoswap/gns.GNS';
+const WUGNOT = 'gno.land/r/gnoland/wugnot.wugnot';
 
 describe('readAnswerCard', () => {
   // The service's own contract samples, copied as they are.
@@ -37,6 +39,53 @@ describe('readAnswerCard', () => {
     expect(read(form)).toStrictEqual({
       kind: 'input_request', question: form.question, request: form.request, fields: form.fields,
     });
+    expect(read(schedule)).toStrictEqual({
+      kind: 'schedule',
+      id: schedule.id,
+      expiresAt: Date.parse(schedule.expires_at),
+      intervalSeconds: 300,
+      checks: 2016,
+      maxRuns: 1,
+      trigger: schedule.trigger,
+      action: {
+        kind: 'swap',
+        inputToken: GNS,
+        outputToken: WUGNOT,
+        amount: 'all',
+        route: `${GNS}:${WUGNOT}:3000`,
+        shares: '100',
+        slippageBps: 50,
+      },
+    });
+  });
+
+  it('reads a schedule of fixed messages, and only for its own account', () => {
+    const send = (from: string): object => ({
+      ...schedule,
+      interval_seconds: 60,
+      checks: 60,
+      max_runs: 60,
+      trigger: { kind: 'interval' },
+      action: {
+        kind: 'messages',
+        messages: [
+          { type: '/bank.MsgSend', value: { from_address: from, to_address: OWNER, amount: '1000000ugnot' } },
+          {
+            type: '/vm.m_call',
+            value: { caller: from, pkg_path: 'gno.land/r/demo/x', func: 'Tick', args: ['1'], send: '', max_deposit: '' },
+          },
+        ],
+      },
+    });
+    const card = send(OWNER);
+    expect(read(card)).toMatchObject({ trigger: { kind: 'interval' }, action: (card as { action: object }).action });
+    expect(read(send(`g1${'p'.repeat(38)}`))).toBeNull();
+  });
+
+  it('reads a route of several pools', () => {
+    const middle = 'gno.land/r/other/token.T';
+    const route = `${GNS}:${middle}:500*POOL*${middle}:${WUGNOT}:3000,${GNS}:${WUGNOT}:3000`;
+    expect(read({ ...schedule, action: { ...schedule.action, route, shares: '40,60' } })).toMatchObject({ action: { route } });
   });
 
   it.each([
@@ -94,6 +143,30 @@ describe('readAnswerCard', () => {
     ]),
     ['a hidden character in a label', { ...form, fields: [{ ...form.fields[0], label: 'To\u200b' }] }],
     ['text that is shown in another order', { ...form, request: `Send to \u202e${OWNER}` }],
+    ['a schedule of another account', { ...schedule, account: `g1${'p'.repeat(38)}` }],
+    ['an id that could join another key', { ...schedule, id: 'a|b' }],
+    ['an expiry without a zone', { ...schedule, expires_at: '2026-12-24T09:00:00' }],
+    ['a schedule without an end', { ...schedule, checks: null }],
+    ['a textual interval', { ...schedule, interval_seconds: '60' }],
+    ['more runs than checks', { ...schedule, checks: 2, max_runs: 3 }],
+    ['an unconditional schedule that skips checks', { ...schedule, trigger: { kind: 'interval' } }],
+    ['a condition of a later version', { ...schedule, trigger: { kind: 'balance' } }],
+    ['an action of a later version', { ...schedule, action: { kind: 'stake' } }],
+    ...Object.entries({ asset: 'gno.land/r/x', provider: '', direction: 'above', usd: '0' }).map(
+      ([key, value]): [string, object] => [`the price ${key} "${value}"`, { ...schedule, trigger: { ...schedule.trigger, [key]: value } }],
+    ),
+    ...([
+      ['input_token', WUGNOT],
+      ['output_token', 'gno.land/r/other/token.T'],
+      ['amount', '0'],
+      ['route', `${WUGNOT}:${GNS}:3000`],
+      ['route', `${GNS}:gno.land/r/other/token.T:3000`],
+      ['shares', '99'],
+      ['shares', '50,50'],
+      ['slippage_bps', 10001],
+    ] as const).map(
+      ([key, value]): [string, object] => [`the swap ${key} "${value}"`, { ...schedule, action: { ...schedule.action, [key]: value } }],
+    ),
     ['a missing not_found list', { ...realms, not_found: undefined }],
     ...['http://a.example', 'javascript:alert(1)', 'https://u:p@a.example', '//a.example', 'a.example', null].map(
       (url): [string, object] => [`the exchange URL ${url}`, { ...exchanges, items: [...exchanges.items, { name: 'A', url }] }],
