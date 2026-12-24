@@ -313,7 +313,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     );
   };
   const onCardAsk = (message: string): void => onAsk(message, { fromCard: true });
-  const renderCard = (latest: boolean, question?: string) => (
+  const renderCard = (latest: boolean, question: string | undefined, proposed: boolean) => (
     card: AnswerCard,
     answer?: ReactNode,
   ): ReactElement => {
@@ -338,8 +338,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         <AiStoppedCard
           card={card}
           {...context}
-          // The request as it was typed, so a saved name gets its address again.
-          onAsk={(message): void => onAsk(message, { typed: true })}
+          // The request as it was typed, so a saved name gets its address again. After a
+          // transaction of the same request it could prepare that one twice: the user edits it.
+          onAsk={(message): void => (proposed ? offer(message) : onAsk(message, { typed: true }))}
           // The card does not say which token it was, so the user picks it.
           onSendInWallet={(): void => navigate(RoutePath.WalletSearch, { state: { type: 'send' } })}
         />
@@ -378,6 +379,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
           renderCard={renderCard(
             latest,
             turn.flatMap(message => (message.kind === 'user' ? [session.typedText(message)] : []))[0],
+            turn.some(({ kind }) => kind === 'proposal'),
           )}
         />
       );

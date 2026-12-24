@@ -1,6 +1,7 @@
 import type { PromptSuggestion, TransactionRequest } from '@adena-wallet/ai-sdk';
 import type { AiActivity } from '@common/ai/ai-activity';
 import type { RecipientCheck } from '@common/ai/recipient-check';
+import { isPreparation } from '@common/ai/signed-calls';
 import { AiDepositChain, makeSuggestions } from '@common/ai/suggestions';
 import { formatCoins, shortenAddress, singleSend } from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
@@ -92,7 +93,8 @@ const sentBefore = (check: RecipientCheck | undefined): string | undefined => {
 
 /** Leaves out a card that offers to do again what was just done. */
 const repeats = ({ messages }: Pick<TransactionRequest, 'messages'>, item: PromptSuggestion): boolean =>
-  messages.some(message => (message.type === '/bank.MsgSend'
+  // An approval or a wrap only prepares the rest, so its token can still be offered.
+  messages.some(message => (messages.length === 1 || !isPreparation(message)) && (message.type === '/bank.MsgSend'
     ? item.kind.startsWith('send') || item.prompt.includes(message.value.to_address)
     : (message.value.func.includes('Swap') && item.kind.includes('swap')) || item.prompt.includes(message.value.pkg_path)));
 

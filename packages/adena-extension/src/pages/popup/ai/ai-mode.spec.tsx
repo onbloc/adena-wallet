@@ -82,6 +82,11 @@ vi.mock('@hooks/wallet/use-get-account-info', () => ({
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/wallet/use-network-fee', () => ({ useNetworkFee: (): unknown => mocks.networkFee }));
 vi.mock('@hooks/wallet/use-home-lifecycle', () => ({ useHomeLifecycle: vi.fn() }));
+vi.mock('@hooks/use-token-balance', () => ({
+  useTokenBalance: (): unknown => ({
+    currentBalances: mocks.portfolio.gnot === null ? [] : [{ networkId: mocks.chainId, tokenId: 'ugnot' }],
+  }),
+}));
 vi.mock('@hooks/wallet/use-main-portfolio', () => ({
   useMainPortfolio: (): unknown => ({
     balance: {
@@ -2692,18 +2697,22 @@ describe('AI mode', () => {
       });
 
       it('does not offer the swap again that followed a wrap', async () => {
-        const call = (pkg_path: string, func: string): object =>
-          ({ type: '/vm.m_call', value: { caller: OWNER, pkg_path, func, args: [], send: '', max_deposit: '' } });
+        const call = (pkg_path: string, func: string, send = ''): object =>
+          ({ type: '/vm.m_call', value: { caller: OWNER, pkg_path, func, args: [], send, max_deposit: '' } });
         const tool = proposal(undefined, {
-          messages: [call('gno.land/r/gnoland/wugnot', 'Deposit'), call('gno.land/r/gnoswap/router', 'ExactInSwapRoute')],
+          messages: [call('gno.land/r/gnoland/wugnot', 'Deposit', '100ugnot'), call('gno.land/r/gnoswap/router', 'ExactInSwapRoute')],
+        });
+        // What was only prepared by it can still be offered.
+        const { items } = await (await suggest('From before')({})).json() as { items: object[] };
+        replies[SUGGESTIONS] = json({
+          items: [...items, { kind: 'send_token', icon: 'send', title: 'Send wugnot', reason: 'why', prompt: 'Send 1 gno.land/r/gnoland/wugnot' }],
+          ad: null,
         });
         enable();
         replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer] } });
         await record('confirmed', 'ab'.repeat(32));
         renderApp('/ai/chat/t1');
-        await waitFor(() => expect(count(SUGGESTIONS)).toBeGreaterThan(0));
-        await after(1);
-        expect(screen.getByText('smart contract')).toBeInTheDocument();
+        expect(await screen.findByText('Send wugnot')).toBeInTheDocument();
         expect(screen.queryByText('From before')).toBeNull();
       });
     });
@@ -2794,6 +2803,31 @@ describe('AI mode', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(String(send.mock.calls[0][0].body)).toContain('What is Gno?');
+    });
+
+    it('only offers the request again after a transaction of the same request', async () => {
+      const first = {
+        type: 'tool',
+        name: 'prepare_transaction',
+        status: 'success',
+        id: 'tool-1',
+        content: '{}',
+        artifact: {
+          id: PROPOSAL_ID,
+          kind: 'unsigned_transaction',
+          chain_id: 'onyx-1',
+          from_address: OWNER,
+          expires_at: new Date(Date.now() - 1000).toISOString(),
+          messages: [{ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: OTHER, amount: '1ugnot' } }],
+        },
+      };
+      await openStopped({}, first);
+      const send = vi.fn(json({}, 429));
+      replies['POST /threads/t1/runs/stream'] = send;
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(screen.getByRole('textbox')).toHaveValue('What is Gno?');
+      expect(send).not.toHaveBeenCalled();
     });
 
     it('opens the list to send from in the wallet', async () => {

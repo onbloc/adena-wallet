@@ -1,7 +1,7 @@
 import useAppNavigate from '@hooks/use-app-navigate';
 import useHistoryData from '@hooks/use-history-data';
 import { useNetwork } from '@hooks/use-network';
-import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
+import { useTokenBalance } from '@hooks/use-token-balance';
 import { RoutePath } from '@types';
 
 /**
@@ -12,7 +12,7 @@ export const useOpenTransfer = (): ((asset: string) => void) => {
   const { navigate } = useAppNavigate();
   const { clearHistoryData } = useHistoryData();
   const { currentNetwork } = useNetwork();
-  const { currentBalances } = useMainPortfolio().balance;
+  const { currentBalances } = useTokenBalance();
   return (asset) => {
     const found = currentBalances.filter(({ tokenId, networkId }) =>
       networkId === currentNetwork.networkId && (tokenId === asset || tokenId.startsWith(`${asset}.`)));

@@ -35,33 +35,41 @@ export const approvalOf = ({ type, value }: TransactionMessage): { spender: stri
 
 type Role = CallDisplay['args'][number]['role'];
 
+type RouterAmounts = Record<number, { role: Role; token: number } | undefined>;
+
 /** The amounts of the router by position, each in the token of the argument at `token`. Known to the wallet. */
-const ROUTER_AMOUNTS = new Map<string, Record<number, { role: Role; token: number } | undefined>>([
+const ROUTER_AMOUNTS = new Map<string, RouterAmounts>([
   ['ExactInSwapRoute', { 2: { role: 'pay', token: 0 }, 5: { role: 'receive_min', token: 1 } }],
   ['ExactOutSwapRoute', { 2: { role: 'receive_min', token: 1 }, 5: { role: null, token: 0 } }],
+  ['ExactInSingleSwapRoute', { 2: { role: 'pay', token: 0 }, 4: { role: 'receive_min', token: 1 } }],
+  ['ExactOutSingleSwapRoute', { 2: { role: 'receive_min', token: 1 }, 4: { role: null, token: 0 } }],
 ]);
 
-/** False when the service says something else about the router's arguments than the wallet knows. */
-const fitsRouter = ({ pkg_path, func, args }: SignedCall, { args: described }: CallDisplay): boolean => {
-  const amounts = pkg_path === ROUTER_PATH ? ROUTER_AMOUNTS.get(func) : undefined;
-  return amounts === undefined || described.every(({ role, token }, position) => {
-    const known = amounts[position];
+const routerAmounts = ({ pkg_path, func }: SignedCall): RouterAmounts | null =>
+  (pkg_path === ROUTER_PATH ? ROUTER_AMOUNTS.get(func) ?? null : null);
+
+/** False when the service says more or something else about the router's arguments than the wallet knows. */
+const fitsRouter = (call: SignedCall, { args: described }: CallDisplay): boolean => {
+  const amounts = routerAmounts(call);
+  return call.pkg_path !== ROUTER_PATH || described.every(({ role, token }, position) => {
+    const known = amounts?.[position];
     if (!known) return role === null && token === null;
-    const path = args?.[known.token];
+    const path = call.args?.[known.token];
     return role === known.role
       && (!token || token.path === path || (token.path === GNOT_TOKEN.denom && path === WRAPPED_GNOT));
   });
 };
 
 /** A message that only prepares another one. It always keeps its own words and warning. */
-const isPreparation = (message: TransactionMessage): boolean =>
+export const isPreparation = (message: TransactionMessage): boolean =>
   wrappedUgnot(message) !== null || (message.type === '/vm.m_call' && message.value.func === 'Approve');
 
-/** The call that says what the transaction is for: the only one that pays or receives. */
+/** The call that says what the transaction is for: the only one that pays or receives. A swap of the router always does. */
 export const mainCallIndex = ({ messages }: Messages, calls: ProposalDisplay['calls']): number | null => {
   if (messages.length === 1) return messages[0].type === '/vm.m_call' ? 0 : null;
   const found = messages.flatMap((message, index) =>
-    (message.type === '/vm.m_call' && !isPreparation(message) && calls?.[index]?.args.some(({ role }) => role !== null)
+    (message.type === '/vm.m_call' && !isPreparation(message)
+      && (routerAmounts(message.value) || calls?.[index]?.args.some(({ role }) => role !== null))
       ? [index]
       : []));
   return found.length === 1 ? found[0] : null;
@@ -120,12 +128,17 @@ export const compareApproval = (
   described: CallDisplay | null,
 ): 'covered' | 'more' | 'unmatched' => {
   const args = main.args ?? [];
-  const paid = (described?.args ?? []).flatMap(({ role, token }, index) => {
-    const raw = args[index] ?? '';
-    if (!token || role === 'receive_min' || !isAmount(raw)) return [];
+  const known = routerAmounts(main);
+  const amounts = args.map((raw, index) => {
+    const own = known?.[index];
+    const { role = null, token = null } = described?.args[index] ?? {};
+    return known ? { raw, role: own?.role ?? null, path: own && args[own.token] } : { raw, role, path: token?.path };
+  });
+  const paid = amounts.flatMap(({ raw, role, path }) => {
+    if (!path || role === 'receive_min' || !isAmount(raw)) return [];
     // GNOT that was wrapped for this call is paid through the wrapper's approval.
-    const isPaid = token.path.startsWith(`${approval.realm}.`)
-      || (token.path === GNOT_TOKEN.denom && approval.realm === WRAPPER && args.includes(WRAPPED_GNOT));
+    const isPaid = path.startsWith(`${approval.realm}.`)
+      || (path === GNOT_TOKEN.denom && approval.realm === WRAPPER && args.includes(WRAPPED_GNOT));
     return isPaid ? [{ role, raw: BigInt(raw) }] : [];
   });
   if (paid.length === 0) return 'unmatched';
