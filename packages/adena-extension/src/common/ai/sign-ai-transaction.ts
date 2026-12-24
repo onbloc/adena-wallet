@@ -54,6 +54,8 @@ const signWithLedger = async (
         if (error instanceof AiTransactionError) throw error;
         if (error instanceof LedgerError && error.kind === 'UserRejected') throw new AiTransactionError('device_rejected');
         if (error instanceof LedgerError && error.kind === 'AccountMismatch') throw new AiTransactionError('device_mismatch');
+        // The same bytes never succeed, so trying again would only wait.
+        if (error instanceof LedgerError && error.kind === 'DataRejected') throw new AiTransactionError('device_unreadable');
         console.warn(error);
       }
     }

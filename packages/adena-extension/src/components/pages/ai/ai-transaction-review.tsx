@@ -4,7 +4,7 @@ import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { AiTransactionFeeState, useAiTransactionFee } from '@hooks/ai/use-ai-transaction-fee';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { isLedgerAccount } from 'adena-module';
-import React, { ReactElement } from 'react';
+import React, { ReactElement, useState } from 'react';
 
 import { AiButton, AiButtonRow } from './ai-button';
 import { AiIcon } from './ai-icons';
@@ -25,31 +25,41 @@ export const AiTransactionReview = ({ request, ...review }: AiReviewProps & { re
 };
 
 export const AiReviewPanel = ({
-  sending, onApprove, onCancel, fee, loading, storageDeposit, storageRefund, error, usesDevice,
-}: AiReviewProps & AiTransactionFeeState & { usesDevice: boolean }): ReactElement => (
-  <>
-    <AiFacts aria-label='Fees'>
-      <AiFactRow name='Network fee' value={fee ? ugnot(fee.gasFee) : loading ? 'Calculating...' : '-'} />
-      {storageDeposit > 0 && <AiFactRow name='Storage deposit' value={ugnot(storageDeposit)} />}
-      {storageRefund > 0 && <AiFactRow name='Storage deposit refund' value={ugnot(storageRefund)} />}
-    </AiFacts>
-    {error && !sending && (
-      <AiWarning role='alert'>
-        <AiIcon name='warning' />
-        {error}
-      </AiWarning>
-    )}
-    {sending && usesDevice && (
-      <AiNote role='status'>
-        Connect your Ledger, open its Gno or Cosmos app and confirm there. If it still shows an earlier request,
-        reject that one first.
-      </AiNote>
-    )}
-    <AiButtonRow>
-      <AiButton $primary $fill disabled={sending || !fee} onClick={(): void => fee ? onApprove(fee) : undefined}>
-        {sending ? usesDevice ? 'Confirm on your Ledger' : 'Signing...' : 'Approve'}
-      </AiButton>
-      <AiButton onClick={onCancel}>Cancel</AiButton>
-    </AiButtonRow>
-  </>
-);
+  sending, onApprove, onCancel, loading, error, usesDevice, ...current
+}: AiReviewProps & AiTransactionFeeState & { usesDevice: boolean }): ReactElement => {
+  // The estimate goes on while it signs; what is shown must stay what was approved.
+  const [approved, setApproved] = useState(current);
+  const { fee, storageDeposit, storageRefund } = sending ? approved : current;
+  const approve = (): void => {
+    if (!current.fee) return;
+    setApproved(current);
+    onApprove(current.fee);
+  };
+  return (
+    <>
+      <AiFacts aria-label='Fees'>
+        <AiFactRow name='Network fee' value={fee ? ugnot(fee.gasFee) : loading ? 'Calculating...' : '-'} />
+        {storageDeposit > 0 && <AiFactRow name='Storage deposit' value={ugnot(storageDeposit)} />}
+        {storageRefund > 0 && <AiFactRow name='Storage deposit refund' value={ugnot(storageRefund)} />}
+      </AiFacts>
+      {error && !sending && (
+        <AiWarning role='alert'>
+          <AiIcon name='warning' />
+          {error}
+        </AiWarning>
+      )}
+      {sending && usesDevice && (
+        <AiNote role='status'>
+          Connect your Ledger, open its Gno or Cosmos app and confirm there. If it still shows an earlier request,
+          reject that one first.
+        </AiNote>
+      )}
+      <AiButtonRow>
+        <AiButton $primary $fill disabled={sending || !fee} onClick={approve}>
+          {sending ? usesDevice ? 'Confirm on your Ledger' : 'Signing...' : 'Approve'}
+        </AiButton>
+        <AiButton onClick={onCancel}>Cancel</AiButton>
+      </AiButtonRow>
+    </>
+  );
+};

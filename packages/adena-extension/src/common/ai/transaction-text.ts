@@ -86,6 +86,8 @@ export const transactionErrorText = (error: unknown): string => {
       return 'Nothing was sent. You rejected it on your Ledger.';
     case 'device_mismatch':
       return 'Nothing was sent. The connected Ledger does not hold this account.';
+    case 'device_unreadable':
+      return 'Nothing was sent. Your Ledger could not read this transaction, so it cannot sign it.';
     case 'failed':
       return 'Nothing was sent. The transaction could not be signed. Please try again.';
   }

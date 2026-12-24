@@ -97,6 +97,7 @@ import theme from '@styles/theme';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RoutePath, TokenModel } from '@types';
+import { LedgerError } from 'adena-module';
 import { Provider as JotaiProvider } from 'jotai';
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -1200,6 +1201,16 @@ describe('AI mode', () => {
         await approve();
         expect(await screen.findByText('1.5 GNOT sent', undefined, { timeout: 4_000 })).toBeInTheDocument();
         expect(mocks.steps).toEqual(['submit', 'broadcast', 'answer success']);
+      });
+
+      it('stops when the device cannot read the transaction', async () => {
+        mocks.createWithLedger.mockRejectedValue(new LedgerError('DataRejected', 'no'));
+        await signIn();
+        fireEvent.click(reviewButton());
+        await approve();
+        expect(await screen.findByRole('alert')).toHaveTextContent('Your Ledger could not read this transaction');
+        expect(mocks.createWithLedger).toHaveBeenCalledTimes(1);
+        expect(mocks.steps).toEqual(['answer failure not sent']);
       });
 
       it('can be cancelled while the device waits, and a late signature is not sent', async () => {

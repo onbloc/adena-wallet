@@ -368,7 +368,7 @@ const Message = ({
           <AiFactRow name='Function' value={value.func} />
           {(value.args ?? []).map((arg, index) => <AiFactRow key={index} name={`Arg ${index + 1}`} value={arg} />)}
           {value.send && <AiFactRow name='Send' value={formatCoins(value.send)} />}
-          {value.max_deposit && <AiFactRow name='Max deposit' value={formatCoins(value.max_deposit)} />}
+          <AiFactRow name='Max deposit' value={value.max_deposit ? formatCoins(value.max_deposit) : 'Not set'} />
         </>
       );
 
