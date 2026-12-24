@@ -17,7 +17,7 @@ const ai = createAdenaAi({
   origin: location.origin, // must be on the service's allow list
   tokenStore, // e.g. chrome.storage.session; clear it when the wallet locks
   signLogin, // signs the checked sign/MsgSignData login document
-  handlers: { requestTransaction }, // opens the approval screen
+  handlers: { requestTransaction }, // asks the user, then signs and sends
   cards: ANSWER_CARD_KINDS, // the answer cards the wallet draws
 });
 

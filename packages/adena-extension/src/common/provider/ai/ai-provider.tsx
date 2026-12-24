@@ -5,6 +5,8 @@ import {
   FetchLike,
   identityKey,
   SignLogin,
+  TransactionRequest,
+  WalletActionHandlers,
   WalletIdentity,
 } from '@adena-wallet/ai-sdk';
 import {
@@ -26,9 +28,11 @@ import {
   watchAiSettings,
 } from '@common/ai/ai-settings';
 import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '@common/ai/ai-token-store';
+import { AiTransactionError } from '@common/ai/ai-transaction-messages';
 import { ChatSession } from '@common/ai/chat-session';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { requestAiTransaction } from '@common/ai/request-ai-transaction';
+import { signAiTransaction } from '@common/ai/sign-ai-transaction';
 import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -37,7 +41,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AdenaLedgerConnector, isLedgerAccount } from 'adena-module';
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { AiAccount, AiContext, AiContextProps, AiLoginState } from './ai-context';
+import { AiAccount, AiContext, AiContextProps, AiLoginState, AiSendTransactionOptions } from './ai-context';
 
 const AI_QUERY_KEY = 'ai';
 // The SDK signs in again when less than this is left.
@@ -177,6 +181,23 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
   }, [queryClient]);
 
+  // What the user approved, for the handler that runs once the request passed its checks.
+  const approvalsRef = useRef(new Map<string, AiSendTransactionOptions>());
+  const requestTransaction = useCallback<NonNullable<WalletActionHandlers['requestTransaction']>>(
+    async (request, { identity, threadId }) => {
+      const approval = approvalsRef.current.get(request.proposalId);
+      if (!approval) throw new AiTransactionError('cancelled');
+      const { fee, signal } = approval;
+      return requestAiTransaction(request, {
+        signer: identity.signer,
+        threadId,
+        signal,
+        sign: () => signAiTransaction(signerRef.current, request, identity.signer, fee, signal),
+      });
+    },
+    [],
+  );
+
   const ai = useMemo<AdenaAi | null>(
     () => labsEnabled
       ? createAdenaAi({
@@ -184,12 +205,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
           origin: extensionOrigin(),
           tokenStore: aiTokenStore,
           signLogin,
-          handlers: { requestTransaction: requestAiTransaction },
+          handlers: { requestTransaction },
           cards: ANSWER_CARD_KINDS,
           fetch,
         })
       : null,
-    [labsEnabled, serviceUrl, signLogin, fetch],
+    [labsEnabled, serviceUrl, signLogin, requestTransaction, fetch],
   );
 
   useEffect(() => {
@@ -276,6 +297,25 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
   }, [account, queryClient]);
 
+  const sendTransaction = useCallback(async (
+    request: TransactionRequest,
+    options: AiSendTransactionOptions,
+  ): Promise<void> => {
+    const approvals = approvalsRef.current;
+    if (!account || approvals.has(request.proposalId)) return;
+    approvals.set(request.proposalId, options);
+    try {
+      await account.ai.execute(
+        account.identity,
+        { name: 'requestTransaction', version: 1, params: request },
+        { threadId: options.threadId },
+      );
+    }
+    finally {
+      approvals.delete(request.proposalId);
+    }
+  }, [account]);
+
   const setLabsEnabled = useCallback(async (enabled: boolean): Promise<void> => {
     await setAiLabsEnabled(enabled);
     setSettings(await getAiSettings());
@@ -321,7 +361,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     setMode,
     giveConsent,
     connectDevice,
-  }), [settings, locked, labsEnabled, inAiMode, resolving, consented, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, giveConsent, connectDevice]);
+    sendTransaction,
+  }), [settings, locked, labsEnabled, inAiMode, resolving, consented, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, giveConsent, connectDevice, sendTransaction]);
 
   return <AiContext value={value}>{children}</AiContext>;
 };

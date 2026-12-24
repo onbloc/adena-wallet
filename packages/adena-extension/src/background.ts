@@ -489,7 +489,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  aiBackground.handleAnswer(message, sender);
   keepSettledResultPopupOf(message, sender);
   return MessageHandler.createHandler(inMemoryProvider, message, sender, response =>
     sendResponseWithNotification(response, message, sendResponse),

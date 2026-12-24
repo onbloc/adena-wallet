@@ -1,5 +1,6 @@
-import type { AdenaAi, WalletIdentity } from '@adena-wallet/ai-sdk';
+import type { AdenaAi, TransactionRequest, WalletIdentity } from '@adena-wallet/ai-sdk';
 import type { ChatSession } from '@common/ai/chat-session';
+import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { createContext } from 'react';
 
 /** The parts that need a signed-in account; null until one is usable. */
@@ -8,6 +9,13 @@ export interface AiAccount {
   identity: WalletIdentity;
   ai: AdenaAi;
   session: ChatSession;
+}
+
+export interface AiSendTransactionOptions {
+  fee: AiTransactionFee;
+  threadId?: string;
+  /** Stops it until the broadcast starts. */
+  signal: AbortSignal;
 }
 
 export type AiLoginState
@@ -38,6 +46,8 @@ export interface AiContextProps {
   giveConsent: () => Promise<void>;
   /** Signs in with the Ledger; call it for a click only. */
   connectDevice: () => Promise<void>;
+  /** Signs and sends a proposal here; call it for a click only. Throws when nothing was sent. */
+  sendTransaction: (request: TransactionRequest, options: AiSendTransactionOptions) => Promise<void>;
 }
 
 const noop = async (): Promise<void> => undefined;
@@ -57,4 +67,5 @@ export const AiContext = createContext<AiContextProps>({
   setMode: noop,
   giveConsent: noop,
   connectDevice: noop,
+  sendTransaction: noop,
 });

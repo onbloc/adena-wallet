@@ -51,7 +51,7 @@ export const activityItemTarget = (item: AiActivityItem): string =>
   item.kind === 'send' ? `To ${item.to}` : item.realm;
 
 export const ACTIVITY_STATE_TEXT: Record<AiActivityState, string> = {
-  reviewing: 'Waiting for your approval',
+  reviewing: 'Waiting for your signature',
   rejected: 'Not sent',
   submitted: 'Sent, waiting for the result',
   confirmed: 'Confirmed',
@@ -78,7 +78,15 @@ export const transactionErrorText = (error: unknown): string => {
     case 'malformed':
     case 'unsupported_message':
       return 'Adena does not support this proposal.';
+    case 'cancelled':
+      return 'Nothing was sent.';
+    case 'refused':
+      return 'Nothing was sent. The proposal expired, or the account, network or lock state changed.';
+    case 'device_rejected':
+      return 'Nothing was sent. You rejected it on your Ledger.';
+    case 'device_mismatch':
+      return 'Nothing was sent. The connected Ledger does not hold this account.';
     case 'failed':
-      return 'The approval could not be opened. Please try again.';
+      return 'Nothing was sent. The transaction could not be signed. Please try again.';
   }
 };

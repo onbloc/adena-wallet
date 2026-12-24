@@ -1,16 +1,10 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import { aiActivityId, deviceActivitySource } from '@common/ai/ai-activity';
+import type { TransactionAnswer } from '@common/ai/ai-transaction-messages';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
 
-import {
-  AiTransactions,
-  AiTransactionsOptions,
-  AiWalletContext,
-  TransactionAnswer,
-  TransactionExecution,
-  TransactionExecutor,
-} from './ai-transactions';
+import { AiTransactions, AiTransactionsOptions, AiWalletContext } from './ai-transactions';
 
 const OWNER = `g1${'q'.repeat(38)}`;
 const OTHER = `g1${'p'.repeat(38)}`;
@@ -30,26 +24,6 @@ const wallet: AiWalletContext = {
   accountId: 'a1', chainId: 'onyx-1', rpcUrl: 'https://rpc', fallbackRpcUrl: 'https://fallback', owner: OWNER, signer: OWNER,
 };
 
-/** Stands in for the approval screen, or later for a session key. */
-class TestExecutor implements TransactionExecutor {
-  public readonly started: TransactionExecution[] = [];
-  public readonly answers: ((answer: TransactionAnswer) => void)[] = [];
-  public readonly openWindows = new Set<number>();
-  public windowId: number | undefined;
-  public refuse: Error | null = null;
-
-  public start: TransactionExecutor['start'] = async (execution, { onAnswer, onWindow }) => {
-    if (this.refuse) throw this.refuse;
-    this.started.push(execution);
-    this.answers.push(onAnswer);
-    if (this.windowId !== undefined) onWindow(this.windowId);
-  };
-
-  public isStillOpen = async (windowId: number): Promise<boolean> => this.openWindows.has(windowId);
-
-  public key = (index = this.started.length - 1): string => this.started[index].requestKey;
-}
-
 describe('AiTransactions', () => {
   let now: number;
   let context: AiWalletContext | null;
@@ -58,10 +32,8 @@ describe('AiTransactions', () => {
   const lookup = vi.fn<AiTransactionsOptions['lookup']>();
 
   // Each call is a background worker of its own on the same storage.
-  const startWorker = (): { transactions: AiTransactions; executor: TestExecutor } => {
-    const executor = new TestExecutor();
+  const startWorker = (): { transactions: AiTransactions } => {
     const transactions = new AiTransactions({
-      executor,
       getContext: async () => context,
       getSelection: async () => ({ ...(context ?? wallet), locked }),
       lookup,
@@ -69,7 +41,7 @@ describe('AiTransactions', () => {
       now: () => now,
       lookupIntervalMs: 0,
     });
-    return { transactions, executor };
+    return { transactions };
   };
   const record = async (proposalId = 'p1') =>
     (await deviceActivitySource.list(wallet)).find(({ id }) => id === aiActivityId(wallet, proposalId));
@@ -88,23 +60,22 @@ describe('AiTransactions', () => {
   afterEach(removeFakeChrome);
 
   it('records the approval, the hash before the broadcast and the result', async () => {
-    const { transactions, executor } = startWorker();
-    expect(await transactions.request(requestOf(), OWNER)).toEqual({ ok: true, status: 'started' });
+    const { transactions } = startWorker();
+    expect(await transactions.request(requestOf(), OWNER)).toEqual({ ok: true, status: 'started', requestKey: 'key-1' });
     expect(await record()).toMatchObject({ state: 'reviewing', items: [{ kind: 'send', to: OTHER, amount: '5ugnot' }] });
 
-    expect(await transactions.markSubmitted(executor.key(), HASH)).toBe(true);
+    expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(true);
     expect(await record()).toMatchObject({ state: 'submitted', hash: HASH });
 
-    executor.answers[0]({ outcome: 'success' });
+    void transactions.answer('key-1', { outcome: 'success' });
     await stateBecomes('confirmed');
     expect(lookup).not.toHaveBeenCalled();
   });
 
   it('opens one approval for a double click or two windows', async () => {
-    const { transactions, executor } = startWorker();
+    const { transactions } = startWorker();
     const replies = await Promise.all([1, 2, 3].map(() => transactions.request(requestOf(), OWNER)));
     expect(replies.map(reply => reply.ok && reply.status).sort()).toEqual(['already_started', 'already_started', 'started']);
-    expect(executor.started).toHaveLength(1);
   });
 
   it.each([
@@ -116,20 +87,9 @@ describe('AiTransactions', () => {
     ['an unknown field', () => undefined, { ...requestOf(), autoApprove: true }, OWNER, 'malformed'],
   ])('refuses %s without a trace', async (_name, arrange, request, signer, reason) => {
     arrange();
-    const { transactions, executor } = startWorker();
+    const { transactions } = startWorker();
     expect(await transactions.request(request, signer)).toEqual({ ok: false, reason });
-    expect(executor.started).toHaveLength(0);
     expect(await record()).toBeUndefined();
-  });
-
-  it('forgets a proposal whose approval could not open, and can open it later', async () => {
-    const { transactions, executor } = startWorker();
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    executor.refuse = new Error('busy');
-    expect(await transactions.request(requestOf(), OWNER)).toEqual({ ok: false, reason: 'failed' });
-    expect(await record()).toBeUndefined();
-    executor.refuse = null;
-    expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ ok: true });
   });
 
   describe('the gate before a broadcast', () => {
@@ -140,62 +100,62 @@ describe('AiTransactions', () => {
       ['the network changed', () => (context = { ...wallet, chainId: 'gnoland-1' })],
       ['the node changed', () => (context = { ...wallet, rpcUrl: 'https://evil' })],
     ])('stays closed when %s meanwhile', async (_name, change) => {
-      const { transactions, executor } = startWorker();
+      const { transactions } = startWorker();
       await transactions.request(requestOf(), OWNER);
       change();
-      expect(await transactions.markSubmitted(executor.key(), HASH)).toBe(false);
+      expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(false);
       expect((await record())?.state).toBe('reviewing');
     });
 
     it('opens once, and only for the latest approval of a proposal', async () => {
-      const { transactions, executor } = startWorker();
+      const { transactions } = startWorker();
       await transactions.request(requestOf(), OWNER);
-      executor.answers[0]({ outcome: 'failure' });
+      void transactions.answer('key-1', { outcome: 'failure' });
       await stateBecomes('rejected');
       await transactions.request(requestOf(), OWNER);
 
-      expect(await transactions.markSubmitted(executor.key(0), HASH)).toBe(false);
-      const both = await Promise.all([1, 2].map(() => transactions.markSubmitted(executor.key(1), HASH)));
+      expect(await transactions.markSubmitted('key-1', HASH)).toBe(false);
+      const both = await Promise.all([1, 2].map(() => transactions.markSubmitted('key-2', HASH)));
       expect(both).toEqual([true, false]);
     });
 
     it('stays closed for an unknown key, a bad hash and after a wallet reset', async () => {
-      const { transactions, executor } = startWorker();
+      const { transactions } = startWorker();
       await transactions.request(requestOf(), OWNER);
       expect(await transactions.markSubmitted('key-9', HASH)).toBe(false);
-      expect(await transactions.markSubmitted(executor.key(), 'x')).toBe(false);
+      expect(await transactions.markSubmitted(`key-${keys}`, 'x')).toBe(false);
       await clearAiStorage();
-      expect(await transactions.markSubmitted(executor.key(), HASH)).toBe(false);
+      expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(false);
     });
   });
 
   it('can be opened again after a refusal, but never after it was sent', async () => {
-    const { transactions, executor } = startWorker();
+    const { transactions } = startWorker();
     await transactions.request(requestOf(), OWNER);
-    executor.answers[0]({ outcome: 'failure' });
+    void transactions.answer('key-1', { outcome: 'failure' });
     await stateBecomes('rejected');
     expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'started' });
-    await transactions.markSubmitted(executor.key(), HASH);
-    executor.answers[1]({ outcome: 'failure' });
+    await transactions.markSubmitted(`key-${keys}`, HASH);
+    void transactions.answer('key-2', { outcome: 'failure' });
     await stateBecomes('unknown');
     expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'already_started' });
   });
 
   it('can be opened again when the screen stopped before the broadcast', async () => {
-    const { transactions, executor } = startWorker();
+    const { transactions } = startWorker();
     await transactions.request(requestOf(), OWNER);
-    await transactions.markSubmitted(executor.key(), HASH);
-    executor.answers[0]({ outcome: 'failure', notSent: true });
+    await transactions.markSubmitted(`key-${keys}`, HASH);
+    void transactions.answer('key-1', { outcome: 'failure', notSent: true });
     await stateBecomes('rejected');
     expect((await record())?.hash).toBeUndefined();
   });
 
   describe('a failure answer after the broadcast', () => {
     const send = async (answer: TransactionAnswer): Promise<void> => {
-      const { transactions, executor } = startWorker();
+      const { transactions } = startWorker();
       await transactions.request(requestOf(), OWNER);
-      await transactions.markSubmitted(executor.key(), HASH);
-      executor.answers[0](answer);
+      await transactions.markSubmitted(`key-${keys}`, HASH);
+      void transactions.answer('key-1', answer);
     };
 
     it('is confirmed when the chain has it, e.g. the window was closed too early', async () => {
@@ -217,11 +177,11 @@ describe('AiTransactions', () => {
     });
 
     it('stays open to a later result when no node has it yet, and cannot be sent again', async () => {
-      const { transactions, executor } = startWorker();
+      const { transactions } = startWorker();
       await transactions.request(requestOf(), OWNER);
-      await transactions.markSubmitted(executor.key(), HASH);
+      await transactions.markSubmitted(`key-${keys}`, HASH);
       // Even an answer that calls it refused by the chain settles nothing.
-      executor.answers[0]({ outcome: 'failure', rejectedByChain: true } as TransactionAnswer);
+      void transactions.answer('key-1', { outcome: 'failure', rejectedByChain: true } as TransactionAnswer);
       await stateBecomes('unknown');
       expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'already_started' });
 
@@ -238,36 +198,19 @@ describe('AiTransactions', () => {
   });
 
   describe('after the background restarted', () => {
-    it('keeps an approval that is still on screen, and accepts it', async () => {
+    it('ends a send whose page is gone, and it can no longer send', async () => {
       const first = startWorker();
-      first.executor.windowId = 7;
-      await first.transactions.request(requestOf(), OWNER);
-      const second = startWorker();
-      second.executor.openWindows.add(7);
-      await vi.waitFor(async () => expect(await second.transactions.findWindow(first.executor.key())).toBe(7));
-
-      await second.transactions.reconcile();
-      expect((await record())?.state).toBe('reviewing');
-      expect(await second.transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'already_started' });
-      expect(await second.transactions.markSubmitted(first.executor.key(), HASH)).toBe(true);
-      await second.transactions.answer(first.executor.key(), { outcome: 'success' });
-      expect((await record())?.state).toBe('confirmed');
-    });
-
-    it.each([['popup', 7], ['side panel', undefined]])('ends a %s approval that is gone, and it can no longer send', async (_name, windowId) => {
-      const first = startWorker();
-      first.executor.windowId = windowId;
       await first.transactions.request(requestOf(), OWNER);
       const second = startWorker();
       await second.transactions.reconcile();
       expect((await record())?.state).toBe('rejected');
-      expect(await second.transactions.markSubmitted(first.executor.key(), HASH)).toBe(false);
+      expect(await second.transactions.markSubmitted('key-1', HASH)).toBe(false);
     });
 
     it('finds the result of a sent transaction, also after it was unknown', async () => {
       const first = startWorker();
       await first.transactions.request(requestOf(), OWNER);
-      await first.transactions.markSubmitted(first.executor.key(), HASH);
+      await first.transactions.markSubmitted(`key-${keys}`, HASH);
       const second = startWorker();
       await second.transactions.reconcile();
       await stateBecomes('unknown');
@@ -281,18 +224,18 @@ describe('AiTransactions', () => {
   });
 
   it('leaves nothing behind when a reset meets a write in progress', async () => {
-    const { transactions, executor } = startWorker();
+    const { transactions } = startWorker();
     await transactions.request(requestOf(), OWNER);
-    executor.answers[0]({ outcome: 'failure' });
+    void transactions.answer('key-1', { outcome: 'failure' });
     await transactions.clear();
     expect(await record()).toBeUndefined();
   });
 
   it('keeps old records in check without forgetting one that could be sent again', async () => {
-    const { transactions, executor } = startWorker();
+    const { transactions } = startWorker();
     for (let index = 0; index < 101; index++) {
       await transactions.request(requestOf({ proposalId: `p${index}`, expiresAt: NOW + (index === 0 ? 90_000 : 10) }), OWNER);
-      executor.answers[index]({ outcome: 'failure' });
+      await transactions.answer(`key-${index + 1}`, { outcome: 'failure' });
     }
     now = NOW + 20;
     await transactions.request(requestOf({ proposalId: 'last' }), OWNER);
@@ -302,11 +245,11 @@ describe('AiTransactions', () => {
   });
 
   it('keeps the chat of a proposal and marks only the state that was reported', async () => {
-    const { transactions, executor } = startWorker();
+    const { transactions } = startWorker();
     const id = aiActivityId(wallet, 'p1');
-    await transactions.request(requestOf(), OWNER, undefined, 't-1');
+    await transactions.request(requestOf(), OWNER, 't-1');
     expect(await record()).toMatchObject({ threadId: 't-1' });
-    await transactions.answer(executor.key(), { outcome: 'failure' });
+    await transactions.answer(`key-${keys}`, { outcome: 'failure' });
 
     await transactions.markReported(id, 'confirmed');
     expect((await record())?.reported).toBeUndefined();
@@ -316,10 +259,10 @@ describe('AiTransactions', () => {
     expect(await record()).toMatchObject({ state: 'rejected', reported: 'rejected', updatedAt });
 
     // Opened again while `rejected` was on its way, then confirmed.
-    await transactions.request(requestOf(), OWNER, undefined, 't-1');
+    await transactions.request(requestOf(), OWNER, 't-1');
     await transactions.markReported(id, 'rejected');
-    expect(await transactions.markSubmitted(executor.key(), HASH)).toBe(true);
-    await transactions.answer(executor.key(), { outcome: 'success' });
+    expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(true);
+    await transactions.answer(`key-${keys}`, { outcome: 'success' });
     await transactions.markReported(id, 'rejected');
     expect(await record()).toMatchObject({ state: 'confirmed', threadId: 't-1' });
     expect((await record())?.reported).toBeUndefined();
@@ -327,7 +270,7 @@ describe('AiTransactions', () => {
 
   it.each([undefined, 1, '', '../me', 'x'.repeat(65)])('opens a proposal without the invalid chat %s', async (threadId) => {
     const { transactions } = startWorker();
-    expect(await transactions.request(requestOf(), OWNER, undefined, threadId)).toMatchObject({ ok: true });
+    expect(await transactions.request(requestOf(), OWNER, threadId)).toMatchObject({ ok: true });
     expect(await record()).not.toHaveProperty('threadId');
   });
 });
