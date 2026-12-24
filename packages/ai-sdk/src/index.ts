@@ -8,6 +8,7 @@ export {
   type StoredToken,
   type TokenStore,
 } from './auth/wallet-auth';
+export { type Alternative, type AlternativesCard } from './cards/alternatives';
 export { type BalanceShortfallCard } from './cards/balance-shortfall';
 export { type DepositAddressCard } from './cards/deposit-address';
 export { type ExchangesCard } from './cards/exchanges';
@@ -49,7 +50,7 @@ export { type ProgressStatus, type ProgressStep } from './client/progress';
 export { type ProposalRenewal } from './client/proposal-renewal';
 export { type ProposalReference, type ProposalResult, type RecordedResult } from './client/proposal-result';
 export { type PromptSuggestion } from './client/suggestions';
-export { type ChatThread, type RunLimits, type ThreadsClient } from './client/threads';
+export { type ChatThread, type RunLimits, type ThreadResult, type ThreadsClient } from './client/threads';
 export { identityKey, type WalletIdentity } from './identity';
 export { type DisplayToken } from './proposal/display-token';
 export {

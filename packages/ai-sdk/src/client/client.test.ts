@@ -126,7 +126,7 @@ describe('AI service client over HTTP', () => {
   it('names a thread by its title and sends the whole text', async () => {
     routes[RUN_STREAM] = [stream([sse('end', { status: 'success' }, 1)])];
     await collect(ai.chat.send(identity, { text: 'Pay jin\n\nRecipient: jin', title: 'Pay jin' }));
-    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: 'Pay jin' } });
+    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: 'Pay jin', wallet_result: { state: 'viewed' } } });
     expect(calls.find(({ path }) => path === '/threads/thread-1/runs/stream')?.body).toMatchObject({
       input: { messages: [{ type: 'human', content: 'Pay jin\n\nRecipient: jin' }] },
     });
@@ -161,7 +161,7 @@ describe('AI service client over HTTP', () => {
       { kind: 'assistant', text: '1 GNOT 있어요' },
     ]);
 
-    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: '잔액 알려줘' } });
+    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: '잔액 알려줘', wallet_result: { state: 'viewed' } } });
     const started = calls.find(({ path }) => path === '/threads/thread-1/runs/stream');
     expect(started?.headers.authorization).toBe('Bearer token');
     expect(started?.body).toEqual({
@@ -596,6 +596,32 @@ describe('AI service client over HTTP', () => {
     await expect(ai.threads.delete(identity, '..')).rejects.toMatchObject({ kind: 'rejected' });
     await expect(ai.threads.delete(identity, '../../me')).rejects.toMatchObject({ kind: 'not_found' });
     expect(calls[calls.length - 1].path).toBe('/threads/..%2F..%2Fme');
+  });
+
+  it('keeps the result of a chat on its thread and reads only one it wrote', async () => {
+    const thread = (result: unknown): unknown => ({
+      thread_id: 'thread-1',
+      metadata: { title: 't', wallet_result: result },
+      created_at: '2026-12-22T09:00:00Z',
+      updated_at: '2026-12-22T09:30:00Z',
+    });
+    const sent = { state: 'confirmed', at: 5, proposalId: 'p1', action: 'call', func: 'Deposit' };
+    const refused = [
+      null, 'viewed', { state: 'lost', at: 5, proposalId: 'p1' }, { state: 'confirmed', at: 5, proposalId: 'p1' },
+      { ...sent, func: 'Deposit now' }, { ...sent, at: '5' }, { ...sent, at: 9e15 }, { ...sent, proposalId: '' },
+    ];
+    routes['GET /threads/thread-1'] = [sent, { ...sent, extra: 1 }, ...refused].map(result => json(thread(result)));
+    routes['PATCH /threads/thread-1'] = [json({})];
+
+    expect((await ai.threads.get(identity, 'thread-1')).result).toStrictEqual(sent);
+    expect((await ai.threads.get(identity, 'thread-1')).result).toStrictEqual(sent);
+    for (const result of refused) {
+      expect(await ai.threads.get(identity, 'thread-1'), JSON.stringify(result)).not.toHaveProperty('result');
+    }
+    await ai.threads.setResult(identity, 'thread-1', { state: 'other', at: 5 });
+    expect(calls[calls.length - 1]).toMatchObject({
+      method: 'PATCH', body: { metadata: { wallet_result: { state: 'other', at: 5 } } },
+    });
   });
 
   it('reads limited and unlimited quotas', async () => {

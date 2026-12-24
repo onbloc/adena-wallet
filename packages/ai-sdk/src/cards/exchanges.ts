@@ -1,15 +1,16 @@
-import { asRecord, isLabel } from '../guards';
+import { asRecord, isLabel, isLine } from '../guards';
 import { CardParser } from './parser';
 
 export interface ExchangesCard {
   kind: 'exchanges';
   /** The chain whose coin is sold, which can differ from the wallet's. */
   sourceChain: string;
-  /** In the order to show. Every URL is https. */
-  items: { name: string; url: string }[];
+  /** In the order to show. Every URL is https. `pair`: what is traded there, set by the service's operator. */
+  items: { name: string; url: string; pair?: string }[];
 }
 
 const MAX_ITEMS = 20;
+const MAX_PAIR_LENGTH = 60;
 
 export const httpsUrl = (value: unknown): string | null => {
   if (typeof value !== 'string') return null;
@@ -26,10 +27,10 @@ export const parseExchanges: CardParser<ExchangesCard> = ({ source_chain: source
   if (!isLabel(sourceChain) || !Array.isArray(input) || input.length === 0 || input.length > MAX_ITEMS) return null;
   const items: ExchangesCard['items'] = [];
   for (const item of input) {
-    const name = asRecord(item)?.name;
-    const url = httpsUrl(asRecord(item)?.url);
+    const { name, url: rawUrl, pair } = asRecord(item) ?? {};
+    const url = httpsUrl(rawUrl);
     if (!isLabel(name) || !url) return null;
-    items.push({ name, url });
+    items.push({ name, url, ...(isLine(pair, MAX_PAIR_LENGTH) && { pair }) });
   }
   return { kind: 'exchanges', sourceChain, items };
 };

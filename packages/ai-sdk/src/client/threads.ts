@@ -1,10 +1,44 @@
 import { WalletAuth } from '../auth/wallet-auth';
 import { AnswerCardKind } from '../cards/registry';
-import { asRecord } from '../guards';
+import { asRecord, isLabel, isPositiveInteger } from '../guards';
 import { WalletIdentity } from '../identity';
 import { AiServiceError } from '../transport/errors';
 import { HttpRequest, HttpTransport, pathSegment } from '../transport/http';
 import { ChatMessage, readMessages } from './messages';
+
+/**
+ * What came of a chat, which the host keeps on the thread for its other devices.
+ * `viewed`: nothing was approved. `other`: something no line describes. Times are
+ * Unix time in milliseconds.
+ */
+export type ThreadResult
+  = | { state: 'viewed' }
+    | { state: 'other'; at: number }
+    | { state: 'submitted' | 'failed' | 'unknown'; at: number; proposalId: string }
+    | { state: 'confirmed'; at: number; proposalId: string; action: 'send' | 'swap' }
+    | { state: 'confirmed'; at: number; proposalId: string; action: 'call'; func: string };
+
+/** The key of the thread's metadata that holds it. */
+export const THREAD_RESULT_KEY = 'wallet_result';
+
+const FUNCTION_NAME = /^[A-Za-z_]\w{0,63}$/;
+// The last time a Date holds; a later one cannot be formatted.
+const MAX_TIME = 8.64e15;
+
+/** Null unless it is a result as the wallet writes it: the thread's metadata is not trusted. */
+const toThreadResult = (input: unknown): ThreadResult | null => {
+  const { state, at, proposalId, action, func } = asRecord(input) ?? {};
+  if (state === 'viewed') return { state };
+  if (!isPositiveInteger(at) || at > MAX_TIME) return null;
+  if (state === 'other') return { state, at };
+  if (!isLabel(proposalId)) return null;
+  if (state === 'submitted' || state === 'failed' || state === 'unknown') return { state, at, proposalId };
+  if (state !== 'confirmed') return null;
+  if (action === 'send' || action === 'swap') return { state, at, proposalId, action };
+  return action === 'call' && typeof func === 'string' && FUNCTION_NAME.test(func)
+    ? { state, at, proposalId, action, func }
+    : null;
+};
 
 export interface ChatThread {
   id: string;
@@ -13,6 +47,8 @@ export interface ChatThread {
   createdAt: number;
   updatedAt: number;
   isRunning: boolean;
+  /** Missing on a thread of an older host, which may have acted on it. */
+  result?: ThreadResult;
 }
 
 export type RunLimits
@@ -26,8 +62,11 @@ export interface ThreadsClient {
     page?: { limit?: number; offset?: number },
     signal?: AbortSignal,
   ): Promise<ChatThread[]>;
+  get(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<ChatThread>;
   getMessages(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<ChatMessage[]>;
   rename(identity: WalletIdentity, threadId: string, title: string, signal?: AbortSignal): Promise<void>;
+  /** Keeps the title, and moves the thread to the top of the list. */
+  setResult(identity: WalletIdentity, threadId: string, result: ThreadResult, signal?: AbortSignal): Promise<void>;
   delete(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<void>;
 }
 
@@ -46,13 +85,16 @@ const toThread = (input: unknown): ChatThread => {
   if (typeof id !== 'string' || !id || Number.isNaN(createdAt) || Number.isNaN(updatedAt)) {
     throw invalid('thread');
   }
-  const title = asRecord(thread?.metadata)?.title;
+  const metadata = asRecord(thread?.metadata);
+  const title = metadata?.title;
+  const result = toThreadResult(metadata?.[THREAD_RESULT_KEY]);
   return {
     id,
     title: typeof title === 'string' ? title : '',
     createdAt,
     updatedAt,
     isRunning: thread?.status === 'busy',
+    ...(result && { result }),
   };
 };
 
@@ -78,6 +120,9 @@ export const createThreadsClient = (
       return threads.map(toThread);
     },
 
+    get: async (identity, threadId, signal) =>
+      toThread(await call(identity, threadPath(threadId), { signal })),
+
     getMessages: async (identity, threadId, signal) => {
       const state = asRecord(await call(identity, `${threadPath(threadId)}/state`, { signal }));
       const values = asRecord(state?.values);
@@ -93,6 +138,14 @@ export const createThreadsClient = (
       await call(identity, threadPath(threadId), {
         method: 'PATCH',
         body: { metadata: { title } },
+        signal,
+      });
+    },
+
+    setResult: async (identity, threadId, result, signal) => {
+      await call(identity, threadPath(threadId), {
+        method: 'PATCH',
+        body: { metadata: { [THREAD_RESULT_KEY]: result } },
         signal,
       });
     },

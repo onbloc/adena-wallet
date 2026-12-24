@@ -128,5 +128,10 @@
     "available": "304000000",
     "shortfall": "196000000",
     "reason": "amount"
+  },
+  "alternatives": {
+    "kind": "alternatives",
+    "chain_id": "onyx-1",
+    "items": ["exchanges", "deposit_address", "capabilities"]
   }
 }
