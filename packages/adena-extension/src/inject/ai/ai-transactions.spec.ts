@@ -287,31 +287,31 @@ describe('AiTransactions', () => {
   it('keeps a sent record until the service knows of it, so a renewed proposal is not sent twice', async () => {
     const { transactions } = startWorker();
     for (const proposalId of ['sent', 'told']) {
-      await transactions.request(requestOf({ proposalId }), OWNER);
+      await transactions.request(requestOf({ proposalId }), OWNER, RPC);
       await transactions.markSubmitted(`key-${keys}`, HASH);
       await transactions.answer(`key-${keys}`, { outcome: 'success' });
     }
     await transactions.markReported(aiActivityId(wallet, 'told'), 'confirmed');
     for (let index = 0; index < 100; index++) {
-      await transactions.request(requestOf({ proposalId: `p${index}` }), OWNER);
+      await transactions.request(requestOf({ proposalId: `p${index}` }), OWNER, RPC);
       await transactions.answer(`key-${keys}`, { outcome: 'failure' });
     }
     now = NOW + 90_000;
-    await transactions.request(requestOf({ proposalId: 'last', expiresAt: now + 60_000 }), OWNER);
+    await transactions.request(requestOf({ proposalId: 'last', expiresAt: now + 60_000 }), OWNER, RPC);
     const ids = (await deviceActivitySource.list(wallet)).map(({ proposalId }) => proposalId);
     expect(ids).toContain('sent');
     expect(ids).not.toContain('told');
-    expect(await transactions.request(requestOf({ proposalId: 'sent', expiresAt: now + 60_000 }), OWNER))
+    expect(await transactions.request(requestOf({ proposalId: 'sent', expiresAt: now + 60_000 }), OWNER, RPC))
       .toMatchObject({ status: 'already_started' });
   });
 
   it('opens an expired proposal again once it was renewed', async () => {
     const { transactions } = startWorker();
-    await transactions.request(requestOf(), OWNER);
+    await transactions.request(requestOf(), OWNER, RPC);
     now = NOW + 90_000;
     expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(false);
     await transactions.answer(`key-${keys}`, { outcome: 'failure' });
-    expect(await transactions.request(requestOf({ expiresAt: now + 60_000 }), OWNER)).toMatchObject({ status: 'started' });
+    expect(await transactions.request(requestOf({ expiresAt: now + 60_000 }), OWNER, RPC)).toMatchObject({ status: 'started' });
     expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(true);
   });
 
