@@ -4,6 +4,10 @@ import type { AnswerCard } from '@adena-wallet/ai-sdk';
 export interface AiCardContext {
   /** The network the wallet is on. */
   chainId: string;
+  /** The user has not gone on since, so a form can still be answered. */
+  latest: boolean;
+  /** Whether a message can be sent now. */
+  canAsk: boolean;
   onAsk: (message: string) => void;
   onOpenLink: (url: string) => void;
 }

@@ -370,6 +370,20 @@ describe('AI service client over HTTP', () => {
     await expect(client.threads.getMessages(identity, 'thread-1')).resolves.toMatchObject(kinds);
   });
 
+  it('goes on from the result of a proposal without a new message', async () => {
+    routes[RUN_STREAM] = [stream([
+      sse('metadata', { run_id: 'run-1' }, 1),
+      sse('values', { messages: [human, answer] }, 2),
+      sse('end', { status: 'success' }, 3),
+    ])];
+    const events = await collect(ai.chat.followUp(identity, { threadId: 'thread-1', proposalId: artifact.id, locale: 'en' }));
+    expect(events[events.length - 1]).toMatchObject({ type: 'end', status: 'success' });
+    expect(calls.find(({ path }) => path.endsWith('/runs/stream'))?.body).toMatchObject({
+      input: { messages: [] },
+      context: { chain_id: identity.chainId, locale: 'en', finished_proposal: artifact.id },
+    });
+  });
+
   it('sends nothing to a chat the service has deleted', async () => {
     routes['GET /threads/thread-1'] = [json({}, 404)];
     routes[RUN_STREAM] = [stream([])];
@@ -604,12 +618,13 @@ describe('AI service client over HTTP', () => {
 
   it('reports how a proposal ended', async () => {
     const path = `/session-reviews/thread-1/${artifact.id}`;
-    routes[`PUT ${path}`] = [json({}), json({}), json({}), json({}), json({}, 409), json({}, 404), json({}, 503)];
+    routes[`PUT ${path}`] = [json({ can_continue: false }), json({ can_continue: true }), json({}), json({}), json({}, 409), json({}, 404), json({}, 503)];
     const proposal = { threadId: 'thread-1', proposalId: artifact.id };
     const txHash = 'AB'.repeat(32);
-    await ai.reportProposalResult(identity, proposal, { status: 'rejected' });
-    await ai.reportProposalResult(identity, proposal, { status: 'confirmed', txHash });
-    await ai.reportProposalResult(identity, proposal, { status: 'failed' });
+    expect(await ai.reportProposalResult(identity, proposal, { status: 'rejected' })).toEqual({ canFollowUp: false });
+    expect(await ai.reportProposalResult(identity, proposal, { status: 'confirmed', txHash })).toEqual({ canFollowUp: true });
+    // A service that cannot go on from a result says nothing about it.
+    expect(await ai.reportProposalResult(identity, proposal, { status: 'failed' })).toEqual({ canFollowUp: false });
     await ai.reportProposalResult(identity, proposal, { status: 'failed', txHash });
     expect(calls.filter(({ method }) => method === 'PUT').map(({ body }) => body)).toEqual([
       { status: 'rejected' },

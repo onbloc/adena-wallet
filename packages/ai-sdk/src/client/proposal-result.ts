@@ -1,4 +1,5 @@
 import { WalletAuth } from '../auth/wallet-auth';
+import { asRecord } from '../guards';
 import { WalletIdentity } from '../identity';
 import { HttpTransport, pathSegment } from '../transport/http';
 
@@ -13,6 +14,11 @@ export interface ProposalReference {
   proposalId: string;
 }
 
+export interface RecordedResult {
+  /** Whether `chat.followUp` may go on from it. A service without that would start the old request again. */
+  canFollowUp: boolean;
+}
+
 /**
  * Tells the service how a proposal ended. Repeating a result is safe. `rejected`
  * can still become `confirmed` or `failed`; any other change is refused with 409.
@@ -24,10 +30,10 @@ export const reportProposalResult = async (
   { threadId, proposalId }: ProposalReference,
   result: ProposalResult,
   signal?: AbortSignal,
-): Promise<void> => {
+): Promise<RecordedResult> => {
   const txHash = result.status === 'rejected' ? undefined : result.txHash;
   const path = `/session-reviews/${pathSegment(threadId)}/${pathSegment(proposalId)}`;
-  await auth.withToken(
+  const recorded = asRecord(await auth.withToken(
     identity,
     token => http.json(path, {
       method: 'PUT',
@@ -36,5 +42,6 @@ export const reportProposalResult = async (
       signal,
     }),
     signal,
-  );
+  ));
+  return { canFollowUp: recorded?.can_continue === true };
 };

@@ -3,6 +3,7 @@ import React, { ComponentType, ReactElement } from 'react';
 
 import { AiBalanceCard } from './ai-balance-card';
 import { AiExchangesCard } from './ai-exchanges-card';
+import { AiInputRequestCard } from './ai-input-request-card';
 import { AiRealmsCard } from './ai-realms-card';
 import { AiTokenPriceCard } from './ai-token-price-card';
 import { AiCardContext, AiCardProps } from './card-context';
@@ -13,6 +14,7 @@ const views: { [Kind in AnswerCardKind]: ComponentType<AiCardProps<AnswerCardOf<
   token_price: AiTokenPriceCard,
   exchanges: AiExchangesCard,
   realms: AiRealmsCard,
+  input_request: AiInputRequestCard,
 };
 
 export const AiAnswerCard = ({ card, ...context }: AiCardContext & { card: AnswerCard }): ReactElement => {

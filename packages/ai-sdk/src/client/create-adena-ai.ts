@@ -5,7 +5,7 @@ import { AnswerCardKind } from '../cards/registry';
 import { WalletIdentity } from '../identity';
 import { createHttpTransport, FetchLike } from '../transport/http';
 import { ChatClient, createChatClient } from './chat';
-import { ProposalReference, ProposalResult, reportProposalResult } from './proposal-result';
+import { ProposalReference, ProposalResult, RecordedResult, reportProposalResult } from './proposal-result';
 import { getPromptSuggestions, PromptSuggestion } from './suggestions';
 import { createThreadsClient, getRunLimits, RunLimits, ThreadsClient } from './threads';
 
@@ -44,7 +44,7 @@ export interface AdenaAi {
     proposal: ProposalReference,
     result: ProposalResult,
     signal?: AbortSignal,
-  ): Promise<void>;
+  ): Promise<RecordedResult>;
   /** Runs a registered wallet action. See `executeAction` for when to call it. */
   execute<Name extends ActionName>(
     identity: WalletIdentity,

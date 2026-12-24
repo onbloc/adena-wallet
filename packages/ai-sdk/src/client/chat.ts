@@ -32,6 +32,14 @@ export interface SendMessageParams {
   timezone?: string;
 }
 
+export interface FollowUpParams {
+  threadId: string;
+  /** The proposal whose result the service has recorded. */
+  proposalId: string;
+  locale?: string;
+  timezone?: string;
+}
+
 export interface RunReference {
   threadId: string;
   runId: string;
@@ -48,6 +56,15 @@ export interface ChatClient {
   send(
     identity: WalletIdentity,
     params: SendMessageParams,
+    signal?: AbortSignal,
+  ): AsyncGenerator<ChatEvent, void, undefined>;
+  /**
+   * Has the AI reply to the result of a proposal, without a new user message. Only
+   * after `reportProposalResult` allowed it. It counts against the daily limit too.
+   */
+  followUp(
+    identity: WalletIdentity,
+    params: FollowUpParams,
     signal?: AbortSignal,
   ): AsyncGenerator<ChatEvent, void, undefined>;
   /** Follows a run again. If it ended meanwhile only `end` arrives, so reload the thread then. */
@@ -316,41 +333,59 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     }
   }
 
+  async function* startRun(
+    identity: WalletIdentity,
+    session: AuthSession,
+    threadId: string,
+    messages: object[],
+    { locale, timezone, proposalId }: Partial<FollowUpParams>,
+    signal?: AbortSignal,
+  ): AsyncGenerator<ChatEvent, void, undefined> {
+    const path = `/threads/${pathSegment(threadId)}/runs/stream`;
+    const request = {
+      assistant_id: assistantId,
+      input: { messages },
+      context: {
+        account: identity.owner,
+        chain_id: identity.chainId,
+        ...(locale ? { locale } : {}),
+        ...(timezone ? { timezone } : {}),
+        ...(cards.length > 0 ? { cards } : {}),
+        ...(proposalId ? { finished_proposal: proposalId } : {}),
+      },
+      stream_mode: ['values', 'messages-tuple', 'custom'],
+      on_disconnect: 'continue',
+    };
+    // Only a 401 is sent again: the server refused it before creating a run.
+    const body = await session.withToken(async (token) => {
+      try {
+        return await http.stream(path, { method: 'POST', body: request, token, signal });
+      }
+      catch (error) {
+        const refused = error instanceof AiServiceError && error.status !== undefined && error.status < 500;
+        throw refused ? error : withRunMayExist(error);
+      }
+    }, signal).catch(async (error: unknown) => {
+      throw await refusedRunError(session, threadId, error, signal);
+    });
+    yield* follow(identity, session, threadId, { body }, signal);
+  }
+
   const client: ChatClient = {
-    send: async function* (identity, { text, threadId: existingThreadId, locale, timezone }, signal) {
+    send: async function* (identity, { text, threadId: existingThreadId, ...hints }, signal) {
       if (!text.trim()) throw new AiServiceError('rejected', 'The message is empty');
       const session = auth.startSession(identity);
       if (existingThreadId) await assertThreadExists(session, existingThreadId, signal);
       const threadId = existingThreadId ?? await createThread(session, titleOf(text), signal);
       if (!existingThreadId) yield { type: 'thread', threadId };
+      yield* startRun(identity, session, threadId, [{ type: 'human', content: text }], hints, signal);
+    },
 
-      const path = `/threads/${pathSegment(threadId)}/runs/stream`;
-      const request = {
-        assistant_id: assistantId,
-        input: { messages: [{ type: 'human', content: text }] },
-        context: {
-          account: identity.owner,
-          chain_id: identity.chainId,
-          ...(locale ? { locale } : {}),
-          ...(timezone ? { timezone } : {}),
-          ...(cards.length > 0 ? { cards } : {}),
-        },
-        stream_mode: ['values', 'messages-tuple', 'custom'],
-        on_disconnect: 'continue',
-      };
-      // Only a 401 is sent again: the server refused it before creating a run.
-      const body = await session.withToken(async (token) => {
-        try {
-          return await http.stream(path, { method: 'POST', body: request, token, signal });
-        }
-        catch (error) {
-          const refused = error instanceof AiServiceError && error.status !== undefined && error.status < 500;
-          throw refused ? error : withRunMayExist(error);
-        }
-      }, signal).catch(async (error: unknown) => {
-        throw await refusedRunError(session, threadId, error, signal);
-      });
-      yield* follow(identity, session, threadId, { body }, signal);
+    followUp: async function* (identity, params, signal) {
+      if (!params.proposalId) throw new AiServiceError('rejected', 'A follow-up needs its proposal');
+      const session = auth.startSession(identity);
+      await assertThreadExists(session, params.threadId, signal);
+      yield* startRun(identity, session, params.threadId, [], params, signal);
     },
 
     resume: (identity, { threadId, runId }, signal) =>

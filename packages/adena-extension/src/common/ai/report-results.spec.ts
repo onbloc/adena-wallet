@@ -1,4 +1,5 @@
 import { AdenaAi, AiServiceError, ProposalResult } from '@adena-wallet/ai-sdk';
+import type { AiAccount } from '@common/provider/ai/ai-context';
 
 import { AiActivity, AiActivityState } from './ai-activity';
 import { reportAiResults } from './report-results';
@@ -11,7 +12,12 @@ describe('reportAiResults', () => {
   let areas: ReturnType<typeof installFakeChrome>;
   const report = vi.fn<AdenaAi['reportProposalResult']>();
   const sendMessage = vi.fn(async () => undefined);
-  const account = { ai: { reportProposalResult: report } as unknown as AdenaAi, identity };
+  const session = { expectsResult: vi.fn(() => false), followUp: vi.fn(), dropResult: vi.fn() };
+  const account = {
+    ai: { reportProposalResult: report } as unknown as AdenaAi,
+    identity,
+    session: session as unknown as AiAccount['session'],
+  };
   const run = (): Promise<void> => reportAiResults(account, new AbortController().signal);
 
   const recordOf = (proposalId: string, state: AiActivityState, patch: Partial<AiActivity> = {}): AiActivity => ({
@@ -34,7 +40,10 @@ describe('reportAiResults', () => {
     areas = installFakeChrome();
     Object.assign(chrome.runtime, { sendMessage });
     sendMessage.mockClear();
-    report.mockReset().mockResolvedValue(undefined);
+    report.mockReset().mockResolvedValue({ canFollowUp: true });
+    session.expectsResult.mockReset().mockReturnValue(false);
+    session.followUp.mockClear();
+    session.dropResult.mockClear();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => {
@@ -66,6 +75,25 @@ describe('reportAiResults', () => {
     expect(sendMessage).toHaveBeenCalledTimes(3);
   });
 
+  it('goes on only from a transaction sent here, also when another window reported it', async () => {
+    store(recordOf('a', 'confirmed', { hash: HASH }), recordOf('b', 'confirmed', { hash: HASH, reported: 'confirmed' }));
+    await run();
+    expect(sent().map(([id]) => id)).toEqual(['a']);
+    expect(session.followUp).not.toHaveBeenCalled();
+    session.expectsResult.mockReturnValue(true);
+    await run();
+    expect(session.followUp.mock.calls).toEqual([['a'], ['b']]);
+  });
+
+  it('does not go on when the service cannot, or after a rejection', async () => {
+    session.expectsResult.mockReturnValue(true);
+    report.mockResolvedValue({ canFollowUp: false });
+    store(recordOf('a', 'failed', { hash: HASH }), recordOf('b', 'rejected'));
+    await run();
+    expect(session.followUp).not.toHaveBeenCalled();
+    expect(session.dropResult.mock.calls).toEqual([['a']]);
+  });
+
   it.each([404, 409])('is done with a proposal after %s', async (status) => {
     store(recordOf('a', 'rejected'));
     report.mockRejectedValue(new AiServiceError(status === 404 ? 'not_found' : 'rejected', '', { status }));
@@ -91,6 +119,7 @@ describe('reportAiResults', () => {
     store(recordOf('a', 'failed', { hash: HASH }), recordOf('b', 'rejected'));
     report.mockImplementation(async (_identity, { proposalId }) => {
       if (proposalId === 'a') throw new AiServiceError('rejected', '', { status: 422 });
+      return { canFollowUp: true };
     });
     await run();
     expect(sendMessage.mock.calls).toEqual([[{ type: 'ADENA_AI_ACTIVITY_REPORTED', id: 'b', state: 'rejected' }]]);

@@ -31,6 +31,7 @@ const setup = () => {
   const ai = {
     chat: {
       send: vi.fn(events()),
+      followUp: vi.fn(events()),
       resume: vi.fn(events()),
       cancel: vi.fn(async () => undefined),
       findActiveRun: vi.fn(async (): Promise<RunReference | null> => null),
@@ -85,6 +86,170 @@ describe('ChatSession', () => {
     await vi.waitFor(() => expect(session.getSnapshot().messages).toMatchObject([
       user, answer, { kind: 'user', text: 'more' }, text,
     ]));
+  });
+
+  describe('after a transaction', () => {
+    const reply: ChatMessage = { kind: 'assistant', id: 'a2', text: 'Sent' };
+    const start = async () => {
+      const context = setup();
+      await context.session.open('t1');
+      context.ai.chat.followUp.mockImplementation(events(
+        { ...run, runId: 'r2' } as ChatEvent, { type: 'messages', messages: [user, answer, reply] }, end(),
+      ));
+      context.session.expectResult('p1');
+      return context;
+    };
+
+    it('goes on from its result, once', async () => {
+      const { ai, session, settled } = await start();
+      session.followUp('p1');
+      session.followUp('p1');
+      expect(session.getSnapshot()).toMatchObject({ status: 'answering', messages: [user, answer] });
+      await settled();
+      expect(session.getSnapshot().messages).toEqual([user, answer, reply]);
+      session.followUp('p1');
+      expect(ai.chat.followUp).toHaveBeenCalledTimes(1);
+      expect(ai.chat.followUp).toHaveBeenCalledWith(
+        identity, expect.objectContaining({ threadId: 't1', proposalId: 'p1' }), expect.anything(),
+      );
+    });
+
+    it.each<[string, (context: Awaited<ReturnType<typeof start>>) => unknown]>([
+      ['was not sent from here', ({ session }) => session.dropResult('p1')],
+      ['belongs to a chat that was left', ({ session }) => session.startNew()],
+      ['came after a newer question', async ({ ai, session, settled }) => {
+        ai.chat.send.mockImplementation(events(
+          { type: 'messages', messages: [user, answer, { ...user, id: 'h2' }, reply] }, end(),
+        ));
+        session.send('hi');
+        await settled();
+      }],
+    ])('does not go on when the transaction %s', async (_name, prepare) => {
+      const context = await start();
+      await prepare(context);
+      context.session.followUp('p1');
+      expect(context.ai.chat.followUp).not.toHaveBeenCalled();
+    });
+
+    /** Two results are recorded; the reply to the first one is held until `finish`. */
+    const startTwo = async (...rest: (ChatEvent | Error)[]) => {
+      const context = await start();
+      let finish = (): void => undefined;
+      const held = new Promise<void>(resolve => (finish = resolve));
+      context.ai.chat.followUp.mockImplementationOnce(events({ ...run, runId: 'r2' } as ChatEvent, held, ...rest));
+      context.session.expectResult('p2');
+      context.session.followUp('p1');
+      context.session.followUp('p2');
+      await vi.waitFor(() => expect(context.session.getSnapshot().canStop).toBe(true));
+      return { ...context, finish };
+    };
+    const repliedTo = (ai: ReturnType<typeof setup>['ai']): string[] =>
+      (ai.chat.followUp.mock.calls as unknown as [unknown, { proposalId: string }][]).map(([, params]) => params.proposalId);
+
+    it.each<[string, (ChatEvent | Error)[]]>([
+      ['ended', [{ type: 'messages', messages: [user, answer, reply] }, end()]],
+      ['was refused', [new AiServiceError('rate_limited', 'limit')]],
+    ])('replies to a second result once the reply to the first one %s', async (_name, rest) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { ai, session, settled, finish } = await startTwo(...rest);
+      expect(repliedTo(ai)).toEqual(['p1']);
+      finish();
+      await vi.waitFor(() => expect(repliedTo(ai)).toEqual(['p1', 'p2']));
+      await settled();
+      session.followUp('p2');
+      expect(repliedTo(ai)).toEqual(['p1', 'p2']);
+    });
+
+    it.each<[string, (session: ChatSession) => unknown]>([
+      ['the chat was left', session => session.startNew()],
+      ['another chat was opened', session => session.open('t2')],
+      ['the first reply was stopped', session => session.stop()],
+      ['the chat was discarded', session => session.discard()],
+    ])('drops a waiting result when %s', async (_name, leave) => {
+      const { ai, session, settled, finish } = await startTwo(end({ status: 'interrupted' }));
+      await leave(session);
+      finish();
+      await settled();
+      await session.open('t1');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(repliedTo(ai)).toEqual(['p1']);
+    });
+
+    it.each(['stop', 'discard'] as const)('drops a result that comes during a %s', async (action) => {
+      const { ai, session, settled, finish } = await startTwo(end({ status: 'interrupted' }));
+      session.expectResult('p3');
+      let cancelled = (): void => undefined;
+      ai.chat.cancel.mockImplementation(() => new Promise(resolve => (cancelled = (): void => resolve(undefined))));
+      const leaving = session[action]();
+      await vi.waitFor(() => expect(ai.chat.cancel).toHaveBeenCalled());
+      session.followUp('p3');
+      finish();
+      await settled();
+      cancelled();
+      await leaving;
+      expect(repliedTo(ai)).toEqual(['p1']);
+      expect(session.getSnapshot().threadId).toBe(action === 'stop' ? 't1' : null);
+    });
+
+    it.each([
+      ['asked a newer question', null],
+      ['is being answered', { threadId: 't1', runId: 'r9' }],
+    ])('does not go on when another window %s', async (_name, running) => {
+      const { ai, session, settled } = await start();
+      const elsewhere = [user, answer, { ...user, id: 'h2' }, reply];
+      ai.chat.findActiveRun.mockResolvedValueOnce(running);
+      ai.threads.getMessages.mockResolvedValue(elsewhere);
+      session.followUp('p1');
+      await settled();
+      expect(ai.chat.followUp).not.toHaveBeenCalled();
+      expect(session.getSnapshot()).toMatchObject({ messages: elsewhere, error: null });
+    });
+
+    it('does not go on when another window asks while the chat is read', async () => {
+      const { ai, session, settled } = await start();
+      ai.threads.getMessages.mockImplementationOnce(async () => {
+        // Accepted, but not in the messages yet.
+        ai.chat.findActiveRun.mockResolvedValueOnce({ threadId: 't1', runId: 'r9' });
+        return [user, answer];
+      });
+      session.followUp('p1');
+      await settled();
+      expect(ai.chat.followUp).not.toHaveBeenCalled();
+    });
+
+    it('keeps a result that comes while its chat is read again', async () => {
+      const { ai, session } = await start();
+      const reading = session.open('t1', true);
+      session.followUp('p1');
+      expect(repliedTo(ai)).toEqual([]);
+      await reading;
+      await vi.waitFor(() => expect(repliedTo(ai)).toEqual(['p1']));
+    });
+
+    it('does not go on when the transaction comes during the answer to a newer question', async () => {
+      const { ai, session, settled } = await start();
+      let finish = (): void => undefined;
+      ai.chat.send.mockImplementation(events(
+        new Promise<void>(resolve => (finish = resolve)),
+        { type: 'messages', messages: [user, answer, { ...user, id: 'h2' }, reply] }, end(),
+      ));
+      session.send('hi');
+      session.followUp('p1');
+      finish();
+      await settled();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(ai.chat.followUp).not.toHaveBeenCalled();
+    });
+
+    it.each([new AiServiceError('rate_limited', 'limit'), lost()])('leaves the chat as it was after %s', async (error) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { ai, session, settled } = await start();
+      ai.chat.followUp.mockImplementation(events(error));
+      session.followUp('p1');
+      await settled();
+      expect(session.getSnapshot()).toMatchObject({ messages: [user, answer], error: null, unsentText: null });
+      expect(ai.chat.followUp).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('takes one message at a time', async () => {

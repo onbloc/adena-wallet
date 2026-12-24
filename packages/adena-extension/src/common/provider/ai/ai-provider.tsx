@@ -278,7 +278,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       onChanged: () => {
         queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, key] });
       },
-      locale: navigator.language || undefined,
+      // AI mode is in English, and the answers follow the language of the question.
+      locale: 'en',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
     });
     return { key, identity, ai, session };
@@ -333,12 +334,19 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     if (!currentAccount || rpcUrl !== options.fee.rpcUrl) throw new AiTransactionError('refused');
     // The service keeps its node, so a later network change cannot move the send to another one.
     approvals.set(request.proposalId, { ...options, accountId: currentAccount.id, transactionService });
+    // Before it is sent: the record can change before the send returns.
+    account.session.expectResult(request.proposalId);
     try {
-      await account.ai.execute(
+      const { status } = await account.ai.execute(
         account.identity,
         { name: 'requestTransaction', version: 1, params: request },
         { threadId: options.threadId },
       );
+      if (status === 'already_started') account.session.dropResult(request.proposalId);
+    }
+    catch (error) {
+      account.session.dropResult(request.proposalId);
+      throw error;
     }
     finally {
       approvals.delete(request.proposalId);
