@@ -1,5 +1,5 @@
-import type { AiActivity } from './ai-activity';
 import { activityResultLines } from './activity-result-line';
+import type { AiActivity } from './ai-activity';
 
 const at = new Date(2026, 11, 24, 14, 14).getTime();
 const send = { kind: 'send' as const, to: 'g1to', amount: '1ugnot' };
@@ -11,6 +11,7 @@ const activity = (patch: Partial<AiActivity>): AiActivity => ({
   owner: 'g1owner',
   state: 'confirmed',
   items: [send],
+  expiresAt: at,
   createdAt: at,
   updatedAt: at,
   threadId: 't1',

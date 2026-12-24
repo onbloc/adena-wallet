@@ -29,8 +29,10 @@ import { AiThread } from '@components/pages/ai/ai-thread';
 import { AiTransactionResult } from '@components/pages/ai/ai-transaction-result';
 import { AiTransactionReview } from '@components/pages/ai/ai-transaction-review';
 import { AiWalletPriceCard, useGnotPriceActions } from '@components/pages/ai/ai-wallet-price-card';
+import { AiWalletRealmsCard } from '@components/pages/ai/ai-wallet-realms-card';
 import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
 import { AiAnswerCard } from '@components/pages/ai/cards';
+import { asksForRealm, realmMessage } from '@components/pages/ai/cards/ai-realms-card';
 import { NATIVE_ASSET } from '@components/pages/ai/cards/ai-token-price-card';
 import { useAi } from '@hooks/ai/use-ai';
 import { useAiActivities } from '@hooks/ai/use-ai-activities';
@@ -52,6 +54,8 @@ import styled from 'styled-components';
 const openExternalLink = (url: string): void => {
   window.open(url, '_blank', 'noopener,noreferrer');
 };
+
+const PASTED_PATH = /^gno\.land\/[rp]\/[a-zA-Z0-9_/-]+$/;
 
 const isGnotPrice = (message: ChatMessage): boolean =>
   message.kind === 'card' && message.card.kind === 'token_price' && message.card.asset === NATIVE_ASSET;
@@ -83,8 +87,19 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const showPrice = params?.showPrice === true;
   const deposit = params?.deposit;
 
+  // The card the last question is waiting on, when it asks which realm is meant.
+  const lastTurn = toChatTurns(messages).slice(-1)[0] ?? [];
+  const realmCard = lastTurn
+    .flatMap(message => (message.kind === 'card' && message.card.kind === 'realms' ? [message.card] : []))
+    .find(asksForRealm);
+
   const onSend = (message: string): boolean => {
-    const sent = session.send(message, { typed: true });
+    // A pasted path answers the card like a choice on it does.
+    const path = message.trim();
+    const sent = realmCard && PASTED_PATH.test(path)
+      // A refused one puts back what was pasted.
+      ? session.send(realmMessage(realmCard, path), { offerBack: path })
+      : session.send(message, { typed: true });
     if (sent) {
       recalledRef.current = null;
       setText('');
@@ -189,19 +204,24 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   };
   const canAsk = status === 'idle' && login === 'ready' && !isOutOfRuns(limits);
   const onCardAsk = (message: string): void => onAsk(message, { fromCard: true });
-  const renderCard = (latest: boolean) => (card: AnswerCard, answer?: ReactNode): ReactElement => {
+  const renderCard = (latest: boolean, question?: string) => (
+    card: AnswerCard,
+    answer?: ReactNode,
+  ): ReactElement => {
     const context = {
       answer,
+      question,
+      answering: latest && answering,
       chainId: identity.chainId,
       latest,
       canAsk,
       onAsk: onCardAsk,
       onOpenLink: openExternalLink,
     };
-    // The only card that shows the wallet's own holding.
-    return card.kind === 'token_price'
-      ? <AiWalletPriceCard card={card} {...context} />
-      : <AiAnswerCard card={card} {...context} />;
+    // These two also show what only the wallet knows.
+    if (card.kind === 'token_price') return <AiWalletPriceCard card={card} {...context} />;
+    if (card.kind === 'realms' && card.purpose) return <AiWalletRealmsCard card={card} {...context} />;
+    return <AiAnswerCard card={card} {...context} />;
   };
   const turns = toChatTurns(messages).map((turn, index, all) => {
     const part = (part: ChatMessage[]): ReactElement =>
@@ -210,7 +230,10 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
           messages={part}
           unfinished={unfinished}
           renderProposal={renderProposal(turn)}
-          renderCard={renderCard(index === all.length - 1)}
+          renderCard={renderCard(
+            index === all.length - 1,
+            turn.flatMap(message => (message.kind === 'user' ? [session.typedText(message)] : []))[0],
+          )}
         />
       );
     if (!showPrice || index > 0) return <React.Fragment key={index}>{part(turn)}</React.Fragment>;
@@ -286,9 +309,10 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   // An unchecked message can carry the 404 of its run while the chat is still there.
   const deleted = status === 'idle' && !maybeSent && error instanceof AiServiceError && error.kind === 'not_found';
 
+  const idlePlaceholder = turns.length > 0 ? 'Ask a follow-up' : 'Ask or tell Adena what to do';
   const placeholder = answering
     ? 'Adena is working...'
-    : turns.length > 0 ? 'Ask a follow-up' : 'Ask or tell Adena what to do';
+    : realmCard ? 'Paste a realm path' : idlePlaceholder;
 
   return (
     <AiThread

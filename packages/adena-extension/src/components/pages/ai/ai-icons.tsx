@@ -15,6 +15,7 @@ const PATHS = {
   up: 'M6 15l6-6 6 6',
   expand: 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
   external: 'M8 6h10v10M18 6L6 18',
+  blocked: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9 9l6 6M15 9l-6 6',
   trash: 'M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13',
   send: 'M4 5l16 7-16 7 3-7-3-7zM7 12h8',
   swap: 'M4 8h14M15 5l3 3-3 3M20 16H6M9 13l-3 3 3 3',

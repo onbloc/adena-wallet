@@ -13,6 +13,10 @@ export interface AiCardContext {
   onOpenLink: (url: string) => void;
   /** The text of the answer, for a card that shows it between its own parts. */
   answer?: ReactNode;
+  /** What the user wrote that this card answers. */
+  question?: string;
+  /** The text of this answer may still arrive. */
+  answering?: boolean;
 }
 
 export type AiCardProps<Card extends AnswerCard> = AiCardContext & { card: Card };

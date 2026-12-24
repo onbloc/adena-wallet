@@ -2351,6 +2351,146 @@ describe('AI mode', () => {
     }
   });
 
+  describe('a realm card with a purpose', () => {
+    const ROUTER = 'gno.land/r/gnoswap/v1/router';
+    const POOL = 'gno.land/r/gnoswap/v1/pool';
+    const call = (path: string, title = 'Swap'): object => ({
+      hash: 'h',
+      type: 'CONTRACT_CALL',
+      title,
+      status: 'SUCCESS',
+      calledRealms: [path],
+      amount: { value: '0', denom: 'ugnot' },
+    });
+    const history = (transactions: object[], hasNext = false): void => {
+      mocks.history.mockResolvedValue({ page: { hasNext, cursor: null }, transactions });
+    };
+    const openCard = async (card: object, text = 'Tell me about the router'): Promise<void> => {
+      enable();
+      const tool = {
+        type: 'tool',
+        status: 'success',
+        id: 'card-1',
+        content: '{}',
+        artifact: { chain_id: 'onyx-1', kind: 'realms', not_found: [], ...card },
+      };
+      replies['GET /threads/t1/state'] = json({ values: { messages: [{ ...human, content: text }, tool, answer] } });
+      renderApp('/ai/chat/t1');
+      await screen.findByText('smart contract');
+    };
+    const captured = (): { bodies: string[] } => {
+      const sent = { bodies: [] as string[] };
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        sent.bodies.push(String(init.body));
+        return stream(STARTED, FINISHED)(init);
+      };
+      return sent;
+    };
+    const textOf = (body: string): string => JSON.parse(body).input.messages[0].content;
+
+    it('shows one realm with its links, its use and what comes next', async () => {
+      history([call(ROUTER), call(ROUTER), { ...call(ROUTER), status: 'FAIL' }]);
+      await openCard({
+        purpose: 'info',
+        items: [{ path: ROUTER, app: 'GnoSwap', status: 'verified' }],
+        links: { website: 'https://gnoswap.io' },
+        next: [{ title: 'Swap GNOT', reason: 'Trade on it', prompt: 'Swap 1 GNOT' }],
+      });
+      expect(screen.getByText('Verified on-chain')).toHaveStyle({ color: theme.green._5 });
+      expect(await screen.findByText('2 times')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Website' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'GnoScan' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Docs' })).toBeNull();
+      const sent = captured();
+      fireEvent.click(screen.getByRole('button', { name: /Trade on it/ }));
+      await waitFor(() => expect(textOf(sent.bodies[0])).toBe('Swap 1 GNOT'));
+    });
+
+    const choose = {
+      purpose: 'choose',
+      request: 'Show me the realm',
+      items: [
+        { path: ROUTER, app: 'GnoSwap', status: 'verified' },
+        { path: POOL, app: 'GnoSwap', status: null },
+        { path: 'gno.land/r/gnoswapp/v1/router', app: null, status: 'look_alike' },
+      ],
+    };
+
+    it('marks only what the catalog holds green, and says how often each was used', async () => {
+      history([call(ROUTER)]);
+      await openCard(choose);
+      expect(await screen.findByText('GnoSwap · used once')).toBeInTheDocument();
+      expect(screen.getByText('Exists on-chain · GnoSwap · never used')).toBeInTheDocument();
+      expect(screen.getByText('Not in registry · similar name')).toBeInTheDocument();
+      expect(screen.getAllByText('Verified')).toHaveLength(1);
+      expect(screen.getByText('Verified')).toHaveStyle({ color: theme.green._5 });
+      expect(screen.getByText('Look-alike')).toHaveStyle({ color: theme.red._8 });
+    });
+
+    it.each([
+      ['not all of it was read', [call(ROUTER)], true],
+      ['a run is in it', [call(ROUTER), call(ROUTER, 'Run')], false],
+    ])('never says never used when %s', async (_, transactions, hasNext) => {
+      history(transactions, hasNext);
+      await openCard(choose);
+      await screen.findByText(/GnoSwap · used/);
+      expect(screen.queryByText(/never used/)).toBeNull();
+    });
+
+    it.each([
+      ['with', 'Show me the realm', `Show me the realm\n\nRealm: ${POOL}`],
+      ['without', undefined, `Use ${POOL}`],
+    ])('sends the same for a choice and a pasted path, %s a request', async (_, request, message) => {
+      await openCard({ ...choose, request });
+      const sent = captured();
+      const composer = screen.getByPlaceholderText('Paste a realm path');
+      fireEvent.change(composer, { target: { value: ` ${POOL} ` } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(sent.bodies).toHaveLength(1));
+      expect(textOf(sent.bodies[0])).toBe(message);
+      cleanup();
+      await openCard({ ...choose, request });
+      const picked = captured();
+      fireEvent.click(screen.getByText(POOL));
+      await waitFor(() => expect(picked.bodies).toHaveLength(1));
+      expect(textOf(picked.bodies[0])).toBe(message);
+    });
+
+    it('puts the pasted path back when the message is refused', async () => {
+      await openCard(choose);
+      replies['POST /threads/t1/runs/stream'] = json({}, 422);
+      const composer = screen.getByPlaceholderText('Paste a realm path');
+      fireEvent.change(composer, { target: { value: POOL } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await screen.findByRole('alert');
+      expect(composer).toHaveValue(POOL);
+    });
+
+    it('tells a missing realm and what is close to it', async () => {
+      await openCard({
+        purpose: 'not_found',
+        request: 'Show the realm',
+        items: [
+          { path: 'gno.land/r/gnoswap/v1/poo1', app: null, status: null },
+          { path: 'gno.land/r/demo/pools', app: null, status: 'verified' },
+        ],
+        not_found: [POOL],
+      });
+      expect(screen.getByText('Not verified · realm not found')).toBeInTheDocument();
+      expect(screen.getByText('Not found')).toHaveStyle({ color: theme.red._4 });
+      expect(screen.getByText('No realm at this path on Onyx')).toBeInTheDocument();
+      expect(screen.getByText('Exists on-chain · 1 character different')).toBeInTheDocument();
+      expect(screen.getByText('Exists on-chain · similar name')).toBeInTheDocument();
+      expect(screen.getAllByText('Verified')).toHaveLength(1);
+    });
+
+    it('says what a pasted path sends when there is nothing to choose', async () => {
+      await openCard({ purpose: 'not_found', request: 'Show the realm', items: [], not_found: [POOL] });
+      expect(screen.getByText('Choosing or pasting a realm sends: Show the realm')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText('Paste a realm path')).toBeInTheDocument();
+    });
+  });
+
   describe('the price card of a quote', () => {
     const quote = {
       kind: 'token_price',

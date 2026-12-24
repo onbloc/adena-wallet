@@ -11,7 +11,7 @@ const isQuestionOf = (previous: ChatMessage | undefined, text: string): boolean 
 
 /** Cards of which the answer's text is a part, not what follows them. */
 const holdsAnswer = (card: AnswerCard): boolean =>
-  card.kind === 'exchanges' || (card.kind === 'realms' && card.purpose === 'info');
+  card.kind === 'exchanges' || (card.kind === 'realms' && card.purpose !== undefined);
 
 /** One question and what answers it. */
 export const AiTurn = ({

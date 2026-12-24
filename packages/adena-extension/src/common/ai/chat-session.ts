@@ -59,6 +59,8 @@ const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
 interface SendOptions {
   typed?: boolean;
   fromCard?: boolean;
+  /** Put back in the input in place of the message, when it is refused. */
+  offerBack?: string;
 }
 
 /** A message whose response was lost, with the ids the chat had before it. */
@@ -259,10 +261,10 @@ export class ChatSession {
    * Saved names are looked up only in what the user typed. A card keeps its own answer,
    * so one that is refused is not offered in the input.
    */
-  public send = (text: string, { typed = false, fromCard = false }: SendOptions = {}): boolean => {
+  public send = (text: string, { typed = false, fromCard = false, offerBack }: SendOptions = {}): boolean => {
     const trimmed = text.trim();
     if (this.disposed || !trimmed || this.snapshot.status !== 'idle') return false;
-    this.sendMessage(trimmed, typed, fromCard).catch(() => undefined);
+    this.sendMessage(trimmed, typed, fromCard, offerBack).catch(() => undefined);
     return true;
   };
 
@@ -379,7 +381,12 @@ export class ChatSession {
     await this.storing;
   };
 
-  private sendMessage = async (request: string, typed: boolean, fromCard: boolean): Promise<void> => {
+  private sendMessage = async (
+    request: string,
+    typed: boolean,
+    fromCard: boolean,
+    offerBack = request,
+  ): Promise<void> => {
     const { ai, identity, locale, timezone } = this.options;
     // An unchecked message is left to the service, whose messages hold it if it arrived.
     const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
@@ -432,7 +439,7 @@ export class ChatSession {
       // A confirmed run has the message: offering the text again would send it twice.
       if (!this.runId) {
         this.enriched = null;
-        this.update({ messages: previous, unsentText: fromCard && !deleted ? null : request });
+        this.update({ messages: previous, unsentText: fromCard && !deleted ? null : offerBack });
       }
       if (deleted) this.forget(threadId);
       this.fail(error);
