@@ -10,6 +10,7 @@ import {
 } from '@adena-wallet/ai-sdk';
 
 import { AiLastChatStore } from './ai-last-chat';
+import { withoutRecipient } from './saved-addresses';
 
 export type ChatStatus = 'idle' | 'loading' | 'answering' | 'reconnecting';
 
@@ -83,6 +84,8 @@ export interface ChatSessionOptions {
   onChanged?: () => void;
   locale?: string;
   timezone?: string;
+  /** Adds the saved address to a request that names its recipient. */
+  addRecipient?: (text: string) => Promise<string>;
 }
 
 /**
@@ -178,7 +181,7 @@ export class ChatSession {
         this.forget(threadId);
         // The chat is gone, so a message lost on the way to it can be sent to a new one.
         if (this.unchecked?.threadId === threadId) {
-          this.update({ unsentText: this.unchecked.text });
+          this.update({ unsentText: withoutRecipient(this.unchecked.text) });
           this.unchecked = null;
         }
       }
@@ -215,11 +218,14 @@ export class ChatSession {
     }
   };
 
-  /** Returns false when the message was not taken because an answer is still coming. */
-  public send = (text: string): boolean => {
+  /**
+   * Returns false when the message was not taken because an answer is still coming.
+   * Saved names are looked up only in what the user typed.
+   */
+  public send = (text: string, { typed = false }: { typed?: boolean } = {}): boolean => {
     const trimmed = text.trim();
     if (this.disposed || !trimmed || this.snapshot.status !== 'idle') return false;
-    this.sendMessage(trimmed).catch(() => undefined);
+    this.sendMessage(trimmed, typed).catch(() => undefined);
     return true;
   };
 
@@ -330,16 +336,17 @@ export class ChatSession {
     await this.storing;
   };
 
-  private sendMessage = async (text: string): Promise<void> => {
+  private sendMessage = async (request: string, typed: boolean): Promise<void> => {
     const { ai, identity, locale, timezone } = this.options;
     // An unchecked message is left to the service, whose messages hold it if it arrived.
     const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
     const { threadId } = this.snapshot;
     this.runId = null;
     this.unchecked = null;
+    const withText = (text: string): ChatMessage[] => [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }];
     const controller = this.begin({
       ...this.snapshot,
-      messages: [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }],
+      messages: withText(request),
       status: 'answering',
       progress: [],
       canStop: false,
@@ -348,9 +355,24 @@ export class ChatSession {
       unsentText: null,
       maybeSent: false,
     });
+    let text = request;
+    if (typed && this.options.addRecipient) {
+      // Without the saved addresses the AI asks for the address.
+      text = await this.options.addRecipient(request).catch(() => request);
+      if (!this.owns(controller)) {
+        // Nothing was sent, so the text goes back to the input.
+        if (!this.disposed) this.update({ unsentText: request });
+        return;
+      }
+      if (text !== request) this.update({ messages: withText(text) });
+    }
     try {
       await this.follow(
-        ai.chat.send(identity, { text, threadId: threadId ?? undefined, locale, timezone }, controller.signal),
+        ai.chat.send(
+          identity,
+          { text, title: text === request ? undefined : request, threadId: threadId ?? undefined, locale, timezone },
+          controller.signal,
+        ),
         controller,
       );
     }
@@ -361,7 +383,7 @@ export class ChatSession {
         return;
       }
       // A confirmed run has the message: offering the text again would send it twice.
-      if (!this.runId) this.update({ messages: previous, unsentText: text });
+      if (!this.runId) this.update({ messages: previous, unsentText: withoutRecipient(text) });
       // The service deletes chats after a while.
       if (threadId && error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
       this.fail(error);
@@ -449,7 +471,7 @@ export class ChatSession {
       if (threadId && reason instanceof AiServiceError && reason.kind === 'not_found') {
         // The chat is gone together with whatever answered it.
         this.forget(threadId);
-        this.update({ messages: [...previous], unsentText: text });
+        this.update({ messages: [...previous], unsentText: withoutRecipient(text) });
         this.fail(reason);
         return;
       }

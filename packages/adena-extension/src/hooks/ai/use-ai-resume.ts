@@ -1,5 +1,6 @@
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiLastChatStore } from '@common/ai/ai-last-chat';
+import { withoutRecipient } from '@common/ai/saved-addresses';
 import { shortenAddress, singleSend } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -94,7 +95,7 @@ export const useAiResume = (account: AiAccount | null): AiResume | null => {
     threadId,
     // Also said once the chat gave up on the answer: cancelling mostly fails for the same reason.
     state: notStopped === threadId && (working || unfinished) ? 'Couldn’t stop' : working ? 'Working' : finished,
-    request: request?.kind === 'user' ? request.text : 'Your last request',
+    request: request?.kind === 'user' ? withoutRecipient(request.text) : 'Your last request',
     dismiss,
   };
 };

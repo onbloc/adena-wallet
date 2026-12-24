@@ -8,11 +8,12 @@ import { GNOT_TOKEN } from '@common/constants/token.constant';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import BigNumber from 'bignumber.js';
-import React, { ReactElement, ReactNode, useEffect, useRef, useState } from 'react';
+import React, { ReactElement, ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 
 import { AiButton, AiButtonRow } from './ai-button';
 import { AiIcon, AiIconName } from './ai-icons';
+import { AiNameOfAddress, AiSavedAddressContext } from './ai-saved-address';
 
 export interface AiReviewProps {
   sending: boolean;
@@ -35,6 +36,8 @@ export interface AiProposalCardProps {
   onSend: (request: TransactionRequest, fee: AiTransactionFee, signal: AbortSignal) => Promise<void>;
   /** The fees and the buttons to approve or cancel, shown after the user asked to sign. */
   renderReview: (review: AiReviewProps) => ReactNode;
+  /** What the block says about a finished one. */
+  renderResult: (activity: AiActivity) => ReactNode;
   onOpenScanner: (hash: string) => void;
   /** Asks the AI for a new proposal like this one. */
   onAskAgain: () => void;
@@ -156,7 +159,7 @@ const useRecheck = (
 
 /** Drawn from the checked transaction itself, not from what the AI wrote about it. */
 export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null => {
-  const { request, activity, ready, onOpenScanner, onAskAgain, onCheckAgain, onEdit } = props;
+  const { request, activity, ready, renderResult, onOpenScanner, onAskAgain, onCheckAgain, onEdit } = props;
   const now = useNow(request.expiresAt);
   const review = useReview(props);
   const recheck = useRecheck(onCheckAgain);
@@ -181,7 +184,9 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
             title={send ? `${send.amount} sent` : 'Transaction confirmed'}
             text={send ? `to ${send.to}` : undefined}
           />
-          {!send && <Messages request={request} />}
+          {send && <AiNameOfAddress address={send.to} />}
+          {activity?.hash && renderResult(activity)}
+          {!send && <SignedDetails request={request} />}
           <AiButtonRow>
             {scanButton()}
             {send && <AiButton $fill $height={38} onClick={onAskAgain}>Send again</AiButton>}
@@ -196,7 +201,8 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
             title={send ? 'Nothing was sent' : 'The transaction failed'}
             text='Its changes were not made. A network fee may still have been charged.'
           />
-          <Messages request={request} />
+          {activity?.hash && renderResult(activity)}
+          <SignedDetails request={request} />
           <AiButtonRow>
             <AiButton $primary $fill $height={38} onClick={onAskAgain}>Try again</AiButton>
             {scanButton()}
@@ -385,6 +391,14 @@ const sentText = (check: RecipientCheck | undefined): string | null =>
     ? `Sent ${check.sentCount === 1 ? 'once' : `${check.sentCount} times`}${check.complete ? '' : ' recently'}`
     : null;
 
+/** Folded: the result above says what it did. */
+const SignedDetails = ({ request }: { request: TransactionRequest }): ReactElement => (
+  <Details>
+    <summary>What you signed</summary>
+    <Messages request={request} />
+  </Details>
+);
+
 const Messages = ({
   request: { messages },
   recipients,
@@ -421,11 +435,16 @@ const Message = ({
         <>
           <LongRow name='Realm' value={value.pkg_path} />
           <AiFactRow name='Function' value={value.func} />
-          {(value.args ?? []).map((arg, index) => <AiFactRow key={index} name={`Arg ${index + 1}`} value={arg} />)}
+          {(value.args ?? []).map((arg, index) => <Argument key={index} name={`Arg ${index + 1}`} value={arg} />)}
           {value.send && <AiFactRow name='Send' value={formatCoins(value.send)} />}
           <AiFactRow name='Max deposit' value={value.max_deposit ? formatCoins(value.max_deposit) : 'Not set'} />
         </>
       );
+
+const Argument = ({ name, value }: { name: string; value: string }): ReactElement =>
+  useContext(AiSavedAddressContext).some(({ address }) => address === value)
+    ? <LongRow name={name} value={value} />
+    : <AiFactRow name={name} value={value} />;
 
 export const AiFactRow = ({ name, value }: { name: string; value: string }): ReactElement => (
   <div>
@@ -441,6 +460,7 @@ const LongRow = ({ name, value, tag }: { name: string; value: string; tag?: stri
       {name}
       {tag && <Tag>{tag}</Tag>}
     </dt>
+    <AiNameOfAddress address={value} />
     <dd>{value}</dd>
   </div>
 );
@@ -509,6 +529,14 @@ export const AiFacts = styled.dl`
     text-align: right;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+
+    small {
+      display: block;
+      font-size: 11px;
+      font-weight: 400;
+      line-height: 15px;
+      color: ${getTheme('neutral', '_3')};
+    }
   }
 
   .long dd {
@@ -517,6 +545,19 @@ export const AiFacts = styled.dl`
     text-align: left;
     word-break: break-all;
     color: ${getTheme('neutral', '_2')};
+  }
+`;
+
+const Details = styled.details`
+  summary {
+    font-size: 12px;
+    line-height: 17px;
+    cursor: pointer;
+    color: ${getTheme('neutral', '_3')};
+  }
+
+  dl {
+    margin-top: 6px;
   }
 `;
 

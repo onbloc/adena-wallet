@@ -43,6 +43,18 @@ export const CardOption = styled.button.attrs({ type: 'button' })`
   }
 `;
 
+export const SelectableOption = styled(CardOption)`
+  border: 1px solid transparent;
+
+  &[aria-pressed='true'] {
+    border-color: ${getTheme('primary', '_6')};
+  }
+
+  &:disabled {
+    opacity: 0.5;
+  }
+`;
+
 export const CardOptionText = styled.span`
   ${mixins.flex({ align: 'flex-start' })};
   min-width: 0;

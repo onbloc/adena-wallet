@@ -25,6 +25,7 @@ const POINTS: { icon: AiIconName; title: string; text: string }[] = [
     title: 'What is shared',
     text: 'Your messages, address, network, language, time zone and the results and hashes of '
       + 'transactions it prepared go to the Onbloc AI service. '
+      + 'When you send to a saved name, that name and its address go too, never your whole Address Book. '
       + 'What you ask and the wallet data it looks up also reach OpenAI.',
   },
 ];

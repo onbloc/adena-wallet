@@ -1,14 +1,18 @@
 import type { RealmsCard } from '@adena-wallet/ai-sdk';
-import React, { ReactElement } from 'react';
+import React, { FormEvent, ReactElement, useState } from 'react';
+import styled from 'styled-components';
 
-import { AiCard } from '../ai-button';
+import { AiButton, AiCard } from '../ai-button';
 import { AiIcon } from '../ai-icons';
 import { AiLabel } from '../ai-layout';
+import { OwnAnswer, Problem, secretError } from './ai-own-answer';
 import { AiCardProps } from './card-context';
 import { CardOption, CardOptionText, CardPath, CardSection } from './card-parts';
 
+const REALM_PATH = /^[a-z0-9.-]+\/[rp]\/\S+$/i;
+
 /** Choosing a realm only asks a new question with its full path. */
-export const AiRealmsCard = ({ card, onAsk }: AiCardProps<RealmsCard>): ReactElement => (
+export const AiRealmsCard = ({ card, latest, canAsk, onAsk }: AiCardProps<RealmsCard>): ReactElement => (
   <CardSection aria-label='Realms'>
     {card.items.map(({ path, app }) => (
       <CardOption key={path} onClick={(): void => onAsk(`Use ${path}`)}>
@@ -27,5 +31,27 @@ export const AiRealmsCard = ({ card, onAsk }: AiCardProps<RealmsCard>): ReactEle
         </CardOptionText>
       </AiCard>
     ))}
+    {latest && <OtherRealm canAsk={canAsk} onAsk={onAsk} />}
   </CardSection>
 );
+
+const OtherRealm = ({ canAsk, onAsk }: { canAsk: boolean; onAsk: (message: string) => void }): ReactElement => {
+  const [answer, setAnswer] = useState('');
+  const text = answer.trim();
+  const error = secretError(text);
+  const onSubmit = (event: FormEvent): void => {
+    event.preventDefault();
+    if (canAsk && text && !error) onAsk(REALM_PATH.test(text) ? `Use ${text}` : text);
+  };
+  return (
+    <Form onSubmit={onSubmit}>
+      <OwnAnswer label='Realm' value={answer} invalid={error !== null} onChange={setAnswer} />
+      {error && <Problem role='alert'>{error}</Problem>}
+      {text && <SendButton $primary disabled={!canAsk || error !== null}>Continue</SendButton>}
+    </Form>
+  );
+};
+
+const Form = styled(CardSection).attrs({ as: 'form' })``;
+
+const SendButton = styled(AiButton).attrs({ type: 'submit' })``;

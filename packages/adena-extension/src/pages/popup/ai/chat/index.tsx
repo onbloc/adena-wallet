@@ -10,6 +10,7 @@ import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
 import { checkRecipients } from '@common/ai/recipient-check';
+import { withoutRecipient } from '@common/ai/saved-addresses';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { AiDepositChain, SWAP_GNOT_MESSAGE } from '@common/ai/suggestions';
 import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
@@ -24,7 +25,9 @@ import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiPriceCard, formatUnitPrice } from '@components/pages/ai/ai-price-card';
 import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiOutOfRunsInput, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
+import { AiSavedAddresses } from '@components/pages/ai/ai-saved-addresses';
 import { AiThread } from '@components/pages/ai/ai-thread';
+import { AiTransactionResult } from '@components/pages/ai/ai-transaction-result';
 import { AiTransactionReview } from '@components/pages/ai/ai-transaction-review';
 import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
 import { AiAnswerCard } from '@components/pages/ai/cards';
@@ -61,7 +64,9 @@ const repeatsPrice = (message: ChatMessage, chainId: string, usd: number): boole
   && formatUnitPrice(Number(message.card.price)) === formatUnitPrice(usd);
 
 export const AiChat = (): ReactElement => (
-  <AiAccountRoute>{account => <AiChatView account={account} />}</AiAccountRoute>
+  <AiAccountRoute>
+    {account => <AiSavedAddresses account={account}><AiChatView account={account} /></AiSavedAddresses>}
+  </AiAccountRoute>
 );
 
 const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
@@ -87,7 +92,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const deposit = params?.deposit;
 
   const onSend = (message: string): boolean => {
-    const sent = session.send(message);
+    const sent = session.send(message, { typed: true });
     if (sent) {
       recalledRef.current = null;
       setText('');
@@ -106,8 +111,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     setEdits(count => count + 1);
   };
 
-  const onAsk = (message: string): void => {
-    if (!session.send(message)) offer(message);
+  const onAsk = (message: string, typed = false): void => {
+    if (!session.send(message, { typed })) offer(message);
   };
 
   // The only place an action runs, and only for the user's click.
@@ -152,7 +157,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     }
   };
 
-  const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
+  const requests = messages.flatMap(message => (message.kind === 'user' ? [withoutRecipient(message.text)] : []));
   const transactions = history.data?.transactions ?? [];
   const sends = {
     transactions,
@@ -166,12 +171,12 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   ): ReactElement => {
     const { request, display } = renewals[proposed.proposalId] ?? { request: proposed, display: proposedDisplay };
     const question = turn.find(message => message.kind === 'user');
-    const questionText = question?.kind === 'user' ? question.text : '';
+    const questionText = question?.kind === 'user' ? withoutRecipient(question.text) : '';
     // Calls hold arguments the AI worked out, which may be out of date: ask in the user's words.
     const askAgain = (): void => {
       if (singleSend(request)) onAsk(repeatRequestText(request));
       // A later question can lean on earlier ones, so the user completes it.
-      else if (questionText && question === messages.find(message => message.kind === 'user')) onAsk(questionText);
+      else if (questionText && question === messages.find(message => message.kind === 'user')) onAsk(questionText, true);
       else offer(questionText);
     };
     return (
@@ -183,6 +188,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         ready={activities !== undefined}
         recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
         onSend={onSendTransaction}
+        renderResult={(activity): ReactElement => <AiTransactionResult activity={activity} />}
         renderReview={review => <AiTransactionReview request={request} {...review} />}
         onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
         onAskAgain={askAgain}
@@ -197,7 +203,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       chainId={identity.chainId}
       latest={latest}
       canAsk={status === 'idle' && login === 'ready' && !isOutOfRuns(limits)}
-      onAsk={onAsk}
+      onAsk={(message): void => onAsk(message)}
       onOpenLink={openExternalLink}
     />
   );

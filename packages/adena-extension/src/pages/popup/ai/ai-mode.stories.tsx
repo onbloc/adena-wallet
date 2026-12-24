@@ -17,6 +17,7 @@ import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
+import { AiResultPanel } from '@components/pages/ai/ai-transaction-result';
 import { AiReviewPanel } from '@components/pages/ai/ai-transaction-review';
 import { AiWorkingCard } from '@components/pages/ai/ai-working';
 import { Labs } from '@pages/popup/certify/labs';
@@ -376,6 +377,18 @@ const sendRequest = proposal([
 
 const known = { address: FRIEND, sentCount: 6, complete: true, lookAlike: null };
 
+const transactionResult = {
+  result: {
+    success: true, height: 2_083_041, time: '2026-12-24T06:12:10Z', gasUsed: '139294573', gasWanted: '153223785', fee: '153224ugnot',
+    storageUgnot: '700', failure: null,
+    changes: [{ asset: 'ugnot', amount: '-5000000' }, { asset: 'gno.land/r/gnoswap/gns.GNS', amount: '19216838' }],
+  },
+  loading: false,
+  retry: noop,
+  formatAsset: (asset: string, amount: string): string =>
+    `${Number(amount) / 1_000_000} ${asset === 'ugnot' ? 'GNOT' : 'GNS'}`,
+};
+
 const reviewFee = { fee: { gasWanted: 1_000_000, gasFee: 12_000, rpcUrl: 'https://rpc' }, loading: false, storageDeposit: 0, storageRefund: 0, error: null };
 
 const ProposalStory = (
@@ -394,6 +407,7 @@ const ProposalStory = (
           recipients={recipients}
           onSend={noopAsync}
           renderReview={(review): ReactElement => <AiReviewPanel {...review} {...reviewFee} usesDevice={false} />}
+          renderResult={({ hash = '' }): ReactElement => <AiResultPanel hash={hash} {...transactionResult} />}
           onOpenScanner={noop}
           onAskAgain={noop}
           onCheckAgain={async (): Promise<string | null> => null}
