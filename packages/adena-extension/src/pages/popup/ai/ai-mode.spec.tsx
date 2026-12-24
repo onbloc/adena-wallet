@@ -539,7 +539,7 @@ describe('AI mode', () => {
         await openForm([text], 'Restore my wallet');
         expect(screen.getByText(/Never enter a seed phrase, private key or password/)).toBeInTheDocument();
         const input = screen.getByLabelText(/^Recovery phrase/);
-        for (const answer of [seed, `  ${seed.toUpperCase().replace(/ /g, '\t')} `, seed.replace(/ /g, ', ')]) {
+        for (const answer of [seed, `  ${seed.toUpperCase().replace(/ /g, '\t')} `, seed.replace(/ /g, ', '), `my seed is ${seed}`, `${seed} thanks`]) {
           fireEvent.change(input, { target: { value: answer } });
           fireEvent.blur(input);
           expect(screen.getByRole('alert')).toHaveTextContent('This is a seed phrase');
@@ -547,6 +547,53 @@ describe('AI mode', () => {
         }
         fireEvent.change(input, { target: { value: 'about the wallet I made last year' } });
         expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+      });
+
+      it.each([
+        ['that is sent at once', false],
+        ['beside another field', true],
+      ])('never sends a seed phrase from a choice %s', async (_name, withAmount) => {
+        const seed = `${'abandon '.repeat(11)}about`;
+        const seedChoice = { ...choice, options: [option('Use this', seed), option('Price')] };
+        const sent = await openForm(withAmount ? [seedChoice, amount] : [seedChoice], withAmount ? 'Go on' : null);
+        if (withAmount) fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '1' } });
+        fireEvent.click(screen.getByText('Use this'));
+        expect(await screen.findByRole('alert')).toHaveTextContent('This is a seed phrase');
+        if (withAmount) expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+        else expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+        expect(sent).toEqual([]);
+      });
+
+      it('never sends a seed phrase split over fields', async () => {
+        const field = (label: string): object => ({ type: 'text', label, unit: null, options: [] });
+        const sent = await openForm([field('First'), amount, field('Second')], 'Restore my wallet');
+        const type = (label: RegExp, value: string): boolean =>
+          fireEvent.change(screen.getByLabelText(label), { target: { value } });
+        type(/^First/, 'abandon '.repeat(6));
+        type(/^Amount/, '1');
+        type(/^Second/, `${'abandon '.repeat(5)}about`);
+        expect(screen.getByRole('alert')).toHaveTextContent('This is a seed phrase');
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+        expect(sent).toEqual([]);
+        type(/^Second/, 'nothing');
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+      });
+
+      it('never sends a private key', async () => {
+        await openForm([{ type: 'text', label: 'Key', unit: null, options: [] }], 'Restore my wallet');
+        const input = screen.getByLabelText(/^Key/);
+        fireEvent.change(input, { target: { value: `0x${'ab'.repeat(32)}` } });
+        fireEvent.blur(input);
+        expect(screen.getByRole('alert')).toHaveTextContent('looks like a private key');
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+      });
+
+      it('shows the label of an only choice that completes a request', async () => {
+        const sent = await openForm([choice], 'Send 1 GNOT');
+        expect(screen.getByText('Next')).toBeInTheDocument();
+        fireEvent.click(screen.getByText('Price'));
+        await waitFor(() => expect(sent).toEqual(['Send 1 GNOT\n\nNext: Price']));
       });
 
       it('refuses an address that is not valid', async () => {
@@ -1170,6 +1217,7 @@ describe('AI mode', () => {
       await openChat();
       await screen.findByText('Sent once');
       replies[`PUT /session-reviews/t1/${PROPOSAL_ID}`] = json({ can_continue: canContinue });
+      replies['GET /threads/t1/runs'] = json([]);
       const bodies: unknown[] = [];
       replies['POST /threads/t1/runs/stream'] = (init) => {
         bodies.push(JSON.parse(String(init.body)));
