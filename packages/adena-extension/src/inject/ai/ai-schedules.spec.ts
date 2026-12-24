@@ -238,11 +238,11 @@ describe('AiSchedules', () => {
     const schedules = worker();
     const [first, second] = [await prepare(schedules, watch), await prepare(schedules, { ...watch, id: 'd2' })];
     now += 1;
-    expect(await schedules.approve(first.id, first.sessionAddress, CREATE_HASH, [GNS])).toBe(true);
-    expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH, [GNS])).toBe(false);
+    expect(await schedules.approve(first.id, first.sessionAddress, CREATE_HASH, [])).toBe(true);
+    expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH, [])).toBe(false);
     now += 1;
     const again = await prepare(schedules, { ...watch, id: 'd2' });
-    expect(await schedules.approve(again.id, again.sessionAddress, CREATE_HASH, [GNS])).toBe(true);
+    expect(await schedules.approve(again.id, again.sessionAddress, CREATE_HASH, [])).toBe(true);
   });
 
   it('approves nothing that would lower the allowance of a swap approved after it was prepared', async () => {

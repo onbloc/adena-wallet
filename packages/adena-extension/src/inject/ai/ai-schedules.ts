@@ -154,13 +154,15 @@ export class AiSchedules {
 
   /**
    * The gate right before the session is created: broadcast only when it returned true.
-   * `allowances` are the tokens whose allowance the same transaction sets, cleanups included.
+   * `allowances` are the tokens whose allowance the cleanups in the same transaction set.
+   * The own token of a swap always counts.
    */
   public approve = async (id: string, sessionAddress: string, hash: string, allowances: string[]): Promise<boolean> => {
     if (!HASH.test(hash) || !Array.isArray(allowances)) return false;
     return this.change(id, async (schedule, all) => {
       const allowed = await this.options.isAllowed(schedule.owner);
       const selection = await this.options.getSelection();
+      const tokens = schedule.action.kind === 'swap' ? [...allowances, schedule.action.inputToken] : allowances;
       return schedule.state === 'preparing'
         && schedule.sessionAddress === sessionAddress
         && this.now() < schedule.createdAt + APPROVAL_SECONDS * 1000
@@ -170,7 +172,7 @@ export class AiSchedules {
         && selection.accountId === schedule.accountId
         && selection.chainId === schedule.chainId
         && selection.rpcUrl === schedule.rpcUrl
-        && !isAllowanceStale(all, schedule, allowances, schedule.createdAt)
+        && !isAllowanceStale(all, schedule, tokens, schedule.createdAt)
         ? { state: 'starting', createHash: hash, approvedAt: this.now() }
         : null;
     });
