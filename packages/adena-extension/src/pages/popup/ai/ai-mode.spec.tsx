@@ -334,7 +334,10 @@ describe('AI mode', () => {
       expect(screen.queryByText('Recent')).toBeNull();
     });
 
-    it('are hidden when a later read fails, and come back without moving a suggestion', async () => {
+    it.each([
+      ['a chat arrives', json([listed('t1')])],
+      ['a failed read recovers', json({}, 503)],
+    ])('hold back the suggestions of a second visit too, when %s', async (_, second) => {
       enable();
       replies['GET /me/prompt-suggestions'] = suggested;
       replies['POST /threads/search'] = json([listed('t1')]);
@@ -346,20 +349,33 @@ describe('AI mode', () => {
         await waitFor(() => expect(path).toBe(RoutePath.Wallet));
       };
       expect(await screen.findByText('Chat t1')).toBeInTheDocument();
-      replies['POST /threads/search'] = json({}, 503);
+      replies['POST /threads/search'] = second;
       await leaveAndReturn();
-      await waitFor(() => expect(screen.queryByText('Chat t1')).toBeNull());
-      expect(screen.queryByText('Recent')).toBeNull();
+      expect(await screen.findByText('Price')).toBeInTheDocument();
 
       let arrive = (): void => undefined;
       const waiting = new Promise<void>(resolve => (arrive = resolve));
-      replies['POST /threads/search'] = async init => waiting.then(() => json([listed('t1')])(init));
+      replies['POST /threads/search'] = async init => waiting.then(() => json([listed('t2'), listed('t1')])(init));
       await leaveAndReturn();
       await act(() => new Promise(resolve => setTimeout(resolve, 20)));
       expect(screen.queryByText('Price')).toBeNull();
       arrive();
-      expect(await screen.findByText('Chat t1')).toBeInTheDocument();
+      expect(await screen.findByText('Chat t2')).toBeInTheDocument();
       expect(screen.getByText('Price')).toBeInTheDocument();
+    });
+
+    it('are hidden when a later read fails', async () => {
+      enable();
+      replies['GET /me/prompt-suggestions'] = suggested;
+      replies['POST /threads/search'] = json([listed('t1')]);
+      renderApp();
+      fireEvent.click(await screen.findByText('Chat t1'));
+      await waitFor(() => expect(path).toBe('/ai/chat/t1'));
+      replies['POST /threads/search'] = json({}, 503);
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(await screen.findByText('Price')).toBeInTheDocument();
+      expect(screen.queryByText('Chat t1')).toBeNull();
+      expect(screen.queryByText('Recent')).toBeNull();
     });
 
     it('hold back the suggestions, so that none moves under a click', async () => {
@@ -1570,6 +1586,41 @@ describe('AI mode', () => {
         expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
         expect(requests()).toMatchObject([{ request: { proposalId: PROPOSAL_ID } }]);
         expect(count('POST /threads/t1/runs/stream')).toBe(0);
+      });
+
+      it('warns about other devices also after a rejection on this one', async () => {
+        await openChat(Date.now() - 1000);
+        await act(() => record('rejected'));
+        expect(await screen.findByText(/Nothing was sent from this device/)).toBeInTheDocument();
+        replies[RENEWAL] = renewed();
+        fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+        expect(await screen.findByText(/If you already signed it on another device/)).toBeInTheDocument();
+        expect(screen.queryByText(/Not sent yet/)).toBeNull();
+      });
+
+      it('starts the review over', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          knownSends([sendTo(OWNER)]);
+          reply = { ok: false, reason: 'approval_pending' };
+          await openChat(Date.now() + 60_000);
+          fireEvent.click(await screen.findByRole('checkbox'));
+          fireEvent.click(reviewButton());
+          await approve();
+          expect(await screen.findByRole('alert')).toHaveTextContent('Another approval is open');
+          fireEvent.click(reviewButton());
+          await screen.findByRole('button', { name: 'Approve' });
+          await act(() => vi.advanceTimersByTimeAsync(61_000));
+          replies[RENEWAL] = renewed();
+          fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+          expect(await screen.findByRole('checkbox')).not.toBeChecked();
+          expect(reviewButton()).toBeDisabled();
+          expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+          expect(screen.queryByRole('alert')).toBeNull();
+        }
+        finally {
+          vi.useRealTimers();
+        }
       });
 
       it('does not take another transaction', async () => {

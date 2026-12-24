@@ -81,6 +81,15 @@ const useReview = ({ request, onSend }: AiProposalCardProps): Review => {
   const [error, setError] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
 
+  // A renewed proposal is reviewed from the start.
+  const [expiresAt, setExpiresAt] = useState(request.expiresAt);
+  if (expiresAt !== request.expiresAt) {
+    setExpiresAt(request.expiresAt);
+    setOpen(false);
+    setError(null);
+    setChecked(false);
+  }
+
   // Leaving the chat stops it, unless its broadcast has started.
   useEffect(() => () => controllerRef.current?.abort(), []);
 
@@ -224,7 +233,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
         <Lead
           title='This proposal is out of date.'
           text={rejected
-            ? 'Nothing was sent. Check it again before you sign.'
+            ? 'Nothing was sent from this device. Check it again before you sign.'
             : 'If you already signed it, look in your transactions before you ask again.'}
         />
         <Messages request={request} />
@@ -282,7 +291,8 @@ const OpenProposal = ({
               <Lead title='Ready to review.' text='Adena never touches your keys. You approve.' />
             </>
           )}
-      {renewed && !activity && (
+      {/* A rejection here says nothing about other devices. */}
+      {renewed && (!activity || rejected) && (
         <AiWarning>
           <AiIcon name='warning' />
           If you already signed it on another device, look in your transactions first. Signing it here sends it again.
@@ -311,7 +321,7 @@ const OpenProposal = ({
         <AiNote>{`The transaction was simulated at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
       )}
       {estimatedOutput && <EstimatedOutput output={estimatedOutput} />}
-      <AiNote>{rejected ? `Not sent yet. ${note}` : note}</AiNote>
+      <AiNote>{rejected && !renewed ? `Not sent yet. ${note}` : note}</AiNote>
       {error && (
         <AiWarning role='alert'>
           <AiIcon name='warning' />

@@ -148,7 +148,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       case 'finished':
         return 'This transaction has already finished. Look in your transactions.';
       case 'refused':
-        return 'This transaction would fail now. Nothing was sent.';
+        return 'This transaction would fail now, so it cannot be signed.';
     }
   };
 
