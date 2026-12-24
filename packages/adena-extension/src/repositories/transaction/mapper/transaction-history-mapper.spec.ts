@@ -202,7 +202,9 @@ describe('TransactionHistoryMapper GnoSwap swaps', () => {
     ['a single call', [swap]],
     ['a versioned router', [approve, call('gnoswap/v1/router', 'ExactOutSwapRoute')]],
   ])('names %s a swap', (_name, func) => {
-    expect(mapCalls(...func)).toMatchObject({ title: 'Swap', typeName: 'Swap', extraInfo: undefined });
+    const mapped = mapCalls(...func);
+    expect(mapped).toMatchObject({ title: 'Swap', typeName: 'Swap' });
+    expect(mapped.extraInfo).toBe(func.length > 1 ? `+${func.length - 1}` : undefined);
   });
 
   it.each([

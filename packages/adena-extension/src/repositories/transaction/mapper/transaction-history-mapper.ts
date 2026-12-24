@@ -212,7 +212,7 @@ export class TransactionHistoryMapper {
         ...mapped.amount,
         denom: normalizeTokenDenom(mapped.amount.denom),
       },
-      ...(isGnoSwapSwap(historyItem) ? { title: 'Swap', typeName: 'Swap', extraInfo: undefined } : {}),
+      ...(isGnoSwapSwap(historyItem) ? { title: 'Swap', typeName: 'Swap' } : {}),
       callerAddress: historyItem.callerAddress || '',
       sessionAddress: historyItem.sessionAddress || '',
     };
