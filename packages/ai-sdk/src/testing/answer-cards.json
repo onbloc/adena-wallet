@@ -128,5 +128,12 @@
     "available": "304000000",
     "shortfall": "196000000",
     "reason": "amount"
+  },
+  "verification_stopped": {
+    "kind": "verification_stopped",
+    "chain_id": "gnoland-1",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "reason": "timeout",
+    "transfer": true
   }
 }

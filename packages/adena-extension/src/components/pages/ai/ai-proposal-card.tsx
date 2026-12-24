@@ -2,7 +2,24 @@ import type { ProposalDisplay, TransactionMessage, TransactionRequest } from '@a
 import { AiActivity } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { RecipientCheck } from '@common/ai/recipient-check';
+import { WRAPPED_GNOT } from '@common/ai/schedule-swap';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
+import {
+  approvalOf,
+  approvedBefore,
+  approvedToken,
+  CallDisplay,
+  compareApproval,
+  describedCall,
+  isAddressText,
+  isAmount,
+  isWrongSpender,
+  mainCallIndex,
+  SignedCall,
+  SignedCallDisplay,
+  withWrappedGnot,
+  wrappedUgnot,
+} from '@common/ai/signed-calls';
 import {
   formatCoins,
   formatTokenAmount,
@@ -22,6 +39,7 @@ import styled, { css } from 'styled-components';
 
 import { AiButton, AiButtonRow } from './ai-button';
 import { AiIcon, AiIconName } from './ai-icons';
+import { AiLabel } from './ai-layout';
 import { AiNameOfAddress, AiSavedAddressContext } from './ai-saved-address';
 import { AiRealmBlock, AiValueRow, AiValueRows } from './ai-transaction-facts';
 
@@ -77,6 +95,10 @@ export interface AiProposalCardProps {
   renderConfirmed: (activity: AiActivity) => ReactNode;
   /** What the block says about a failed one. */
   renderResult: (activity: AiActivity) => ReactNode;
+  /** What can be done after a failed one. */
+  renderFailedNext?: (activity: AiActivity) => ReactNode;
+  /** Takes the place of a proposal that can no longer be verified, so it cannot be signed. */
+  stopped?: ReactNode;
   onOpenScanner: (hash: string) => void;
   /** Asks the AI for a new proposal like this one. */
   onAskAgain: () => void;
@@ -199,7 +221,7 @@ const useRecheck = (
 /** Drawn from the checked transaction itself, not from what the AI wrote about it. */
 export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null => {
   const { request, activity, ready, renderResult, onOpenScanner, onAskAgain, onCheckAgain, onEdit } = props;
-  const { latest = false, renderEstimate, renderConfirmed } = props;
+  const { latest = false, display, stopped, renderEstimate, renderConfirmed, renderFailedNext } = props;
   const now = useNow(request.expiresAt);
   const review = useReview(props);
   const recheck = useRecheck(onCheckAgain);
@@ -232,6 +254,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
             <AiButton $primary $fill $height={38} onClick={onAskAgain}>Try again</AiButton>
             {scanButton()}
           </AiButtonRow>
+          {activity && renderFailedNext?.(activity)}
         </AiSection>
       );
     case 'unknown':
@@ -256,11 +279,13 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
       );
   }
 
+  if (stopped) return <>{stopped}</>;
+
   const rejected = activity?.state === 'rejected';
   if (expired && !review.sending) {
     return (
       <AiSection>
-        <AiBadge icon='history'>Expired</AiBadge>
+        <ExpiredBadge checkedAt={display?.verification?.checkedAt} />
         <AiLead
           title='This proposal is out of date.'
           text={rejected
@@ -331,8 +356,11 @@ const OpenProposal = ({
   const shown = sending && approved ? approved : estimate;
   const [message] = request.messages;
   const single = request.messages.length === 1;
-  const call = single && message.type === '/vm.m_call' ? message.value : null;
-  const callDisplay = calls?.[0] ?? null;
+  const main = mainCallIndex(request, calls);
+  const mainMessage = main === null ? null : request.messages[main];
+  const call = mainMessage?.type === '/vm.m_call' ? mainMessage.value : null;
+  const callDisplay = main === null ? null : describedCall(request, calls, main);
+  const lookup = withWrappedGnot(tokens);
   const swap = call !== null && swapArguments(call.args ?? [], callDisplay) !== null;
   const fees = feeRows(request, shown);
   const badge = newRecipients.length === 0 && recipients !== undefined && verification;
@@ -383,12 +411,22 @@ const OpenProposal = ({
                   owner={request.owner}
                   display={callDisplay}
                   estimatedOutput={estimatedOutput}
-                  tokens={tokens}
+                  tokens={lookup}
                   full={open}
                   gnotPrice={shown?.gnotPrice ?? null}
                 />
                 {fees}
               </AiValueRows>
+              {main !== null && !single && (
+                <OtherMessages
+                  request={request}
+                  main={main}
+                  calls={calls}
+                  tokens={lookup}
+                  recipients={recipients}
+                  full={open}
+                />
+              )}
               {!badge && callDisplay && <AllArguments request={request} />}
             </>
           )
@@ -416,7 +454,7 @@ const OpenProposal = ({
         // Says nothing about who the recipient is, so it does not get the badge here.
         <AiNote>{`The transaction was simulated at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
       )}
-      {estimatedOutput && !swap && <EstimatedOutput output={estimatedOutput} tokens={tokens} />}
+      {estimatedOutput && !swap && <EstimatedOutput output={estimatedOutput} tokens={lookup} />}
       {shown?.error && !sending && (
         <AiWarning role='alert'>
           <AiIcon name='warning' />
@@ -537,12 +575,7 @@ const SendRows = ({ to, amount, recipient, full, gnotPrice }: {
   </>
 );
 
-type Call = Extract<TransactionMessage, { type: '/vm.m_call' }>['value'];
-type CallDisplay = NonNullable<NonNullable<ProposalDisplay['calls']>[number]>;
 type ArgumentToken = NonNullable<CallDisplay['args'][number]['token']>;
-
-const isAmount = (value: string): boolean => /^\d+$/.test(value);
-const isAddressText = (value: string): boolean => /^g1[a-z0-9]{38}$/.test(value);
 
 type Amount = { raw: string; token: ArgumentToken };
 
@@ -552,11 +585,12 @@ type Amount = { raw: string; token: ArgumentToken };
  */
 const swapArguments = (
   args: readonly string[],
-  display: CallDisplay | null,
+  display: SignedCallDisplay | null,
 ): { pays: Amount[]; min: Amount } | null => {
+  if (!display?.complete) return null;
   const pays: Amount[] = [];
   const mins: Amount[] = [];
-  for (const [index, { role, token }] of (display?.args ?? []).entries()) {
+  for (const [index, { role, token }] of display.args.entries()) {
     if (role === null && token === null) continue;
     const raw = args[index] ?? '';
     if (role === null || token === null || !isAmount(raw)) return null;
@@ -575,9 +609,9 @@ const realmSummary = (func: string, app: string | null, use: RealmUse | undefine
 
 /** The values are the signed ones; the service only names them. */
 const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, full }: {
-  call: Call;
+  call: SignedCall;
   owner: string;
-  display: CallDisplay | null;
+  display: SignedCallDisplay | null;
   estimatedOutput: ProposalDisplay['estimatedOutput'];
   tokens: TokenLookup;
   gnotPrice: number | null;
@@ -603,7 +637,8 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
     const otherAsset = Boolean(estimatedOutput) && !estimated && min.token.path !== GNOT_TOKEN.denom;
     const minimumPath = otherAsset ? min.token.path : pathOf(min.token.path, minimum.known);
     // Coins already listed as paid are not listed twice.
-    const sendsPay = pays.length === 1 && pays[0].token.path === GNOT_TOKEN.denom
+    // With the wrapper as input they are not what is paid, but come on top of it.
+    const sendsPay = pays.length === 1 && pays[0].token.path === GNOT_TOKEN.denom && !args.includes(WRAPPED_GNOT)
       && call.send === `${pays[0].raw}${GNOT_TOKEN.denom}`;
     return (
       <>
@@ -657,6 +692,92 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
     </>
   );
 };
+
+/** What is signed beside the main call, in its order. A message that has no words here is shown as it is. */
+const OtherMessages = ({ request, main, calls, tokens, recipients, full }: {
+  request: TransactionRequest;
+  main: number;
+  calls: ProposalDisplay['calls'];
+  tokens: TokenLookup;
+  recipients: RecipientCheck[] | undefined;
+  /** The user is about to sign, so nothing signed is left out. */
+  full: boolean;
+}): ReactElement => (
+  <OtherSection aria-label='Also in this transaction'>
+    <AiLabel>Also in this transaction</AiLabel>
+    {request.messages.map((message, index) => {
+      if (index === main) return null;
+      const wrapped = wrappedUgnot(message);
+      const approval = approvalOf(message);
+      if (message.type !== '/vm.m_call' || (wrapped === null && !approval)) {
+        return (
+          <React.Fragment key={index}>
+            <AiFacts><Message message={message} recipients={recipients} /></AiFacts>
+            {message.type === '/vm.m_call' && message.value.func === 'Approve' && <ApprovalNote />}
+          </React.Fragment>
+        );
+      }
+      const { pkg_path, func, send, max_deposit } = message.value;
+      const source = `${pkg_path} · ${func}`;
+      return (
+        <React.Fragment key={index}>
+          <AiValueRows>
+            {wrapped !== null && <AiValueRow name='Wrap GNOT' value={ugnot(wrapped)} sub={source} />}
+            {approval && (
+              <>
+                <AiValueRow
+                  name='Approve spending'
+                  prefix='up to'
+                  value={approvedText(approval.amount, pkg_path, describedCall(request, calls, index), tokens)}
+                  sub={source}
+                />
+                <AiLongRow name='Spender' value={approval.spender} />
+                {send && <AiValueRow name='Send' value={formatCoins(send)} />}
+              </>
+            )}
+            {(max_deposit || full) && (
+              <AiValueRow name='Max deposit' value={max_deposit ? formatCoins(max_deposit) : 'Not set'} />
+            )}
+          </AiValueRows>
+          {approval && <ApprovalWarning request={request} index={index} main={main} calls={calls} approval={approval} />}
+        </React.Fragment>
+      );
+    })}
+  </OtherSection>
+);
+
+const approvedText = (amount: string, realm: string, described: CallDisplay | null, tokens: TokenLookup): string => {
+  const token = approvedToken(realm, described);
+  return token ? formatTokenAmount(amount, token, tokens).text : `${BigNumber(amount).toFormat()} base units`;
+};
+
+const ApprovalWarning = ({ request, index, main, calls, approval: { spender, amount } }: {
+  request: TransactionRequest;
+  index: number;
+  main: number;
+  calls: ProposalDisplay['calls'];
+  approval: { spender: string; amount: string };
+}): ReactElement | null => {
+  const approve = request.messages[index];
+  const paying = request.messages[main];
+  if (approve.type !== '/vm.m_call' || paying.type !== '/vm.m_call') return null;
+  const realm = approve.value.pkg_path;
+  // After the main call all of it stays approved.
+  const result = index > main || isWrongSpender(spender, paying.value)
+    ? 'unmatched'
+    : compareApproval({ realm, amount: approvedBefore(request, main, realm) }, paying.value, describedCall(request, calls, main));
+  if (result === 'covered' || BigNumber(amount).isZero()) return null;
+  return <ApprovalNote more={result === 'more'} />;
+};
+
+const ApprovalNote = ({ more = false }: { more?: boolean }): ReactElement => (
+  <AiWarning role='note'>
+    <AiIcon name='warning' />
+    {more
+      ? 'This approves more than you pay here. The spender can take the rest later.'
+      : 'This approval does not match what you pay here. Check the spender and the amount.'}
+  </AiWarning>
+);
 
 /** The signed message as it is, for what the rows leave out. */
 const AllArguments = ({ request }: { request: TransactionRequest }): ReactElement => (
@@ -803,6 +924,27 @@ export const AiBadge = ({ icon, tone = 'none', children, details }: {
   );
 };
 
+const AGO_TICK_MS = 30_000;
+
+/** Null when the clocks do not agree or it was just now. */
+export const verifiedAgoText = (milliseconds: number): string | null => {
+  const minutes = Math.floor(milliseconds / 60_000);
+  if (!(minutes >= 1)) return null;
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  const age = days > 0 ? `${days} ${days === 1 ? 'day' : 'days'}` : hours > 0 ? `${hours} h` : `${minutes} min`;
+  return `Verified over ${age} ago · out of date`;
+};
+
+const ExpiredBadge = ({ checkedAt }: { checkedAt: number | undefined }): ReactElement => {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), AGO_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return <AiBadge icon='history'>{(checkedAt !== undefined && verifiedAgoText(now - checkedAt)) || 'Expired'}</AiBadge>;
+};
+
 export const AiLead = ({ title, text }: { title: string; text?: string }): ReactElement => (
   <LeadBox>
     <b>{title}</b>
@@ -845,6 +987,11 @@ export const AiResult = ({ title, text }: { title: string; text?: string }): Rea
 export const AiSection = styled.section`
   ${mixins.flex({ align: 'stretch' })};
   gap: 10px;
+`;
+
+const OtherSection = styled.section`
+  ${mixins.flex({ align: 'stretch' })};
+  gap: 6px;
 `;
 
 export const AiFacts = styled.dl`

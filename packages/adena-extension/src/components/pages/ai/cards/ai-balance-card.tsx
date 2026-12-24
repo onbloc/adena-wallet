@@ -25,7 +25,10 @@ export const AiBalanceCard = ({ card, latest }: AiCardProps<InsufficientBalanceC
 );
 
 export const AiShortfallCard = (
-  { card, latest, tokens = () => null, recipientOf, renderSendMax }: AiCardProps<BalanceShortfallCard>,
+  { card, latest, tokens = () => null, recipientOf, renderSendMax, fee = null }: AiCardProps<BalanceShortfallCard> & {
+    /** The wallet's estimate for this send in ugnot. */
+    fee?: string | null;
+  },
 ): ReactElement => {
   const { recipient, asset, reason } = card;
   const isGnot = asset.path === GNOT_TOKEN.denom;
@@ -33,6 +36,13 @@ export const AiShortfallCard = (
   const lookup = isGnot ? () => ({ symbol: GNOT_TOKEN.symbol, decimals: GNOT_TOKEN.decimals }) : tokens;
   const text = (raw: string): string => formatTokenAmount(raw, asset, lookup).text;
   const amount = text(card.required);
+  // A token's fee is paid in another coin, so it is no part of what is missing.
+  const withFee = isGnot && recipient && fee !== null
+    ? BigInt(card.required) + BigInt(fee) - BigInt(card.available)
+    : null;
+  // An estimate that would fit contradicts the card, so then it says only what the service does.
+  const estimated = withFee !== null && withFee > BigInt(0) ? fee : null;
+  const missing = estimated === null || withFee === null ? BigInt(card.shortfall) : withFee;
   const asked = recipient ? `You asked to send ${amount}` : `This needs ${amount}`;
   return (
     <Shortfall
@@ -42,8 +52,9 @@ export const AiShortfallCard = (
       recipient={recipient && <AiToRow address={recipient} recipient={recipientOf?.(recipient)} />}
       amount={amount}
       over={reason === 'amount'}
+      fee={estimated !== null ? text(estimated) : null}
       available={text(card.available)}
-      shortBy={reason === 'amount' ? text(card.shortfall) : null}
+      shortBy={missing > BigInt(0) ? text(missing.toString()) : null}
       tokenPath={isGnot ? null : asset.path}
       depositSymbol={latest ? lookup(asset.path)?.symbol ?? 'tokens' : null}
       sendMax={latest && recipient && isGnot ? renderSendMax?.(recipient) : null}
@@ -52,13 +63,15 @@ export const AiShortfallCard = (
 };
 
 const Shortfall = ({
-  title, recipient, amount, over = true, available, shortBy, tokenPath, depositSymbol, sendMax,
+  title, recipient, amount, over = true, fee = null, available, shortBy, tokenPath, depositSymbol, sendMax,
 }: {
   title: string;
   recipient?: ReactNode;
   amount: string;
   /** The amount alone is more than the account holds. */
   over?: boolean;
+  /** Part of what is missing, when it is known. */
+  fee?: string | null;
   available: string;
   shortBy: string | null;
   tokenPath?: string | null;
@@ -75,8 +88,11 @@ const Shortfall = ({
       <AiValueRows>
         {recipient}
         <AiValueRow name='Amount' value={over ? <Over>{amount}</Over> : amount} />
+        {fee !== null && <AiValueRow name='Network fee' prefix='est.' value={fee} />}
         <AiValueRow name='Available' value={available} />
-        {shortBy !== null && <AiValueRow name='Short by' value={shortBy} />}
+        {shortBy !== null && (
+          <AiValueRow name='Short by' value={shortBy} sub={fee === null ? null : 'Network fee included'} />
+        )}
         {tokenPath && <AiLongRow name='Token' value={tokenPath} />}
       </AiValueRows>
       {depositSymbol !== null && (

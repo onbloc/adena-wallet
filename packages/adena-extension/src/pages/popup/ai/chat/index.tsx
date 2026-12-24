@@ -15,6 +15,7 @@ import { toChatTurns } from '@common/ai/chat-turns';
 import type { RecipientCheck } from '@common/ai/recipient-check';
 import { withoutRecipient } from '@common/ai/saved-addresses';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
+import { transferAsset } from '@common/ai/signed-calls';
 import { AiDepositChain } from '@common/ai/suggestions';
 import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
@@ -31,10 +32,13 @@ import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiOutOfRunsInput, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
 import { AiSavedAddresses } from '@components/pages/ai/ai-saved-addresses';
 import { AiSendMax } from '@components/pages/ai/ai-send-max';
+import { AiShortfallWithFee } from '@components/pages/ai/ai-shortfall-fee';
 import { AiThread } from '@components/pages/ai/ai-thread';
 import { AiTransactionDone } from '@components/pages/ai/ai-transaction-done';
+import { AiFailedNext } from '@components/pages/ai/ai-transaction-failed-next';
 import { AiTransactionResult } from '@components/pages/ai/ai-transaction-result';
 import { AiApproveButtons, AiTransactionEstimate } from '@components/pages/ai/ai-transaction-review';
+import { AiStoppedCard, AiStoppedPanel } from '@components/pages/ai/ai-transaction-stopped';
 import { AiWalletInputRequestCard } from '@components/pages/ai/ai-wallet-input-request-card';
 import { AiWalletPriceCard, useGnotPriceActions } from '@components/pages/ai/ai-wallet-price-card';
 import { AiWalletRealmsCard } from '@components/pages/ai/ai-wallet-realms-card';
@@ -49,6 +53,7 @@ import { useAiTabHandoff } from '@hooks/ai/use-ai-tab-handoff';
 import { useAiRealmUses, useAiTokenLookup } from '@hooks/ai/use-ai-wallet-facts';
 import { useChatSession } from '@hooks/ai/use-chat-session';
 import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
+import { useOpenTransfer } from '@hooks/ai/use-open-transfer';
 import { useRecipientCheck } from '@hooks/ai/use-recipient-check';
 import useAppNavigate from '@hooks/use-app-navigate';
 import useLink from '@hooks/use-link';
@@ -96,6 +101,7 @@ const followUpPlaceholder = (
     if (!isOpen(last.proposal.request)) return 'Ask a follow-up';
     return singleSend(last.proposal.request) ? 'Change the amount or address' : 'Change the amount or token';
   }
+  if (last?.kind === 'card' && last.card.kind === 'verification_stopped') return 'Ask something else';
   const shortfall = last?.kind === 'card'
     && (last.card.kind === 'balance_shortfall' || last.card.kind === 'insufficient_balance');
   return shortfall ? 'Change the amount' : 'Ask a follow-up';
@@ -189,11 +195,17 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   ): Promise<void> => sendTransaction(request, { fee, signal, threadId: threadId ?? undefined });
 
   // Expired proposals that the service checked again, until the chat is left.
-  const [renewals, setRenewals] = useState<Record<string, { request: TransactionRequest; display: ProposalDisplay }>>({});
+  const [renewals, setRenewals] = useState<Record<string, {
+    request: TransactionRequest;
+    display: ProposalDisplay;
+    /** It was verified before and could not be when it was checked again, so it is not signed. */
+    stopped: boolean;
+  }>>({});
 
   /** Checks the same transaction again. Returns why it cannot be signed, or null. */
   const renew = async (
     expired: TransactionRequest,
+    { verification }: ProposalDisplay,
     askAgain: () => void,
     signal: AbortSignal,
   ): Promise<string | null> => {
@@ -210,9 +222,12 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     }
     if (signal.aborted) return null;
     switch (renewal.status) {
-      case 'renewed':
-        setRenewals(current => ({ ...current, [expired.proposalId]: renewal }));
+      case 'renewed': {
+        const { request, display } = renewal;
+        const stopped = verification !== undefined && display.verification === undefined;
+        setRenewals(current => ({ ...current, [expired.proposalId]: { request, display, stopped } }));
         return null;
+      }
       case 'new_proposal_required':
         askAgain();
         return null;
@@ -223,6 +238,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     }
   };
 
+  const settledAt = Math.max(0, ...(activities ?? [])
+    .filter(({ state }) => state === 'confirmed' || state === 'failed')
+    .map(({ updatedAt }) => updatedAt));
   const requests = messages.flatMap(message => (message.kind === 'user' ? [message] : []));
   const canAsk = status === 'idle' && login === 'ready' && !isOutOfRuns(limits);
   const renderProposal = (turn: ChatMessage[], latestTurn: boolean) => (
@@ -253,6 +271,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         request={request}
         display={display}
         renewed={proposed.proposalId in renewals}
+        stopped={renewals[proposed.proposalId]?.stopped
+          ? <StoppedRenewal request={request} latest={latest} canAsk={canAsk} onTryAgain={askAgain} />
+          : undefined}
         activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
         ready={activities !== undefined}
         recipients={recipients}
@@ -261,6 +282,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         realmUses={realmUses}
         onSend={onSendTransaction}
         renderResult={(activity): ReactElement => <AiTransactionResult activity={activity} />}
+        renderFailedNext={(activity): ReactNode => latest && (
+          <AiFailedNext activity={activity} request={request} canAsk={canAsk} onAsk={onCardAsk} />
+        )}
         renderEstimate={(run, render) => (
           <AiTransactionEstimate request={request} run={run}>{render}</AiTransactionEstimate>
         )}
@@ -271,6 +295,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
           <AiTransactionDone
             account={account}
             activity={activity}
+            settledAt={settledAt}
             request={request}
             recipient={recipients?.find(({ sentCount }) => sentCount > 0)}
             latest={latest}
@@ -282,13 +307,13 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         )}
         onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
         onAskAgain={askAgain}
-        onCheckAgain={(signal): Promise<string | null> => renew(request, askAgain, signal)}
+        onCheckAgain={(signal): Promise<string | null> => renew(request, display, askAgain, signal)}
         onEdit={(): void => offer(questionText)}
       />
     );
   };
   const onCardAsk = (message: string): void => onAsk(message, { fromCard: true });
-  const renderCard = (latest: boolean, question?: string) => (
+  const renderCard = (latest: boolean, question: string | undefined, proposed: boolean) => (
     card: AnswerCard,
     answer?: ReactNode,
   ): ReactElement => {
@@ -308,26 +333,40 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     if (card.kind === 'input_request' && card.fields.some(({ type }) => type === 'address')) {
       return <AiWalletInputRequestCard account={account} card={card} {...context} />;
     }
-    return (
-      <AiAnswerCard
-        card={card}
-        {...context}
-        tokens={tokens}
-        recipientOf={(address): RecipientCheck | undefined => checkRecipients({
-          owner: identity.owner,
-          messages: [{ type: '/bank.MsgSend', value: { from_address: identity.owner, to_address: address, amount: '' } }],
-        })?.[0]}
-        renderSendMax={(recipient): ReactElement => (
-          <AiSendMax
-            chainId={identity.chainId}
-            owner={identity.owner}
-            recipient={recipient}
-            disabled={!canAsk}
-            onAsk={onCardAsk}
-          />
-        )}
-      />
-    );
+    if (card.kind === 'verification_stopped') {
+      return (
+        <AiStoppedCard
+          card={card}
+          {...context}
+          // The request as it was typed, so a saved name gets its address again. After a
+          // transaction of the same request it could prepare that one twice: the user edits it.
+          onAsk={(message): void => (proposed ? offer(message) : onAsk(message, { typed: true }))}
+          // The card does not say which token it was, so the user picks it.
+          onSendInWallet={(): void => navigate(RoutePath.WalletSearch, { state: { type: 'send' } })}
+        />
+      );
+    }
+    const walletContext = {
+      ...context,
+      tokens,
+      recipientOf: (address: string): RecipientCheck | undefined => checkRecipients({
+        owner: identity.owner,
+        messages: [{ type: '/bank.MsgSend', value: { from_address: identity.owner, to_address: address, amount: '' } }],
+      })?.[0],
+      renderSendMax: (recipient: string): ReactElement => (
+        <AiSendMax
+          chainId={identity.chainId}
+          owner={identity.owner}
+          recipient={recipient}
+          disabled={!canAsk}
+          onAsk={onCardAsk}
+        />
+      ),
+    };
+    if (card.kind === 'balance_shortfall') {
+      return <AiShortfallWithFee card={card} owner={identity.owner} {...walletContext} />;
+    }
+    return <AiAnswerCard card={card} {...walletContext} />;
   };
   const turns = toChatTurns(messages).map((turn, index, all) => {
     const latest = index === all.length - 1;
@@ -340,6 +379,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
           renderCard={renderCard(
             latest,
             turn.flatMap(message => (message.kind === 'user' ? [session.typedText(message)] : []))[0],
+            turn.some(({ kind }) => kind === 'proposal'),
           )}
         />
       );
@@ -417,6 +457,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const deleted = status === 'idle' && !maybeSent && error instanceof AiServiceError && error.kind === 'not_found';
 
   const isOpenProposal = (proposed: TransactionRequest): boolean => {
+    if (renewals[proposed.proposalId]?.stopped) return false;
     const { proposalId, expiresAt } = renewals[proposed.proposalId]?.request ?? proposed;
     const state = activities?.find(({ id }) => id === aiActivityId(identity, proposalId))?.state;
     return Date.now() < expiresAt && (state === undefined || state === 'rejected');
@@ -502,6 +543,27 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         />
       )}
     </AiThread>
+  );
+};
+
+/** An expired proposal that was verified before, and could not be when it was checked again. */
+const StoppedRenewal = ({ request, latest, canAsk, onTryAgain }: {
+  request: TransactionRequest;
+  latest: boolean;
+  canAsk: boolean;
+  onTryAgain: () => void;
+}): ReactElement => {
+  const openTransfer = useOpenTransfer();
+  const asset = transferAsset(request);
+  return (
+    <AiStoppedPanel
+      reason={null}
+      transfer={asset !== null}
+      maybeSent
+      disabled={!canAsk}
+      onTryAgain={latest ? onTryAgain : undefined}
+      onSendInWallet={latest && asset !== null ? (): void => openTransfer(asset) : undefined}
+    />
   );
 };
 

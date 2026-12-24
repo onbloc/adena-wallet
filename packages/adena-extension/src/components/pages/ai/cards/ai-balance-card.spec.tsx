@@ -7,6 +7,7 @@ import React, { ReactElement } from 'react';
 import { ThemeProvider } from 'styled-components';
 
 import { AiAnswerCard } from '.';
+import { AiShortfallCard } from './ai-balance-card';
 
 const TO = `g1${'p'.repeat(38)}`;
 const shortfall: BalanceShortfallCard = {
@@ -50,6 +51,44 @@ describe('the card of a balance that is too low', () => {
     show({ ...shortfall, available: '500000000', shortfall: '0', reason: 'fee' });
     expect(screen.getByText('You asked to send 500 GNOT, but nothing would be left for the network fee.')).toBeInTheDocument();
     expect(screen.queryByText('Short by')).toBeNull();
+  });
+
+  describe('with the network fee', () => {
+    const withFee = (card: BalanceShortfallCard, fee: string | null = '1000'): void => {
+      render(
+        <ThemeProvider theme={theme}>
+          <AiShortfallCard card={card} fee={fee} chainId='onyx-1' latest canAsk onAsk={vi.fn()} onOpenLink={vi.fn()} />
+        </ThemeProvider>,
+      );
+    };
+    const shortBy = (): HTMLElement | null => screen.queryByText('Short by')?.parentElement ?? null;
+
+    it('adds it to what is missing and says so', () => {
+      withFee({ ...shortfall, available: '412523340', shortfall: '87476660' });
+      expect(shortBy()).toHaveTextContent('87.47766 GNOTNetwork fee included');
+      expect(screen.getByText('Network fee').parentElement).toHaveTextContent('est.0.001 GNOT');
+    });
+
+    it('says how much is missing when only the fee is', () => {
+      withFee({ ...shortfall, available: '500000400', shortfall: '0', reason: 'fee' });
+      expect(shortBy()).toHaveTextContent('0.0006 GNOT');
+    });
+
+    it('leaves out an estimate that would fit, as the card says the fee does not', () => {
+      withFee({ ...shortfall, available: '500002000', shortfall: '0', reason: 'fee' });
+      expect(shortBy()).toBeNull();
+      expect(screen.queryByText('Network fee')).toBeNull();
+    });
+
+    it.each([
+      ['no estimate', shortfall, null],
+      ['no recipient', { ...shortfall, recipient: null }, '1000'],
+      ['another token', { ...shortfall, asset: { path: 'gno.land/r/demo/foo.FOO', symbol: 'FOO', decimals: 6 } }, '1000'],
+    ])('shows the number of the service with %s', (_, card, fee) => {
+      withFee(card, fee);
+      expect(screen.queryByText('Network fee')).toBeNull();
+      expect(shortBy()).toHaveTextContent(/^Short by88(,000,000 base units| GNOT)$/);
+    });
   });
 
   it.each([

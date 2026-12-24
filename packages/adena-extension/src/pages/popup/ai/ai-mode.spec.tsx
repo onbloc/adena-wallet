@@ -82,6 +82,11 @@ vi.mock('@hooks/wallet/use-get-account-info', () => ({
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/wallet/use-network-fee', () => ({ useNetworkFee: (): unknown => mocks.networkFee }));
 vi.mock('@hooks/wallet/use-home-lifecycle', () => ({ useHomeLifecycle: vi.fn() }));
+vi.mock('@hooks/use-token-balance', () => ({
+  useTokenBalance: (): unknown => ({
+    currentBalances: mocks.portfolio.gnot === null ? [] : [{ networkId: mocks.chainId, tokenId: 'ugnot' }],
+  }),
+}));
 vi.mock('@hooks/wallet/use-main-portfolio', () => ({
   useMainPortfolio: (): unknown => ({
     balance: {
@@ -701,7 +706,7 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall'] },
+      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall', 'verification_stopped'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());
@@ -2501,6 +2506,339 @@ describe('AI mode', () => {
       expect(screen.getByText('Receive 2 GNOT')).toBeInTheDocument();
       expect(screen.getAllByText('AI', { selector: 'button span' })).toHaveLength(1);
       expect(screen.queryByText('From AI chats')).toBeNull();
+    });
+
+    describe('that was verified before', () => {
+      const RENEWAL = `POST /session-reviews/t1/${PROPOSAL_ID}/renewal`;
+      const renewWith = async (display: object): Promise<void> => {
+        await openChat(Date.now() - 1000, { verification });
+        const { artifact } = proposal(Date.now() + 300_000, display) as { artifact: object };
+        replies[RENEWAL] = json({ status: 'renewed', proposal: artifact });
+        fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+        await waitFor(() => expect(count(RENEWAL)).toBe(1));
+      };
+
+      it('is not signed when it cannot be verified again', async () => {
+        mocks.portfolio.gnot = '5';
+        await renewWith({});
+        expect(await screen.findByText(/I can't confirm this transfer is safe to sign/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+        // Another device may have sent it.
+        expect(screen.queryByText(/nothing was sent/i)).toBeNull();
+        expect(screen.getByText(/If you already signed it/)).toBeInTheDocument();
+        expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'Ask a follow-up');
+        const send = vi.fn(json({}, 429));
+        replies['POST /threads/t1/runs/stream'] = send;
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+        await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+        expect(String(send.mock.calls[0][0].body)).toContain(`Send 1.5 GNOT to ${OTHER}`);
+        fireEvent.click(screen.getByRole('button', { name: 'Send in Wallet' }));
+        await waitFor(() => expect(path).toBe(RoutePath.TransferInput));
+        expect(requests()).toEqual([]);
+      });
+
+      it('is not signed either when only its renewal was verified', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          await openChat(Date.now() - 1000);
+          for (const display of [{ verification }, {}]) {
+            const { artifact } = proposal(Date.now() + 60_000, display) as { artifact: object };
+            replies[RENEWAL] = json({ status: 'renewed', proposal: artifact });
+            fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+            await waitFor(() => expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull());
+            if ('verification' in display) await act(() => vi.advanceTimersByTimeAsync(61_000));
+          }
+          expect(await screen.findByText(/I can't confirm this transfer/)).toBeInTheDocument();
+          expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+        }
+        finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('can be signed when it is verified again', async () => {
+        await renewWith({ verification });
+        expect(await screen.findByRole('button', { name: 'Review and sign' })).toBeEnabled();
+        expect(screen.queryByText(/I can't confirm/)).toBeNull();
+      });
+    });
+
+    describe('that failed', () => {
+      const HASH = 'ab'.repeat(32);
+      const failWith = (error: string): void => {
+        vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.includes('/tx?')
+          ? {
+              result: {
+                hash: btoa(String.fromCharCode(...Array(32).fill(0xab))),
+                height: '1',
+                tx_result: { ResponseBase: { Error: { '@type': error }, Log: '', Events: null }, GasWanted: '2', GasUsed: '3' },
+              },
+            }
+          : { result: { block_metas: [{ header: { time: '2026-12-24T06:12:10Z' } }] } })));
+      };
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      it.each([
+        ['/std.OutOfGasError', 'run out of gas'],
+        ['/std.UnauthorizedError', 'fail'],
+      ])('offers to explain %s and to send in the wallet, only for a click', async (error, words) => {
+        failWith(error);
+        mocks.portfolio.gnot = '5';
+        await openChat();
+        const send = vi.fn(json({}, 429));
+        replies['POST /threads/t1/runs/stream'] = send;
+        await act(() => record('failed', HASH));
+        await screen.findByText(/^Reason: /);
+        const explain = screen.getByText(`Why did it ${words}?`);
+        expect(send).not.toHaveBeenCalled();
+        fireEvent.click(explain);
+        await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+        expect(String(send.mock.calls[0][0].body)).toContain(`Why did this transaction ${words}? Transaction hash: ${HASH}`);
+        fireEvent.click(screen.getByText('Send in Wallet instead'));
+        await waitFor(() => expect(path).toBe(RoutePath.TransferInput));
+        expect(requests()).toEqual([]);
+      });
+
+      it('offers no transfer after a call', async () => {
+        failWith('/std.UnauthorizedError');
+        enable();
+        const call = { caller: OWNER, pkg_path: 'gno.land/r/x/dca', func: 'CreateOrder', args: ['77'], send: '', max_deposit: '' };
+        const tool = proposal(undefined, { messages: [{ type: '/vm.m_call', value: call }] });
+        replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer] } });
+        renderApp('/ai/chat/t1');
+        await screen.findByRole('button', { name: 'Review and sign' });
+        await act(() => record('failed', HASH));
+        expect(await screen.findByText('Why did it fail?')).toBeInTheDocument();
+        expect(screen.queryByText('Send in Wallet instead')).toBeNull();
+      });
+
+      it('offers nothing once the chat has gone on', async () => {
+        failWith('/std.OutOfGasError');
+        enable();
+        const later = { type: 'human', id: 'h2', content: 'Thanks' };
+        replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(), answer, later] } });
+        await record('failed', HASH);
+        renderApp('/ai/chat/t1');
+        expect(await screen.findByText('Failed')).toBeInTheDocument();
+        expect(screen.queryByText(/^Why did it/)).toBeNull();
+      });
+    });
+
+    describe('that was confirmed just now', () => {
+      const SUGGESTIONS = 'GET /me/prompt-suggestions';
+      const suggest = (title: string): Reply => json({
+        items: [{ kind: 'swap', icon: 'swap', title, reason: 'why', prompt: `${title}, please` }], ad: null,
+      });
+      const confirmed = async (...ids: string[]): Promise<void> => {
+        await record('confirmed', 'ab'.repeat(32));
+        const { ADENA_AI_ACTIVITY: [first] } = await chrome.storage.local.get('ADENA_AI_ACTIVITY') as
+          { ADENA_AI_ACTIVITY: { updatedAt: number }[] };
+        first.updatedAt = Date.now();
+        await chrome.storage.local.set({
+          ADENA_AI_ACTIVITY: [first, ...ids.map(id => ({ ...first, id, proposalId: id }))],
+        });
+      };
+      const after = (seconds: number): Promise<unknown> => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
+
+      beforeEach(() => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        replies[SUGGESTIONS] = suggest('From before');
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('holds the cards of the service until they can know it, but not the contact', async () => {
+        await openChat();
+        await act(() => confirmed());
+        expect(await screen.findByText('Save g1pp...pppp as a contact')).toBeInTheDocument();
+        await after(9);
+        expect(screen.queryByText('From before')).toBeNull();
+        replies[SUGGESTIONS] = suggest('Knows it');
+        await after(5);
+        expect(await screen.findByText('Knows it')).toBeInTheDocument();
+        expect(screen.queryByText('From before')).toBeNull();
+      });
+
+      it('goes on holding them when the chat is opened again', async () => {
+        await openChat();
+        await act(() => confirmed());
+        await after(5);
+        cleanup();
+        renderApp('/ai/chat/t1');
+        expect(await screen.findByText('Save g1pp...pppp as a contact')).toBeInTheDocument();
+        await after(3);
+        expect(screen.queryByText('From before')).toBeNull();
+        await after(5);
+        expect(await screen.findByText('From before')).toBeInTheDocument();
+      });
+
+      it('shows none rather than old ones when the read fails', async () => {
+        await openChat();
+        await act(() => confirmed());
+        replies[SUGGESTIONS] = json({}, 500);
+        await after(14);
+        expect(screen.getByText('Save g1pp...pppp as a contact')).toBeInTheDocument();
+        expect(screen.queryByText('From before')).toBeNull();
+      });
+
+      it('waits again after another transaction', async () => {
+        await openChat();
+        await act(() => confirmed());
+        await after(14);
+        expect(await screen.findByText('From before')).toBeInTheDocument();
+        await act(() => confirmed('another'));
+        await waitFor(() => expect(screen.queryByText('From before')).toBeNull());
+        replies[SUGGESTIONS] = suggest('Knows both');
+        await after(14);
+        expect(await screen.findByText('Knows both')).toBeInTheDocument();
+      });
+
+      it('does not offer the swap again that followed a wrap', async () => {
+        const call = (pkg_path: string, func: string, send = ''): object =>
+          ({ type: '/vm.m_call', value: { caller: OWNER, pkg_path, func, args: [], send, max_deposit: '' } });
+        const tool = proposal(undefined, {
+          messages: [call('gno.land/r/gnoland/wugnot', 'Deposit', '100ugnot'), call('gno.land/r/gnoswap/router', 'ExactInSwapRoute')],
+        });
+        // What was only prepared by it can still be offered.
+        const { items } = await (await suggest('From before')({})).json() as { items: object[] };
+        replies[SUGGESTIONS] = json({
+          items: [...items, { kind: 'send_token', icon: 'send', title: 'Send wugnot', reason: 'why', prompt: 'Send 1 gno.land/r/gnoland/wugnot' }],
+          ad: null,
+        });
+        enable();
+        replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer] } });
+        await record('confirmed', 'ab'.repeat(32));
+        renderApp('/ai/chat/t1');
+        expect(await screen.findByText('Send wugnot')).toBeInTheDocument();
+        expect(screen.queryByText('From before')).toBeNull();
+      });
+    });
+
+    describe('that the balance does not cover', () => {
+      afterEach(() => {
+        amounts = {};
+      });
+      let amounts = {};
+      const openShortfall = async (...later: object[]): Promise<void> => {
+        enable();
+        const artifact = {
+          kind: 'balance_shortfall',
+          chain_id: 'onyx-1',
+          account: OWNER,
+          recipient: OTHER,
+          asset: { path: 'ugnot', symbol: 'GNOT', decimals: 6 },
+          required: '500000000',
+          available: '412523340',
+          shortfall: '87476660',
+          reason: 'amount',
+          ...amounts,
+        };
+        const tool = { type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact };
+        replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer, ...later] } });
+        renderApp('/ai/chat/t1');
+        await screen.findByText('Short by');
+      };
+
+      it('counts the fee the wallet estimates for this send', async () => {
+        await openShortfall();
+        // 500 GNOT and the fee of 0.012 GNOT, less what is available.
+        expect(await screen.findByText('87.48866 GNOT')).toBeInTheDocument();
+        expect(screen.getByText('Network fee included')).toBeInTheDocument();
+        const [, , messages] = mocks.createDocument.mock.lastCall ?? [];
+        expect(messages).toMatchObject([{ value: { to_address: OTHER } }]);
+      });
+
+      it.each([
+        ['is estimated', false, '1.011 GNOT'],
+        ['cannot be estimated', true, '0.999 GNOT'],
+      ])('says what is missing when the balance does not cover the fee either and it %s', async (_, failed, missing) => {
+        mocks.balance = 1000;
+        if (failed) mocks.networkFee = { ...mocks.networkFee, isSimulateError: true };
+        amounts = { required: '1000000', available: '1000', shortfall: '999000' };
+        await openShortfall();
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(screen.getByText('Short by').parentElement).toHaveTextContent(missing);
+      });
+
+      it.each([
+        ['an account that signs to simulate', false, []],
+        ['an older card', true, [{ type: 'human', id: 'h2', content: 'Thanks' }]],
+      ])('simulates nothing for %s', async (_, initialized, later) => {
+        mocks.initialized = initialized;
+        await openShortfall(...later);
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(mocks.createDocument).not.toHaveBeenCalled();
+        expect(screen.getByText('87.47666 GNOT')).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe('a check that could not run', () => {
+    const openStopped = async (artifact: object = {}, ...later: object[]): Promise<void> => {
+      enable();
+      const tool = {
+        type: 'tool',
+        status: 'success',
+        id: 'card-1',
+        content: '{}',
+        artifact: {
+          kind: 'verification_stopped', chain_id: 'onyx-1', account: OWNER, reason: 'timeout', transfer: true, ...artifact,
+        },
+      };
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer, ...later] } });
+      renderApp('/ai/chat/t1');
+      await screen.findByText('Could not verify on-chain');
+    };
+
+    it('asks the same again only for a click', async () => {
+      await openStopped();
+      expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'Ask something else');
+      const send = vi.fn(json({}, 429));
+      replies['POST /threads/t1/runs/stream'] = send;
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
+      expect(send).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(String(send.mock.calls[0][0].body)).toContain('What is Gno?');
+    });
+
+    it('only offers the request again after a transaction of the same request', async () => {
+      const first = {
+        type: 'tool',
+        name: 'prepare_transaction',
+        status: 'success',
+        id: 'tool-1',
+        content: '{}',
+        artifact: {
+          id: PROPOSAL_ID,
+          kind: 'unsigned_transaction',
+          chain_id: 'onyx-1',
+          from_address: OWNER,
+          expires_at: new Date(Date.now() - 1000).toISOString(),
+          messages: [{ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: OTHER, amount: '1ugnot' } }],
+        },
+      };
+      await openStopped({}, first);
+      const send = vi.fn(json({}, 429));
+      replies['POST /threads/t1/runs/stream'] = send;
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(screen.getByRole('textbox')).toHaveValue('What is Gno?');
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('opens the list to send from in the wallet', async () => {
+      await openStopped();
+      fireEvent.click(screen.getByRole('button', { name: 'Send in Wallet' }));
+      await waitFor(() => expect(path).toBe(RoutePath.WalletSearch));
+    });
+
+    it('has no buttons in an older turn', async () => {
+      await openStopped({}, { type: 'human', id: 'h2', content: 'Thanks' });
+      expect(screen.queryByRole('button', { name: /Try again|Send in Wallet/ })).toBeNull();
     });
   });
 

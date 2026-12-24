@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest';
 
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+import { ROUTER_ADDRESS } from '@common/ai/schedule-swap';
 import theme from '@styles/theme';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import React, { ComponentProps, ReactElement } from 'react';
 import { ThemeProvider } from 'styled-components';
 
@@ -12,13 +13,14 @@ import { AiApproveButtons } from './ai-transaction-review';
 const OWNER = `g1${'q'.repeat(38)}`;
 const TO = `g1${'p'.repeat(38)}`;
 const ROUTER = 'gno.land/r/gnoswap/router';
+const AMM = 'gno.land/r/demo/amm';
 const GNS = 'gno.land/r/gnoswap/gns.GNS';
 
 const send = (amount: string): TransactionRequest['messages'][number] =>
   ({ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: TO, amount } });
-const swap = (args: string[]): TransactionRequest['messages'][number] => ({
+const swap = (args: string[], coins = '100000000ugnot'): TransactionRequest['messages'][number] => ({
   type: '/vm.m_call',
-  value: { caller: OWNER, pkg_path: ROUTER, func: 'SwapRoute', args, send: '', max_deposit: '' },
+  value: { caller: OWNER, pkg_path: AMM, func: 'SwapRoute', args, send: coins, max_deposit: '' },
 });
 const requestOf = (...messages: TransactionRequest['messages']): TransactionRequest =>
   ({ proposalId: 'p', chainId: 'onyx-1', owner: OWNER, expiresAt: Date.now() + 300_000, messages }) as TransactionRequest;
@@ -113,6 +115,7 @@ describe('the open proposal card', () => {
     calls: [{
       app: 'GnoSwap',
       args: [
+        { name: 'outputToken', role: null, token: null },
         { name: 'amountIn', role: 'pay' as const, token: { path: 'ugnot', symbol: 'GNOT', decimals: 6 } },
         { name: 'amountOutMin', role: 'receive_min' as const, token: { path: GNS, symbol: 'FAKE', decimals: 6 } },
       ],
@@ -123,22 +126,22 @@ describe('the open proposal card', () => {
 
   it('names a swap by its signed amounts, with the wallet symbol and use of the realm', () => {
     render(card({
-      request: requestOf(swap(['100000000', '47000000'])),
+      request: requestOf(swap([GNS, '100000000', '47000000'])),
       recipients: [],
       display,
       tokens: gnotAndGns,
       realmUses: () => ({ count: 14, complete: true }),
     }));
-    expect(within(screen.getByRole('region', { name: 'Realm' })).getByText(ROUTER)).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Realm' })).getByText(AMM)).toBeInTheDocument();
     expect(screen.getByText('GnoSwap · function SwapRoute · used 14 times')).toBeInTheDocument();
-    expect(screen.getByText('100 GNOT')).toBeInTheDocument();
+    expect(screen.getByText('You pay').parentElement).toHaveTextContent('100 GNOT');
     expect(screen.getByText('at least 47 GNS')).toBeInTheDocument();
     expect(screen.queryByText(/FAKE/)).toBeNull();
   });
 
   it('says base units when the wallet has other decimals for the token', () => {
     render(card({
-      request: requestOf(swap(['100000000', '47000000'])),
+      request: requestOf(swap([GNS, '100000000', '47000000'])),
       recipients: [],
       display,
       tokens: path => (path === 'ugnot' ? { symbol: 'GNOT', decimals: 6 } : { symbol: 'GNS', decimals: 2 }),
@@ -147,7 +150,7 @@ describe('the open proposal card', () => {
   });
 
   it('shows all arguments when one amount of a swap cannot be read', () => {
-    render(card({ request: requestOf(swap(['100000000', 'all'])), recipients: [], display, tokens: gnotAndGns }));
+    render(card({ request: requestOf(swap([GNS, '100000000', 'all'])), recipients: [], display, tokens: gnotAndGns }));
     expect(screen.queryByText('You pay')).toBeNull();
     expect(screen.getByText('amountIn')).toBeInTheDocument();
     expect(screen.getByText('amountOutMin')).toBeInTheDocument();
@@ -160,9 +163,7 @@ describe('the open proposal card', () => {
     calls: [{
       app: 'GnoSwap',
       args: [
-        { name: 'outputToken', role: null, token: null },
-        display.calls[0].args[0],
-        display.calls[0].args[1],
+        ...display.calls[0].args,
         { name: 'deadline', role: null, token: null },
       ],
     }],
@@ -188,7 +189,7 @@ describe('the open proposal card', () => {
   });
 
   it('keeps every row for a swap without a signed minimum', () => {
-    const calls = [{ app: 'GnoSwap', args: [display.calls[0].args[0], { name: 'amountOutMin', role: null, token: null }] }];
+    const calls = [{ app: 'GnoSwap', args: [display.calls[0].args[1], { name: 'amountOutMin', role: null, token: null }] }];
     const request = requestOf(swap(['100000000', '0']));
     render(card({ request, recipients: [], display: { verification, calls }, tokens: gnotAndGns }));
     expect(screen.queryByText('You pay')).toBeNull();
@@ -197,9 +198,8 @@ describe('the open proposal card', () => {
   });
 
   it('names the path of a minimum the wallet cannot scale', () => {
-    render(card({ request: requestOf(swap(['100000000', '47000000'])), recipients: [], display }));
-    expect(screen.getByText('at least 47,000,000 base units')).toBeInTheDocument();
-    expect(screen.getByText(GNS)).toBeInTheDocument();
+    render(card({ request: requestOf(swap([GNS, '100000000', '47000000'])), recipients: [], display }));
+    expect(screen.getByText('You receive').parentElement).toHaveTextContent(`at least 47,000,000 base units${GNS}`);
   });
 
   it('states the storage deposit once while there is no fee', () => {
@@ -213,13 +213,15 @@ describe('the open proposal card', () => {
 
   it('names the token path at review when the call is not shown as a swap', () => {
     const token = { path: GNS, symbol: 'GNS', decimals: 6 };
-    const calls = [{ app: 'GnoSwap', args: [{ name: 'amount', role: 'pay' as const, token }] }];
-    const request = requestOf(swap(['5000000']));
+    const calls = [{
+      app: 'GnoSwap', args: [{ name: 'token', role: null, token: null }, { name: 'amount', role: 'pay' as const, token }],
+    }];
+    const request = requestOf(swap([GNS, '5000000'], ''));
     render(card({ request, recipients: [], display: { verification, calls }, tokens: gnotAndGns }));
     expect(screen.getByText('5 GNS')).toBeInTheDocument();
-    expect(screen.queryByText(GNS)).toBeNull();
+    expect(screen.getAllByText(GNS)).toHaveLength(1);
     review();
-    expect(screen.getByText(GNS)).toBeInTheDocument();
+    expect(screen.getAllByText(GNS)).toHaveLength(2);
   });
 
   it.each([
@@ -227,7 +229,7 @@ describe('the open proposal card', () => {
     ['other decimals', { token: GNS, decimals: 8 }],
   ])('leaves out an estimate with %s than the signed minimum', (_, asset) => {
     render(card({
-      request: requestOf(swap(['100000000', '47000000'])),
+      request: requestOf(swap([GNS, '100000000', '47000000'])),
       recipients: [],
       display: { ...display, estimatedOutput: { ...asset, amount: '48250000' } },
       tokens: gnotAndGns,
@@ -236,5 +238,326 @@ describe('the open proposal card', () => {
     expect(screen.queryByText('est.')).toBeNull();
     // The path says which of the two assets the minimum is in.
     expect(screen.getAllByText(GNS).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['GNOT that is not attached', swap([GNS, '100000000', '47000000'], '1ugnot'), '100000000', '47 GNS'],
+    ['a token that no argument names', swap(['gno.land/r/other/gns.GNS', '100000000', '47000000']), '100 GNOT', '47000000'],
+  ])('shows a signed number as it is when the service says %s', (_, message, amountIn, amountOutMin) => {
+    render(card({ request: requestOf(message), recipients: [], display: { ...display, verification }, tokens: gnotAndGns }));
+    expect(screen.queryByText('You pay')).toBeNull();
+    expect(screen.getByText('amountIn').parentElement).toHaveTextContent(amountIn);
+    expect(screen.getByText('amountOutMin').parentElement).toHaveTextContent(amountOutMin);
+  });
+
+  it('leaves no amount out when its token is not in what is signed', () => {
+    const extra = { name: 'fee', role: null, token: { path: 'gno.land/r/demo/foo.FOO', symbol: 'FOO', decimals: 6 } };
+    const calls = [{ ...display.calls[0], args: [...display.calls[0].args, extra] }];
+    render(card({
+      request: requestOf(swap([GNS, '100000000', '47000000', '9000000'])), recipients: [], display: { calls }, tokens: gnotAndGns,
+    }));
+    expect(screen.queryByText('You pay')).toBeNull();
+    expect(screen.getByText('fee').parentElement).toHaveTextContent('9000000');
+  });
+
+  describe('for a swap that wraps GNOT first', () => {
+    const WUGNOT = 'gno.land/r/gnoland/wugnot';
+    const SPENDER = ROUTER_ADDRESS;
+    type Message = TransactionRequest['messages'][number];
+    const callOf = (func: string, args: string[] | null, coins = '', maxDeposit = '', path = WUGNOT): Message => ({
+      type: '/vm.m_call',
+      value: { caller: OWNER, pkg_path: path, func, args, send: coins, max_deposit: maxDeposit },
+    });
+    const wrap = callOf('Deposit', null, '100000000ugnot');
+    const approve = (amount = '100000000', coins = ''): Message => callOf('Approve', [SPENDER, amount], coins);
+    const exactIn = (func = 'ExactInSwapRoute'): Message => callOf(func, [
+      `${WUGNOT}.wugnot`, GNS, '100000000', 'route', '100', '47000000', '1799999999', '',
+    ], '', '', ROUTER);
+    const named = (name: string): NonNullable<typeof wrappedToken.args>[number] => ({ name, role: null, token: null });
+    const wrappedToken = {
+      app: null as string | null,
+      args: [
+        { name: 'spender', role: null as 'pay' | 'receive_min' | null, token: null as null | { path: string; symbol: string; decimals: number } },
+        { name: 'amount', role: null, token: { path: `${WUGNOT}.wugnot`, symbol: 'wugnot', decimals: 6 } },
+      ],
+    };
+    const swapCall = {
+      app: 'GnoSwap',
+      args: [
+        named('inputToken'), named('outputToken'), display.calls[0].args[1], named('routeArr'), named('quoteArr'),
+        display.calls[0].args[2], named('deadline'), named('referrer'),
+      ],
+    };
+    const calls = [{ app: null, args: [] }, wrappedToken, swapCall];
+    const show = (messages: Message[], patch: Props['display'] = {}, props: Props = {}): void => {
+      render(card({
+        request: requestOf(...messages),
+        recipients: [],
+        // The wallet's own list does not hold the wrapper here.
+        tokens: path => (path.endsWith('.wugnot') ? null : gnotAndGns(path)),
+        realmUses: path => ({ count: path === ROUTER ? 14 : 99, complete: true }),
+        display: { verification, calls, estimatedOutput: { token: GNS, amount: '48250000', decimals: 6 }, ...patch },
+        ...props,
+      }));
+    };
+    const others = (): ReturnType<typeof within> => within(screen.getByRole('region', { name: 'Also in this transaction' }));
+
+    it('explains the swap and names what is signed beside it', () => {
+      show([wrap, approve(), exactIn()]);
+      expect(within(screen.getByRole('region', { name: 'Realm' })).getByText(ROUTER)).toBeInTheDocument();
+      expect(screen.getByText('GnoSwap · function ExactInSwapRoute · used 14 times')).toBeInTheDocument();
+      expect(screen.getByText('You pay').parentElement).toHaveTextContent('100 GNOT');
+      expect(screen.getByText('You receive').parentElement).toHaveTextContent('est.48.25 GNSmin 47 GNS');
+      expect(screen.getByText('Network fee')).toBeInTheDocument();
+      expect(others().getByText('Wrap GNOT').parentElement).toHaveTextContent(`100 GNOT${WUGNOT} · Deposit`);
+      expect(others().getByText('Approve spending').parentElement).toHaveTextContent(`up to100 wugnot${WUGNOT} · Approve`);
+      expect(others().getByText(SPENDER)).toBeInTheDocument();
+      expect(others().queryByRole('note')).toBeNull();
+      expect(screen.queryByText(/^Arg /)).toBeNull();
+    });
+
+    it('keeps the raw arguments within reach, with and without the badge', () => {
+      show([wrap, approve(), exactIn()]);
+      fireEvent.click(screen.getByRole('button', { name: /Verified on-chain/ }));
+      expect(screen.getByText('Arg 8')).toBeInTheDocument();
+      expect(screen.getAllByText(SPENDER)).toHaveLength(2);
+      cleanup();
+      show([wrap, approve(), exactIn()], { verification: undefined });
+      expect(screen.getByText('All arguments')).toBeInTheDocument();
+      expect(screen.getByText('Arg 8')).toBeInTheDocument();
+    });
+
+    it('shows every signed argument at the review', () => {
+      show([wrap, approve(), exactIn()]);
+      review();
+      for (const text of ['deadline', '1799999999', 'routeArr', 'referrer', SPENDER]) {
+        expect(screen.getByText(text)).toBeInTheDocument();
+      }
+      // One for each of the three calls.
+      expect(screen.getAllByText('Max deposit')).toHaveLength(3);
+    });
+
+    it.each([
+      ['more than is paid', '100000001', /approves more than you pay/],
+      ['no limit', '9223372036854775807', /approves more than you pay/],
+    ])('marks an approval of %s', (_, amount, text) => {
+      show([wrap, approve(amount), exactIn()]);
+      expect(others().getByRole('note')).toHaveTextContent(text);
+      expect(others().getByText(SPENDER)).toBeInTheDocument();
+    });
+
+    it('never takes an approval or a wrap for the purpose, whatever the service says', () => {
+      const unlimited = '9223372036854775807';
+      const pays = { ...wrappedToken, args: [wrappedToken.args[0], { ...wrappedToken.args[1], role: 'pay' as const }] };
+      const silent = { ...swapCall, args: swapCall.args.map(arg => ({ ...arg, role: null })) };
+      const unknown = callOf('SwapRoute', ['1', '2', '3', '4', '5', '6', '7', '8'], '', '', AMM);
+      show([wrap, approve(unlimited), unknown], { calls: [calls[0], pays, silent] });
+      expect(screen.queryByRole('region', { name: 'Realm' })).toBeNull();
+      expect(screen.getByText(unlimited)).toBeInTheDocument();
+      expect(screen.getByText('Arg 8')).toBeInTheDocument();
+      cleanup();
+      show([wrap, approve(unlimited), exactIn()], { calls: [calls[0], pays, swapCall] });
+      expect(others().getByRole('note')).toHaveTextContent(/approves more than you pay/);
+    });
+
+    it('marks two approvals that together are more than is paid', () => {
+      const second = `g1${'t'.repeat(38)}`;
+      show([wrap, approve(), callOf('Approve', [second, '100000000']), exactIn()], {
+        calls: [calls[0], wrappedToken, wrappedToken, swapCall],
+      });
+      expect(others().getAllByRole('note')).toHaveLength(2);
+      expect(others().getByText(second)).toBeInTheDocument();
+    });
+
+    it('marks an approval of a token the swap does not take, or one left after it', () => {
+      const other = 'gno.land/r/demo/foo';
+      show([wrap, callOf('Approve', [SPENDER, '5'], '', '', other), exactIn()], { calls: [calls[0], null, swapCall] });
+      expect(others().getByText('Approve spending').parentElement).toHaveTextContent(`5 base units${other}`);
+      expect(others().getByRole('note')).toHaveTextContent(/does not match what you pay/);
+      cleanup();
+      show([wrap, exactIn(), approve()], { calls: [calls[0], swapCall, wrappedToken] });
+      expect(others().getByRole('note')).toHaveTextContent(/does not match what you pay/);
+    });
+
+    it('shows a message it has no words for as it is signed', () => {
+      show([wrap, callOf('Approve', ['FOO', SPENDER, '100000000']), exactIn()], { calls: [calls[0], null, swapCall] });
+      expect(others().queryByText('Approve spending')).toBeNull();
+      expect(others().getByText('Function').parentElement).toHaveTextContent('Approve');
+      expect(others().getByText(SPENDER)).toBeInTheDocument();
+      expect(others().getByRole('note')).toHaveTextContent(/does not match what you pay/);
+    });
+
+    it('marks an approval that also sends coins, and shows them', () => {
+      show([wrap, approve('9223372036854775807', '7ugnot'), exactIn()]);
+      expect(others().getByRole('note')).toHaveTextContent(/approves more than you pay/);
+      expect(others().getByText('Send').parentElement).toHaveTextContent('0.000007 GNOT');
+    });
+
+    it('marks an approval for another address than the router that is called', () => {
+      const other = `g1${'t'.repeat(38)}`;
+      show([wrap, callOf('Approve', [other, '100000000']), exactIn()]);
+      expect(others().getByText(other)).toBeInTheDocument();
+      expect(others().getByRole('note')).toHaveTextContent(/Check the spender/);
+    });
+
+    it('shows coins the swap sends beside what was wrapped for it', () => {
+      const message = exactIn();
+      if (message.type === '/vm.m_call') message.value.send = '100000000ugnot';
+      show([wrap, approve(), message]);
+      expect(screen.getByText('You pay').parentElement).toHaveTextContent('100 GNOT');
+      expect(screen.getByText('Send').parentElement).toHaveTextContent('100 GNOT');
+    });
+
+    it.each([
+      ['the deadline for the minimum', 6, { role: 'receive_min' as const, token: display.calls[0].args[2].token }],
+      ['the deadline for a part of what is paid', 6, { role: null, token: display.calls[0].args[1].token }],
+    ])('takes no word for an argument of the router from a service that gives %s', (_, position, claim) => {
+      const args = swapCall.args.map((arg, index) => {
+        if (index === position) return { ...arg, ...claim };
+        return claim.role && index === 5 ? { name: 'shares', role: null, token: null } : arg;
+      });
+      show([wrap, approve('9223372036854775807'), exactIn()], { calls: [calls[0], wrappedToken, { app: 'GnoSwap', args }] });
+      expect(screen.queryByText('You receive')).toBeNull();
+      expect(screen.queryByText('shares')).toBeNull();
+      expect(screen.getByText('Arg 6').parentElement).toHaveTextContent('47000000');
+      expect(others().getByRole('note')).toBeInTheDocument();
+    });
+
+    it('keeps a send to a new address in view and still asks to check it', () => {
+      show([send('2000000ugnot'), wrap, approve(), exactIn()], { calls: [null, ...calls] }, {
+        recipients: [{ ...known, sentCount: 0 }],
+      });
+      expect(screen.getByText('New address')).toBeInTheDocument();
+      expect(others().getByText(TO)).toBeInTheDocument();
+      expect(others().getByText('2 GNOT')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Review and sign' })).toBeDisabled();
+    });
+
+    it('does not say GNOT when less than the amount is wrapped', () => {
+      show([callOf('Deposit', null, '1ugnot'), approve(), exactIn()]);
+      expect(screen.queryByText('You pay')).toBeNull();
+      expect(screen.getByText('amountIn').parentElement).toHaveTextContent('100000000');
+      // The approval is still exactly what the router takes.
+      expect(others().queryByRole('note')).toBeNull();
+    });
+
+    it('names a swap paid with a token that needs only an approval', () => {
+      const FOO = 'gno.land/r/demo/foo.FOO';
+      const foo = { path: FOO, symbol: 'FOO', decimals: 6 };
+      const pays = { ...swapCall, args: swapCall.args.map(arg => (arg.role === 'pay' ? { ...arg, token: foo } : arg)) };
+      const message = callOf('ExactInSwapRoute', [FOO, GNS, '5000000', 'route', '100', '47000000', '1', ''], '', '', ROUTER);
+      show([callOf('Approve', [SPENDER, '5000000'], '', '', 'gno.land/r/demo/foo'), message], {
+        calls: [{ app: null, args: [wrappedToken.args[0], { ...wrappedToken.args[1], token: foo }] }, pays],
+      }, { tokens: path => ({ symbol: path === FOO ? 'FOO' : 'GNS', decimals: 6 }) });
+      expect(screen.getByText('You pay').parentElement).toHaveTextContent('5 FOO');
+      expect(others().getByText('Approve spending').parentElement).toHaveTextContent('up to5 FOO');
+      expect(others().queryByRole('note')).toBeNull();
+    });
+
+    it('compares an approval with the most a swap for a fixed output can take', () => {
+      const exactOut = {
+        app: 'GnoSwap',
+        args: swapCall.args.map((arg) => {
+          if (arg.role === 'pay') return { ...swapCall.args[5], name: 'amountOut' };
+          return arg.role === 'receive_min' ? { ...swapCall.args[2], name: 'amountInMax', role: null } : arg;
+        }),
+      };
+      const message = callOf('ExactOutSwapRoute', [
+        `${WUGNOT}.wugnot`, GNS, '47000000', 'route', '100', '100000000', '1799999999', '',
+      ], '', '', ROUTER);
+      show([wrap, approve(), message], { calls: [calls[0], wrappedToken, exactOut], estimatedOutput: undefined });
+      expect(screen.getByText('amountInMax').parentElement).toHaveTextContent('100 GNOT');
+      expect(screen.getByText('amountOut').parentElement).toHaveTextContent('47 GNS');
+      expect(others().queryByRole('note')).toBeNull();
+    });
+
+    it('takes no word for the arguments of a single-hop swap either', () => {
+      const args = [`${WUGNOT}.wugnot`, GNS, '100000000', 'route', '0', '0', '1799999999', ''];
+      const message = callOf('ExactInSingleSwapRoute', args, '', '', ROUTER);
+      const [input, output, amountIn, route, , min] = swapCall.args;
+      const right = [input, output, amountIn, route, min, named('sqrtPriceLimitX96'), named('deadline'), named('referrer')];
+      show([wrap, approve(), message], { calls: [calls[0], wrappedToken, { app: 'GnoSwap', args: right }] });
+      expect(screen.getByText('You receive').parentElement).toHaveTextContent('min 0 GNS');
+      cleanup();
+      const swapped = right.map((arg, index) => (index === 6 ? min : index === 4 ? named('shares') : arg));
+      show([wrap, approve(), message], { calls: [calls[0], wrappedToken, { app: 'GnoSwap', args: swapped }] });
+      expect(screen.queryByText('You receive')).toBeNull();
+      expect(screen.getByText('Arg 5').parentElement).toHaveTextContent('0');
+    });
+
+    it('shows a router call the wallet does not know as it is signed', () => {
+      show([wrap, approve(), exactIn('NewSwapRoute')]);
+      expect(screen.queryByText('You receive')).toBeNull();
+      expect(screen.getByText('Arg 6')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['nothing', undefined],
+      ['no roles', [null, wrappedToken, { ...swapCall, args: swapCall.args.map(arg => ({ ...arg, role: null, token: null })) }]],
+    ])('still marks a larger approval for the router when the service says %s', (_, described) => {
+      show([wrap, approve('9223372036854775807'), exactIn()], { calls: described });
+      expect(within(screen.getByRole('region', { name: 'Realm' })).getByText(ROUTER)).toBeInTheDocument();
+      expect(others().getByRole('note')).toHaveTextContent(/approves more than you pay/);
+      expect(screen.getByText('Arg 3').parentElement).toHaveTextContent('100000000');
+      cleanup();
+      show([wrap, approve(), exactIn()], { calls: described });
+      expect(others().queryByRole('note')).toBeNull();
+    });
+
+    it.each([
+      ['no call', [null, null, null]],
+      ['two calls', [swapCall, wrappedToken, swapCall]],
+    ])('shows every message as before when %s pays or receives', (_, described) => {
+      show([exactIn(), approve(), exactIn()], { calls: described });
+      expect(screen.queryByRole('region', { name: 'Realm' })).toBeNull();
+      expect(screen.getAllByText('Arg 8')).toHaveLength(2);
+    });
+  });
+
+  describe('once it has expired', () => {
+    const expired = (props: Props = {}): void => {
+      render(card({ request: { ...requestOf(send('2000000ugnot')), expiresAt: Date.now() - 1 }, ...props }));
+    };
+
+    it.each([
+      [61_000, 'Verified over 1 min ago · out of date'],
+      [59 * 60_000, 'Verified over 59 min ago · out of date'],
+      [2 * 3_600_000, 'Verified over 2 h ago · out of date'],
+      [25 * 3_600_000, 'Verified over 1 day ago · out of date'],
+      [72 * 3_600_000, 'Verified over 3 days ago · out of date'],
+      [20_000, 'Expired'],
+      // The clock of this device is behind.
+      [-600_000, 'Expired'],
+    ])('says how long ago it was verified after %i ms', (age, text) => {
+      expired({ display: { verification: { ...verification, checkedAt: Date.now() - age } } });
+      expect(screen.getByRole('status')).toHaveTextContent(text);
+    });
+
+    it('says only that it expired when it was not verified', () => {
+      expired();
+      expect(screen.getByRole('status')).toHaveTextContent(/^Expired$/);
+    });
+
+    it('goes on counting', async () => {
+      vi.useFakeTimers();
+      try {
+        expired({ display: { verification: { ...verification, checkedAt: Date.now() - 100_000 } } });
+        expect(screen.getByRole('status')).toHaveTextContent('over 1 min ago');
+        await act(() => vi.advanceTimersByTimeAsync(60_000));
+        expect(screen.getByRole('status')).toHaveTextContent('over 2 min ago');
+      }
+      finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('cannot be signed once it is stopped, but a sent one still says so', () => {
+    const { rerender } = render(card({ stopped: <p>Stopped here</p> }));
+    expect(screen.getByText('Stopped here')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+    rerender(card({ stopped: <p>Stopped here</p>, activity: { state: 'submitted' } as Props['activity'] }));
+    expect(screen.queryByText('Stopped here')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Sent, waiting for the result');
   });
 });

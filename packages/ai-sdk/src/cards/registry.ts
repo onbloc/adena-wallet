@@ -8,6 +8,7 @@ import { CardOwner, CardParser } from './parser';
 import { parseRealms, RealmsCard } from './realms';
 import { parseSchedule, ScheduleCard } from './schedule';
 import { parseTokenPrice, TokenPriceCard } from './token-price';
+import { parseVerificationStopped, VerificationStoppedCard } from './verification-stopped';
 
 /** To add a card, add its type here and its parser below. */
 export type AnswerCard
@@ -18,7 +19,8 @@ export type AnswerCard
     | RealmsCard
     | InputRequestCard
     | ScheduleCard
-    | BalanceShortfallCard;
+    | BalanceShortfallCard
+    | VerificationStoppedCard;
 export type AnswerCardKind = AnswerCard['kind'];
 export type AnswerCardOf<Kind extends AnswerCardKind> = Extract<AnswerCard, { kind: Kind }>;
 
@@ -31,6 +33,7 @@ const parsers: { [Kind in AnswerCardKind]: CardParser<AnswerCardOf<Kind>> } = {
   input_request: parseInputRequest,
   schedule: parseSchedule,
   balance_shortfall: parseBalanceShortfall,
+  verification_stopped: parseVerificationStopped,
 };
 
 /** Every card this package can read. */
