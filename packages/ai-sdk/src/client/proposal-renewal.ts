@@ -49,6 +49,8 @@ export const renewProposal = async (
     case 'finished':
     case 'refused':
       return { status: response.status };
+    // Renewed before, but that answer never arrived.
+    case 'not_expired':
     case 'renewed': {
       const reading = readProposalArtifact(asRecord(response.proposal), identity);
       if (reading?.status !== 'valid' || !signsTheSame(reading.request, expired)) throw invalid();

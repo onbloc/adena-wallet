@@ -658,6 +658,16 @@ describe('AI service client over HTTP', () => {
       });
     });
 
+    it('recovers a renewal whose first answer was lost', async () => {
+      const proposal = { ...artifact, expires_at: expiresAt };
+      routes[PATH] = [json({}, 503), json({ status: 'not_expired', proposal })];
+      await expect(ai.renewProposal(identity, 'thread-1', expired)).rejects.toMatchObject({ kind: 'unavailable' });
+      expect(await ai.renewProposal(identity, 'thread-1', expired)).toMatchObject({
+        status: 'renewed',
+        request: { proposalId: artifact.id, messages: expired.messages, expiresAt: Date.parse(expiresAt) },
+      });
+    });
+
     it.each<[string, object]>([
       ['an expiry in the past', { expires_at: new Date(Date.now() - 1000).toISOString() }],
       ['an expiry far away', { expires_at: '2100-01-01T00:00:00Z' }],
@@ -666,8 +676,10 @@ describe('AI service client over HTTP', () => {
       ['another account', { from_address: `g1${'p'.repeat(38)}` }],
       ['another kind', { kind: 'exchanges' }],
     ])('refuses %s', async (_name, patch) => {
-      await expect(renew({ status: 'renewed', proposal: { ...artifact, ...patch } }))
-        .rejects.toMatchObject({ kind: 'invalid_response' });
+      for (const status of ['renewed', 'not_expired']) {
+        await expect(renew({ status, proposal: { ...artifact, expires_at: expiresAt, ...patch } }))
+          .rejects.toMatchObject({ kind: 'invalid_response' });
+      }
     });
 
     it.each(['new_proposal_required', 'finished', 'refused'])('passes on %s', async (status) => {
