@@ -304,14 +304,21 @@ export class AiSchedules {
         if (!same(current)) return null;
         // It may have been stopped or locked while the chain was asked.
         again = !landed && isFresh && current.state === 'active' && await this.mayRun(current)
-          && this.now() < windowEnd(current);
+          && this.isTimely(current, pending.signedAt);
         return { pending: { ...pending, attempts: pending.attempts + 1 } };
       });
-      if (again) await chain.broadcast(schedule, pending.tx).catch(() => undefined);
+      if (again && this.isTimely(schedule, pending.signedAt)) await chain.broadcast(schedule, pending.tx).catch(() => undefined);
       return;
     }
     await this.act(schedule);
   };
+
+  /**
+   * Whether a run may still be sent. Asked again right before each broadcast, with nothing awaited
+   * in between: signing and storing take time, and the computer may have slept meanwhile.
+   */
+  private isTimely = (schedule: AiSchedule, signedAt: number): boolean =>
+    this.now() < windowEnd(schedule) && this.now() - signedAt <= FRESH_MS;
 
   /** The vault key comes last: a lock wins against everything read before it. */
   private mayRun = async ({ owner, accountId }: AiSchedule): Promise<boolean> =>
@@ -378,8 +385,7 @@ export class AiSchedules {
       if (
         current.state !== 'active' || current.nextSlot !== schedule.nextSlot
         || current.pending?.hash !== pending?.hash || !(await this.mayRun(current))
-        // The computer may have slept while it signed.
-        || this.now() - began > FRESH_MS || this.now() >= windowEnd(current)
+        || !this.isTimely(current, began)
       ) {
         return null;
       }
@@ -391,7 +397,14 @@ export class AiSchedules {
         lastCheck: undefined,
       };
     });
-    if (accepted) await chain.broadcast(schedule, signed.tx).catch(console.warn);
+    if (!accepted) return;
+    if (!this.isTimely(schedule, began)) {
+      // It was never sent, so its result must not be looked for.
+      await this.change(schedule.id, current =>
+        current.pending?.hash === signed.hash ? { nextSlot: schedule.nextSlot, pending } : null);
+      return;
+    }
+    await chain.broadcast(schedule, signed.tx).catch(console.warn);
   };
 
   /** Leaves this interval without a run. Without a price it looks again before the next one. */

@@ -297,6 +297,66 @@ describe('AiSchedules', () => {
     expect(chain.sign).toHaveBeenCalledOnce();
   });
 
+  /** Lets this much time pass in the next write that stores a run. */
+  const delayWrite = (seconds: number): void => {
+    const { local } = chrome.storage;
+    const set = local.set.bind(local) as (values: Record<string, unknown>) => Promise<void>;
+    local.set = (async (values: Record<string, unknown>) => {
+      await set(values);
+      if (!(values[AI_SCHEDULE_STORAGE_KEY] as AiSchedule[]).some(({ pending }) => pending)) return;
+      now += seconds * 1000;
+      local.set = set as typeof local.set;
+    }) as typeof local.set;
+  };
+
+  it('sends nothing when the window ends while the run is stored', async () => {
+    const schedules = worker();
+    await start(schedules, { ...watch, intervalSeconds: 60, checks: 3 });
+    check = { met: false };
+    await schedules.tick();
+    check = { met: true };
+    now = START + 179_000;
+    delayWrite(2);
+    await schedules.tick();
+    expect(chain.sign).toHaveBeenCalledOnce();
+    expect(sentHashes()).toEqual([]);
+    await schedules.tick();
+    const ended = await read();
+    expect(ended).toMatchObject({ state: 'done', completed: 0 });
+    // It is known that nothing was sent.
+    expect([ended.pending, ended.unconfirmed]).toEqual([undefined, undefined]);
+  });
+
+  it('sends nothing again when the window ends while the retry is stored, and still finds the run', async () => {
+    const schedules = worker();
+    await start(schedules, { ...watch, intervalSeconds: 60, checks: 3 });
+    check = { met: false };
+    await schedules.tick();
+    check = { met: true };
+    chain.broadcast.mockReset().mockResolvedValue(undefined);
+    now = START + 170_000;
+    await schedules.tick();
+    now = START + 179_000;
+    delayWrite(2);
+    await schedules.tick();
+    expect(sentHashes()).toEqual(['h1']);
+    land('h1');
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'done', completed: 1, lastHash: 'h1' });
+  });
+
+  it('makes a run anew when the computer slept while it was stored', async () => {
+    const schedules = worker();
+    await start(schedules, { ...watch, intervalSeconds: 300, checks: 3 });
+    delayWrite(120);
+    await schedules.tick();
+    expect(sentHashes()).toEqual([]);
+    await schedules.tick();
+    expect(sentHashes()).toEqual(['h2']);
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'done', completed: 1, lastHash: 'h2' });
+  });
+
   it('starts one draft once, and three schedules at most', async () => {
     const schedules = worker();
     const first = await start(schedules);
