@@ -318,6 +318,7 @@ describe('AI mode', () => {
     fireEvent.click(await screen.findByText('Deposit GNOT to get started'));
     expect(await screen.findByText('I want to deposit GNOT')).toBeInTheDocument();
     expect(screen.getByText(OWNER)).toBeInTheDocument();
+    expect(screen.getByText('Send only GNOT on Gno.land Onyx (testnet) to this address.')).toBeInTheDocument();
     expect(calls.some(call => call.includes('/threads'))).toBe(false);
   });
 
@@ -353,6 +354,20 @@ describe('AI mode', () => {
     expect(await screen.findByText(OWNER)).toBeInTheDocument();
     expect(screen.queryByText('<b>send</b>')).toBeNull();
     expect(calls.some(call => call.includes('/threads'))).toBe(false);
+  });
+
+  it('draws its own address when the service asks for it, and none for another account', async () => {
+    enable();
+    const addressCard = (id: string, account: string): object => ({
+      type: 'tool', status: 'success', id, content: '{}', artifact: { kind: 'deposit_address', chain_id: 'onyx-1', account },
+    });
+    replies['GET /threads/t1/state'] = json({
+      values: { messages: [human, addressCard('c1', OTHER), addressCard('c2', OWNER), answer] },
+    });
+    renderApp('/ai/chat/t1');
+    expect(await screen.findByText(OWNER)).toBeInTheDocument();
+    expect(screen.getAllByText('Copy address')).toHaveLength(1);
+    expect(screen.queryByText(OTHER)).toBeNull();
   });
 
   it('keeps a price of the service that differs from the one of the wallet', async () => {
@@ -1452,6 +1467,57 @@ describe('AI mode', () => {
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(String(send.mock.calls[0][0].body)).toContain(`Send 1.5 GNOT to ${OTHER}`);
       expect(requests()).toEqual([]);
+    });
+
+    describe('checking an expired one again', () => {
+      const RENEWAL = `POST /session-reviews/t1/${PROPOSAL_ID}/renewal`;
+      const checkAgain = async (renewal: Reply): Promise<void> => {
+        await openChat(Date.now() - 1000);
+        replies[RENEWAL] = renewal;
+        fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+        await waitFor(() => expect(count(RENEWAL)).toBe(1));
+      };
+      const renewed = (amount = '1500000ugnot'): Reply => {
+        const { artifact } = proposal(Date.now() + 300_000) as { artifact: { messages: { type: string; value: object }[] } };
+        const messages = artifact.messages.map(({ type, value }) => ({ type, value: { ...value, amount } }));
+        return json({ status: 'renewed', proposal: { ...artifact, messages } });
+      };
+
+      it('signs the same transaction without a run', async () => {
+        await checkAgain(renewed());
+        fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+        await approve();
+        expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
+        expect(requests()).toMatchObject([{ request: { proposalId: PROPOSAL_ID } }]);
+        expect(count('POST /threads/t1/runs/stream')).toBe(0);
+      });
+
+      it('does not take another transaction', async () => {
+        await checkAgain(renewed('9500000ugnot'));
+        expect(await screen.findByRole('alert')).toHaveTextContent('couldn’t handle this request');
+        expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+      });
+
+      it.each([
+        ['finished', 'already finished'],
+        ['refused', 'would fail now'],
+      ])('says so when it is %s', async (status, text) => {
+        await checkAgain(json({ status, proposal: null }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(text);
+        expect(count('POST /threads/t1/runs/stream')).toBe(0);
+      });
+
+      it('asks nothing after the chat was left', async () => {
+        let answerRenewal = (): void => undefined;
+        await checkAgain(() => new Promise((resolve) => {
+          answerRenewal = async (): Promise<void> => resolve(await json({ status: 'new_proposal_required' })({}));
+        }));
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        await waitFor(() => expect(path).toBe(RoutePath.Wallet));
+        answerRenewal();
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(count('POST /threads/t1/runs/stream')).toBe(0);
+      });
     });
 
     it('says nothing was sent when this device knows the approval was rejected', async () => {

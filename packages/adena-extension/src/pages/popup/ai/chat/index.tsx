@@ -13,9 +13,9 @@ import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { AiDepositChain, SWAP_GNOT_MESSAGE } from '@common/ai/suggestions';
 import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
+import { AiAccountDeposit } from '@components/pages/ai/ai-account-deposit';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
 import { AiComposer } from '@components/pages/ai/ai-composer';
-import { AiDepositCard } from '@components/pages/ai/ai-deposit-card';
 import { AiIconButton, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiTurn, AiUserBubble } from '@components/pages/ai/ai-messages';
@@ -34,11 +34,8 @@ import { useAiHistory } from '@hooks/ai/use-ai-history';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
 import { useChatSession } from '@hooks/ai/use-chat-session';
 import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
-import { useAccountChainAddresses } from '@hooks/use-account-chain-addresses';
-import { useAccountName } from '@hooks/use-account-name';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
-import { useCurrentAccount } from '@hooks/use-current-account';
 import useLink from '@hooks/use-link';
 import { useNetwork } from '@hooks/use-network';
 import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
@@ -67,7 +64,7 @@ export const AiChat = (): ReactElement => (
 );
 
 const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
-  const { identity, session } = account;
+  const { ai, identity, session } = account;
   const { threadId: routeThreadId } = useParams<{ threadId: string }>();
   const { navigate, params } = useAppNavigate<RoutePath.AiChat>();
   const navigatePath = useNavigate();
@@ -119,6 +116,33 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     signal: AbortSignal,
   ): Promise<void> => sendTransaction(request, { fee, signal, threadId: threadId ?? undefined });
 
+  // Expired proposals that the service checked again, until the chat is left.
+  const [renewals, setRenewals] = useState<Record<string, { request: TransactionRequest; display: ProposalDisplay }>>({});
+
+  /** Checks the same transaction again. Returns why it cannot be signed, or null. */
+  const renew = async (
+    expired: TransactionRequest,
+    askAgain: () => void,
+    signal: AbortSignal,
+  ): Promise<string | null> => {
+    const renewal = threadId
+      ? await ai.renewProposal(identity, threadId, expired, signal)
+      : { status: 'new_proposal_required' as const };
+    if (signal.aborted) return null;
+    switch (renewal.status) {
+      case 'renewed':
+        setRenewals(current => ({ ...current, [expired.proposalId]: renewal }));
+        return null;
+      case 'new_proposal_required':
+        askAgain();
+        return null;
+      case 'finished':
+        return 'This transaction has already finished. Look in your transactions.';
+      case 'refused':
+        return 'This transaction would fail now. Nothing was sent.';
+    }
+  };
+
   const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
   const transactions = history.data?.transactions ?? [];
   const sends = {
@@ -128,9 +152,10 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       && transactions.length > 0 && !history.data?.page.hasNext,
   };
   const renderProposal = (turn: ChatMessage[]) => (
-    request: TransactionRequest,
-    display: ProposalDisplay,
+    proposed: TransactionRequest,
+    proposedDisplay: ProposalDisplay,
   ): ReactElement => {
+    const { request, display } = renewals[proposed.proposalId] ?? { request: proposed, display: proposedDisplay };
     const question = turn.find(message => message.kind === 'user');
     const questionText = question?.kind === 'user' ? question.text : '';
     // Calls hold arguments the AI worked out, which may be out of date: ask in the user's words.
@@ -150,7 +175,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         onSend={onSendTransaction}
         renderReview={review => <AiTransactionReview request={request} {...review} />}
         onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
-        onAskAgain={askAgain}
+        onCheckAgain={(signal): Promise<string | null> => renew(request, askAgain, signal)}
         onEdit={(): void => offer(questionText)}
       />
     );
@@ -336,23 +361,12 @@ const GnotPriceCard = ({ chainId, quotes, renderQuotes, onClickSwap }: {
 };
 
 /** Answered by the wallet: nothing of it goes to the AI service. */
-const DepositAnswer = ({ chain, symbols }: { chain: AiDepositChain; symbols: string[] }): ReactElement => {
-  const { currentAccount } = useCurrentAccount();
-  const { accountNames } = useAccountName();
-  const { currentNetwork } = useNetwork();
-  const entry = useAccountChainAddresses().find(({ chain: { chainGroup } }) => chainGroup === chain);
-  return (
-    <>
-      <AiUserBubble>{`I want to deposit ${symbols.join(' and ')}`}</AiUserBubble>
-      <AiDepositCard
-        accountName={currentAccount ? accountNames[currentAccount.id] ?? currentAccount.name : ''}
-        address={entry?.address ?? null}
-        chainName={chain === 'gno' ? `Gno.land ${currentNetwork.networkName}` : 'AtomOne'}
-        symbols={symbols}
-      />
-    </>
-  );
-};
+const DepositAnswer = ({ chain, symbols }: { chain: AiDepositChain; symbols: string[] }): ReactElement => (
+  <>
+    <AiUserBubble>{`I want to deposit ${symbols.join(' and ')}`}</AiUserBubble>
+    <AiAccountDeposit chain={chain} symbols={symbols} />
+  </>
+);
 
 const Hint = styled.p`
   font-size: 12px;

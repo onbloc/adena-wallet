@@ -134,6 +134,19 @@ function functionTitle(historyItem: TransactionHistoryItem): string {
   return message?.funcType || titleFromMessageType(message?.messageType);
 }
 
+const GNOSWAP_ROUTER_PATH = /^gno\.land\/r\/gnoswap\/(?:v\d+\/)?router$/;
+const WUGNOT_PATH = /^gno\.land\/r\/(?:gnoland|demo)\/wugnot$/;
+
+/** A GnoSwap swap, alone or with only the wraps and approvals that it needs. */
+function isGnoSwapSwap({ func }: TransactionHistoryItem): boolean {
+  const isSwap = ({ pkgPath, funcType }: TransactionHistoryItem['func'][number]): boolean =>
+    GNOSWAP_ROUTER_PATH.test(pkgPath ?? '') && /SwapRoute$/.test(funcType ?? '');
+  const calls = func ?? [];
+  return calls.some(isSwap) && calls.every(call =>
+    isSwap(call) || call.funcType === 'Approve'
+    || (WUGNOT_PATH.test(call.pkgPath ?? '') && ['Deposit', 'Withdraw'].includes(call.funcType)));
+}
+
 export class TransactionHistoryMapper {
   public static queryToDisplay(
     transactions: TransactionInfo[],
@@ -199,6 +212,7 @@ export class TransactionHistoryMapper {
         ...mapped.amount,
         denom: normalizeTokenDenom(mapped.amount.denom),
       },
+      ...(isGnoSwapSwap(historyItem) ? { title: 'Swap', typeName: 'Swap', extraInfo: undefined } : {}),
       callerAddress: historyItem.callerAddress || '',
       sessionAddress: historyItem.sessionAddress || '',
     };

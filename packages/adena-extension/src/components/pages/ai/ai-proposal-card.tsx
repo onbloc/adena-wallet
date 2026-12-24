@@ -1,5 +1,6 @@
 import type { ProposalDisplay, TransactionMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity } from '@common/ai/ai-activity';
+import { aiErrorText } from '@common/ai/ai-error-text';
 import { RecipientCheck } from '@common/ai/recipient-check';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { formatCoins, singleSend, transactionErrorText } from '@common/ai/transaction-text';
@@ -33,8 +34,8 @@ export interface AiProposalCardProps {
   /** The fees and the buttons to approve or cancel, shown after the user asked to sign. */
   renderReview: (review: AiReviewProps) => ReactNode;
   onOpenScanner: (hash: string) => void;
-  /** Asks the AI for a new proposal like this one. */
-  onAskAgain: () => void;
+  /** Checks an expired one again. Resolves to why it cannot be signed, or null. */
+  onCheckAgain: (signal: AbortSignal) => Promise<string | null>;
   onEdit: () => void;
 }
 
@@ -117,11 +118,35 @@ const useReview = ({ request, onSend }: AiProposalCardProps): Review => {
   };
 };
 
+const useRecheck = (
+  onCheckAgain: AiProposalCardProps['onCheckAgain'],
+): { checking: boolean; error: string | null; start: () => void } => {
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  // Leaving the chat must not ask the AI later.
+  useEffect(() => () => controllerRef.current?.abort(), []);
+
+  const start = (): void => {
+    if (checking) return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setChecking(true);
+    setError(null);
+    onCheckAgain(controller.signal)
+      .then(setError, reason => setError(aiErrorText(reason)))
+      .finally(() => setChecking(false));
+  };
+  return { checking, error, start };
+};
+
 /** Drawn from the checked transaction itself, not from what the AI wrote about it. */
 export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null => {
-  const { request, activity, ready, onOpenScanner, onAskAgain, onEdit } = props;
+  const { request, activity, ready, onOpenScanner, onCheckAgain, onEdit } = props;
   const now = useNow(request.expiresAt);
   const review = useReview(props);
+  const recheck = useRecheck(onCheckAgain);
   const expired = now >= request.expiresAt;
   const send = singleSend(request);
 
@@ -199,8 +224,16 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
             : 'If you already signed it, look in your transactions before you ask again.'}
         />
         <Messages request={request} />
+        {recheck.error && (
+          <AiWarning role='alert'>
+            <AiIcon name='warning' />
+            {recheck.error}
+          </AiWarning>
+        )}
         <AiButtonRow>
-          <AiButton $primary={rejected} $fill onClick={onAskAgain}>Check again</AiButton>
+          <AiButton $primary={rejected} $fill disabled={recheck.checking} onClick={recheck.start}>
+            {recheck.checking ? 'Checking...' : 'Check again'}
+          </AiButton>
           <AiButton onClick={onEdit}>Edit</AiButton>
         </AiButtonRow>
       </Section>
