@@ -1,5 +1,5 @@
 import { CommonError } from '@common/errors/common';
-import { isSidePanelSurface } from '@common/utils/side-panel';
+import { isAiTab, isSidePanelSurface } from '@common/utils/side-panel';
 import { runExclusive } from '@common/utils/web-lock';
 import { StorageMigrator, StorageModelLatest } from '@migrates/storage-migrator';
 
@@ -66,8 +66,8 @@ const WRITE_LOCK_NAME = 'adena-local-storage-write';
 
 const OWN_WRITES_LIMIT = 20;
 const ownWrites: string[] = [];
-// Only the side panel compares change events against its own writes.
-const tracksOwnWrites = (): boolean => isSidePanelSurface();
+// Only the side panel and the AI tab compare change events against their own writes.
+const tracksOwnWrites = (): boolean => isSidePanelSurface() || isAiTab();
 
 /** Whether this document wrote the given ADENA_DATA value itself. */
 export const isOwnLocalStorageWrite = (value: unknown): boolean =>

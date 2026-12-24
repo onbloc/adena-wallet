@@ -1,72 +1,52 @@
 import type { TokenPriceCard } from '@adena-wallet/ai-sdk';
-import mixins from '@styles/mixins';
 import BigNumber from 'bignumber.js';
 import React, { ReactElement } from 'react';
-import styled from 'styled-components';
 
-import { AiCard } from '../ai-button';
-import { AiChangeChip } from '../ai-change-chip';
-import { AiLabel } from '../ai-layout';
+import { AiPriceCard, AiPriceCardProps } from '../ai-price-card';
 import { AiCardProps } from './card-context';
-import { CardNote, CardPath, CardSection } from './card-parts';
 
 /** How the AI service names native GNOT. */
 export const NATIVE_ASSET = 'gno-land';
 
-/** Keeps the first digits of a small price, never as an exponent. */
-export const formatPriceText = (price: string): string => {
-  const value = BigNumber(price);
-  return `$${value.isLessThan(1) ? value.precision(4).toFormat() : value.toFormat(2, BigNumber.ROUND_DOWN)}`;
-};
-
 const formatTime = (time: number): string =>
   new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(time);
 
-export const AiTokenPriceCard = ({ card, chainId }: AiCardProps<TokenPriceCard>): ReactElement => {
+/** What only the wallet knows of the token; the service is never asked for it. */
+export interface PriceCardWallet {
+  /** In the token's own unit; null while unknown. */
+  amount: string | null;
+  symbol?: string;
+  actions?: Pick<AiPriceCardProps, 'disabled' | 'onClickSwap' | 'onClickBuy' | 'onClickSend' | 'onClickScan'>;
+}
+
+export const AiTokenPriceCard = ({
+  card,
+  chainId,
+  wallet,
+}: AiCardProps<TokenPriceCard> & { wallet?: PriceCardWallet }): ReactElement => {
   const isNative = card.asset === NATIVE_ASSET;
+  const otherChain = card.sourceChain !== chainId;
+  const asOf = card.priceAt === null ? null : `As of ${formatTime(card.priceAt)}`;
   const notes = [
     card.stale && 'This price may be out of date.',
-    card.priceAt === null ? 'The time of this price is unknown.' : `As of ${formatTime(card.priceAt)}`,
-    `Source: ${card.provider}`,
-    card.sourceChain !== chainId && `Price on ${card.sourceChain}, not on this network`,
-  ].filter(Boolean);
+    card.priceAt === null ? 'The time of this price is unknown.' : card.stale && asOf,
+    otherChain && `Price on ${card.sourceChain}, not on this network`,
+  ].filter((note): note is string => !!note);
+  const amount = wallet?.amount ?? null;
   return (
-    <CardSection aria-label='Price'>
-      <AiCard>
-        <Column>
-          <AiLabel>
-            {[card.symbol ?? (isNative ? 'GNOT' : 'Token'), 'price', card.change24hPercent !== null && '· 24h']
-              .filter(Boolean).join(' ')}
-          </AiLabel>
-          <Row>
-            <Price>{formatPriceText(card.price)}</Price>
-            {card.change24hPercent !== null && <AiChangeChip rate={card.change24hPercent} />}
-          </Row>
-          {/* Anyone can make a token with a known symbol. */}
-          {!isNative && <CardPath>{card.asset}</CardPath>}
-        </Column>
-      </AiCard>
-      {notes.map(note => <CardNote key={String(note)}>{note}</CardNote>)}
-    </CardSection>
+    <AiPriceCard
+      price={card.price}
+      change24h={card.change24hPercent}
+      symbol={card.symbol ?? (isNative ? 'GNOT' : 'Token')}
+      balanceSymbol={wallet?.symbol}
+      balance={amount === null ? null : BigNumber(amount).toFormat()}
+      // A price of another chain says nothing about the worth of this balance.
+      worth={amount === null || otherChain ? null : BigNumber(amount).times(card.price).toNumber()}
+      history={card.history}
+      assetPath={isNative ? undefined : card.asset}
+      notes={notes}
+      source={[`Source: ${card.provider}`, asOf].filter(Boolean).join(' · ')}
+      {...wallet?.actions}
+    />
   );
 };
-
-const Column = styled.div`
-  ${mixins.flex({ align: 'flex-start' })};
-  gap: 4px;
-  min-width: 0;
-`;
-
-const Row = styled.div`
-  ${mixins.flex({ direction: 'row', justify: 'flex-start' })};
-  flex-wrap: wrap;
-  gap: 8px;
-`;
-
-const Price = styled.span`
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 30px;
-  letter-spacing: -0.6px;
-  overflow-wrap: anywhere;
-`;

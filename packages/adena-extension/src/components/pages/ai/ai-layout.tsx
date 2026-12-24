@@ -106,9 +106,9 @@ const Wrapper = styled.main`
   && {
     position: fixed;
     top: 50px;
-    right: 0;
+    right: var(--adena-page-inset, 0px);
     bottom: 0;
-    left: 0;
+    left: var(--adena-page-inset, 0px);
     width: auto;
     height: auto;
     min-width: 0;

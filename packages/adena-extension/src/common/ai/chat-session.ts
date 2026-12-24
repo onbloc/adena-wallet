@@ -28,6 +28,8 @@ export interface ChatSnapshot {
   unsentText: string | null;
   /** Whether the last message arrived could not be checked. */
   maybeSent: boolean;
+  /** Ids of the answers the running run is still writing. */
+  unfinished: string[];
 }
 
 export const EMPTY_CHAT: ChatSnapshot = {
@@ -40,12 +42,15 @@ export const EMPTY_CHAT: ChatSnapshot = {
   incomplete: false,
   unsentText: null,
   maybeSent: false,
+  unfinished: [],
 };
 
 const LOCAL_MESSAGE_ID = 'local-user-message';
 // A run the stream was lost for is watched by asking for it.
 const RUNNING_CHECK_MS = 3_000;
 const MAX_RUNNING_CHECKS = 200;
+// React gives up when events of one read each update the screen, so streaming ones are spaced out.
+const STREAM_NOTIFY_MS = 50;
 
 // A card comes beside an answer, so a chat that ends with one still waits for its text.
 const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
@@ -54,6 +59,8 @@ const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
 interface SendOptions {
   typed?: boolean;
   fromCard?: boolean;
+  /** Put back in the input in place of the message, when it is refused. */
+  offerBack?: string;
 }
 
 /** A message whose response was lost, with the ids the chat had before it. */
@@ -80,6 +87,20 @@ const withEarlier = (messages: ChatMessage[], before: readonly ChatMessage[]): C
   if (messages.some(({ kind }) => kind === 'user')) return messages;
   const ids = new Set(messages.map(({ id }) => id));
   return [...before.filter(({ id }) => !ids.has(id)), ...messages];
+};
+
+const isSameButText = (before: ChatMessage, after: ChatMessage): boolean =>
+  before === after || (before.kind === 'assistant' && after.kind === 'assistant' && before.id === after.id);
+
+/** Only the steps or the text of the running answer changed, which the screen can show a little later. */
+const isStreamUpdate = (previous: ChatSnapshot, next: ChatSnapshot): boolean => {
+  if (previous.status !== 'answering') return false;
+  const keys = Object.keys(next) as (keyof ChatSnapshot)[];
+  // `unfinished` changes only when a message joins, which is checked below.
+  const streamed: (keyof ChatSnapshot)[] = ['messages', 'progress', 'unfinished'];
+  if (keys.some(key => !streamed.includes(key) && previous[key] !== next[key])) return false;
+  return previous.messages.length === next.messages.length
+    && next.messages.every((message, index) => isSameButText(previous.messages[index], message));
 };
 
 export interface ChatSessionOptions {
@@ -121,6 +142,8 @@ export class ChatSession {
   // Sent with an added address, until the chat holds the message. Dropped when it is refused.
   private enriched: Pick<UncheckedMessage, 'text' | 'request' | 'known'> | null = null;
   private disposed = false;
+  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private notifyPending = false;
   private storing: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: ChatSessionOptions) {
@@ -139,6 +162,7 @@ export class ChatSession {
     this.disposed = true;
     this.controller?.abort();
     this.controller = null;
+    this.stopNotifyTimer();
     this.listeners.clear();
   };
 
@@ -237,10 +261,10 @@ export class ChatSession {
    * Saved names are looked up only in what the user typed. A card keeps its own answer,
    * so one that is refused is not offered in the input.
    */
-  public send = (text: string, { typed = false, fromCard = false }: SendOptions = {}): boolean => {
+  public send = (text: string, { typed = false, fromCard = false, offerBack }: SendOptions = {}): boolean => {
     const trimmed = text.trim();
     if (this.disposed || !trimmed || this.snapshot.status !== 'idle') return false;
-    this.sendMessage(trimmed, typed, fromCard).catch(() => undefined);
+    this.sendMessage(trimmed, typed, fromCard, offerBack).catch(() => undefined);
     return true;
   };
 
@@ -357,7 +381,12 @@ export class ChatSession {
     await this.storing;
   };
 
-  private sendMessage = async (request: string, typed: boolean, fromCard: boolean): Promise<void> => {
+  private sendMessage = async (
+    request: string,
+    typed: boolean,
+    fromCard: boolean,
+    offerBack = request,
+  ): Promise<void> => {
     const { ai, identity, locale, timezone } = this.options;
     // An unchecked message is left to the service, whose messages hold it if it arrived.
     const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
@@ -410,7 +439,7 @@ export class ChatSession {
       // A confirmed run has the message: offering the text again would send it twice.
       if (!this.runId) {
         this.enriched = null;
-        this.update({ messages: previous, unsentText: fromCard && !deleted ? null : request });
+        this.update({ messages: previous, unsentText: fromCard && !deleted ? null : offerBack });
       }
       if (deleted) this.forget(threadId);
       this.fail(error);
@@ -566,9 +595,15 @@ export class ChatSession {
           this.storeRun(event.threadId, event.runId);
           this.update({ canStop: this.stopping !== event.runId });
           break;
-        case 'messages':
-          this.update({ messages: withEarlier(event.messages, before), status: 'answering' });
+        case 'messages': {
+          const messages = withEarlier(event.messages, before);
+          const known = new Set(before.map(({ id }) => id));
+          const unfinished = messages
+            .filter(({ kind, id }) => kind === 'assistant' && !known.has(id))
+            .map(({ id }) => id);
+          this.update({ messages, unfinished, status: 'answering' });
           break;
+        }
         case 'progress':
           this.update(event.steps.length > 0
             ? { progress: event.steps, status: 'answering' }
@@ -657,12 +692,57 @@ export class ChatSession {
 
   private update = (patch: Partial<ChatSnapshot>): void => {
     if (this.disposed) return;
+    const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
     if (patch.messages) this.noteAccepted(patch.messages);
     // However a run ends, its steps go with it.
     if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
       this.snapshot = { ...this.snapshot, progress: [] };
     }
-    this.listeners.forEach(listener => listener());
+    // An answer that ended, however it did, is shown as it is.
+    if (this.snapshot.status !== 'answering' && this.snapshot.status !== 'reconnecting') {
+      if (this.snapshot.unfinished.length > 0) this.snapshot = { ...this.snapshot, unfinished: [] };
+    }
+    if (isStreamUpdate(previous, this.snapshot)) {
+      this.notifySoon();
+      return;
+    }
+    // Anything else is shown at once, and takes what was waiting along.
+    this.stopNotifyTimer();
+    this.notify();
+  };
+
+  /** At once after a quiet moment, then at most once per interval. */
+  private notifySoon = (): void => {
+    if (this.notifyTimer !== null) {
+      this.notifyPending = true;
+      return;
+    }
+    this.notify();
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      if (!this.notifyPending) return;
+      this.notifyPending = false;
+      this.notifySoon();
+    }, STREAM_NOTIFY_MS);
+  };
+
+  private stopNotifyTimer = (): void => {
+    if (this.notifyTimer !== null) clearTimeout(this.notifyTimer);
+    this.notifyTimer = null;
+    this.notifyPending = false;
+  };
+
+  /** A screen that fails to update must not end the answer; it is told once more. */
+  private notify = (retry = true): void => {
+    this.listeners.forEach((listener) => {
+      try {
+        listener();
+      }
+      catch (error) {
+        console.warn(error);
+        if (retry) setTimeout(() => this.notify(false), STREAM_NOTIFY_MS);
+      }
+    });
   };
 }

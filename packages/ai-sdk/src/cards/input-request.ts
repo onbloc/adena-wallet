@@ -15,6 +15,8 @@ export interface InputField {
   unit: string | null;
   /** Of a choice, beside which the host always offers a free answer. */
   options: InputOption[];
+  /** Of an address: the name the user wrote for the recipient. */
+  name?: string;
 }
 
 /** A form for what the AI needs to go on. Answering it only sends a message. */
@@ -36,8 +38,12 @@ const HIDDEN = /(?![\n\r\t]|\ufe0f)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}
 // Joiners inside an emoji or a Persian word change how it looks, so they are seen.
 const VISIBLE_JOINERS = /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d(?=\p{Extended_Pictographic})|(?<=\p{Script=Arabic})\u200c(?=\p{Script=Arabic})/gu;
 
-const isText = (value: unknown, maxLength: number): value is string =>
+export const isText = (value: unknown, maxLength: number): value is string =>
   isLabel(value, maxLength) && !HIDDEN.test(value.replace(VISIBLE_JOINERS, ''));
+
+/** Visible text on a single line. */
+export const isLine = (value: unknown, maxLength = 200): value is string =>
+  isText(value, maxLength) && !/[\n\r\t]/.test(value);
 
 const parseOption = (input: unknown): InputOption | null => {
   const { label, value, description } = asRecord(input) ?? {};
@@ -46,13 +52,14 @@ const parseOption = (input: unknown): InputOption | null => {
 };
 
 const parseField = (input: unknown): InputField | null => {
-  const { type: rawType, label, unit, options: rawOptions } = asRecord(input) ?? {};
+  const { type: rawType, label, unit, options: rawOptions, name } = asRecord(input) ?? {};
   const type = TYPES.find(known => known === rawType);
   if (!type || !isText(label, 60) || /[\n:]/.test(label) || !Array.isArray(rawOptions)) return null;
   if (unit !== null && (!isText(unit, 200) || /\s/.test(unit))) return null;
   if (type === 'choice' ? rawOptions.length < 2 || rawOptions.length > MAX_OPTIONS : rawOptions.length > 0) return null;
   const options = rawOptions.map(parseOption).filter((option): option is InputOption => option !== null);
-  return options.length === rawOptions.length ? { type, label, unit, options } : null;
+  if (options.length !== rawOptions.length) return null;
+  return { type, label, unit, options, ...(type === 'address' && isLine(name) && { name }) };
 };
 
 export const parseInputRequest: CardParser<InputRequestCard> = ({ question, request, fields: input }) => {

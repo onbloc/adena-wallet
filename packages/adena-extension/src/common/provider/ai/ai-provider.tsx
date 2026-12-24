@@ -260,8 +260,10 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const isSupportedNetwork = AI_CHAIN_IDS.includes(chainId);
   const inAiMode = aiMode && !unsupportedReason;
   // Whether this account agreed is not known until its address and the browser's permission are.
-  const resolving = inAiMode && currentAccount !== null
-    && (!currentFundingAddress || (agreed && dataAllowed === null));
+  // A page opened in a tab reaches an AI screen before its account is read.
+  const resolving = inAiMode && (currentAccount === null
+    ? locked === false
+    : !currentFundingAddress || (agreed && dataAllowed === null));
   const usable = isSupportedNetwork && !unsupportedReason && consented;
 
   const account = useMemo<AiAccount | null>(() => {

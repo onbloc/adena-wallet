@@ -71,3 +71,19 @@ export const CardOptionText = styled.span`
     color: ${getTheme('neutral', '_3')};
   }
 `;
+
+/** A further step offered under an answer. */
+export const CardChip = styled.button.attrs({ type: 'button' })`
+  align-self: flex-start;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid ${getTheme('neutral', 'b')};
+  border-radius: 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: ${getTheme('neutral', '_2')};
+
+  &:hover {
+    background-color: ${getTheme('neutral', '_7')};
+  }
+`;

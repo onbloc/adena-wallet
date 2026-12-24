@@ -11,10 +11,12 @@ export interface AiRowProps {
   /** A short mark after the title. */
   tag?: string;
   description?: string;
+  /** Shows the description green, for something that was carried out. */
+  success?: boolean;
   onClick: () => void;
 }
 
-export const AiRow = ({ icon, title, tag, description, onClick }: AiRowProps): ReactElement => (
+export const AiRow = ({ icon, title, tag, description, success, onClick }: AiRowProps): ReactElement => (
   <Row type='button' onClick={onClick}>
     <IconBox>
       <AiIcon name={icon} size={14} />
@@ -24,7 +26,7 @@ export const AiRow = ({ icon, title, tag, description, onClick }: AiRowProps): R
         <Title>{title}</Title>
         {tag && <Tag>{tag}</Tag>}
       </TitleLine>
-      {description && <Description>{description}</Description>}
+      {description && <Description $success={success}>{description}</Description>}
     </TextBox>
     <AiIcon name='right' size={14} />
   </Row>
@@ -101,9 +103,9 @@ const Title = styled.span`
   color: ${getTheme('neutral', '_2')};
 `;
 
-const Description = styled.span`
+const Description = styled.span<{ $success?: boolean }>`
   ${ellipsis};
   font-size: 11.5px;
   line-height: 15px;
-  color: ${getTheme('neutral', '_3')};
+  color: ${({ $success, theme }): string => ($success ? theme.green._5 : theme.neutral._3)};
 `;
