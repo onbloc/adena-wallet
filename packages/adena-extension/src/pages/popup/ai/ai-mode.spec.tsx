@@ -270,17 +270,25 @@ describe('AI mode', () => {
     expect(screen.queryByRole('button', { name: /mode/ })).toBeNull();
   });
 
-  it('asks for consent on the first switch, then switches modes and stores the choice', async () => {
+  it('can be turned off in Labs and on again', async () => {
     const { container } = renderApp(RoutePath.SettingLabs);
-    const toggle = await waitFor(() => {
-      const element = container.querySelector('.circle')?.parentElement;
-      expect(element).toBeTruthy();
-      return element as HTMLElement;
-    });
+    await screen.findByRole('button', { name: 'Switch to AI mode' });
+    const toggle = container.querySelector('.circle')?.parentElement as HTMLElement;
     fireEvent.click(toggle);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Switch to AI mode' })).toBeNull());
+    expect(areas.local.get('ADENA_LABS_AI_ENABLED')).toBe(false);
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('button', { name: 'Switch to AI mode' })).toBeInTheDocument();
+  });
+
+  it('is on in a new install, asks for consent on the first switch, then stores the choice', async () => {
+    mocks.sign.mockClear();
+    renderApp();
+    expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Switch to AI mode' }));
     expect(await screen.findByText(/also reach OpenAI/)).toBeInTheDocument();
     expect(calls).toEqual([]);
+    expect(mocks.sign).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText('Not now'));
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
@@ -1482,6 +1490,25 @@ describe('AI mode', () => {
     expect(count('DELETE /threads/t1')).toBe(0);
     fireEvent.click(screen.getByText('Delete'));
     expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+  });
+
+  it('leaves AI mode for the full history of the wallet and keeps the consent', async () => {
+    enable();
+    replies['POST /threads/search'] = json([]);
+    renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByText('Open full history in Wallet'));
+    expect(await screen.findByRole('button', { name: 'Switch to AI mode' })).toBeInTheDocument();
+    expect(path).toBe(RoutePath.History);
+    expect(areas.local.get('ADENA_AI_MODE')).toBe(false);
+    expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([OWNER, OTHER]);
+  });
+
+  it('stays in AI mode when the history is left for the home', async () => {
+    enable();
+    renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('textbox')).toBeInTheDocument();
+    expect(areas.local.get('ADENA_AI_MODE')).toBe(true);
   });
 
   describe('a proposed transaction', () => {
