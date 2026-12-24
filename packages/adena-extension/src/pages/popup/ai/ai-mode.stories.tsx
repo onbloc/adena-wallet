@@ -177,6 +177,7 @@ export const Chat: StoryObj = {
           balance='412.52334'
           worth={58.12}
           onClickSwap={noop}
+          onClickBuy={noop}
           onClickSend={noop}
           onClickScan={noop}
         />

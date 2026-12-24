@@ -484,7 +484,7 @@ describe('AI mode', () => {
     expect(screen.queryByText(OTHER)).toBeNull();
   });
 
-  it('keeps a price of the service that differs from the one of the wallet', async () => {
+  it('shows the prices of the service instead of the one of the wallet', async () => {
     enable();
     mocks.portfolio.gnot = '5';
     const token = { tokenId: 'ugnot', networkId: mocks.chainId, type: 'gno-native' as const, symbol: 'GNOT' };
@@ -521,11 +521,15 @@ describe('AI mode', () => {
     }, 2), sse('end', { status: 'success' }, 3));
     renderApp();
     fireEvent.click(await screen.findByText('<b>gnot_price</b>'));
-    expect(await screen.findByText('Source: OtherChain')).toBeInTheDocument();
-    expect(screen.getByText('Source: OtherPrice')).toBeInTheDocument();
+    expect(await screen.findByTitle('Source: OtherChain')).toBeInTheDocument();
+    expect(screen.getByTitle('Source: OtherPrice')).toBeInTheDocument();
     expect(screen.getByText('Price on gnoland-1, not on this network')).toBeInTheDocument();
-    expect(screen.queryByText('Source: SameQuote')).toBeNull();
-    expect(screen.getByText('GNOT price · 24h')).toBeInTheDocument();
+    // One card for each quote of the service, and none of the wallet beside them.
+    expect(screen.getAllByRole('region', { name: 'Price' })).toHaveLength(3);
+    expect(screen.queryByText('GNOT price · 24h')).toBeNull();
+    // The worth is left out when the price is of another chain.
+    expect(screen.getAllByText('5 GNOT')).toHaveLength(3);
+    expect(screen.getAllByText('$2.50')).toHaveLength(1);
   });
 
   it('keeps the deposit card of the wallet when the service has no answer', async () => {
@@ -2345,5 +2349,61 @@ describe('AI mode', () => {
     finally {
       globals.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
     }
+  });
+
+  describe('the price card of a quote', () => {
+    const quote = {
+      kind: 'token_price',
+      chain_id: 'onyx-1',
+      asset: 'gno-land',
+      symbol: 'GNOT',
+      currency: 'USD',
+      price: '0.5',
+      price_at: '2026-12-23T09:00:00Z',
+      change_24h_percent: 0.72,
+      stale: false,
+      provider: 'CMC',
+      source_chain: 'onyx-1',
+      history: {
+        days: 7,
+        source: 'GnoSwap',
+        points: [{ at: '2026-12-17T00:00:00Z', price: '0.4' }, { at: '2026-12-23T00:00:00Z', price: '0.5' }],
+      },
+    };
+    const openQuote = async (artifact: object): Promise<void> => {
+      enable();
+      mocks.portfolio.gnot = '412.5';
+      const tool = { type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact };
+      replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer] } });
+      renderApp('/ai/chat/t1');
+      await screen.findByText('smart contract');
+    };
+
+    it('shows the holding, its worth, the line of the price and what can be asked', async () => {
+      await openQuote(quote);
+      expect(screen.getByText('412.5 GNOT')).toBeInTheDocument();
+      expect(screen.getByText('$206.25')).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'GNOT price, last 7 days, trending up' })).toBeInTheDocument();
+      expect(screen.queryByText(/^As of|^Source/)).toBeNull();
+      let body = '';
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        body = String(init.body);
+        return stream(STARTED, FINISHED)(init);
+      };
+      expect(screen.getByRole('button', { name: 'Swap GNOT' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'GnoScan' })).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Buy GNOT' }));
+      await waitFor(() => expect(body).toContain('Where can I buy GNOT?'));
+    });
+
+    it('offers nothing and holds nothing for a token the wallet does not list', async () => {
+      await openQuote({ ...quote, asset: 'gno.land/r/x/gns.GNS', symbol: 'GNS', history: undefined });
+      expect(screen.getByText('GNS price · 24h')).toBeInTheDocument();
+      expect(screen.getByText('gno.land/r/x/gns.GNS')).toBeInTheDocument();
+      expect(screen.queryByRole('img', { name: /price, last/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Buy GNOT' })).toBeNull();
+      // The holding and its worth are unknown, which is not the same as none.
+      expect(screen.getAllByText('-')).toHaveLength(2);
+    });
   });
 });
