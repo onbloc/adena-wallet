@@ -14,6 +14,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 export interface AiTransactionFeeState {
   /** Null until it can be approved. */
   fee: AiTransactionFee | null;
+  /** The estimate in ugnot, also when the balance does not cover it. Only to show. */
+  estimatedGasFee: number | null;
   loading: boolean;
   /** The own GNOT balance in ugnot; null until it is read. */
   balance: number | null;
@@ -84,9 +86,11 @@ export const useAiTransactionFee = (
   };
   const error = errorOf();
   const gasWanted = currentGasInfo?.gasWanted ?? 0;
+  const estimated = !loading && !isError && !isSimulateError && gasWanted > 0 && currentGasFeeRawAmount > 0;
 
   return {
-    fee: !loading && !error && gasWanted > 0 && currentGasFeeRawAmount > 0
+    estimatedGasFee: estimated ? currentGasFeeRawAmount : null,
+    fee: estimated && !error
       ? { gasWanted, gasFee: currentGasFeeRawAmount, rpcUrl: currentNetwork.rpcUrl }
       : null,
     loading,

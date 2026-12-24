@@ -2709,6 +2709,10 @@ describe('AI mode', () => {
     });
 
     describe('that the balance does not cover', () => {
+      afterEach(() => {
+        amounts = {};
+      });
+      let amounts = {};
       const openShortfall = async (...later: object[]): Promise<void> => {
         enable();
         const artifact = {
@@ -2721,6 +2725,7 @@ describe('AI mode', () => {
           available: '412523340',
           shortfall: '87476660',
           reason: 'amount',
+          ...amounts,
         };
         const tool = { type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact };
         replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer, ...later] } });
@@ -2735,6 +2740,18 @@ describe('AI mode', () => {
         expect(screen.getByText('Network fee included')).toBeInTheDocument();
         const [, , messages] = mocks.createDocument.mock.lastCall ?? [];
         expect(messages).toMatchObject([{ value: { to_address: OTHER } }]);
+      });
+
+      it.each([
+        ['is estimated', false, '1.011 GNOT'],
+        ['cannot be estimated', true, '0.999 GNOT'],
+      ])('says what is missing when the balance does not cover the fee either and it %s', async (_, failed, missing) => {
+        mocks.balance = 1000;
+        if (failed) mocks.networkFee = { ...mocks.networkFee, isSimulateError: true };
+        amounts = { required: '1000000', available: '1000', shortfall: '999000' };
+        await openShortfall();
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(screen.getByText('Short by').parentElement).toHaveTextContent(missing);
       });
 
       it.each([

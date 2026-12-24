@@ -20,7 +20,7 @@ export const AiShortfallWithFee = ({ owner, ...props }: AiCardProps<BalanceShort
   const [gasFee, setGasFee] = useState<number | null>(null);
   const wanted = latest && initialized && gasFee === null
     && card.recipient !== null && card.asset.path === GNOT_TOKEN.denom;
-  const { fee } = useAiTransactionFee(smallestSend(chainId, owner, card.recipient ?? owner), wanted);
-  if (wanted && fee) setGasFee(fee.gasFee);
+  const { estimatedGasFee } = useAiTransactionFee(smallestSend(chainId, owner, card.recipient ?? owner), wanted);
+  if (wanted && estimatedGasFee !== null) setGasFee(estimatedGasFee);
   return <AiShortfallCard {...props} fee={gasFee === null ? null : String(gasFee)} />;
 };
