@@ -18,6 +18,9 @@ export type ProposalRenewal
 const invalid = (): AiServiceError =>
   new AiServiceError('invalid_response', 'The AI service sent an invalid renewal');
 
+/** Proposals live for minutes. The slack is for a clock that runs behind. */
+const MAX_LIFETIME_MS = 60 * 60 * 1000;
+
 /** Whether both would sign the same. Only the expiry and what is shown beside it may differ. */
 const signsTheSame = (a: TransactionRequest, b: TransactionRequest): boolean =>
   a.proposalId === b.proposalId && JSON.stringify(a.messages) === JSON.stringify(b.messages);
@@ -49,6 +52,8 @@ export const renewProposal = async (
     case 'renewed': {
       const reading = readProposalArtifact(asRecord(response.proposal), identity);
       if (reading?.status !== 'valid' || !signsTheSame(reading.request, expired)) throw invalid();
+      const left = reading.request.expiresAt - Date.now();
+      if (left <= 0 || left > MAX_LIFETIME_MS) throw invalid();
       return { status: 'renewed', request: reading.request, display: reading.display };
     }
     default:

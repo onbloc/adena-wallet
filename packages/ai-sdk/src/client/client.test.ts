@@ -644,7 +644,7 @@ describe('AI service client over HTTP', () => {
     const PATH = `POST /session-reviews/thread-1/${artifact.id}/renewal`;
     const reading = readProposal(toolMessage, identity);
     const expired = (reading as { request: TransactionRequest }).request;
-    const expiresAt = '2030-01-01T00:00:00Z';
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
     const renew = (body: unknown, status = 200): ReturnType<AdenaAi['renewProposal']> => {
       routes[PATH] = [json(body, status)];
       return ai.renewProposal(identity, 'thread-1', expired);
@@ -659,6 +659,8 @@ describe('AI service client over HTTP', () => {
     });
 
     it.each<[string, object]>([
+      ['an expiry in the past', { expires_at: new Date(Date.now() - 1000).toISOString() }],
+      ['an expiry far away', { expires_at: '2100-01-01T00:00:00Z' }],
       ['another id', { id: 'f'.repeat(32) }],
       ['another amount', { messages: artifact.messages.map(({ type, value }) => ({ type, value: { ...value, amount: '9ugnot' } })) }],
       ['another account', { from_address: `g1${'p'.repeat(38)}` }],

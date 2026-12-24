@@ -169,6 +169,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       <AiProposalCard
         request={request}
         display={display}
+        renewed={proposed.proposalId in renewals}
         activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
         ready={activities !== undefined}
         recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}

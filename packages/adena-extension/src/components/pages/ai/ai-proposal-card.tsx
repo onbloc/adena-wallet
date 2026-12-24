@@ -25,6 +25,8 @@ export interface AiProposalCardProps {
   /** What the service adds for display; nothing here decides whether the user can sign. */
   display?: ProposalDisplay;
   activity?: AiActivity;
+  /** It had expired and was checked again. */
+  renewed?: boolean;
   /** Reading the activity has ended. Without one, this device does not know of an approval. */
   ready: boolean;
   /** What the wallet knows about the recipients; undefined while it is read. */
@@ -249,6 +251,8 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
 const OpenProposal = ({
   request,
   display: { verification, estimatedOutput } = {},
+  activity,
+  renewed,
   recipients,
   onEdit,
   renderReview,
@@ -278,6 +282,12 @@ const OpenProposal = ({
               <Lead title='Ready to review.' text='Adena never touches your keys. You approve.' />
             </>
           )}
+      {renewed && !activity && (
+        <AiWarning>
+          <AiIcon name='warning' />
+          If you already signed it on another device, look in your transactions first. Signing it here sends it again.
+        </AiWarning>
+      )}
       {newRecipients.some(({ lookAlike }) => lookAlike) && (
         <AiWarning role='alert'>
           <AiIcon name='warning' />
