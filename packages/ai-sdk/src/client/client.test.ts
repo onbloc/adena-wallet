@@ -1,6 +1,8 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 
+import { readProposal } from '../proposal/read-proposal';
+import { TransactionRequest } from '../proposal/transaction';
 import answerCards from '../testing/answer-cards.json';
 import {
   artifact,
@@ -636,6 +638,45 @@ describe('AI service client over HTTP', () => {
       await expect(ai.reportProposalResult(identity, proposal, { status: 'rejected' }))
         .rejects.toMatchObject({ status });
     }
+  });
+
+  describe('renewing a proposal', () => {
+    const PATH = `POST /session-reviews/thread-1/${artifact.id}/renewal`;
+    const reading = readProposal(toolMessage, identity);
+    const expired = (reading as { request: TransactionRequest }).request;
+    const expiresAt = '2030-01-01T00:00:00Z';
+    const renew = (body: unknown, status = 200): ReturnType<AdenaAi['renewProposal']> => {
+      routes[PATH] = [json(body, status)];
+      return ai.renewProposal(identity, 'thread-1', expired);
+    };
+
+    it('gives the same transaction a new expiry', async () => {
+      const renewed = await renew({ status: 'renewed', proposal: { ...artifact, expires_at: expiresAt } });
+      expect(renewed).toMatchObject({
+        status: 'renewed',
+        request: { proposalId: artifact.id, messages: expired.messages, expiresAt: Date.parse(expiresAt) },
+      });
+    });
+
+    it.each<[string, object]>([
+      ['another id', { id: 'f'.repeat(32) }],
+      ['another amount', { messages: artifact.messages.map(({ type, value }) => ({ type, value: { ...value, amount: '9ugnot' } })) }],
+      ['another account', { from_address: `g1${'p'.repeat(38)}` }],
+      ['another kind', { kind: 'exchanges' }],
+    ])('refuses %s', async (_name, patch) => {
+      await expect(renew({ status: 'renewed', proposal: { ...artifact, ...patch } }))
+        .rejects.toMatchObject({ kind: 'invalid_response' });
+    });
+
+    it.each(['new_proposal_required', 'finished', 'refused'])('passes on %s', async (status) => {
+      expect(await renew({ status, proposal: null })).toEqual({ status });
+    });
+
+    it('needs a new proposal from a service that does not know it', async () => {
+      expect(await renew({}, 404)).toEqual({ status: 'new_proposal_required' });
+      await expect(renew({}, 503)).rejects.toMatchObject({ kind: 'unavailable' });
+      await expect(renew({ status: 'later' })).rejects.toMatchObject({ kind: 'invalid_response' });
+    });
   });
 });
 

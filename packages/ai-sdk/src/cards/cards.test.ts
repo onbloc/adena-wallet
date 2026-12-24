@@ -19,6 +19,7 @@ describe('readAnswerCard', () => {
       availableUgnot: '1200000',
       shortfallUgnot: '3800000',
     });
+    expect(read(samples.deposit_address)).toStrictEqual({ kind: 'deposit_address' });
     expect(read(price)).toStrictEqual({
       kind: 'token_price',
       asset: 'gno-land',
@@ -56,6 +57,7 @@ describe('readAnswerCard', () => {
     ['an inherited name', { ...realms, kind: 'constructor' }],
     ['no kind', { ...realms, kind: undefined }],
     ['a card nested by another server', { chain_id: realms.chain_id, structured_content: realms }],
+    ['the address of another account', { ...samples.deposit_address, account: `g1${'p'.repeat(38)}` }],
     ['another account', { ...balance, account: `g1${'p'.repeat(38)}` }],
     ['a shortfall that does not add up', { ...balance, shortfall_ugnot: '1' }],
     ['no shortfall', { ...balance, available_ugnot: balance.required_ugnot, shortfall_ugnot: '0' }],

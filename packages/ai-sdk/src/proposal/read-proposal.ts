@@ -87,8 +87,12 @@ const toDisplay = (artifact: JsonRecord): ProposalDisplay => {
 export const readProposal = (
   message: unknown,
   identity: { chainId: string; owner: string },
+): ProposalReading | null => readProposalArtifact(readArtifact(message), identity);
+
+export const readProposalArtifact = (
+  artifact: JsonRecord | null,
+  identity: { chainId: string; owner: string },
 ): ProposalReading | null => {
-  const artifact = readArtifact(message);
   if (artifact?.kind !== PROPOSAL_ARTIFACT) return null;
 
   // First, because a later version may change every other field.
