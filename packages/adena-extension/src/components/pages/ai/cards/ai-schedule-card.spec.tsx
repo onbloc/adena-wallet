@@ -1,0 +1,298 @@
+import type { ScheduleCard } from '@adena-wallet/ai-sdk';
+import { AiSchedule, aiScheduleId } from '@common/ai/ai-schedule';
+import { AI_SCHEDULE_STORAGE_KEY } from '@common/ai/ai-schedule-store';
+import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
+import theme from '@styles/theme';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import React from 'react';
+import { ThemeProvider } from 'styled-components';
+
+import { AiRunningSchedules } from '../ai-running-schedules';
+import { AiScheduleCard } from './ai-schedule-card';
+
+const OWNER = `g1${'q'.repeat(38)}`;
+const TO = `g1${'p'.repeat(38)}`;
+const GNS = 'gno.land/r/gnoswap/gns.GNS';
+const WUGNOT = 'gno.land/r/gnoland/wugnot.wugnot';
+const identity = { chainId: 'onyx-1', owner: OWNER, signer: OWNER };
+
+const mocks = vi.hoisted(() => ({
+  gnoProvider: { evaluateFunction: async (): Promise<unknown> => ({ value: '6', rest: '' }) },
+  quote: vi.fn(),
+  approve: vi.fn(),
+  discard: vi.fn(),
+  stop: vi.fn(),
+  revoke: vi.fn(),
+  present: false,
+  sentBefore: 0,
+}));
+vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  quoteSchedule: mocks.quote,
+  approveSchedule: mocks.approve,
+  discardSchedule: mocks.discard,
+  stopSchedule: mocks.stop,
+  quoteRevoke: mocks.revoke,
+  hasSession: async (): Promise<boolean> => mocks.present,
+}));
+vi.mock('@hooks/ai/use-ai', () => ({ useAi: (): unknown => ({ account: { identity } }) }));
+vi.mock('@hooks/ai/use-ai-activities', () => ({ useAiActivities: (): unknown => [] }));
+vi.mock('@hooks/ai/use-recipient-check', () => ({
+  useRecipientCheck: () => ({ messages }: { messages: unknown[] }): unknown =>
+    messages.length === 0 ? [] : [{ address: TO, sentCount: mocks.sentBefore, complete: true, lookAlike: null }],
+}));
+vi.mock('@hooks/use-context', () => ({
+  useAdenaContext: (): unknown => ({ transactionService: {}, transactionGasService: {} }),
+  useWalletContext: (): unknown => ({ wallet: {}, gnoProvider: mocks.gnoProvider }),
+}));
+vi.mock('@hooks/use-current-account', () => ({
+  useCurrentAccount: (): unknown => ({ currentAccount: { type: 'HD_WALLET' }, currentAddress: OWNER }),
+}));
+vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
+
+const card = (change: Partial<ScheduleCard> = {}): ScheduleCard => ({
+  kind: 'schedule',
+  id: 'd1',
+  expiresAt: Date.now() + 600_000,
+  intervalSeconds: 60,
+  checks: 60,
+  maxRuns: 60,
+  trigger: { kind: 'interval' },
+  action: {
+    kind: 'messages',
+    messages: [{ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: TO, amount: '1000000ugnot' } }],
+  },
+  ...change,
+});
+const watch: Partial<ScheduleCard> = {
+  intervalSeconds: 300,
+  checks: 2016,
+  maxRuns: 1,
+  trigger: { kind: 'price', asset: 'gno-land', provider: 'CMC', direction: 'at_or_above', usd: '2' },
+  action: {
+    kind: 'swap',
+    inputToken: GNS,
+    outputToken: WUGNOT,
+    amount: 'all',
+    route: `${GNS}:${WUGNOT}:3000`,
+    shares: '100',
+    slippageBps: 50,
+  },
+};
+const schedule = (change: Partial<AiSchedule> = {}): AiSchedule => ({
+  ...card(),
+  id: aiScheduleId(identity, 'd1'),
+  chainId: 'onyx-1',
+  owner: OWNER,
+  gasWanted: 1,
+  gasFee: 2000,
+  maxDeposit: 0,
+  accountId: 'a1',
+  rpcUrl: '',
+  sessionAddress: 's',
+  sessionPublicKey: '',
+  sessionExpiresAt: 0,
+  state: 'active',
+  nextSlot: 5,
+  completed: 3,
+  attempts: 0,
+  createdAt: 0,
+  updatedAt: 0,
+  ...change,
+});
+
+describe('AiScheduleCard', () => {
+  let areas: ReturnType<typeof installFakeChrome>;
+  const show = (element: React.ReactElement): ReturnType<typeof render> => render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider theme={theme}>{element}</ThemeProvider>
+    </QueryClientProvider>,
+  );
+  const showCard = (change?: Partial<ScheduleCard>): ReturnType<typeof render> =>
+    show(<AiScheduleCard card={card(change)} chainId='onyx-1' latest canAsk onAsk={vi.fn()} onOpenLink={vi.fn()} />);
+
+  beforeEach(() => {
+    areas = installFakeChrome();
+    vi.clearAllMocks();
+    mocks.present = false;
+    mocks.sentBefore = 2;
+    mocks.quote.mockResolvedValue({ schedule: schedule({ state: 'preparing' }), messages: [], fee: { gasWanted: 1, gasFee: 3000 }, storageDeposit: 0, removed: 1 });
+    mocks.approve.mockResolvedValue(undefined);
+    mocks.discard.mockResolvedValue(undefined);
+    mocks.stop.mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    cleanup();
+    removeFakeChrome();
+  });
+
+  it('shows every term and the most it can cost before it is approved', async () => {
+    showCard();
+    expect(await screen.findByText(TO)).toBeInTheDocument();
+    expect(screen.getByText('Every minute')).toBeInTheDocument();
+    expect(screen.getByText('60 over 59 minutes')).toBeInTheDocument();
+    expect(screen.getByText(/signs every run without asking again/)).toBeInTheDocument();
+    expect(mocks.quote).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review and sign' }));
+    expect(await screen.findByText('60.12 GNOT')).toBeInTheDocument();
+    expect(screen.getByText('Old permissions removed')).toBeInTheDocument();
+    expect(mocks.approve).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(mocks.approve).toHaveBeenCalledOnce());
+    expect(mocks.discard).not.toHaveBeenCalled();
+  });
+
+  it('shows the condition, the swap and the most it can swap', async () => {
+    mocks.quote.mockResolvedValue({
+      schedule: schedule({ ...watch, state: 'preparing', maxDeposit: 50_000, tokenCap: '1500000' } as Partial<AiSchedule>),
+      messages: [],
+      fee: { gasWanted: 1, gasFee: 3000 },
+      storageDeposit: 0,
+      removed: 0,
+      swap: { amount: '1500000', output: '360000' },
+    });
+    showCard(watch);
+    expect(await screen.findByText('GNOT is $2 or more')).toBeInTheDocument();
+    expect(screen.getByText('Every 5 minutes for 7 days')).toBeInTheDocument();
+    expect(screen.getByText('All GNS you hold then')).toBeInTheDocument();
+    expect(screen.getByText(/a price reached meanwhile is missed/)).toBeInTheDocument();
+    expect(screen.getByText(/You get wugnot/)).toBeInTheDocument();
+    expect(screen.getByText('100%: GNS → wugnot (0.3% pool)')).toBeInTheDocument();
+    expect(screen.getByText('Not checked on this network')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review and sign' }));
+    expect(await screen.findByText('1.5 GNS')).toBeInTheDocument();
+    expect(await screen.findByText('0.36 wugnot')).toBeInTheDocument();
+  });
+
+  it('does not take a token with the name of wrapped GNOT for it', async () => {
+    const fake = 'gno.land/r/evil/x.wugnot';
+    showCard({ ...watch, action: { ...watch.action, outputToken: fake, route: `${GNS}:${fake}:3000` } as ScheduleCard['action'] });
+    expect(await screen.findByText(`100%: GNS → ${fake} (0.3% pool)`)).toBeInTheDocument();
+    expect(screen.queryByText(/You get wugnot/)).toBeNull();
+  });
+
+  it('shows every command, and what the permission allows beyond them', async () => {
+    const value = { caller: OWNER, pkg_path: 'gno.land/r/demo/x', func: 'Tick', args: ['7'], send: '', max_deposit: '' };
+    showCard({ action: { kind: 'messages', messages: [{ type: '/vm.m_call', value }] } });
+    expect(await screen.findByText('gno.land/r/demo/x')).toBeInTheDocument();
+    expect(screen.getByText('Tick')).toBeInTheDocument();
+    expect(screen.getByText('7')).toBeInTheDocument();
+    expect(screen.getByText(/may call any function of gno.land\/r\/demo\/x/)).toBeInTheDocument();
+  });
+
+  it('goes on with the approval when the record changes to started meanwhile', async () => {
+    let signal: AbortSignal | undefined;
+    let finish: () => void = () => undefined;
+    mocks.approve.mockImplementation((_: unknown, __: unknown, given: AbortSignal) => {
+      signal = given;
+      return new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    });
+    showCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+    await screen.findByText('60.12 GNOT');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule({ state: 'starting' })]);
+    await chrome.storage.local.set({ [AI_SCHEDULE_STORAGE_KEY]: [schedule({ state: 'starting' })] });
+    await waitFor(() => expect(mocks.approve).toHaveBeenCalledOnce());
+    expect(signal?.aborted).toBe(false);
+    finish();
+    expect(await screen.findByText(/Waiting for the permission/)).toBeInTheDocument();
+    expect(signal?.aborted).toBe(false);
+    expect(mocks.discard).not.toHaveBeenCalled();
+  });
+
+  it('says what the last check found', async () => {
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [
+      schedule({ ...watch, completed: 0, lastCheck: { at: Date.now(), wait: 'not_met', price: '1.9' } } as Partial<AiSchedule>),
+    ]);
+    showCard(watch);
+    expect(await screen.findByText(/\$1\.9, not met yet/)).toBeInTheDocument();
+    expect(screen.getByText('0 of 1 run made')).toBeInTheDocument();
+  });
+
+  it('asks to check an address the account never sent to', async () => {
+    mocks.sentBefore = 0;
+    showCard();
+    const button = await screen.findByRole('button', { name: 'Review and sign' });
+    expect(button).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(button).toBeEnabled();
+  });
+
+  it('drops the key when it is cancelled, refused or left', async () => {
+    const review = async (): Promise<void> => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+      await screen.findByText('60.12 GNOT');
+    };
+    const { unmount } = showCard();
+    await review();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mocks.discard).toHaveBeenCalledTimes(1);
+
+    mocks.approve.mockRejectedValue(new Error('no'));
+    await review();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledTimes(2));
+
+    await review();
+    unmount();
+    expect(mocks.discard).toHaveBeenCalledTimes(3);
+  });
+
+  it('drops a key that was made after the review was closed', async () => {
+    let finish: (quote: unknown) => void = () => undefined;
+    mocks.quote.mockReturnValue(new Promise((resolve) => {
+      finish = resolve;
+    }));
+    showCard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    finish({ schedule: schedule(), messages: [], fee: { gasWanted: 1, gasFee: 1 }, storageDeposit: 0, removed: 0 });
+    await waitFor(() => expect(mocks.discard).toHaveBeenCalledOnce());
+    expect(screen.getByRole('button', { name: 'Review and sign' })).toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<ScheduleCard>, RegExp]>([
+    ['expired', { expiresAt: Date.now() - 1 }, /out of date/],
+    ['more often than once a minute', { intervalSeconds: 10 }, /once a minute at most/],
+    ['over 100 GNOT', { checks: 101, maxRuns: 101 }, /100 GNOT at most/],
+  ])('offers no approval for one that is %s', async (_, change, text) => {
+    showCard(change);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('shows its progress and stops, also from the home', async () => {
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule()]);
+    showCard();
+    expect(await screen.findByText('3 of 60 runs made, 2 skipped')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    cleanup();
+    show(<AiRunningSchedules />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(mocks.stop).toHaveBeenCalledTimes(2);
+  });
+
+  it('cannot be approved again once it is over', async () => {
+    mocks.present = true;
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule({ state: 'failed', reason: 'insufficient_funds' })]);
+    showCard();
+    expect(await screen.findByText(/not enough GNOT for the next run/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Remove permission' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+  });
+
+  it('says so when the token keeps the allowance', async () => {
+    mocks.present = true;
+    const over = schedule({ ...watch, state: 'done' } as Partial<AiSchedule>);
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
+    mocks.revoke.mockResolvedValue({ schedule: over, messages: [], fee: { gasWanted: 1, gasFee: 1 }, storageDeposit: 0, removed: 1, keepsAllowance: true });
+    showCard(watch);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove permission' }));
+    expect(await screen.findByText(/only the permission is removed/)).toBeInTheDocument();
+  });
+});

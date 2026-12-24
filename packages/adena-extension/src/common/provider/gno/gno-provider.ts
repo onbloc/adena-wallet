@@ -116,6 +116,14 @@ function withSessionAccountInfo(res: GnoSessionAccountResponse): GnoSessionAccou
   });
 }
 
+/** The chain ran the transaction and refused it, unlike an error of the connection. */
+export class SimulationRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SimulationRefusedError';
+  }
+}
+
 export class GnoProvider extends GnoJSONRPCProvider {
   private chainId?: string;
   private readonly endpoints: RpcEndpointSelector;
@@ -508,19 +516,19 @@ export class GnoProvider extends GnoJSONRPCProvider {
         simulateResult.response_base.error.type_url === INVALID_PUBLIC_KEY_ERROR_TYPE
         || simulateResult.response_base.error.type_url === UNKNOWN_ADDRESS_ERROR_TYPE
       ) {
-        throw new Error(INVALID_PUBLIC_KEY_ERROR_TYPE);
+        throw new SimulationRefusedError(INVALID_PUBLIC_KEY_ERROR_TYPE);
       }
 
       if (
         simulateResult.response_base.error.type_url === INSUFFICIENT_FUNDS_ERROR_TYPE
         || simulateResult.response_base.error.type_url === INSUFFICIENT_COINS_ERROR_TYPE
       ) {
-        throw new Error(simulateResult.response_base.error.type_url);
+        throw new SimulationRefusedError(simulateResult.response_base.error.type_url);
       }
 
       const errorResult = parseProto(simulateResult.response_base.error.value, Any.decode);
       if (errorResult.type_url !== '') {
-        throw new Error(errorResult.type_url);
+        throw new SimulationRefusedError(errorResult.type_url);
       }
 
       const typeUrl = simulateResult.response_base.error.type_url;
@@ -528,10 +536,10 @@ export class GnoProvider extends GnoJSONRPCProvider {
 
       const errorLogFirstLine = errorLogs.length > 0 ? errorLogs[0] : '';
       if (errorLogFirstLine !== '') {
-        throw new Error(`${typeUrl}: ${errorLogFirstLine}`);
+        throw new SimulationRefusedError(`${typeUrl}: ${errorLogFirstLine}`);
       }
 
-      throw new Error(typeUrl);
+      throw new SimulationRefusedError(typeUrl);
     }
 
     return simulateResult;

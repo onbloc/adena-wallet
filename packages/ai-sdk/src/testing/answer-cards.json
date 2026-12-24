@@ -87,5 +87,31 @@
         ]
       }
     ]
+  },
+  "schedule": {
+    "kind": "schedule",
+    "chain_id": "gnoland-1",
+    "id": "0123456789abcdef0123456789abcdef",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "expires_at": "2026-12-24T01:10:00Z",
+    "interval_seconds": 300,
+    "checks": 2016,
+    "max_runs": 1,
+    "trigger": {
+      "kind": "price",
+      "asset": "gno-land",
+      "provider": "CMC",
+      "direction": "at_or_above",
+      "usd": "2"
+    },
+    "action": {
+      "kind": "swap",
+      "input_token": "gno.land/r/gnoswap/gns.GNS",
+      "output_token": "gno.land/r/gnoland/wugnot.wugnot",
+      "amount": "all",
+      "route": "gno.land/r/gnoswap/gns.GNS:gno.land/r/gnoland/wugnot.wugnot:3000",
+      "shares": "100",
+      "slippage_bps": 50
+    }
   }
 }

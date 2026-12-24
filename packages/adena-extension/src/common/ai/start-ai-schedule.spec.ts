@@ -1,0 +1,285 @@
+import type { ScheduleDraft } from '@adena-wallet/ai-sdk';
+import { SimulationRefusedError } from '@common/provider/gno/gno-provider';
+
+import type { AiSchedule } from './ai-schedule';
+import { AI_SCHEDULE_STORAGE_KEY } from './ai-schedule-store';
+import { AiScheduleWallet, approveSchedule, quoteRevoke, quoteSchedule } from './start-ai-schedule';
+import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
+
+const mocks = vi.hoisted(() => ({ sign: vi.fn(), broadcast: vi.fn(), release: vi.fn() }));
+vi.mock('./sign-ai-transaction', () => ({ signAiTransaction: mocks.sign }));
+vi.mock('./ai-login', () => ({ findSigningAccount: async () => ({ publicKey: new Uint8Array(33) }) }));
+vi.mock('adena-module', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  documentToDefaultTx: (document: unknown): unknown => document,
+}));
+
+const OWNER = `g1${'q'.repeat(38)}`;
+const GNS = 'gno.land/r/gnoswap/gns.GNS';
+const WUGNOT = 'gno.land/r/gnoland/wugnot.wugnot';
+const ROUTER = 'g1vc883gshu5z7ytk5cdynhc8c2dh67pdp4cszkp';
+const draft: ScheduleDraft = {
+  id: 'd1',
+  expiresAt: Date.now() + 600_000,
+  intervalSeconds: 60,
+  checks: 3,
+  maxRuns: 3,
+  trigger: { kind: 'interval' },
+  action: {
+    kind: 'messages',
+    messages: [{ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: `g1${'p'.repeat(38)}`, amount: '1000000ugnot' } }],
+  },
+};
+const watch: ScheduleDraft = {
+  ...draft,
+  checks: 10,
+  maxRuns: 1,
+  trigger: { kind: 'price', asset: 'gno-land', provider: 'CMC', direction: 'at_or_above', usd: '2' },
+  action: {
+    kind: 'swap',
+    inputToken: GNS,
+    outputToken: WUGNOT,
+    amount: 'all',
+    route: `${GNS}:${WUGNOT}:3000`,
+    shares: '100',
+    slippageBps: 50,
+  },
+};
+const schedule = {
+  id: 's1',
+  chainId: 'onyx-1',
+  owner: OWNER,
+  sessionAddress: 'session',
+  sessionPublicKey: `02${'11'.repeat(32)}`,
+  sessionExpiresAt: 1_900_000_000,
+  createdAt: Date.now(),
+  state: 'preparing',
+  completed: 0,
+} as unknown as AiSchedule;
+
+describe('starting a schedule', () => {
+  let areas: ReturnType<typeof installFakeChrome>;
+  let posted: { type: string }[];
+  let accepted: unknown;
+  let balance: number;
+  let gas: () => number;
+  let present: string[];
+  let balanceOf: string;
+  const signing = {
+    transactionService: { createDocument: async (_: unknown, chainId: string, msgs: unknown[]) => ({ chainId, msgs }) },
+    transactionGasService: { simulateTx: async () => ({ gas_used: gas() }) },
+    gnoProvider: {
+      getGasPriceRatio: async () => 0.001,
+      getBalance: async () => balance,
+      evaluateFunction: async (_: string, name: string, args: string[]) =>
+        name === 'BalanceOf' ? { value: balanceOf, rest: '' } : { value: args[2], rest: '("2400" string)\n(undefined)' },
+      getSession: async (_: string, address: string) => (present.includes(address) ? {} : null),
+    },
+    signer: OWNER,
+  } as unknown as AiScheduleWallet;
+  const quote = (input = draft) => quoteSchedule(signing, input, { chainId: 'onyx-1', owner: OWNER });
+  const types = (): string[] => posted.map(({ type }) => type.replace('ADENA_AI_SCHEDULE_', ''));
+
+  beforeEach(() => {
+    areas = installFakeChrome();
+    posted = [];
+    accepted = true;
+    balance = 10_000_000;
+    gas = (): number => 1_000_000;
+    present = [];
+    balanceOf = '9000';
+    chrome.runtime.sendMessage = (async (message: { type: string }) => {
+      posted.push(message);
+      if (message.type.endsWith('PREPARE')) {
+        const { draft: terms, limits } = message as unknown as { draft: object; limits: object };
+        return { ok: true, schedule: { ...schedule, ...terms, ...limits, id: 's1' } };
+      }
+      return message.type.endsWith('APPROVE') ? { accepted } : undefined;
+    }) as typeof chrome.runtime.sendMessage;
+    mocks.sign.mockReset().mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast, release: mocks.release });
+    mocks.broadcast.mockReset().mockResolvedValue({});
+    mocks.release.mockReset();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    removeFakeChrome();
+    vi.restoreAllMocks();
+  });
+
+  const callOf = (message: unknown): Record<string, unknown> => (message as { value: Record<string, unknown> }).value;
+
+  it('asks for a session that can only do its commands, within what all runs cost', async () => {
+    const { messages } = await quote();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      type: '/auth.m_create_session',
+      value: { allow_paths: ['bank/send'], spend_limit: '3005943ugnot', spend_period: '0', expires_at: '1900000000' },
+    });
+  });
+
+  it('names every realm it calls, and gives each call a deposit limit of its own', async () => {
+    const call = (path: string) => ({
+      type: '/vm.m_call' as const,
+      value: { caller: OWNER, pkg_path: path, func: 'Tick', args: null, send: '', max_deposit: '' },
+    });
+    const made = await quote({ ...draft, action: { kind: 'messages', messages: [call('gno.land/r/a/x'), call('gno.land/r/a/y'), call('gno.land/r/a/x')] } });
+    expect(callOf(made.messages[0]).allow_paths).toEqual(['vm/exec:gno.land/r/a/x', 'vm/exec:gno.land/r/a/y']);
+    expect(made.schedule.maxDeposit).toBe(50_000);
+    // Three runs of three calls, and the network fee of each run.
+    expect(callOf(made.messages[0]).spend_limit).toBe(`${3 * (3 * 50_000 + made.schedule.gasFee)}ugnot`);
+  });
+
+  it('gives a swap an allowance for exactly its tokens, and its session only the router', async () => {
+    const { messages, schedule: made, swap } = await quote(watch);
+    expect(callOf(messages[0])).toMatchObject({ pkg_path: 'gno.land/r/gnoswap/gns', func: 'Approve', args: [ROUTER, '9000'] });
+    expect(callOf(messages[1]).allow_paths).toEqual(['vm/exec:gno.land/r/gnoswap/router']);
+    expect(made.tokenCap).toBe('9000');
+    expect(swap).toEqual({ amount: '9000', output: '2400' });
+  });
+
+  it('keeps what other running swaps still need, and takes back what finished ones do not', async () => {
+    const swap = { ...schedule, ...watch, tokenCap: '500' } as unknown as AiSchedule;
+    const other = { kind: 'swap', inputToken: 'gno.land/r/a/t.T' };
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [
+      { ...swap, id: 'run', state: 'active', sessionAddress: 'run' },
+      { ...swap, id: 'over', state: 'done', sessionAddress: 'over', action: { ...watch.action, ...other } },
+    ]);
+    present = ['over', 'run'];
+    const { messages, removed } = await quote(watch);
+    expect(removed).toBe(1);
+    expect(messages.slice(1, 3).map(message => [callOf(message).pkg_path, callOf(message).args])).toEqual([
+      ['gno.land/r/a/t', [ROUTER, '0']],
+      ['gno.land/r/gnoswap/gns', [ROUTER, '9500']],
+    ]);
+  });
+
+  it('asks for no approval of a swap far below the market', async () => {
+    const item = (assetId: string, provider: string) => ({
+      assetId, provider, price: '1', quoteCurrency: 'USD', status: 'fresh', priceAt: new Date().toISOString(),
+    });
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ data: { items: [item('gno-land', 'CMC'), item(GNS, 'gnoswap')] } }) }));
+    await expect(quoteSchedule(signing, watch, { chainId: 'gnoland-1', owner: OWNER })).rejects.toMatchObject({ reason: 'swap_rate' });
+    vi.unstubAllGlobals();
+    expect(posted).toEqual([]);
+  });
+
+  it('starts without the cleanup when a token refuses it', async () => {
+    const over = { ...schedule, ...watch, id: 'over', state: 'done', sessionAddress: 'over', tokenCap: '5' } as unknown as AiSchedule;
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
+    present = ['over'];
+    let calls = 0;
+    gas = (): number => {
+      calls += 1;
+      // The second estimate is the one with the cleanup.
+      if (calls === 2) throw new SimulationRefusedError('paused');
+      return 1_000_000;
+    };
+    const { messages, removed } = await quote();
+    expect(removed).toBe(0);
+    expect(messages.map(message => (message as { type: string }).type)).toEqual(['/auth.m_create_session']);
+  });
+
+  it.each<[string, Error, boolean]>([
+    ['the token refuses it', new SimulationRefusedError('paused'), true],
+    ['the connection is lost', new Error('offline'), false],
+  ])('removes a permission without its allowance only when %s', async (_, error, removes) => {
+    const over = { ...schedule, ...watch, id: 'over', state: 'done', tokenCap: '5' } as unknown as AiSchedule;
+    let calls = 0;
+    gas = (): number => {
+      calls += 1;
+      if (calls === 1) throw error;
+      return 1_000_000;
+    };
+    if (removes) {
+      expect(await quoteRevoke(signing, over)).toMatchObject({ keepsAllowance: true, messages: [{ type: '/auth.m_revoke_session' }] });
+    }
+    else {
+      await expect(quoteRevoke(signing, over)).rejects.toMatchObject({ reason: 'fee' });
+      expect(calls).toBe(1);
+    }
+  });
+
+  it('drops the key when it was made for another account', async () => {
+    await expect(quoteSchedule(signing, draft, { chainId: 'other-1', owner: OWNER })).rejects.toMatchObject({ reason: 'refused' });
+    expect(types()).toEqual(['PREPARE', 'DISCARD']);
+  });
+
+  it('makes no key for a swap of nothing', async () => {
+    balanceOf = '0';
+    await expect(quote(watch)).rejects.toMatchObject({ reason: 'token_balance' });
+    expect(posted).toEqual([]);
+  });
+
+  it('says which limit the costs break', async () => {
+    gas = (): number => 50_000_000_000;
+    await expect(quote()).rejects.toMatchObject({ reason: 'limit', limit: 'total' });
+    expect(posted).toEqual([]);
+  });
+
+  it('removes the sessions of finished schedules in the same transaction', async () => {
+    const over = { ...schedule, ...draft, id: 's0', sessionAddress: 'old', state: 'done' } as AiSchedule;
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [
+      over,
+      { ...over, id: 'gone', sessionAddress: 'gone' },
+      { ...over, id: 'other', owner: 'g1other', sessionAddress: 'old' },
+      { ...over, id: 'run', state: 'active', sessionAddress: 'old' },
+    ]);
+    present = ['old'];
+    const { messages } = await quote();
+    expect(messages.map(message => (message as { type: string }).type))
+      .toEqual(['/auth.m_revoke_session', '/auth.m_create_session']);
+  });
+
+  it('drops the key again when the balance does not cover everything', async () => {
+    balance = 3_005_943;
+    await expect(quote()).rejects.toMatchObject({ reason: 'balance' });
+    expect(types()).toEqual(['PREPARE', 'DISCARD']);
+  });
+
+  it('makes no key when the fee is unknown', async () => {
+    gas = (): number => 0;
+    await expect(quote()).rejects.toMatchObject({ reason: 'fee' });
+    expect(posted).toEqual([]);
+  });
+
+  it('broadcasts only after the yes of the background', async () => {
+    const made = await quote();
+    accepted = false;
+    await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toMatchObject({ reason: 'refused' });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledOnce();
+
+    accepted = true;
+    await approveSchedule(signing, made, new AbortController().signal);
+    expect(mocks.broadcast).toHaveBeenCalledOnce();
+    expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
+  });
+
+  it('asks for no approval once it was cancelled', async () => {
+    const made = await quote();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(approveSchedule(signing, made, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(types()).not.toContain('APPROVE');
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it('stops it again when it was cancelled while the background said yes', async () => {
+    const made = await quote();
+    const controller = new AbortController();
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) => {
+      if (message.type.endsWith('APPROVE')) controller.abort();
+      return send(message);
+    }) as unknown as typeof chrome.runtime.sendMessage;
+    await expect(approveSchedule(signing, made, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(types().slice(-2)).toEqual(['APPROVE', 'STOP']);
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it('leaves a broadcast without an answer to the background', async () => {
+    mocks.broadcast.mockRejectedValue(new Error('timeout'));
+    await approveSchedule(signing, await quote(), new AbortController().signal);
+    expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
+  });
+});

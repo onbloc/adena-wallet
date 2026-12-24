@@ -1,0 +1,438 @@
+import { parseScheduleDraft, ScheduleDraft } from '@adena-wallet/ai-sdk';
+import {
+  AiSchedule,
+  AiScheduleFailure,
+  aiScheduleId,
+  AiScheduleRunLimits,
+  AiScheduleTerms,
+  AiScheduleWait,
+  brokenLimit,
+  isOver,
+  isRunning,
+  MAX_RUNNING_SCHEDULES,
+} from '@common/ai/ai-schedule';
+import type { AiSchedulePrepareReply } from '@common/ai/ai-schedule-messages';
+import {
+  clearSchedules,
+  openSecret,
+  readSchedules,
+  ScheduleSecret,
+  ScheduleState,
+  ScheduleVaultKey,
+  sealSecret,
+  updateSchedules,
+} from '@common/ai/ai-schedule-store';
+import { ScheduleRunError, ScheduleWaitError, TriggerCheck } from '@common/ai/schedule-run';
+
+import type { AiWalletContext, AiWalletSelection } from './ai-transactions';
+
+export interface ScheduleChain {
+  createKey(): Promise<{ privateKey: string; publicKey: string; address: string }>;
+  /** How many transactions of the session got on chain, or null without the session. */
+  sequence(schedule: AiSchedule): Promise<number | null>;
+  check(terms: AiScheduleTerms, now: number): Promise<TriggerCheck>;
+  /**
+   * Builds, signs and simulates one run with exactly this sequence. Throws a ScheduleRunError
+   * when it cannot succeed any more and a ScheduleWaitError when it cannot now.
+   */
+  sign(
+    schedule: AiSchedule,
+    secret: ScheduleSecret,
+    options: { sequence: number; now: number; isUnlocked: () => Promise<boolean> },
+  ): Promise<{ hash: string; tx: string }>;
+  broadcast(schedule: AiSchedule, tx: string): Promise<void>;
+  lookup(schedule: AiSchedule, hash: string): Promise<'confirmed' | 'failed' | 'not_found'>;
+}
+
+export interface AiSchedulesOptions {
+  /** Null while locked. Throws for an account or network that cannot use it. */
+  getContext: () => Promise<AiWalletContext | null>;
+  getSelection: () => Promise<AiWalletSelection>;
+  /** Null while locked. */
+  getVaultKey: () => Promise<ScheduleVaultKey | null>;
+  hasAccount: (accountId: string) => Promise<boolean>;
+  /** The AI features are on and the account agreed to them. */
+  isAllowed: (owner: string) => Promise<boolean>;
+  chain: ScheduleChain;
+  notify: (schedule: AiSchedule) => void;
+  now?: () => number;
+}
+
+const APPROVAL_SECONDS = 10 * 60;
+const GRACE_SECONDS = 10 * 60;
+const MAX_ATTEMPTS = 12;
+const KEY_ATTEMPTS = 3;
+const MAX_RECORDS = 50;
+const MIN_LATENESS_MS = 60_000;
+/** How long a signed run may be sent. Older ones are made anew, with the same sequence. */
+const FRESH_MS = 60_000;
+
+const HASH = /^[0-9a-f]{64}$/i;
+
+type Change = Partial<AiSchedule>;
+
+/** The approval sets one allowance for all of them, worked out when the draft was prepared. */
+const sharesAllowance = (first: AiSchedule, second: AiSchedule): boolean =>
+  first.action.kind === 'swap' && second.action.kind === 'swap'
+  && first.action.inputToken === second.action.inputToken
+  && first.owner === second.owner && first.chainId === second.chainId;
+
+/** The only writer of schedules apart from a password change, and the only signer for them. */
+export class AiSchedules {
+  private ticking: Promise<void> | null = null;
+  private isStale = false;
+  private readonly now: () => number;
+
+  constructor(private readonly options: AiSchedulesOptions) {
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Makes the session key of a draft. Nothing can run until `approve` and its session. */
+  public prepare = async (input: ScheduleDraft, limits: AiScheduleRunLimits): Promise<AiSchedulePrepareReply> => {
+    const { chain } = this.options;
+    const context = await this.options.getContext();
+    if (!context) return { ok: false, reason: 'wallet_locked' };
+    if (!(await this.options.isAllowed(context.owner))) return { ok: false, reason: 'disabled' };
+    const draft = parseScheduleDraft(input, context.owner);
+    const { gasWanted, gasFee, maxDeposit, tokenCap } = limits;
+    if (
+      !draft || ![gasWanted, gasFee].every(value => Number.isSafeInteger(value) && value > 0)
+      || !Number.isSafeInteger(maxDeposit) || maxDeposit < 0
+      || (draft.action.kind === 'swap' ? !/^[1-9]\d{0,18}$/.test(tokenCap ?? '') : tokenCap !== undefined)
+      || brokenLimit(draft, limits)
+    ) {
+      return { ok: false, reason: 'limit' };
+    }
+    const now = this.now();
+    if (now >= draft.expiresAt) return { ok: false, reason: 'expired' };
+
+    const terms: AiScheduleTerms = {
+      chainId: context.chainId,
+      owner: context.owner,
+      intervalSeconds: draft.intervalSeconds,
+      checks: draft.checks,
+      maxRuns: draft.maxRuns,
+      trigger: draft.trigger,
+      action: draft.action,
+      gasWanted,
+      gasFee,
+      maxDeposit,
+      ...(tokenCap ? { tokenCap } : {}),
+    };
+    const id = aiScheduleId(terms, draft.id);
+    const { privateKey, publicKey, address } = await chain.createKey();
+    const schedule: AiSchedule = {
+      ...terms,
+      id,
+      accountId: context.accountId,
+      rpcUrl: context.rpcUrl,
+      fallbackRpcUrl: context.fallbackRpcUrl,
+      sessionAddress: address,
+      sessionPublicKey: publicKey,
+      sessionExpiresAt: Math.floor(now / 1000) + APPROVAL_SECONDS + terms.intervalSeconds * terms.checks + GRACE_SECONDS,
+      state: 'preparing',
+      nextSlot: 0,
+      completed: 0,
+      attempts: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    let refusal: 'already_started' | 'too_many' | 'wallet_locked' | undefined;
+    await updateSchedules(async ({ schedules, secrets }) => {
+      const previous = schedules.find(item => item.id === id);
+      // Read here, so that a password change seals it again or is over already.
+      const vaultKey = await this.options.getVaultKey();
+      if (!vaultKey) refusal = 'wallet_locked';
+      else if (previous && previous.state !== 'preparing') refusal = 'already_started';
+      else if (schedules.filter(isRunning).length >= MAX_RUNNING_SCHEDULES) refusal = 'too_many';
+      if (refusal || !vaultKey) return null;
+      const sealed = await sealSecret({ id, privateKey, terms }, vaultKey);
+      return {
+        schedules: [schedule, ...schedules.filter(item => item !== previous)]
+          .filter((item, index) => index < MAX_RECORDS || !isOver(item)),
+        secrets: { ...secrets, [id]: sealed },
+      };
+    });
+    return refusal ? { ok: false, reason: refusal } : { ok: true, schedule };
+  };
+
+  /** The gate right before the session is created: broadcast only when it returned true. */
+  public approve = async (id: string, sessionAddress: string, hash: string): Promise<boolean> => {
+    if (!HASH.test(hash)) return false;
+    return this.change(id, async (schedule, all) => {
+      const allowed = await this.options.isAllowed(schedule.owner);
+      const selection = await this.options.getSelection();
+      return schedule.state === 'preparing'
+        && schedule.sessionAddress === sessionAddress
+        && this.now() < schedule.createdAt + APPROVAL_SECONDS * 1000
+        && all.filter(isRunning).length < MAX_RUNNING_SCHEDULES
+        && allowed
+        && !selection.locked
+        && selection.accountId === schedule.accountId
+        && selection.chainId === schedule.chainId
+        && selection.rpcUrl === schedule.rpcUrl
+        && !all.some(other => isRunning(other) && sharesAllowance(other, schedule)
+          && (other.approvedAt ?? 0) >= schedule.createdAt)
+        ? { state: 'starting', createHash: hash, approvedAt: this.now() }
+        : null;
+    });
+  };
+
+  /** Deletes the key, so nothing more can be signed. A run already sent cannot be taken back. */
+  public stop = (id: string): Promise<boolean> =>
+    this.change(id, schedule => (isOver(schedule) ? null : { state: 'stopped' }));
+
+  /** The approval was closed before anything was broadcast. */
+  public discard = async (id: string, sessionAddress: string): Promise<void> => {
+    await updateSchedules(({ schedules, secrets }) => {
+      const schedule = schedules.find(item => item.id === id);
+      if (schedule?.sessionAddress !== sessionAddress || schedule.state !== 'preparing') return null;
+      const { [id]: _, ...rest } = secrets;
+      return { schedules: schedules.filter(item => item !== schedule), secrets: rest };
+    });
+  };
+
+  public clear = clearSchedules;
+
+  /** Called for every alarm. While the wallet is locked it only ends what is not allowed any more. */
+  public tick = (): Promise<void> => {
+    // The one under way may have read what this one is about.
+    if (this.ticking) this.isStale = true;
+    this.ticking ??= this.runAll().finally(() => {
+      this.ticking = null;
+    });
+    return this.ticking;
+  };
+
+  private runAll = async (): Promise<void> => {
+    do {
+      this.isStale = false;
+      await this.run();
+    } while (this.isStale);
+  };
+
+  private run = async (): Promise<void> => {
+    for (const schedule of (await readSchedules()).filter(item => !isOver(item) || item.pending)) {
+      await this.advance(schedule).catch(console.warn);
+    }
+  };
+
+  private advance = async (schedule: AiSchedule): Promise<void> => {
+    if (schedule.state === 'preparing') {
+      if (this.now() >= schedule.createdAt + APPROVAL_SECONDS * 1000) {
+        await this.discard(schedule.id, schedule.sessionAddress);
+      }
+      return;
+    }
+    if (!isOver(schedule) && !(await this.options.isAllowed(schedule.owner))) {
+      await this.end(schedule, 'disabled');
+      return;
+    }
+    if (!(await this.options.getVaultKey())) return;
+    if (!isOver(schedule) && !(await this.options.hasAccount(schedule.accountId))) {
+      // It may just have been locked, which hides the accounts.
+      if (await this.options.getVaultKey()) await this.end(schedule, 'account_removed');
+      return;
+    }
+    if (schedule.state === 'starting') return this.start(schedule);
+    if (schedule.pending) return this.settle(schedule, schedule.pending);
+    return this.act(schedule);
+  };
+
+  private start = async (schedule: AiSchedule): Promise<void> => {
+    const { chain } = this.options;
+    const sequence = await chain.sequence(schedule);
+    if (sequence !== null) {
+      // Not later than its session allows, so that every check is made while it lives.
+      const latest = (schedule.sessionExpiresAt - schedule.intervalSeconds * schedule.checks) * 1000;
+      const started: Change = { state: 'active', startAt: Math.min(this.now(), latest), attempts: 0 };
+      const changed = await this.change(schedule.id, current => (current.state === 'starting' ? started : null));
+      if (changed) await this.act({ ...schedule, ...started });
+      return;
+    }
+    const failed = await chain.lookup(schedule, schedule.createHash ?? '') === 'failed';
+    if (failed || schedule.attempts + 1 >= MAX_ATTEMPTS) await this.end(schedule, 'not_created');
+    else await this.change(schedule.id, () => ({ attempts: schedule.attempts + 1 }));
+  };
+
+  /**
+   * Finds out whether the last run got on chain. Only this key moves the sequence of its
+   * session, so an unchanged sequence proves that it did not.
+   */
+  private settle = async (schedule: AiSchedule, pending: NonNullable<AiSchedule['pending']>): Promise<void> => {
+    const { chain } = this.options;
+    const same = (current: AiSchedule): boolean => current.pending?.hash === pending.hash;
+    // Nothing of it can get on chain any more, so what is not found now stays unknown.
+    const isExpired = this.now() >= schedule.sessionExpiresAt * 1000 + FRESH_MS;
+    let hash = pending.hash;
+    let result = await chain.lookup(schedule, hash);
+    let sequence: number | null = null;
+    if (result === 'not_found') {
+      sequence = await chain.sequence(schedule);
+      if (isExpired || (sequence !== null && sequence > schedule.completed)) {
+        for (const earlier of pending.earlier) {
+          if (result !== 'not_found') break;
+          hash = earlier;
+          result = await chain.lookup(schedule, hash);
+        }
+      }
+    }
+    if (result === 'confirmed') {
+      const next = { completed: schedule.completed + 1, pending: undefined, lastHash: hash, attempts: 0 };
+      const changed = await this.change(schedule.id, current => (same(current) ? next : null));
+      if (changed && !isOver(schedule)) await this.act({ ...schedule, ...next });
+      return;
+    }
+    if (result === 'failed') {
+      await this.end(schedule, 'run_failed', { pending: undefined, lastHash: hash });
+      return;
+    }
+
+    const landed = sequence !== null && sequence > schedule.completed;
+    if (isExpired || ((isOver(schedule) || landed) && pending.attempts + 1 >= MAX_ATTEMPTS)) {
+      await this.giveUp(schedule, pending.hash);
+      return;
+    }
+    if (sequence === null && !isOver(schedule)) {
+      await this.end(schedule, 'session_missing');
+      return;
+    }
+    const isFresh = this.now() < pending.signedAt + FRESH_MS;
+    if (isOver(schedule) || landed || isFresh) {
+      let again = false;
+      await this.change(schedule.id, async (current) => {
+        if (!same(current)) return null;
+        // It may have been stopped or locked while the chain was asked.
+        again = !landed && isFresh && current.state === 'active' && await this.mayRun(current);
+        return { pending: { ...pending, attempts: pending.attempts + 1 } };
+      });
+      if (again) await chain.broadcast(schedule, pending.tx).catch(() => undefined);
+      return;
+    }
+    await this.act(schedule);
+  };
+
+  /** The vault key comes last: a lock wins against everything read before it. */
+  private mayRun = async ({ owner, accountId }: AiSchedule): Promise<boolean> =>
+    await this.options.isAllowed(owner)
+    && await this.options.hasAccount(accountId)
+    && (await this.options.getVaultKey()) !== null;
+
+  /** Checks the condition once in every interval and makes a run when it is met. */
+  private act = async (schedule: AiSchedule): Promise<void> => {
+    const { chain } = this.options;
+    const { trigger, pending, completed } = schedule;
+    const intervalMs = schedule.intervalSeconds * 1000;
+    const startAt = schedule.startAt ?? 0;
+    const began = this.now();
+    const slot = Math.floor((began - startAt) / intervalMs);
+    if (completed >= schedule.maxRuns || slot >= schedule.checks) {
+      await this.end(schedule);
+      return;
+    }
+    const isLate = began - startAt - slot * intervalMs > Math.max(MIN_LATENESS_MS, intervalMs / 2);
+    if (slot < schedule.nextSlot || (trigger.kind === 'interval' && isLate)) return;
+
+    const vaultKey = await this.options.getVaultKey();
+    if (!vaultKey) return;
+    const secret = await openSecret(schedule.id, vaultKey);
+    if (!secret) {
+      // A password change encrypts it again a moment after the password itself.
+      if (schedule.attempts + 1 >= KEY_ATTEMPTS) await this.end(schedule, 'key_lost');
+      else await this.change(schedule.id, () => ({ attempts: schedule.attempts + 1 }));
+      return;
+    }
+    const { terms } = secret;
+    if (slot >= terms.checks || completed >= terms.maxRuns) {
+      await this.end(schedule);
+      return;
+    }
+
+    let price: string | undefined;
+    let signed: { hash: string; tx: string };
+    try {
+      const check = await chain.check(terms, began);
+      ({ price } = check);
+      if (!check.met) {
+        await this.wait(schedule, slot, price === undefined ? 'no_price' : 'not_met', price);
+        return;
+      }
+      signed = await chain.sign(schedule, secret, {
+        sequence: completed,
+        now: began,
+        isUnlocked: async () => (await this.options.getVaultKey()) !== null,
+      });
+    }
+    catch (error) {
+      const isRefusal = error instanceof ScheduleRunError && (error.reason === 'rejected' || error.reason === 'insufficient_funds');
+      if (error instanceof ScheduleWaitError) await this.wait(schedule, slot, error.wait, price);
+      // A condition may stay met for long, so one refusal does not end it.
+      else if (isRefusal && terms.trigger.kind !== 'interval') await this.wait(schedule, slot, 'refused', price);
+      else if (error instanceof ScheduleRunError) await this.end(schedule, error.reason);
+      else console.warn(error);
+      return;
+    }
+    // Stored first, so that a crash after it can only send these bytes again.
+    const accepted = await this.change(schedule.id, async (current) => {
+      if (
+        current.state !== 'active' || current.nextSlot !== schedule.nextSlot
+        || current.pending?.hash !== pending?.hash || !(await this.mayRun(current))
+        // The computer may have slept while it signed.
+        || this.now() - began > FRESH_MS
+      ) {
+        return null;
+      }
+      const earlier = pending ? [...pending.earlier, pending.hash].filter(hash => hash !== signed.hash) : [];
+      return {
+        nextSlot: slot + 1,
+        pending: { ...signed, signedAt: began, attempts: 0, earlier },
+        attempts: 0,
+        lastCheck: undefined,
+      };
+    });
+    if (accepted) await chain.broadcast(schedule, signed.tx).catch(console.warn);
+  };
+
+  /** Leaves this interval without a run. Without a price it looks again before the next one. */
+  private wait = async (schedule: AiSchedule, slot: number, wait: AiScheduleWait, price?: string): Promise<void> => {
+    await this.change(schedule.id, (current) => {
+      if (current.state !== 'active' || (wait === 'no_price' && current.lastCheck?.wait === wait)) return null;
+      return {
+        ...(wait === 'no_price' ? {} : { nextSlot: slot + 1 }),
+        lastCheck: { at: this.now(), wait, ...(price ? { price } : {}) },
+      };
+    });
+  };
+
+  private giveUp = (schedule: AiSchedule, lastHash: string): Promise<void> =>
+    this.end(schedule, 'result_unknown', { pending: undefined, lastHash, unconfirmed: true });
+
+  /** Without a reason it is done. One that was over before keeps its state. */
+  private end = async (schedule: AiSchedule, reason?: AiScheduleFailure, change: Change = {}): Promise<void> => {
+    let ended: AiSchedule | undefined;
+    await this.change(schedule.id, (current) => {
+      if (isOver(current)) return current.pending && 'pending' in change ? change : null;
+      const end: Change = reason ? { ...change, state: 'failed', reason } : { ...change, state: 'done' };
+      ended = { ...current, ...end };
+      return end;
+    });
+    if (ended) this.options.notify(ended);
+  };
+
+  /** Deletes the key together with the change that ends a schedule. */
+  private change = (
+    id: string,
+    next: (current: AiSchedule, all: AiSchedule[]) => Change | null | Promise<Change | null>,
+  ): Promise<boolean> =>
+    updateSchedules(async ({ schedules, secrets }: ScheduleState) => {
+      const current = schedules.find(item => item.id === id);
+      const change = current && await next(current, schedules);
+      if (!change) return null;
+      const updated: AiSchedule = { ...current, ...change, updatedAt: this.now() };
+      const { [id]: secret, ...rest } = secrets;
+      return {
+        schedules: schedules.map(item => (item === current ? updated : item)),
+        secrets: isOver(updated) || !secret ? rest : secrets,
+      };
+    });
+}
