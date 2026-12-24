@@ -35,7 +35,8 @@ const signWithLedger = async (
 ): Promise<SignedAiTransaction> => {
   for (;;) {
     assertDeviceCanGoOn(request, signal);
-    const transport = await AdenaLedgerConnector.openConnected();
+    // Refuses while the device still shows a prompt that was cancelled here.
+    const transport = await AdenaLedgerConnector.openConnected().catch(() => null);
     if (transport) {
       const release = (): Promise<void> => transport.close().catch(() => undefined);
       try {

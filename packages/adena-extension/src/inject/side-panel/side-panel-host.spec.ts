@@ -4,6 +4,7 @@ import {
   hasSidePanelApprovals,
   initSidePanelHost,
   isSidePanelOpenIn,
+  keepSidePanels,
   openApprovalInSidePanel,
   PANEL_REGISTER_WAIT_MS,
   resetSidePanelHostForTest,
@@ -127,6 +128,19 @@ describe('side panel host', () => {
   afterEach(() => {
     vi.useRealTimers();
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
+
+  it('leaves a page that is signing in place until it is done', async () => {
+    const { connectPanel, open } = setup();
+    const panel = connectPanel(1);
+    const release = keepSidePanels();
+    trackRequestWindow('k1', 1);
+    expect((await open('k1')).opened).toBe(false);
+    expect(panel.posted).toEqual([]);
+
+    release();
+    trackRequestWindow('k2', 1);
+    expect((await open('k2')).opened).toBe(true);
   });
 
   it('opens the approval in the panel of the request\'s window', async () => {

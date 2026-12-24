@@ -1,6 +1,6 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity, deviceActivitySource } from '@common/ai/ai-activity';
-import { AI_ACTIVITY_REPORTED, AI_SEND_PORT, AI_TRANSACTION_SUBMIT } from '@common/ai/ai-transaction-messages';
+import { AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_SEND_PORT, AI_TRANSACTION_SUBMIT } from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 
@@ -20,7 +20,20 @@ vi.mock('@inject/message/methods/core', () => ({
     return core;
   }),
 }));
-vi.mock('./lookup-transaction', () => ({ lookupTransaction: vi.fn(async () => 'confirmed') }));
+const lookup = vi.hoisted(() => vi.fn(async (): Promise<string | null> => 'confirmed'));
+const panels = vi.hoisted(() => ({ kept: 0 }));
+vi.mock('@inject/side-panel/side-panel-host', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  keepSidePanels: () => {
+    let kept = true;
+    panels.kept += 1;
+    return () => {
+      if (kept) panels.kept -= 1;
+      kept = false;
+    };
+  },
+}));
+vi.mock('./lookup-transaction', () => ({ lookupTransaction: lookup }));
 
 const request: TransactionRequest = {
   proposalId: 'p1',
@@ -99,6 +112,7 @@ describe('AI transactions in the background', () => {
     areas.local.set('ADENA_LABS_AI_ENABLED', true);
     areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
     popups = [];
+    panels.kept = 0;
     Object.assign(chrome.runtime, { id: 'adena', onConnect });
     Object.assign(chrome, { windows: { getAll: async () => popups } });
   });
@@ -111,10 +125,12 @@ describe('AI transactions in the background', () => {
     expect(reply).toEqual({ ok: true, status: 'started', requestKey: expect.any(String) });
     expect(await activity()).toMatchObject({ state: 'reviewing', threadId: 't1' });
     expect(await takeApprovalSlot()).toBeNull();
+    expect(panels.kept).toBe(1);
     expect(await submit(reply.requestKey)).toEqual({ accepted: true });
     expect((await activity())?.state).toBe('submitted');
     post({ type: 'answer', outcome: 'success' });
     await stateBecomes('confirmed');
+    expect(panels.kept).toBe(0);
     expect(await takeApprovalSlot()).not.toBeNull();
   });
 
@@ -174,6 +190,7 @@ describe('AI transactions in the background', () => {
     port.close();
     await stateBecomes('rejected');
     expect(port.replies).toEqual([]);
+    expect(panels.kept).toBe(0);
     await vi.waitFor(async () => expect(await takeApprovalSlot()).not.toBeNull());
   });
 
@@ -199,12 +216,31 @@ describe('AI transactions in the background', () => {
     const { request: start, takeApprovalSlot } = await startWorker();
     const release = await takeApprovalSlot();
     expect((await start()).reply).toEqual({ ok: false, reason: 'approval_pending' });
+    expect(panels.kept).toBe(0);
     expect(await activity()).toBeUndefined();
     release?.();
     const { close } = await start();
     expect(await takeApprovalSlot()).toBeNull();
     close();
     expect(await takeApprovalSlot()).not.toBeNull();
+  });
+
+  it('rejects a send that never reached its broadcast although a restart left it submitted', async () => {
+    lookup.mockResolvedValue(null);
+    try {
+      const first = await startWorker();
+      const { reply } = await first.request();
+      await first.submit(reply.requestKey);
+      const { send } = await startWorker();
+      const refresh = { type: AI_ACTIVITY_REFRESH, notSent: reply.requestKey };
+      await send(refresh, webPage);
+      expect((await activity())?.state).toBe('submitted');
+      await send(refresh);
+      await stateBecomes('rejected');
+    }
+    finally {
+      lookup.mockResolvedValue('confirmed');
+    }
   });
 
   it('ends a send from before a restart', async () => {

@@ -4,6 +4,7 @@ import {
   AI_ACTIVITY_REFRESH,
   AI_SEND_PORT,
   AI_TRANSACTION_SUBMIT,
+  AiActivityRefreshMessage,
   AiSendPortMessage,
   AiTransactionError,
   AiTransactionReply,
@@ -88,6 +89,7 @@ export const requestAiTransaction = async (
 ): Promise<{ status: 'started' | 'already_started' }> => {
   const port = chrome.runtime.connect({ name: AI_SEND_PORT });
   let connected = true;
+  let notSent: string | undefined;
   const post = (message: AiSendPortMessage): void => {
     if (connected) port.postMessage(message);
   };
@@ -122,6 +124,7 @@ export const requestAiTransaction = async (
       }
     }
     finally {
+      if (answer.notSent) notSent = reply.requestKey;
       post({ type: 'answer', ...answer });
       await signed?.release?.();
     }
@@ -129,8 +132,13 @@ export const requestAiTransaction = async (
   }
   finally {
     clearInterval(ping);
-    if (connected) port.disconnect();
-    // A background that restarted has not heard the answer.
-    else chrome.runtime.sendMessage({ type: AI_ACTIVITY_REFRESH }).catch(() => undefined);
+    if (connected) {
+      port.disconnect();
+    }
+    else {
+      // A background that restarted has not heard the answer.
+      const refresh: AiActivityRefreshMessage = { type: AI_ACTIVITY_REFRESH, ...(notSent ? { notSent } : {}) };
+      chrome.runtime.sendMessage(refresh).catch(() => undefined);
+    }
   }
 };

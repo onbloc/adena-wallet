@@ -1167,6 +1167,16 @@ describe('AI mode', () => {
         expect(path).toBe('/ai/chat/t1');
       });
 
+      it('waits for a device that is still busy with an earlier prompt', async () => {
+        mocks.createWithLedger.mockResolvedValue({ signed: {} });
+        await signIn();
+        fireEvent.click(reviewButton());
+        mocks.openLedger.mockRejectedValueOnce(new Error('The device is already open.'));
+        await approve();
+        expect(await screen.findByText('1.5 GNOT sent', undefined, { timeout: 4_000 })).toBeInTheDocument();
+        expect(mocks.steps).toEqual(['submit', 'broadcast', 'answer success']);
+      });
+
       it('can be cancelled while the device waits, and a late signature is not sent', async () => {
         let confirm = (): void => undefined;
         mocks.createWithLedger.mockImplementation(() =>

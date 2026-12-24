@@ -102,6 +102,16 @@ describe('requestAiTransaction', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
+  it('tells a restarted background that nothing was sent when its yes was lost', async () => {
+    sendMessage.mockImplementationOnce(async () => {
+      dropPort();
+      throw new Error('The message port closed');
+    });
+    await expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenLastCalledWith({ type: 'ADENA_AI_ACTIVITY_REFRESH', notSent: 'k' });
+  });
+
   it('asks a restarted background to look for the transaction', async () => {
     broadcast.mockImplementation(async () => dropPort());
     await send();

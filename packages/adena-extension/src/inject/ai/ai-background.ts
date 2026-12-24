@@ -17,6 +17,7 @@ import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { getWalletFundingAddress } from '@common/utils/account-address';
 import { takeApprovalSlot } from '@inject/message/approval-slot';
 import { InjectCore } from '@inject/message/methods/core';
+import { keepSidePanels } from '@inject/side-panel/side-panel-host';
 
 import { AiTransactions, AiWalletContext, AiWalletSelection } from './ai-transactions';
 import { lookupTransaction } from './lookup-transaction';
@@ -107,8 +108,18 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
       requestKey = null;
     };
     const start = async (message: AiSendRequestMessage): Promise<AiTransactionReply> => {
-      release = await takeApprovalSlot();
-      if (!release) return { ok: false, reason: 'approval_pending' };
+      const releasePanels = keepSidePanels();
+      release = releasePanels;
+      const releaseSlot = await takeApprovalSlot();
+      if (!releaseSlot) {
+        releasePanels();
+        release = null;
+        return { ok: false, reason: 'approval_pending' };
+      }
+      release = (): void => {
+        releasePanels();
+        releaseSlot();
+      };
       const reply = await request(message);
       if (reply.ok && reply.status === 'started') {
         requestKey = reply.requestKey;
@@ -166,6 +177,9 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
             .then(accepted => sendResponse({ accepted }));
           return;
         case AI_ACTIVITY_REFRESH:
+          if (typeof message.notSent === 'string') {
+            transactions.answer(message.notSent, { outcome: 'failure', notSent: true }).catch(console.warn);
+          }
           if (serviceUrl) reconcile(true);
           sendResponse(undefined);
           return;

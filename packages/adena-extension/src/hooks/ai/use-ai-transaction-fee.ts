@@ -28,7 +28,7 @@ export const useAiTransactionFee = (request: TransactionRequest): AiTransactionF
   const { currentNetwork } = useNetwork();
 
   const { data, isError } = useQuery({
-    queryKey: ['ai', 'transaction-review', currentAccount?.id, request.chainId, currentNetwork.rpcUrl, request.proposalId],
+    queryKey: ['ai', 'transaction-review', currentAccount?.id, currentNetwork.rpcUrl, request],
     queryFn: async () => {
       if (!currentAccount || !gnoProvider) throw new Error('No account');
       const [document, balance] = await Promise.all([

@@ -40,7 +40,10 @@ export const AiReviewPanel = ({
       </AiWarning>
     )}
     {sending && usesDevice && (
-      <AiNote role='status'>Connect your Ledger, open its Gno or Cosmos app and confirm there.</AiNote>
+      <AiNote role='status'>
+        Connect your Ledger, open its Gno or Cosmos app and confirm there. If it still shows an earlier request,
+        reject that one first.
+      </AiNote>
     )}
     <AiButtonRow>
       <AiButton $primary $fill disabled={sending || !fee} onClick={(): void => fee ? onApprove(fee) : undefined}>

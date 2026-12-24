@@ -38,6 +38,8 @@ export interface AiTransactionSubmitMessage {
 
 export interface AiActivityRefreshMessage {
   type: typeof AI_ACTIVITY_REFRESH;
+  /** The request key of a send that stopped before its broadcast, when its port was gone. */
+  notSent?: string;
 }
 
 /** The AI service has the outcome of the record `id` in this state. */

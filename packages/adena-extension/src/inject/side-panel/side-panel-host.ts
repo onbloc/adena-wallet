@@ -55,6 +55,17 @@ const requestWindows = new Map<string, RequestSource>();
 const pendingOpens = new Map<string, { resolve: (opened: boolean) => void; timer: ReturnType<typeof setTimeout> }>();
 const registerWaiters = new Map<number, Set<(port: chrome.runtime.Port) => void>>();
 
+const panelKeepers = new Set<symbol>();
+
+/** Until released, dApp requests open in a popup window, so none replaces a page that is signing. */
+export const keepSidePanels = (): (() => void) => {
+  const keeper = Symbol('panel');
+  panelKeepers.add(keeper);
+  return () => {
+    panelKeepers.delete(keeper);
+  };
+};
+
 const post = (port: chrome.runtime.Port, message: SidePanelHostMessage): void => {
   try {
     port.postMessage(message);
@@ -334,10 +345,10 @@ export const openApprovalInSidePanel = async (options: {
     return null;
   }
 
-  // Neither an agent approval nor one already being carried out is replaced;
+  // Neither an agent approval, a page that is signing nor one already being carried out is replaced;
   // the new request opens in a popup window instead.
   const current = pendingByPanel.get(port);
-  if ((agent && current) || current?.agent || current?.reserved) {
+  if (panelKeepers.size > 0 || (agent && current) || current?.agent || current?.reserved) {
     return null;
   }
 
@@ -407,6 +418,7 @@ export const resetSidePanelHostForTest = (): void => {
   panelsByWindow.clear();
   windowsByPanel.clear();
   pendingByPanel.clear();
+  panelKeepers.clear();
   requestWindows.clear();
   registerWaiters.clear();
   pendingOpens.forEach(entry => clearTimeout(entry.timer));

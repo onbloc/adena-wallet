@@ -26,7 +26,8 @@ export const AiTurn = ({
         case 'proposal':
           return message.proposal.status === 'valid'
             ? (
-                <React.Fragment key={message.id}>
+                // Another transaction under the same id starts a new card, without the checks of the old one.
+                <React.Fragment key={`${message.id}:${JSON.stringify(message.proposal.request)}`}>
                   {renderProposal(message.proposal.request, message.proposal.display)}
                 </React.Fragment>
               )
