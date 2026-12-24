@@ -1143,11 +1143,11 @@ describe('AI mode', () => {
     });
 
     describe('with a Ledger', () => {
-      const signIn = async (): Promise<void> => {
+      const signIn = async (proposed = proposal()): Promise<void> => {
         enable();
         Object.assign(chrome.runtime, { sendMessage, connect });
         mocks.account = accountOf('LEDGER');
-        replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(), answer] } });
+        replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposed, answer] } });
         renderApp('/ai/chat/t1');
         fireEvent.click(await screen.findByRole('button', { name: /Ledger/ }));
         await screen.findByText('1.5 GNOT');
@@ -1165,6 +1165,31 @@ describe('AI mode', () => {
         expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
         expect(mocks.steps).toEqual(['sign', 'submit', 'broadcast', 'answer success']);
         expect(path).toBe('/ai/chat/t1');
+      });
+
+      it('keeps waiting for the device while the chat goes on', async () => {
+        let confirm = (): void => undefined;
+        mocks.createWithLedger.mockImplementation(() =>
+          new Promise(resolve => (confirm = (): void => resolve({ signed: {} }))));
+        const proposed = proposal();
+        await signIn(proposed);
+        fireEvent.click(reviewButton());
+        await approve();
+        await waitFor(() => expect(mocks.createWithLedger).toHaveBeenCalled());
+        const question = { ...human, id: 'h2', content: 'And now?' };
+        replies['POST /threads/t1/runs/stream'] = stream(
+          STARTED,
+          // Text before the first full state.
+          sse('messages', [{ id: 'a2', type: 'AIMessageChunk', content: 'Do' }, {}], 2),
+          sse('values', { messages: [human, proposed, answer, question, { ...answer, id: 'a2', content: 'Done' }] }, 3),
+          sse('end', { status: 'success' }, 4),
+        );
+        await ask('And now?');
+        expect(await screen.findByText('Done')).toBeInTheDocument();
+        expect(screen.getByText('Confirm on your Ledger')).toBeInTheDocument();
+        await act(async () => confirm());
+        expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
+        expect(mocks.steps).toEqual(['submit', 'broadcast', 'answer success']);
       });
 
       it('waits for a device that is still busy with an earlier prompt', async () => {
