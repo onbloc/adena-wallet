@@ -11,11 +11,12 @@ describe('requestAiTransaction', () => {
   const disconnect = vi.fn();
   const sendMessage = vi.fn();
   const broadcast = vi.fn();
+  const isStillSelected = vi.fn();
   const release = vi.fn(async () => undefined);
   const signed: SignedAiTransaction = { hash: HASH, broadcast, release };
 
   const send = (sign = async (): Promise<SignedAiTransaction> => signed, signal = new AbortController().signal) =>
-    requestAiTransaction(request, { signer: 'g1a', sign, signal });
+    requestAiTransaction(request, { signer: 'g1a', rpcUrl: 'https://rpc', sign, isStillSelected, signal });
   const answers = (): unknown[] => posted.filter(({ type }) => type === 'answer');
 
   beforeEach(() => {
@@ -25,6 +26,7 @@ describe('requestAiTransaction', () => {
     disconnect.mockReset();
     release.mockClear();
     broadcast.mockReset().mockResolvedValue({});
+    isStillSelected.mockReset().mockResolvedValue(true);
     sendMessage.mockReset().mockResolvedValue({ accepted: true });
     (globalThis as unknown as { chrome: unknown }).chrome = {
       runtime: {
@@ -73,6 +75,31 @@ describe('requestAiTransaction', () => {
     sendMessage.mockImplementation(async () => {
       controller.abort();
       return { accepted: true };
+    });
+    await expect(send(undefined, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it.each([
+    ['changed', async () => false],
+    ['cannot be read', () => Promise.reject(new Error('no'))],
+    ['is not read in time', () => new Promise(() => undefined)],
+  ])('sends nothing when the wallet %s after the yes of the background', async (_name, check) => {
+    isStillSelected.mockImplementation(check);
+    const result = expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await result;
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it('sends nothing when it was cancelled while the wallet was read', async () => {
+    const controller = new AbortController();
+    isStillSelected.mockImplementation(async () => {
+      controller.abort();
+      return true;
     });
     await expect(send(undefined, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
     expect(broadcast).not.toHaveBeenCalled();

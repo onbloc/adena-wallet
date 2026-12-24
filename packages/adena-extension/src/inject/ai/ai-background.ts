@@ -88,7 +88,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
     if (!serviceUrl || !labsEnabled || !consents.some(address => address === owner)) {
       return { ok: false, reason: 'disabled' };
     }
-    return transactions.request(message.request, message.signer, message.threadId);
+    return transactions.request(message.request, message.signer, message.rpcUrl, message.threadId);
   };
 
   /** Follows one send from its request to its answer. A page that closes counts as a failure. */

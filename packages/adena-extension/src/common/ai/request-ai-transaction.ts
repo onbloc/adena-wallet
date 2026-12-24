@@ -15,6 +15,7 @@ import {
 // Chrome stops an idle worker after 30 seconds.
 const PING_INTERVAL_MS = 20_000;
 const SUBMIT_TIMEOUT_MS = 10_000;
+const SELECTION_TIMEOUT_MS = 5_000;
 // After this the background looks for the transaction instead.
 const BROADCAST_TIMEOUT_MS = 60_000;
 
@@ -27,8 +28,11 @@ export interface SignedAiTransaction {
 
 export interface AiSendOptions {
   signer: string;
+  rpcUrl: string;
   threadId?: string;
   sign: () => Promise<SignedAiTransaction>;
+  /** Whether the wallet is unlocked and still has selected what was approved. */
+  isStillSelected: () => Promise<boolean>;
   /** Stops the send until the broadcast starts. */
   signal: AbortSignal;
 }
@@ -85,7 +89,7 @@ const submit = async (requestKey: string, hash: string): Promise<boolean> => {
  */
 export const requestAiTransaction = async (
   request: TransactionRequest,
-  { signer, threadId, sign, signal }: AiSendOptions,
+  { signer, rpcUrl, threadId, sign, isStillSelected, signal }: AiSendOptions,
 ): Promise<{ status: 'started' | 'already_started' }> => {
   const port = chrome.runtime.connect({ name: AI_SEND_PORT });
   let connected = true;
@@ -101,7 +105,7 @@ export const requestAiTransaction = async (
         connected = false;
         resolve({ ok: false, reason: 'failed' });
       });
-      post({ type: 'request', request, signer, threadId });
+      post({ type: 'request', request, signer, rpcUrl, threadId });
     });
     if (!reply.ok) throw new AiTransactionError(reply.reason);
     if (reply.status === 'already_started') return { status: 'already_started' };
@@ -113,6 +117,10 @@ export const requestAiTransaction = async (
       const accepted = await submit(reply.requestKey, signed.hash);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!accepted) throw new AiTransactionError('refused');
+      // The wallet can change while the yes is on its way. Nothing may be awaited after this.
+      const selected = await withTimeout(isStillSelected(), SELECTION_TIMEOUT_MS).catch(() => false);
+      if (signal.aborted) throw new AiTransactionError('cancelled');
+      if (!selected) throw new AiTransactionError('refused');
       answer = { outcome: 'failure' };
       try {
         await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS);
