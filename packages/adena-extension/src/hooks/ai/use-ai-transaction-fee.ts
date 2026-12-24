@@ -25,9 +25,21 @@ export interface AiTransactionFeeState {
   refresh: () => void;
 }
 
+type FeeRequest = Pick<TransactionRequest, 'chainId' | 'owner' | 'messages'>;
+
+/** The smallest send, only to learn what a send to this address costs. */
+export const smallestSend = (chainId: string, owner: string, recipient: string): FeeRequest => ({
+  chainId,
+  owner,
+  messages: [{
+    type: '/bank.MsgSend',
+    value: { from_address: owner, to_address: recipient, amount: `1${GNOT_TOKEN.denom}` },
+  }],
+});
+
 /** Simulates a proposal. Enable it only for the one the user is about to sign. */
 export const useAiTransactionFee = (
-  request: Pick<TransactionRequest, 'chainId' | 'owner' | 'messages'>,
+  request: FeeRequest,
   enabled = true,
 ): AiTransactionFeeState => {
   const { transactionService } = useAdenaContext();

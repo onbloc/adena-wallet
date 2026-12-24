@@ -5,7 +5,7 @@ import { AiDepositChain, makeSuggestions } from '@common/ai/suggestions';
 import { formatCoins, shortenAddress, singleSend } from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { AiAccount } from '@common/provider/ai/ai-context';
-import { useAi } from '@hooks/ai/use-ai';
+import { useNextSuggestions } from '@hooks/ai/use-next-suggestions';
 import { useTransactionResult } from '@hooks/ai/use-transaction-result';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
@@ -69,18 +69,20 @@ export const AiDonePanel = (
           {send && <AiButton $height={38} onClick={onAskAgain}>Send again</AiButton>}
         </Buttons>
       )}
-      {next.length > 0 && (
-        <>
-          <NextLabel>Next</NextLabel>
-          <NextList>
-            {next.map(({ key, ...item }) => <AiRow key={key} {...item} />)}
-          </NextList>
-        </>
-      )}
+      {next.length > 0 && <AiNextList items={next} />}
       {children}
     </AiSection>
   );
 };
+
+export const AiNextList = ({ items }: { items: AiNextItem[] }): ReactElement => (
+  <>
+    <NextLabel>Next</NextLabel>
+    <NextList>
+      {items.map(({ key, ...item }) => <AiRow key={key} {...item} />)}
+    </NextList>
+  </>
+);
 
 const sentBefore = (check: RecipientCheck | undefined): string | undefined => {
   if (!check || check.sentCount === 0) return undefined;
@@ -89,17 +91,19 @@ const sentBefore = (check: RecipientCheck | undefined): string | undefined => {
 };
 
 /** Leaves out a card that offers to do again what was just done. */
-const repeats = ({ messages: [message] }: Pick<TransactionRequest, 'messages'>, item: PromptSuggestion): boolean =>
-  message.type === '/bank.MsgSend'
+const repeats = ({ messages }: Pick<TransactionRequest, 'messages'>, item: PromptSuggestion): boolean =>
+  messages.some(message => (message.type === '/bank.MsgSend'
     ? item.kind.startsWith('send') || item.prompt.includes(message.value.to_address)
-    : (message.value.func.includes('Swap') && item.kind.includes('swap')) || item.prompt.includes(message.value.pkg_path);
+    : (message.value.func.includes('Swap') && item.kind.includes('swap')) || item.prompt.includes(message.value.pkg_path)));
 
 /** A finished transaction, with what the user may want to do next. Nothing runs until it is clicked. */
 export const AiTransactionDone = ({
-  account, activity, request, recipient, latest, canAsk, onAsk, onOpenScanner, onAskAgain,
+  account, activity, settledAt, request, recipient, latest, canAsk, onAsk, onOpenScanner, onAskAgain,
 }: {
   account: AiAccount;
   activity: AiActivity;
+  /** When the account's last transaction ended, which can be a later one. */
+  settledAt: number;
   request: TransactionRequest;
   recipient: RecipientCheck | undefined;
   /** Only the latest turn says what comes next. */
@@ -113,7 +117,6 @@ export const AiTransactionDone = ({
   const { addressBookService } = useAdenaContext();
   const { gnoProvider } = useWalletContext();
   const { currentNetwork } = useNetwork();
-  const { login } = useAi();
   const saved = useContext(AiSavedAddressContext);
   const [deposit, setDeposit] = useState<{ chain: AiDepositChain; symbols: string[] } | null>(null);
   const { result } = useTransactionResult(activity);
@@ -128,14 +131,7 @@ export const AiTransactionDone = ({
     enabled: latest && !!gnoProvider && currentNetwork.chainId === request.chainId,
     retry: false,
   });
-  // Asked again for each confirmation, so the cards know about it.
-  const suggestions = useQuery({
-    queryKey: ['ai', account.key, 'suggestions', 'after', hash],
-    queryFn: ({ signal }) => account.ai.getPromptSuggestions(account.identity, 'en', signal),
-    enabled: latest && login === 'ready',
-    staleTime: Infinity,
-    retry: false,
-  });
+  const suggestions = useNextSuggestions(account, settledAt, latest);
 
   const saveContact = async (address: string): Promise<void> => {
     // The full list, so the address book rejects what it already has.
@@ -159,7 +155,7 @@ export const AiTransactionDone = ({
           },
         }]
       : [];
-    const items = (suggestions.data ?? []).filter(item => !repeats(request, item));
+    const items = suggestions.filter(item => !repeats(request, item));
     const cards = items.length > 0
       // Kept in place while the chat goes on by itself; a click then does nothing.
       ? makeSuggestions({ items, needsGnot: false, emptyTokens: [], canChat: true, max: MAX_NEXT })

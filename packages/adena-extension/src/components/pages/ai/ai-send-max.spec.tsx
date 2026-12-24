@@ -17,7 +17,7 @@ vi.mock('@hooks/use-current-account', () => ({ useCurrentAccount: (): unknown =>
 vi.mock('@hooks/wallet/use-get-account-info', () => ({
   useIsInitializedAccount: (): boolean | null => mocks.initialized,
 }));
-vi.mock('@hooks/ai/use-ai-transaction-fee', () => ({ useAiTransactionFee: (): unknown => mocks.state }));
+vi.mock('@hooks/ai/use-ai-transaction-fee', () => ({ smallestSend: vi.fn(), useAiTransactionFee: (): unknown => mocks.state }));
 vi.mock('@hooks/wallet/use-vesting-locked', () => ({
   useVestingLocked: (): unknown => ({ lockedAmount: mocks.locked, isLoading: false }),
 }));

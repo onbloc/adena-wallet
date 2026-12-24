@@ -2,7 +2,7 @@ import { readAmountAnswer } from '@adena-wallet/ai-sdk';
 import { GAS_FEE_SAFETY_MARGIN } from '@common/constants/gas.constant';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { getTransferLimitAmount } from '@common/utils/transfer-limit';
-import { useAiTransactionFee } from '@hooks/ai/use-ai-transaction-fee';
+import { smallestSend, useAiTransactionFee } from '@hooks/ai/use-ai-transaction-fee';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useIsInitializedAccount } from '@hooks/wallet/use-get-account-info';
 import { useVestingLocked } from '@hooks/wallet/use-vesting-locked';
@@ -79,15 +79,7 @@ const MaxAmount = ({ chainId, owner, recipient, onResult }: SendMaxProps & {
   /** The amount in GNOT, null when nothing is left, or why it is not known. */
   onResult: (amount: string | null, error?: string) => void;
 }): null => {
-  // The smallest send, only to learn what a send to this address costs.
-  const { fee, balance, storageDeposit, error } = useAiTransactionFee({
-    chainId,
-    owner,
-    messages: [{
-      type: '/bank.MsgSend',
-      value: { from_address: owner, to_address: recipient, amount: `1${GNOT_TOKEN.denom}` },
-    }],
-  });
+  const { fee, balance, storageDeposit, error } = useAiTransactionFee(smallestSend(chainId, owner, recipient));
   const { lockedAmount, isLoading } = useVestingLocked(owner);
 
   useEffect(() => {
