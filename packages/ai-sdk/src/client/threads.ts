@@ -6,37 +6,52 @@ import { AiServiceError } from '../transport/errors';
 import { HttpRequest, HttpTransport, pathSegment } from '../transport/http';
 import { ChatMessage, readMessages } from './messages';
 
-/**
- * What came of a chat, which the host keeps on the thread for its other devices.
- * `viewed`: no transaction of it was sent. Times are Unix time in milliseconds.
- */
-export type ThreadResult
-  = | { state: 'viewed' }
-    | { state: 'submitted' | 'failed' | 'unknown'; at: number; proposalId: string }
+type SentOutcome
+  = | { state: 'submitted' | 'failed' | 'unknown'; at: number; proposalId: string }
     | { state: 'confirmed'; at: number; proposalId: string; action: 'send' | 'swap' }
     | { state: 'confirmed'; at: number; proposalId: string; action: 'call'; func: string };
 
-/** The key of the thread's metadata that holds it. */
+/**
+ * What came of one proposal, which the host keeps on the thread for its other
+ * devices. `unsent`: what was told as sent was not. Times are in milliseconds.
+ */
+export type TransactionOutcome = SentOutcome | { state: 'unsent'; at: number; proposalId: string };
+
+/** What came of a chat: its latest transaction, or `viewed` when none was sent. */
+export type ThreadResult = { state: 'viewed' } | SentOutcome;
+
+/** A thread without this is from a host that kept no outcomes on it. */
 export const THREAD_RESULT_KEY = 'wallet_result';
-// Its own key, so marking an approval can never replace a result written meanwhile.
+// A key for each outcome and for approvals: a write adds one and never replaces another.
 const THREAD_ACTED_KEY = 'wallet_acted';
+const OUTCOME_KEY = /^wallet_tx\.(submitted|failed|unknown|confirmed|unsent)\.(.+)$/;
 
 const FUNCTION_NAME = /^[A-Za-z_]\w{0,63}$/;
 // The last time a Date holds; a later one cannot be formatted.
 const MAX_TIME = 8.64e15;
 
-/** Null unless it is a result as the wallet writes it: the thread's metadata is not trusted. */
-const toThreadResult = (input: unknown): ThreadResult | null => {
-  const { state, at, proposalId, action, func } = asRecord(input) ?? {};
-  if (state === 'viewed') return { state };
-  if (!isPositiveInteger(at) || at > MAX_TIME) return null;
-  if (!isLabel(proposalId)) return null;
-  if (state === 'submitted' || state === 'failed' || state === 'unknown') return { state, at, proposalId };
-  if (state !== 'confirmed') return null;
+/** Null unless it is an outcome as the wallet writes it: the thread's metadata is not trusted. */
+const toOutcome = (key: string, input: unknown): TransactionOutcome | null => {
+  const [, state, proposalId] = OUTCOME_KEY.exec(key) ?? [];
+  const { at, action, func } = asRecord(input) ?? {};
+  if (!isLabel(proposalId) || !isPositiveInteger(at) || at > MAX_TIME) return null;
+  if (state !== 'confirmed') return { state: state as 'submitted' | 'failed' | 'unknown' | 'unsent', at, proposalId };
   if (action === 'send' || action === 'swap') return { state, at, proposalId, action };
   return action === 'call' && typeof func === 'string' && FUNCTION_NAME.test(func)
     ? { state, at, proposalId, action, func }
     : null;
+};
+
+/** The latest that stands: what reached the chain, else what was last told as sent. */
+const toThreadResult = (outcomes: readonly TransactionOutcome[]): ThreadResult => {
+  const unsentAt = new Map(outcomes.flatMap(({ state, proposalId, at }) =>
+    (state === 'unsent' ? [[proposalId, at] as const] : [])));
+  const isOnChain = ({ state }: TransactionOutcome): boolean => state === 'confirmed' || state === 'failed';
+  const onChain = new Set(outcomes.filter(isOnChain).map(({ proposalId }) => proposalId));
+  const standing = outcomes.filter((outcome): outcome is SentOutcome =>
+    outcome.state !== 'unsent' && (isOnChain(outcome)
+      || (!onChain.has(outcome.proposalId) && outcome.at > (unsentAt.get(outcome.proposalId) ?? 0))));
+  return standing.sort((a, b) => b.at - a.at)[0] ?? { state: 'viewed' };
 };
 
 export interface ChatThread {
@@ -48,6 +63,8 @@ export interface ChatThread {
   isRunning: boolean;
   /** Missing on a thread of an older host, which may have acted on it. */
   result?: ThreadResult;
+  /** What the result was read from. */
+  outcomes?: TransactionOutcome[];
   /** Something was approved in it that no result describes. */
   acted?: boolean;
 }
@@ -66,8 +83,13 @@ export interface ThreadsClient {
   get(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<ChatThread>;
   getMessages(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<ChatMessage[]>;
   rename(identity: WalletIdentity, threadId: string, title: string, signal?: AbortSignal): Promise<void>;
-  /** Keeps the title, and moves the thread to the top of the list. */
-  setResult(identity: WalletIdentity, threadId: string, result: ThreadResult, signal?: AbortSignal): Promise<void>;
+  /** Keeps what else is on the thread, and moves it to the top of the list. */
+  addOutcome(
+    identity: WalletIdentity,
+    threadId: string,
+    outcome: TransactionOutcome,
+    signal?: AbortSignal,
+  ): Promise<void>;
   /** Marks an approval in it, and moves the thread to the top of the list. */
   setActed(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<void>;
   delete(identity: WalletIdentity, threadId: string, signal?: AbortSignal): Promise<void>;
@@ -90,14 +112,16 @@ const toThread = (input: unknown): ChatThread => {
   }
   const metadata = asRecord(thread?.metadata);
   const title = metadata?.title;
-  const result = toThreadResult(metadata?.[THREAD_RESULT_KEY]);
+  const outcomes = asRecord(metadata?.[THREAD_RESULT_KEY])?.state === 'viewed'
+    ? Object.entries(metadata ?? {}).flatMap(([key, value]) => toOutcome(key, value) ?? [])
+    : null;
   return {
     id,
     title: typeof title === 'string' ? title : '',
     createdAt,
     updatedAt,
     isRunning: thread?.status === 'busy',
-    ...(result && { result }),
+    ...(outcomes && { result: toThreadResult(outcomes), outcomes }),
     ...(metadata?.[THREAD_ACTED_KEY] === true && { acted: true }),
   };
 };
@@ -146,10 +170,10 @@ export const createThreadsClient = (
       });
     },
 
-    setResult: async (identity, threadId, result, signal) => {
+    addOutcome: async (identity, threadId, { state, proposalId, ...value }, signal) => {
       await call(identity, threadPath(threadId), {
         method: 'PATCH',
-        body: { metadata: { [THREAD_RESULT_KEY]: result } },
+        body: { metadata: { [`wallet_tx.${state}.${proposalId}`]: value } },
         signal,
       });
     },

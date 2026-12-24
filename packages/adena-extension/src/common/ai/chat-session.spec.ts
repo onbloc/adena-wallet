@@ -41,7 +41,7 @@ const setup = () => {
       getMessages: vi.fn(async (): Promise<ChatMessage[]> => [user, answer]),
       rename: vi.fn(),
       get: vi.fn(),
-      setResult: vi.fn(),
+      addOutcome: vi.fn(),
       setActed: vi.fn(),
       delete: vi.fn(),
     },

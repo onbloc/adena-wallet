@@ -598,31 +598,59 @@ describe('AI service client over HTTP', () => {
     expect(calls[calls.length - 1].path).toBe('/threads/..%2F..%2Fme');
   });
 
-  it('keeps the result of a chat on its thread and reads only one it wrote', async () => {
-    const thread = (result: unknown): unknown => ({
-      thread_id: 'thread-1',
-      metadata: { title: 't', wallet_result: result },
-      created_at: '2026-12-22T09:00:00Z',
-      updated_at: '2026-12-22T09:30:00Z',
-    });
-    const sent = { state: 'confirmed', at: 5, proposalId: 'p1', action: 'call', func: 'Deposit' };
-    const refused = [
-      null, 'viewed', { state: 'lost', at: 5, proposalId: 'p1' }, { state: 'confirmed', at: 5, proposalId: 'p1' },
-      { ...sent, func: 'Deposit now' }, { ...sent, at: '5' }, { ...sent, at: 9e15 }, { ...sent, proposalId: '' },
-    ];
-    routes['GET /threads/thread-1'] = [sent, { ...sent, extra: 1 }, ...refused].map(result => json(thread(result)));
-    routes['PATCH /threads/thread-1'] = [json({}), json({})];
+  const threadWith = (metadata: object): ReturnType<typeof json> => json({
+    thread_id: 'thread-1',
+    metadata: { title: 't', ...metadata },
+    created_at: '2026-12-22T09:00:00Z',
+    updated_at: '2026-12-22T09:30:00Z',
+  });
+  const marked = { wallet_result: { state: 'viewed' } };
+  const sent = { state: 'confirmed', at: 5, proposalId: 'p1', action: 'call', func: 'Deposit' };
+  const confirmed = { 'wallet_tx.confirmed.p1': { at: 5, action: 'call', func: 'Deposit' } };
 
-    expect((await ai.threads.get(identity, 'thread-1')).result).toStrictEqual(sent);
-    expect((await ai.threads.get(identity, 'thread-1')).result).toStrictEqual(sent);
-    for (const result of refused) {
-      expect(await ai.threads.get(identity, 'thread-1'), JSON.stringify(result)).not.toHaveProperty('result');
-    }
+  it.each<[string, object, object]>([
+    ['nothing was sent', {}, { state: 'viewed' }],
+    ['it was confirmed', confirmed, sent],
+    [
+      'a later proposal waits for its result',
+      { ...confirmed, 'wallet_tx.submitted.p2': { at: 6 } },
+      { state: 'submitted', at: 6, proposalId: 'p2' },
+    ],
+    ['the later one was not sent', { ...confirmed, 'wallet_tx.submitted.p2': { at: 6 }, 'wallet_tx.unsent.p2': { at: 7 } }, sent],
+    ['another device confirmed what was not sent here', { ...confirmed, 'wallet_tx.unsent.p1': { at: 9 } }, sent],
+    ['a stale window told it as sent afterwards', { ...confirmed, 'wallet_tx.submitted.p1': { at: 8 } }, sent],
+    [
+      'it was sent again after not being sent',
+      { 'wallet_tx.unsent.p1': { at: 7 }, 'wallet_tx.submitted.p1': { at: 8 } },
+      { state: 'submitted', at: 8, proposalId: 'p1' },
+    ],
+    [
+      'what is there is not as the wallet writes it',
+      {
+        'wallet_tx.lost.p1': { at: 5 },
+        'wallet_tx.failed.': { at: 5 },
+        'wallet_tx.failed.p1': { at: '5' },
+        'wallet_tx.submitted.p2': { at: 9e15 },
+        'wallet_tx.confirmed.p3': { at: 5 },
+        'wallet_tx.confirmed.p4': { at: 5, action: 'call', func: 'Deposit now' },
+      },
+      { state: 'viewed' },
+    ],
+  ])('reads the result of a chat when %s', async (_name, metadata, result) => {
+    routes['GET /threads/thread-1'] = [threadWith({ ...marked, ...metadata })];
+    expect((await ai.threads.get(identity, 'thread-1')).result).toStrictEqual(result);
+  });
+
+  it('reads no result from a thread without the marker, and adds to one a key at a time', async () => {
+    routes['GET /threads/thread-1'] = [threadWith(confirmed)];
+    routes['PATCH /threads/thread-1'] = [json({}), json({})];
+    expect(await ai.threads.get(identity, 'thread-1')).not.toHaveProperty('result');
+
     await ai.threads.setActed(identity, 'thread-1');
     expect(calls[calls.length - 1].body).toStrictEqual({ metadata: { wallet_acted: true } });
-    await ai.threads.setResult(identity, 'thread-1', { state: 'viewed' });
+    await ai.threads.addOutcome(identity, 'thread-1', { state: 'unsent', at: 5, proposalId: 'p.1' });
     expect(calls[calls.length - 1]).toMatchObject({
-      method: 'PATCH', body: { metadata: { wallet_result: { state: 'viewed' } } },
+      method: 'PATCH', body: { metadata: { 'wallet_tx.unsent.p.1': { at: 5 } } },
     });
   });
 

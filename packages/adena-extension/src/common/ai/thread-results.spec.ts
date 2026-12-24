@@ -1,4 +1,4 @@
-import type { AdenaAi, ThreadResult, WalletIdentity } from '@adena-wallet/ai-sdk';
+import type { AdenaAi, TransactionOutcome, WalletIdentity } from '@adena-wallet/ai-sdk';
 
 import type { AiActivity, AiActivityState } from './ai-activity';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
@@ -23,26 +23,33 @@ const record = (proposalId: string, state: AiActivityState, updatedAt = Date.now
 
 describe('results kept on threads', () => {
   let areas: ReturnType<typeof installFakeChrome>;
-  let kept: ThreadResult | undefined;
+  let kept: TransactionOutcome[];
+  let marked: boolean;
   let written: Map<string, string>;
-  const get = vi.fn(async () => ({ result: kept }));
-  const setResult = vi.fn(async (_: WalletIdentity, __: string, result: ThreadResult) => {
-    kept = result;
+  const get = vi.fn(async () => (marked ? { result: { state: 'viewed' }, outcomes: [...kept] } : {}));
+  // The service keeps a key for each outcome and state, so another is never replaced.
+  const addOutcome = vi.fn(async (_: WalletIdentity, __: string, added: TransactionOutcome) => {
+    kept = [
+      ...kept.filter(({ state, proposalId }) => state !== added.state || proposalId !== added.proposalId),
+      added,
+    ];
   });
   const setActed = vi.fn(async () => undefined);
-  const ai = { threads: { get, setResult, setActed } } as unknown as AdenaAi;
+  const ai = { threads: { get, addOutcome, setActed } } as unknown as AdenaAi;
 
   const sync = (...records: AiActivity[]): Promise<void> => {
     areas.local.set('ADENA_AI_ACTIVITY', records);
     return syncThreadResults({ ai, identity }, written, new AbortController().signal);
   };
+  const states = (): string[] => kept.map(({ state, proposalId }) => `${state} ${proposalId}`);
 
   beforeEach(() => {
     areas = installFakeChrome();
-    kept = { state: 'viewed' };
+    kept = [];
+    marked = true;
     written = new Map();
     get.mockClear();
-    setResult.mockClear();
+    addOutcome.mockClear();
     setActed.mockClear();
   });
 
@@ -53,97 +60,77 @@ describe('results kept on threads', () => {
     await sync(record('p1', 'reviewing', at));
     expect(get).not.toHaveBeenCalled();
     await sync(record('p1', 'submitted', at));
-    expect(kept).toEqual({ state: 'submitted', at, proposalId: 'p1' });
     await sync(record('p1', 'confirmed', at + 1));
     await sync(record('p1', 'confirmed', at + 2, { reported: 'confirmed' }));
-    expect(kept).toEqual({ state: 'confirmed', at: at + 1, proposalId: 'p1', action: 'send' });
+    expect(kept).toEqual([
+      { state: 'submitted', at, proposalId: 'p1' },
+      { state: 'confirmed', at: at + 1, proposalId: 'p1', action: 'send' },
+    ]);
     expect(get).toHaveBeenCalledTimes(2);
   });
 
-  it('writes nothing on a thread without a result, and nothing for a declined proposal', async () => {
-    kept = undefined;
+  it('writes nothing on a thread without the marker, and nothing for a proposal only declined', async () => {
+    marked = false;
     await sync(record('p1', 'confirmed'));
-    kept = { state: 'viewed' };
+    marked = true;
     written.clear();
     await sync(record('p1', 'rejected'));
-    expect(setResult).not.toHaveBeenCalled();
+    expect(addOutcome).not.toHaveBeenCalled();
   });
 
-  it('takes back what was told as sent when it was not', async () => {
+  it('takes back what was told as sent when it was not, and tells a second send', async () => {
     const at = Date.now();
     await sync(record('p1', 'submitted', at));
     await sync(record('p1', 'rejected', at + 1));
-    expect(kept).toEqual({ state: 'viewed' });
+    await sync(record('p1', 'rejected', at + 1));
+    expect(states()).toEqual(['submitted p1', 'unsent p1']);
+    await sync(record('p1', 'submitted', at + 2));
+    expect(kept[kept.length - 1]).toEqual({ state: 'submitted', at: at + 2, proposalId: 'p1' });
   });
 
-  it('goes back to the earlier transaction when a later one was not sent', async () => {
+  it('adds every recent record of a chat, also one that settled before a later one', async () => {
     const at = Date.now();
-    const first = record('p1', 'confirmed', at);
-    await sync(first, record('p2', 'submitted', at + 5));
-    await sync(first, record('p2', 'rejected', at + 6));
-    expect(kept).toEqual({ state: 'confirmed', at, proposalId: 'p1', action: 'send' });
+    await sync(record('p1', 'confirmed', at), record('p2', 'submitted', at + 1));
+    expect(states().sort()).toEqual(['confirmed p1', 'submitted p2']);
   });
 
-  it('keeps an earlier result when a later transaction was not sent', async () => {
-    const earlier: ThreadResult = { state: 'confirmed', at: 1, proposalId: 'p0', action: 'send' };
-    kept = earlier;
+  it('only adds to what another device wrote between the read and the write', async () => {
     const at = Date.now();
     await sync(record('p1', 'submitted', at));
+    const elsewhere: TransactionOutcome = { state: 'confirmed', at: at + 5, proposalId: 'p1', action: 'send' };
+    get.mockImplementationOnce(async () => {
+      const read = { result: { state: 'viewed' }, outcomes: [...kept] };
+      kept.push(elsewhere);
+      return read;
+    });
     await sync(record('p1', 'rejected', at + 1));
-    expect(kept).toBe(earlier);
-    await sync(record('p2', 'confirmed', at + 2));
-    expect(kept).toMatchObject({ state: 'confirmed', proposalId: 'p2' });
-  });
-
-  it('leaves what another device wrote later, also about a proposal declined here', async () => {
-    const at = Date.now();
-    const elsewhere: ThreadResult = { state: 'confirmed', at: at + 10, proposalId: 'p1', action: 'send' };
-    kept = elsewhere;
-    await sync(record('p1', 'rejected', at));
-    await sync(record('p2', 'failed', at));
-    expect(kept).toBe(elsewhere);
+    expect(kept).toContain(elsewhere);
+    expect(states()).toEqual(['submitted p1', 'confirmed p1', 'unsent p1']);
   });
 
   it('writes a result found within a week, and does not touch chats whose records are older', async () => {
     await sync(record('p1', 'confirmed', Date.now() - 8 * 24 * HOUR));
     expect(get).not.toHaveBeenCalled();
     await sync(record('p1', 'confirmed', Date.now() - 6 * 24 * HOUR));
-    expect(kept).toMatchObject({ state: 'confirmed' });
+    expect(states()).toEqual(['confirmed p1']);
   });
 
   it('tries again after a failure', async () => {
     vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined);
-    setResult.mockRejectedValueOnce(new Error('offline'));
+    addOutcome.mockRejectedValueOnce(new Error('offline'));
     await sync(record('p1', 'confirmed'));
     await sync(record('p1', 'confirmed'));
-    expect(kept).toMatchObject({ state: 'confirmed' });
+    expect(states()).toEqual(['confirmed p1']);
   });
 
-  it.each<[string, ThreadResult | undefined, number]>([
-    ['a chat where nothing was done', { state: 'viewed' }, 1],
-    ['a chat with a result', { state: 'confirmed', at: 1, proposalId: 'p1', action: 'send' }, 1],
-    ['an older chat', undefined, 0],
-  ])('marks an approval without a record on %s, never over its result', async (_, result, marks) => {
-    kept = result;
+  it.each([
+    ['a chat of this wallet', true, 1],
+    ['an older chat', false, 0],
+  ])('marks an approval without a record on %s, adding only that', async (_, isMarked, marks) => {
+    marked = isMarked;
     await markThreadActed({ ai, identity }, 't1');
     expect(get).toHaveBeenCalledWith(identity, 't1');
     expect(setActed).toHaveBeenCalledTimes(marks);
-    expect(setResult).not.toHaveBeenCalled();
-  });
-
-  it('keeps a result written while an approval was being marked', async () => {
-    let release: () => void = () => undefined;
-    get.mockImplementationOnce(async () => {
-      const read = { result: kept };
-      await new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      return read;
-    });
-    const marking = markThreadActed({ ai, identity }, 't1');
-    await sync(record('p1', 'confirmed'));
-    release();
-    await marking;
-    expect(kept).toMatchObject({ state: 'confirmed' });
+    expect(addOutcome).not.toHaveBeenCalled();
   });
 });

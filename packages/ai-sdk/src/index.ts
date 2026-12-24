@@ -50,7 +50,13 @@ export { type ProgressStatus, type ProgressStep } from './client/progress';
 export { type ProposalRenewal } from './client/proposal-renewal';
 export { type ProposalReference, type ProposalResult, type RecordedResult } from './client/proposal-result';
 export { type PromptSuggestion } from './client/suggestions';
-export { type ChatThread, type RunLimits, type ThreadResult, type ThreadsClient } from './client/threads';
+export {
+  type ChatThread,
+  type RunLimits,
+  type ThreadResult,
+  type ThreadsClient,
+  type TransactionOutcome,
+} from './client/threads';
 export { identityKey, type WalletIdentity } from './identity';
 export { type DisplayToken } from './proposal/display-token';
 export {

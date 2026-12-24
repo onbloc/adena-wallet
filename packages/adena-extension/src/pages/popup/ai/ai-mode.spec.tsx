@@ -3010,13 +3010,9 @@ describe('AI mode', () => {
     });
 
     const now = new Date().toISOString();
-    const listed = (id: string, result?: object): object => ({
-      thread_id: id,
-      created_at: now,
-      updated_at: now,
-      status: 'idle',
-      metadata: { title: `Chat ${id}`, ...(result && { wallet_result: result }) },
-    });
+    const MARKED = { wallet_result: { state: 'viewed' } };
+    const listed = (id: string, metadata: object = {}): object =>
+      ({ thread_id: id, created_at: now, updated_at: now, status: 'idle', metadata: { title: `Chat ${id}`, ...metadata } });
     const sentRecord = {
       id: 't1',
       proposalId: PROPOSAL_ID,
@@ -3032,9 +3028,9 @@ describe('AI mode', () => {
     it('shows the line of the thread for a chat this device has no record of', async () => {
       enable();
       replies['POST /threads/search'] = json([
-        listed('t1', { state: 'viewed' }),
-        listed('t2', { state: 'viewed' }),
-        listed('t3', { state: 'confirmed', at: 1, proposalId: 'p', action: 'call', func: 'Deposit' }),
+        listed('t1', MARKED),
+        listed('t2', MARKED),
+        listed('t3', { ...MARKED, 'wallet_tx.confirmed.p': { at: 1, action: 'call', func: 'Deposit' } }),
         listed('t4'),
       ]);
       areas.local.set('ADENA_AI_ACTIVITY', [sentRecord]);
@@ -3049,11 +3045,8 @@ describe('AI mode', () => {
     it('says nothing of a chat where something without a record was approved', async () => {
       enable();
       replies['POST /threads/search'] = json([
-        {
-          ...listed('t2'),
-          metadata: { title: 'Chat t2', wallet_result: { state: 'viewed' }, wallet_acted: true },
-        },
-        listed('t3', { state: 'viewed' }),
+        listed('t2', { ...MARKED, wallet_acted: true }),
+        listed('t3', MARKED),
       ]);
       renderApp(RoutePath.AiHistory);
       const row = (id: string): HTMLElement | null => screen.getByText(`Chat ${id}`).closest('button');
@@ -3065,8 +3058,8 @@ describe('AI mode', () => {
       enable();
       const declinedAt = Date.now() - 60_000;
       replies['POST /threads/search'] = json([
-        listed('t1', { state: 'confirmed', at: declinedAt + 1, proposalId: PROPOSAL_ID, action: 'send' }),
-        listed('t2', { state: 'submitted', at: declinedAt - 1, proposalId: 'p2' }),
+        listed('t1', { ...MARKED, [`wallet_tx.confirmed.${PROPOSAL_ID}`]: { at: declinedAt + 1, action: 'send' } }),
+        listed('t2', { ...MARKED, 'wallet_tx.submitted.p2': { at: declinedAt - 1 } }),
       ]);
       const declined = { ...sentRecord, state: 'rejected', createdAt: declinedAt, updatedAt: declinedAt };
       areas.local.set('ADENA_AI_ACTIVITY', [declined, { ...declined, id: 't2', proposalId: 'p2', threadId: 't2' }]);
@@ -3079,7 +3072,7 @@ describe('AI mode', () => {
     it('writes what this device sent on the thread of the chat', async () => {
       enable();
       let written: unknown;
-      replies['GET /threads/t1'] = json(listed('t1', { state: 'viewed' }));
+      replies['GET /threads/t1'] = json(listed('t1', MARKED));
       replies['PATCH /threads/t1'] = (init) => {
         written = JSON.parse(String(init.body));
         return json({})(init);
@@ -3087,9 +3080,7 @@ describe('AI mode', () => {
       areas.local.set('ADENA_AI_ACTIVITY', [sentRecord]);
       renderApp(RoutePath.AiHistory);
       await waitFor(() => expect(written).toEqual({
-        metadata: {
-          wallet_result: { state: 'confirmed', at: sentRecord.updatedAt, proposalId: PROPOSAL_ID, action: 'send' },
-        },
+        metadata: { [`wallet_tx.confirmed.${PROPOSAL_ID}`]: { at: sentRecord.updatedAt, action: 'send' } },
       }));
     });
   });
