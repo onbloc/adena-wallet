@@ -42,8 +42,8 @@ importers:
         specifier: 4.0.0
         version: 4.0.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       '@ledgerhq/hw-transport':
-        specifier: 6.35.5
-        version: 6.35.5
+        specifier: 6.37.1
+        version: 6.37.1
       '@ledgerhq/react-native-hw-transport-ble':
         specifier: 6.41.0
         version: 6.41.0(react-native@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(@react-native-community/cli@20.2.0(supports-color@8.1.1)(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -1668,6 +1668,9 @@ packages:
   '@ledgerhq/devices@8.19.0':
     resolution: {integrity: sha512-tj5vHCXUXNd+4yePFd0+rwi39TaLDgBKxH0g5v+S0oDWk0UmaPolOVmQpy4Gt+DFTIG6Kx9AKEBaKYsreaVQKQ==}
 
+  '@ledgerhq/devices@8.19.1':
+    resolution: {integrity: sha512-GFkYlErTND7GKp+R07NB/oZoHxNX+Ug3Yfa+Fs3LEazgEETFcUbvhb4WrinvS0tV9totU+46fs2mkYt6bJ7Lxw==}
+
   '@ledgerhq/errors@6.37.0':
     resolution: {integrity: sha512-T5yiKI5UX7ugeocdTF3TUsCIN2BH41Bio4ZeN410YFjFOf3es08n/5JyMzzKwzRgP0blG3HfBf7s7vJKqCSAeg==}
     deprecated: This package is no longer maintained and will not receive updates. Published versions remain available.
@@ -1680,6 +1683,9 @@ packages:
 
   '@ledgerhq/hw-transport@6.37.0':
     resolution: {integrity: sha512-J5es/iRPEl24dT4XU9w2EQu5Z0fwkoQbLY2a0T7Pm3wq9aLiYkD02ALj1R+yqMUZgI8LQb+77GvPj557n0i0NQ==}
+
+  '@ledgerhq/hw-transport@6.37.1':
+    resolution: {integrity: sha512-f54NqeYLhRxcaGXmxu0uRpdZ5tcRywuVl85AU5v2Z0fhllio4n0K1zID4AMk68PSiYBKd1o9zEDuj8XzWFYpxg==}
 
   '@ledgerhq/logs@6.20.0':
     resolution: {integrity: sha512-Pp+s24tGEGR3ANA+qQM50vlAUH/SmAaxkpCw0pmYYUa/fcGggko+7c1+RvgpjA6PhB3XPKTmu9vQdVrROJXjuw==}
@@ -7637,6 +7643,10 @@ snapshots:
     dependencies:
       semver: 7.8.5
 
+  '@ledgerhq/devices@8.19.1':
+    dependencies:
+      semver: 7.8.6
+
   '@ledgerhq/errors@6.37.0': {}
 
   '@ledgerhq/hw-transport-mocker@6.36.0':
@@ -7656,6 +7666,12 @@ snapshots:
   '@ledgerhq/hw-transport@6.37.0':
     dependencies:
       '@ledgerhq/devices': 8.19.0
+      '@ledgerhq/logs': 6.20.0
+      events: 3.3.0
+
+  '@ledgerhq/hw-transport@6.37.1':
+    dependencies:
+      '@ledgerhq/devices': 8.19.1
       '@ledgerhq/logs': 6.20.0
       events: 3.3.0
 
