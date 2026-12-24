@@ -595,12 +595,13 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
   if (swap) {
     const { pays, min } = swap;
     const minimum = formatTokenAmount(min.raw, min.token, tokens);
-    const minimumPath = pathOf(min.token.path, minimum.known);
-    const estimated = estimatedOutput && formatTokenAmount(
-      estimatedOutput.amount,
-      { path: estimatedOutput.token, decimals: estimatedOutput.decimals },
-      tokens,
-    );
+    // An estimate of another asset would read as the signed minimum's, so it is left out.
+    const estimated = estimatedOutput?.token === min.token.path && estimatedOutput.decimals === min.token.decimals
+      ? formatTokenAmount(estimatedOutput.amount, min.token, tokens)
+      : null;
+    // Then the minimum is told apart by its path, before review too.
+    const otherAsset = Boolean(estimatedOutput) && !estimated && min.token.path !== GNOT_TOKEN.denom;
+    const minimumPath = otherAsset ? min.token.path : pathOf(min.token.path, minimum.known);
     // Coins already listed as paid are not listed twice.
     const sendsPay = pays.length === 1 && pays[0].token.path === GNOT_TOKEN.denom
       && call.send === `${pays[0].raw}${GNOT_TOKEN.denom}`;
@@ -626,16 +627,13 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
           if (isAddressText(raw) && raw !== owner) return <AiLongRow key={index} name={label} value={raw} />;
           return full ? <Argument key={index} name={label} value={raw} row={AiValueRow} /> : null;
         })}
-        {estimatedOutput && estimated
+        {estimated
           ? (
               <AiValueRow
                 name='You receive'
                 prefix='est.'
                 value={estimated.text}
-                sub={[
-                  `min ${minimum.text}`,
-                  ...new Set([pathOf(estimatedOutput.token, estimated.known), minimumPath]),
-                ].filter(Boolean).join(' · ')}
+                sub={[`min ${minimum.text}`, minimumPath].filter(Boolean).join(' · ')}
               />
             )
           : <AiValueRow name='You receive' value={`at least ${minimum.text}`} sub={minimumPath} />}

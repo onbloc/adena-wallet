@@ -57,6 +57,8 @@ const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
 interface SendOptions {
   typed?: boolean;
   fromCard?: boolean;
+  /** What goes back to the input when it is refused, if not the message itself. */
+  draft?: string;
 }
 
 /** A message whose response was lost, with the ids the chat had before it. */
@@ -240,10 +242,10 @@ export class ChatSession {
    * Saved names are looked up only in what the user typed. A card keeps its own answer,
    * so one that is refused is not offered in the input.
    */
-  public send = (text: string, { typed = false, fromCard = false }: SendOptions = {}): boolean => {
+  public send = (text: string, { typed = false, fromCard = false, draft }: SendOptions = {}): boolean => {
     const trimmed = text.trim();
     if (this.disposed || !trimmed || this.snapshot.status !== 'idle') return false;
-    this.sendMessage(trimmed, typed, fromCard).catch(() => undefined);
+    this.sendMessage(trimmed, typed, fromCard, draft?.trim()).catch(() => undefined);
     return true;
   };
 
@@ -360,7 +362,12 @@ export class ChatSession {
     await this.storing;
   };
 
-  private sendMessage = async (request: string, typed: boolean, fromCard: boolean): Promise<void> => {
+  private sendMessage = async (
+    request: string,
+    typed: boolean,
+    fromCard: boolean,
+    draft = request,
+  ): Promise<void> => {
     const { ai, identity, locale, timezone } = this.options;
     // An unchecked message is left to the service, whose messages hold it if it arrived.
     const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
@@ -414,7 +421,8 @@ export class ChatSession {
       // A confirmed run has the message: offering the text again would send it twice.
       if (!this.runId) {
         this.enriched = null;
-        this.update({ messages: previous, unsentText: fromCard && !deleted ? null : request });
+        // A new chat has no form to answer, so it gets the whole message.
+        this.update({ messages: previous, unsentText: deleted ? request : fromCard ? null : draft });
       }
       if (deleted) this.forget(threadId);
       this.fail(error);

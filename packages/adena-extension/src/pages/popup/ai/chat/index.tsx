@@ -134,7 +134,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     const turns = toChatTurns(messages);
     const answer = status === 'idle' ? amountAnswer(turns[turns.length - 1] ?? [], message) : null;
     // An answer to the form goes as the form would send it.
-    const sent = answer ? session.send(answer) : session.send(message, { typed: true });
+    const sent = answer ? session.send(answer, { draft: message }) : session.send(message, { typed: true });
     if (sent) {
       recalledRef.current = null;
       setText('');

@@ -839,6 +839,19 @@ describe('AI mode', () => {
         await waitFor(() => expect(sent).toEqual([expected.trim()]));
       });
 
+      it('gives a refused amount back as it was typed, still answering the form', async () => {
+        const sent = await openForm([amount], `Send GNOT to ${OTHER}`);
+        const accept = replies['POST /threads/t1/runs/stream'];
+        replies['POST /threads/t1/runs/stream'] = json({}, 422);
+        const composer = screen.getByPlaceholderText('Ask a follow-up');
+        fireEvent.change(composer, { target: { value: '1.234' } });
+        fireEvent.keyDown(composer, { key: 'Enter' });
+        await waitFor(() => expect(composer).toHaveValue('1.234'));
+        replies['POST /threads/t1/runs/stream'] = accept;
+        fireEvent.keyDown(composer, { key: 'Enter' });
+        await waitFor(() => expect(sent).toEqual([`Send GNOT to ${OTHER}\n\nAmount: 1.2340 GNOT`]));
+      });
+
       it('never sends a seed phrase', async () => {
         const seed = `${'abandon '.repeat(11)}about`;
         const text = { type: 'text', label: 'Recovery phrase', unit: null, options: [] };

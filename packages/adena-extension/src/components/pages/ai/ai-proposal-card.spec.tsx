@@ -221,4 +221,20 @@ describe('the open proposal card', () => {
     review();
     expect(screen.getByText(GNS)).toBeInTheDocument();
   });
+
+  it.each([
+    ['another token', { token: 'gno.land/r/other/gns.GNS', decimals: 6 }],
+    ['other decimals', { token: GNS, decimals: 8 }],
+  ])('leaves out an estimate with %s than the signed minimum', (_, asset) => {
+    render(card({
+      request: requestOf(swap(['100000000', '47000000'])),
+      recipients: [],
+      display: { ...display, estimatedOutput: { ...asset, amount: '48250000' } },
+      tokens: gnotAndGns,
+    }));
+    expect(screen.getByText('at least 47 GNS')).toBeInTheDocument();
+    expect(screen.queryByText('est.')).toBeNull();
+    // The path says which of the two assets the minimum is in.
+    expect(screen.getAllByText(GNS).length).toBeGreaterThan(0);
+  });
 });
