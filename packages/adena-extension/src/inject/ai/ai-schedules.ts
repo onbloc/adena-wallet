@@ -42,7 +42,8 @@ export interface ScheduleChain {
     secret: ScheduleSecret,
     options: { sequence: number; now: number; isUnlocked: () => Promise<boolean> },
   ): Promise<{ hash: string; tx: string }>;
-  broadcast(schedule: AiSchedule, tx: string): Promise<void>;
+  /** Asks `isTimely` before every request, as a node that does not answer leads to another one. */
+  broadcast(schedule: AiSchedule, tx: string, isTimely: () => boolean): Promise<void>;
   lookup(schedule: AiSchedule, hash: string): Promise<'confirmed' | 'failed' | 'not_found'>;
 }
 
@@ -307,7 +308,8 @@ export class AiSchedules {
           && this.isTimely(current, pending.signedAt);
         return { pending: { ...pending, attempts: pending.attempts + 1 } };
       });
-      if (again && this.isTimely(schedule, pending.signedAt)) await chain.broadcast(schedule, pending.tx).catch(() => undefined);
+      const isTimely = (): boolean => this.isTimely(schedule, pending.signedAt);
+      if (again && isTimely()) await chain.broadcast(schedule, pending.tx, isTimely).catch(() => undefined);
       return;
     }
     await this.act(schedule);
@@ -404,7 +406,7 @@ export class AiSchedules {
         current.pending?.hash === signed.hash ? { nextSlot: schedule.nextSlot, pending } : null);
       return;
     }
-    await chain.broadcast(schedule, signed.tx).catch(console.warn);
+    await chain.broadcast(schedule, signed.tx, () => this.isTimely(schedule, began)).catch(console.warn);
   };
 
   /** Leaves this interval without a run. Without a price it looks again before the next one. */

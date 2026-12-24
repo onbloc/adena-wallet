@@ -1,7 +1,6 @@
 import type { AiSchedule } from '@common/ai/ai-schedule';
 import { buildRun, checkTrigger, ScheduleRunError } from '@common/ai/schedule-run';
 import { GnoProvider, SimulationRefusedError } from '@common/provider/gno/gno-provider';
-import { TransactionEndpoint } from '@gnolang/tm2-js-client';
 import { TransactionService } from '@services/transaction';
 import type { WalletService } from '@services/wallet';
 import { fromHex, publicKeyToAddress, SessionAccount, SessionKeyring, toHex } from 'adena-module';
@@ -85,8 +84,8 @@ export const createScheduleChain = (walletService: WalletService): ScheduleChain
     }
   },
 
-  broadcast: async (schedule, tx) => {
-    await withTimeout(providerOf(schedule).sendTransaction(tx, TransactionEndpoint.BROADCAST_TX_SYNC));
+  broadcast: async (schedule, tx, isTimely) => {
+    await withTimeout(providerOf(schedule).sendTransactionSync(tx, isTimely));
   },
 
   lookup: async ({ rpcUrl, fallbackRpcUrl }, hash) => {

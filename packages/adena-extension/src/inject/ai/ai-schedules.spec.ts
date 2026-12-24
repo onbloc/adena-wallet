@@ -345,6 +345,33 @@ describe('AiSchedules', () => {
     expect(await read()).toMatchObject({ state: 'done', completed: 1, lastHash: 'h1' });
   });
 
+  it('lets neither a send nor its retry go on to another node after the window, and still finds the run', async () => {
+    const schedules = worker();
+    await start(schedules, { ...watch, intervalSeconds: 60, checks: 3 });
+    check = { met: false };
+    await schedules.tick();
+    check = { met: true };
+    const answers: boolean[] = [];
+    chain.broadcast.mockReset().mockImplementation(async (_: AiSchedule, __: string, isTimely: () => boolean) => {
+      const sentAt = now;
+      answers.push(isTimely());
+      now = START + 180_000;
+      answers.push(isTimely());
+      now = sentAt;
+      throw new Error('Network Error');
+    });
+    now = START + 170_000;
+    await schedules.tick();
+    now = START + 175_000;
+    await schedules.tick();
+    expect(answers).toEqual([true, false, true, false]);
+    now = START + 181_000;
+    land('h1');
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'done', completed: 1, lastHash: 'h1' });
+    expect(chain.broadcast).toHaveBeenCalledTimes(2);
+  });
+
   it('makes a run anew when the computer slept while it was stored', async () => {
     const schedules = worker();
     await start(schedules, { ...watch, intervalSeconds: 300, checks: 3 });
