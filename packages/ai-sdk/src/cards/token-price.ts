@@ -1,5 +1,4 @@
-import { asRecord, isLabel, isPositiveInteger, parseZonedDate } from '../guards';
-import { isLine } from './input-request';
+import { asRecord, isLabel, isLine, isPositiveInteger, parseZonedDate } from '../guards';
 import { CardParser } from './parser';
 
 export interface TokenPriceHistory {

@@ -667,6 +667,12 @@ describe('AI service client over HTTP', () => {
       });
     });
 
+    it('keeps the names of the calls, which are only shown', async () => {
+      const calls = [null, { app: 'GnoSwap', args: [{ name: 'by', role: null, token: null }] }];
+      const renewed = await renew({ status: 'renewed', proposal: { ...artifact, expires_at: expiresAt, calls } });
+      expect(renewed).toMatchObject({ status: 'renewed', display: { calls } });
+    });
+
     it('recovers a renewal whose first answer was lost', async () => {
       const proposal = { ...artifact, expires_at: expiresAt };
       routes[PATH] = [json({}, 503), json({ status: 'not_expired', proposal })];

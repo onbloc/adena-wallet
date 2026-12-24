@@ -18,6 +18,28 @@ export const formatCoins = (coins: string): string =>
     })
     .join(', ');
 
+export interface KnownToken {
+  symbol: string;
+  decimals: number;
+}
+
+export type TokenLookup = (path: string) => KnownToken | null;
+
+/**
+ * An amount in base units of a token the service describes. It is scaled only when
+ * the wallet's own decimals agree, and the symbol is the wallet's own.
+ */
+export const formatTokenAmount = (
+  raw: string,
+  { path, decimals }: { path: string; decimals: number },
+  lookup: TokenLookup,
+): { text: string; known: boolean } => {
+  const token = lookup(path);
+  return token && token.decimals === decimals
+    ? { text: `${BigNumber(raw).shiftedBy(-decimals).toFormat()} ${token.symbol}`, known: true }
+    : { text: `${BigNumber(raw).toFormat()} base units`, known: false };
+};
+
 export const shortenAddress = (address: string): string => `${address.slice(0, 4)}...${address.slice(-4)}`;
 
 /** The amount and the address when a proposal is a single send. */

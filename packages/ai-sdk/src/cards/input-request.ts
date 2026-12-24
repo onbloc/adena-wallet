@@ -1,4 +1,4 @@
-import { asRecord, isLabel } from '../guards';
+import { asRecord, isLabel, isLine } from '../guards';
 import { CardParser } from './parser';
 
 export interface InputOption {
@@ -40,10 +40,6 @@ const VISIBLE_JOINERS = /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f
 
 export const isText = (value: unknown, maxLength: number): value is string =>
   isLabel(value, maxLength) && !HIDDEN.test(value.replace(VISIBLE_JOINERS, ''));
-
-/** Visible text on a single line. */
-export const isLine = (value: unknown, maxLength = 200): value is string =>
-  isText(value, maxLength) && !/[\n\r\t]/.test(value);
 
 const parseOption = (input: unknown): InputOption | null => {
   const { label, value, description } = asRecord(input) ?? {};

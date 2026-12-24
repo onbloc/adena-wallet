@@ -1,6 +1,5 @@
-import { asRecord, isLabel } from '../guards';
+import { asRecord, isLabel, isLine } from '../guards';
 import { httpsUrl } from './exchanges';
-import { isLine } from './input-request';
 import { CardParser } from './parser';
 
 /** `verified`: in the service's catalog. `look_alike`: not in it, though the name resembles one. Null: only exists. */

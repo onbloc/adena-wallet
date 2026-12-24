@@ -1,7 +1,8 @@
 import { RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 const TOP_GAP = 12;
-const END_TOLERANCE = 24;
+// Padding and one note line: not worth a button that would cover the controls above them.
+const END_TOLERANCE = 40;
 
 /**
  * Moves the last question to the top when it is asked and then leaves the scroll
@@ -33,6 +34,15 @@ export const usePinnedTurn = (turnCount: number): {
 
   // Every render can have added a part of the answer.
   useEffect(onScroll);
+
+  // A card can also grow on its own, as when its review opens.
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(onScroll);
+    Array.from(body.children).forEach(turn => observer.observe(turn));
+    return () => observer.disconnect();
+  }, [turnCount, onScroll]);
 
   return {
     bodyRef,

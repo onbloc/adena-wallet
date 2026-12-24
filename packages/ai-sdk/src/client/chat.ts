@@ -7,7 +7,7 @@ import { AiServiceError } from '../transport/errors';
 import { HttpTransport, pathSegment } from '../transport/http';
 import { parseSse, SseEvent } from '../transport/sse';
 import { ChatMessage, MessageAccumulator } from './messages';
-import { ProgressStep, ProgressTracker } from './progress';
+import { Progress, ProgressTracker } from './progress';
 
 export type RunEndStatus = 'success' | 'error' | 'interrupted';
 
@@ -18,7 +18,7 @@ export type ChatEvent
     /** The whole visible conversation so far, not a delta. */
     | { type: 'messages'; messages: ChatMessage[] }
     /** Replaces every step shown before. Empty once they are over, however far they came. */
-    | { type: 'progress'; steps: ProgressStep[] }
+    | ({ type: 'progress' } & Progress)
     | { type: 'reconnecting'; attempt: number }
     /** With `needsReload`, part of the answer did not arrive: load the thread's messages. */
     | { type: 'end'; status: RunEndStatus; needsReload: boolean };
@@ -229,8 +229,8 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
           body = await session.withToken(token => http.stream(path, { token, headers, signal }), signal);
           connected = true;
           // The stream goes on after the last event, so the steps are not sent again.
-          const steps = progress.resume();
-          if (steps) yield { type: 'progress', steps };
+          const state = progress.resume();
+          if (state) yield { type: 'progress', ...state };
         }
         if (!body) throw new AiServiceError('network', 'The run has no stream');
         for await (const event of parseSse(body)) {
@@ -270,8 +270,8 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
             }
           }
           else if (event.event === 'custom') {
-            const steps = progress.apply(data, accumulator.snapshot());
-            if (steps) yield { type: 'progress', steps };
+            const state = progress.apply(data, accumulator.snapshot());
+            if (state) yield { type: 'progress', ...state };
           }
           else if (event.event === 'error') {
             if (progress.end()) yield { type: 'progress', steps: [] };

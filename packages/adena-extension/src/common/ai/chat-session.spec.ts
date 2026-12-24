@@ -659,6 +659,21 @@ describe('ChatSession', () => {
     expect(session.getSnapshot()).toMatchObject({ unfinished: [], incomplete: true });
   });
 
+  it('spaces out a changing restated request with the steps, and shows the last one', async () => {
+    const { ai, session } = setup();
+    const progress = (understood: string): ChatEvent =>
+      ({ type: 'progress', steps: [{ id: 'a', title: 'A', status: 'active' }], understood });
+    ai.chat.send.mockImplementation(events(
+      thread, run, progress('send'), progress('send 1'), progress('send 1 GNOT'), new Promise(() => undefined),
+    ));
+    const seen: (string | null)[] = [];
+    session.subscribe(() => seen.push(session.getSnapshot().understood));
+    session.send('hi');
+
+    await vi.waitFor(() => expect(seen.slice(-1)).toEqual(['send 1 GNOT']));
+    expect(seen).not.toContain('send 1');
+  });
+
   it('replaces the steps of a run and drops them however it ends', async () => {
     const { ai, session, settled } = setup();
     const seen: unknown[] = [];
@@ -708,6 +723,18 @@ describe('ChatSession', () => {
     await settled();
     expect(session.getSnapshot()).toMatchObject({ messages: [user, answer], unsentText: 'more', error: { kind: 'not_found' } });
     await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
+  });
+
+  it.each<[string, 'unavailable' | 'not_found', string]>([
+    ['refused', 'unavailable', '5'],
+    ['of a deleted chat', 'not_found', 'Send GNOT\n\nAmount: 5'],
+  ])('offers back for an answer %s what fits where it goes', async (_name, kind, unsentText) => {
+    const { ai, session, settled } = setup();
+    await session.open('t1');
+    ai.chat.send.mockImplementation(events(new AiServiceError(kind, 'no')));
+    session.send('Send GNOT\n\nAmount: 5', { offerBack: '5' });
+    await settled();
+    expect(session.getSnapshot().unsentText).toBe(unsentText);
   });
 
   it('keeps a chat that was left while a refused message was looked into', async () => {

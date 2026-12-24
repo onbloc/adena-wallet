@@ -19,6 +19,8 @@ export interface ChatSnapshot {
   status: ChatStatus;
   /** The steps of the running answer; empty unless the service sends them. */
   progress: ProgressStep[];
+  /** The request as the service restated it, while its steps are shown. */
+  understood: string | null;
   /** The run can be stopped once the service has confirmed it. */
   canStop: boolean;
   error: unknown;
@@ -37,6 +39,7 @@ export const EMPTY_CHAT: ChatSnapshot = {
   messages: [],
   status: 'idle',
   progress: [],
+  understood: null,
   canStop: false,
   error: null,
   incomplete: false,
@@ -92,12 +95,12 @@ const withEarlier = (messages: ChatMessage[], before: readonly ChatMessage[]): C
 const isSameButText = (before: ChatMessage, after: ChatMessage): boolean =>
   before === after || (before.kind === 'assistant' && after.kind === 'assistant' && before.id === after.id);
 
-/** Only the steps or the text of the running answer changed, which the screen can show a little later. */
+/** Only the progress or the text of the running answer changed, which the screen can show a little later. */
 const isStreamUpdate = (previous: ChatSnapshot, next: ChatSnapshot): boolean => {
   if (previous.status !== 'answering') return false;
   const keys = Object.keys(next) as (keyof ChatSnapshot)[];
   // `unfinished` changes only when a message joins, which is checked below.
-  const streamed: (keyof ChatSnapshot)[] = ['messages', 'progress', 'unfinished'];
+  const streamed: (keyof ChatSnapshot)[] = ['messages', 'progress', 'understood', 'unfinished'];
   if (keys.some(key => !streamed.includes(key) && previous[key] !== next[key])) return false;
   return previous.messages.length === next.messages.length
     && next.messages.every((message, index) => isSameButText(previous.messages[index], message));
@@ -400,6 +403,7 @@ export class ChatSession {
       messages: withText(request),
       status: 'answering',
       progress: [],
+      understood: null,
       canStop: false,
       error: null,
       incomplete: false,
@@ -439,7 +443,8 @@ export class ChatSession {
       // A confirmed run has the message: offering the text again would send it twice.
       if (!this.runId) {
         this.enriched = null;
-        this.update({ messages: previous, unsentText: fromCard && !deleted ? null : offerBack });
+        // A new chat has no card to answer, so it gets the whole message.
+        this.update({ messages: previous, unsentText: deleted ? request : fromCard ? null : offerBack });
       }
       if (deleted) this.forget(threadId);
       this.fail(error);
@@ -457,6 +462,7 @@ export class ChatSession {
       ...this.snapshot,
       status: 'answering',
       progress: [],
+      understood: null,
       canStop: false,
       error: null,
       incomplete: false,
@@ -606,8 +612,8 @@ export class ChatSession {
         }
         case 'progress':
           this.update(event.steps.length > 0
-            ? { progress: event.steps, status: 'answering' }
-            : { progress: [] });
+            ? { progress: event.steps, understood: event.understood ?? null, status: 'answering' }
+            : { progress: [], understood: null });
           break;
         case 'reconnecting':
           this.update({ status: 'reconnecting' });
@@ -697,7 +703,7 @@ export class ChatSession {
     if (patch.messages) this.noteAccepted(patch.messages);
     // However a run ends, its steps go with it.
     if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
-      this.snapshot = { ...this.snapshot, progress: [] };
+      this.snapshot = { ...this.snapshot, progress: [], understood: null };
     }
     // An answer that ended, however it did, is shown as it is.
     if (this.snapshot.status !== 'answering' && this.snapshot.status !== 'reconnecting') {

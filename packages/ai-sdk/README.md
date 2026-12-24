@@ -53,7 +53,8 @@ is gone, it fails with `unavailable`.
 `progress` events carry every step of a run and replace the ones before. Steps can go back,
 and `skipped` means that nothing was verified. An empty list ends them, so never show an
 `active` step as done. While the connection is lost the list is empty, and it comes back after
-a reconnect.
+a reconnect. A step can carry a `detail` and the event an `understood` restatement of the
+request. Both are only shown.
 
 `signOut(identity)` deletes that account's token. `signOut()` stops every login in flight
 but leaves the token store to the host. Both only reach work of the same `AdenaAi`
@@ -87,7 +88,9 @@ fields to the artifact or its `storage_deposit`: they are dropped. Messages stay
 new message field or type is refused.
 
 `proposal.display` holds what is only shown: `verification`, when the service simulated exactly
-these messages, and `estimatedOutput`. Neither is part of the request. A missing
+these messages, `estimatedOutput`, and `calls` with the argument names of the realm calls. None
+is part of the request. Format an amount from the signed argument, and scale it only when the
+wallet's own decimals for the token match. A missing
 `verification` is normal, for example before an account's first transaction, and must not stop
 a signature. The service does not check that the balance covers the network fee; the wallet does.
 

@@ -113,5 +113,20 @@
       "shares": "100",
       "slippage_bps": 50
     }
+  },
+  "balance_shortfall": {
+    "kind": "balance_shortfall",
+    "chain_id": "gnoland-1",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "recipient": null,
+    "asset": {
+      "path": "ugnot",
+      "symbol": "GNOT",
+      "decimals": 6
+    },
+    "required": "500000000",
+    "available": "304000000",
+    "shortfall": "196000000",
+    "reason": "amount"
   }
 }

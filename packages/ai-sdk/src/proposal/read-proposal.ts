@@ -1,11 +1,27 @@
 import { readArtifact } from '../artifact';
-import { asRecord, isPositiveInteger, isUnsignedAmount, JsonRecord, parseZonedDate } from '../guards';
+import { asRecord, isLine, isPositiveInteger, isUnsignedAmount, JsonRecord, parseZonedDate } from '../guards';
+import { DisplayToken, isSymbol, isTokenDecimals, readDisplayToken, TOKEN_PATH } from './display-token';
 import {
   InvalidRequestError,
   InvalidRequestReason,
   parseTransactionRequest,
+  TransactionMessage,
   TransactionRequest,
 } from './transaction';
+
+/** The declared name of one argument of a realm call, in its position. */
+export interface CallArgument {
+  name: string;
+  role: 'pay' | 'receive_min' | null;
+  /** Set for an amount in base units of a token. */
+  token: DisplayToken | null;
+}
+
+export interface CallDisplay {
+  /** Only for a realm the service has registered. */
+  app: string | null;
+  args: CallArgument[];
+}
 
 /** What the service adds for display. It is not part of the request that is signed. */
 export interface ProposalDisplay {
@@ -15,7 +31,9 @@ export interface ProposalDisplay {
    */
   verification?: { checkedAt: number; blockHeight: number; gasUsed: number };
   /** An estimate in base units; the guaranteed minimum is in the messages. */
-  estimatedOutput?: { token: string; amount: string; decimals: number };
+  estimatedOutput?: { token: string; amount: string; decimals: number; symbol?: string };
+  /** One entry per message; null for a send or when the names are not verified. */
+  calls?: (CallDisplay | null)[];
 }
 
 export type ProposalReading
@@ -25,10 +43,7 @@ export type ProposalReading
 
 const PROPOSAL_ARTIFACT = 'unsigned_transaction';
 const SCHEMA_VERSION = 1;
-const TOKEN = /^[A-Za-z0-9_./-]{1,200}$/;
-const MAX_DECIMALS = 30;
-const NATIVE_DENOM = 'ugnot';
-const NATIVE_DECIMALS = 6;
+const MAX_NAME = 64;
 
 /**
  * Picks the known fields for `parseTransactionRequest`, which checks their
@@ -64,19 +79,44 @@ const readVerification = (input: unknown): ProposalDisplay['verification'] => {
 };
 
 const readEstimatedOutput = (input: unknown): ProposalDisplay['estimatedOutput'] => {
-  const { token, amount, decimals } = asRecord(input) ?? {};
-  return typeof token === 'string' && TOKEN.test(token) && isUnsignedAmount(amount)
-    && typeof decimals === 'number' && Number.isInteger(decimals) && decimals >= 0 && decimals <= MAX_DECIMALS
-    && (token !== NATIVE_DENOM || decimals === NATIVE_DECIMALS)
-    ? { token, amount, decimals }
+  const { token, amount, decimals, symbol } = asRecord(input) ?? {};
+  return typeof token === 'string' && TOKEN_PATH.test(token) && isUnsignedAmount(amount) && isTokenDecimals(token, decimals)
+    ? { token, amount, decimals, ...(isSymbol(symbol) ? { symbol } : {}) }
     : undefined;
 };
 
+const readArgument = (input: unknown): CallArgument | null => {
+  const { name, role, token } = asRecord(input) ?? {};
+  return isLine(name, MAX_NAME)
+    ? { name, role: role === 'pay' || role === 'receive_min' ? role : null, token: readDisplayToken(token) }
+    : null;
+};
+
+/** Names only fit a call with exactly as many arguments as it signs. */
+const readCall = (input: unknown, message: TransactionMessage): CallDisplay | null => {
+  const call = asRecord(input);
+  if (message.type !== '/vm.m_call' || !call || !Array.isArray(call.args)) return null;
+  if (call.args.length !== (message.value.args?.length ?? 0)) return null;
+  const args = call.args.map(readArgument).filter((arg): arg is CallArgument => arg !== null);
+  return args.length === call.args.length ? { app: isLine(call.app, MAX_NAME) ? call.app : null, args } : null;
+};
+
+const readCalls = (input: unknown, messages: readonly TransactionMessage[]): ProposalDisplay['calls'] => {
+  if (!Array.isArray(input) || input.length !== messages.length) return undefined;
+  const calls = messages.map((message, index) => readCall(input[index], message));
+  return calls.some(call => call !== null) ? calls : undefined;
+};
+
 /** An invalid field is left out: it is only shown, so it must not stop a signature. */
-const toDisplay = (artifact: JsonRecord): ProposalDisplay => {
+const toDisplay = (artifact: JsonRecord, messages: readonly TransactionMessage[]): ProposalDisplay => {
   const verification = readVerification(artifact.verification);
   const estimatedOutput = readEstimatedOutput(artifact.estimated_output);
-  return { ...(verification ? { verification } : {}), ...(estimatedOutput ? { estimatedOutput } : {}) };
+  const calls = readCalls(artifact.calls, messages);
+  return {
+    ...(verification ? { verification } : {}),
+    ...(estimatedOutput ? { estimatedOutput } : {}),
+    ...(calls ? { calls } : {}),
+  };
 };
 
 /**
@@ -105,7 +145,7 @@ export const readProposalArtifact = (
     // Expired proposals stay readable so an old chat can still show them.
     if (request.chainId !== identity.chainId) return { status: 'invalid', reason: 'chain_mismatch' };
     if (request.owner !== identity.owner) return { status: 'invalid', reason: 'account_mismatch' };
-    return { status: 'valid', request, display: toDisplay(artifact) };
+    return { status: 'valid', request, display: toDisplay(artifact, request.messages) };
   }
   catch (error) {
     if (error instanceof InvalidRequestError) return { status: 'invalid', reason: error.reason };

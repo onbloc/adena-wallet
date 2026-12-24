@@ -36,7 +36,7 @@ const PATHS = {
 export type AiIconName = keyof typeof PATHS;
 
 const SUGGESTION_ICONS: ReadonlyMap<string, AiIconName> = new Map([
-  ...(['send', 'deposit', 'cart', 'app', 'chart', 'sparkle', 'history', 'wallet', 'help'] as const)
+  ...(['send', 'swap', 'deposit', 'cart', 'app', 'chart', 'sparkle', 'history', 'wallet', 'help'] as const)
     .map(name => [name, name] as const),
   ['trend', 'chart'] as const,
 ]);

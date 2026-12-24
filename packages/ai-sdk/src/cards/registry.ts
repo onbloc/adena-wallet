@@ -1,4 +1,5 @@
 import { readArtifact } from '../artifact';
+import { BalanceShortfallCard, parseBalanceShortfall } from './balance-shortfall';
 import { DepositAddressCard, parseDepositAddress } from './deposit-address';
 import { ExchangesCard, parseExchanges } from './exchanges';
 import { InputRequestCard, parseInputRequest } from './input-request';
@@ -16,7 +17,8 @@ export type AnswerCard
     | ExchangesCard
     | RealmsCard
     | InputRequestCard
-    | ScheduleCard;
+    | ScheduleCard
+    | BalanceShortfallCard;
 export type AnswerCardKind = AnswerCard['kind'];
 export type AnswerCardOf<Kind extends AnswerCardKind> = Extract<AnswerCard, { kind: Kind }>;
 
@@ -28,6 +30,7 @@ const parsers: { [Kind in AnswerCardKind]: CardParser<AnswerCardOf<Kind>> } = {
   realms: parseRealms,
   input_request: parseInputRequest,
   schedule: parseSchedule,
+  balance_shortfall: parseBalanceShortfall,
 };
 
 /** Every card this package can read. */
