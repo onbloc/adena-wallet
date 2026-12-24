@@ -2672,8 +2672,8 @@ describe('AI mode', () => {
   });
 
   describe('AI mode as a full page', () => {
-    const HANDOFF = 'ADENA_AI_TAB_HANDOFF';
-    const tabs = { create: vi.fn(async () => ({})) };
+    const HANDOFF = 'ADENA_AI_TAB_HANDOFF:';
+    const tabs = { create: vi.fn(async (_tab: { url: string }) => ({})) };
     beforeEach(() => {
       tabs.create.mockClear();
       Object.assign(chrome, { tabs });
@@ -2683,10 +2683,25 @@ describe('AI mode', () => {
       window.history.replaceState(null, '', '/');
       vi.restoreAllMocks();
     });
-    const asTab = (): void => window.history.replaceState(null, '', '/popup.html?view=tab');
+    const asTab = (search = '?view=tab'): void => window.history.replaceState(null, '', `/popup.html${search}`);
     const composer = (): HTMLElement => screen.getByRole('textbox', { name: 'Message Adena AI' });
     const openPage = (): HTMLElement => screen.getByRole('button', { name: 'Open in full page' });
-    const openedUrl = (path: string): object => ({ url: `${TEST_ORIGIN}/popup.html?view=tab#${path}` });
+    const openedUrl = (path: string): object => ({
+      url: expect.stringMatching(new RegExp(`^${TEST_ORIGIN}/popup\\.html\\?view=tab&handoff=[\\w-]+#${path}$`)),
+    });
+    const handoffKeys = (): string[] => [...areas.session.keys()].filter(key => key.startsWith(HANDOFF));
+    const handoffs = (): unknown[] => handoffKeys().map(key => areas.session.get(key));
+    /** The query of the tab the nth launch opened. */
+    const openedSearch = (launch = 0): string => new URL(tabs.create.mock.calls[launch][0].url).search;
+    const launch = async (text: string): Promise<void> => {
+      const launched = tabs.create.mock.calls.length;
+      renderApp('/ai/chat/t1');
+      await screen.findByText('smart contract');
+      fireEvent.change(composer(), { target: { value: text } });
+      fireEvent.click(openPage());
+      await waitFor(() => expect(tabs.create).toHaveBeenCalledTimes(launched + 1));
+      cleanup();
+    };
 
     it('opens the home in a tab with what is typed', async () => {
       enable();
@@ -2694,7 +2709,7 @@ describe('AI mode', () => {
       fireEvent.change(await screen.findByRole('textbox', { name: 'Message Adena AI' }), { target: { value: 'half a question' } });
       fireEvent.click(openPage());
       await waitFor(() => expect(tabs.create).toHaveBeenCalledWith(openedUrl('/wallet')));
-      expect(areas.session.get(HANDOFF)).toMatchObject({ path: '/wallet', text: 'half a question' });
+      expect(handoffs()).toMatchObject([{ path: '/wallet', text: 'half a question' }]);
     });
 
     it('opens a chat in a tab, and hands over no seed phrase', async () => {
@@ -2704,36 +2719,63 @@ describe('AI mode', () => {
       fireEvent.change(composer(), { target: { value: `${'abandon '.repeat(11)}about` } });
       fireEvent.click(openPage());
       await waitFor(() => expect(tabs.create).toHaveBeenCalledWith(openedUrl('/ai/chat/t1')));
-      expect(areas.session.get(HANDOFF)).toMatchObject({ path: '/ai/chat/t1', text: '' });
+      expect(handoffs()).toMatchObject([{ path: '/ai/chat/t1', text: '' }]);
     });
 
     it('takes over the text once, without the button and without a new run', async () => {
       // The key of the account is read from what the first page hands over.
       enable();
-      renderApp('/ai/chat/t1');
-      await screen.findByText('smart contract');
-      fireEvent.change(composer(), { target: { value: 'half a question' } });
-      fireEvent.click(openPage());
-      await waitFor(() => expect(tabs.create).toHaveBeenCalled());
-      cleanup();
-      asTab();
+      await launch('half a question');
+      asTab(openedSearch());
       calls = [];
       renderApp('/ai/chat/t1');
       await screen.findByText('smart contract');
       await waitFor(() => expect(composer()).toHaveValue('half a question'));
       expect(screen.queryByRole('button', { name: 'Open in full page' })).toBeNull();
-      expect(areas.session.has(HANDOFF)).toBe(false);
+      expect(handoffKeys()).toEqual([]);
       expect(calls.filter(call => call.startsWith('POST') && call.includes('/runs'))).toEqual([]);
     });
 
-    it('leaves what another account handed over', async () => {
+    it('keeps the text of each launch for its own tab', async () => {
       enable();
-      asTab();
-      areas.session.set(HANDOFF, { accountKey: 'another', path: '/ai/chat/t1', text: 'theirs', at: Date.now() });
+      await launch('the first');
+      await launch('the second');
+      // A tab of another launch, or of none, takes nothing.
+      for (const search of ['?view=tab', '?view=tab&handoff=other']) {
+        asTab(search);
+        renderApp('/ai/chat/t1');
+        await screen.findByText('smart contract');
+        expect(composer()).toHaveValue('');
+        cleanup();
+      }
+      expect(handoffKeys()).toHaveLength(2);
+      for (const [index, text] of ['the first', 'the second'].entries()) {
+        asTab(openedSearch(index));
+        renderApp('/ai/chat/t1');
+        await screen.findByText('smart contract');
+        await waitFor(() => expect(composer()).toHaveValue(text));
+        cleanup();
+      }
+      expect(handoffKeys()).toEqual([]);
+    });
+
+    it('leaves what was handed over for another account', async () => {
+      enable();
+      asTab('?view=tab&handoff=theirs');
+      areas.session.set(`${HANDOFF}theirs`, { accountKey: 'another', path: '/ai/chat/t1', text: 'theirs', at: Date.now() });
+      const get = vi.spyOn(chrome.storage.session, 'get');
       renderApp('/ai/chat/t1');
       await screen.findByText('smart contract');
-      await waitFor(() => expect(areas.session.has(HANDOFF)).toBe(false));
+      await waitFor(() => expect(get).toHaveBeenCalledWith(`${HANDOFF}theirs`));
       expect(composer()).toHaveValue('');
+      expect(handoffKeys()).toEqual([`${HANDOFF}theirs`]);
+    });
+
+    it('drops an entry no tab read in time at the next launch', async () => {
+      enable();
+      areas.session.set(`${HANDOFF}old`, { accountKey: 'another', path: '/wallet', text: 'old', at: Date.now() - 60_001 });
+      await launch('half a question');
+      expect(handoffs()).toMatchObject([{ text: 'half a question' }]);
     });
   });
 });
