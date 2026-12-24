@@ -84,8 +84,8 @@ export const createScheduleChain = (walletService: WalletService): ScheduleChain
     }
   },
 
-  broadcast: async (schedule, tx, isTimely) => {
-    await withTimeout(providerOf(schedule).sendTransactionSync(tx, isTimely));
+  broadcast: async (schedule, tx, maySend) => {
+    await withTimeout(providerOf(schedule).sendTransactionSync(tx, maySend));
   },
 
   lookup: async ({ rpcUrl, fallbackRpcUrl }, hash) => {

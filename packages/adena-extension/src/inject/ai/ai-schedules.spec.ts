@@ -297,17 +297,20 @@ describe('AiSchedules', () => {
     expect(chain.sign).toHaveBeenCalledOnce();
   });
 
-  /** Lets this much time pass in the next write that stores a run. */
-  const delayWrite = (seconds: number): void => {
+  /** Does this right after the next write that stores a run. */
+  const afterWrite = (action: () => void): void => {
     const { local } = chrome.storage;
     const set = local.set.bind(local) as (values: Record<string, unknown>) => Promise<void>;
     local.set = (async (values: Record<string, unknown>) => {
       await set(values);
       if (!(values[AI_SCHEDULE_STORAGE_KEY] as AiSchedule[]).some(({ pending }) => pending)) return;
-      now += seconds * 1000;
       local.set = set as typeof local.set;
+      action();
     }) as typeof local.set;
   };
+  const delayWrite = (seconds: number): void => afterWrite(() => {
+    now += seconds * 1000;
+  });
 
   it('sends nothing when the window ends while the run is stored', async () => {
     const schedules = worker();
@@ -352,11 +355,11 @@ describe('AiSchedules', () => {
     await schedules.tick();
     check = { met: true };
     const answers: boolean[] = [];
-    chain.broadcast.mockReset().mockImplementation(async (_: AiSchedule, __: string, isTimely: () => boolean) => {
+    chain.broadcast.mockReset().mockImplementation(async (_: AiSchedule, __: string, maySend: () => Promise<boolean>) => {
       const sentAt = now;
-      answers.push(isTimely());
+      answers.push(await maySend());
       now = START + 180_000;
-      answers.push(isTimely());
+      answers.push(await maySend());
       now = sentAt;
       throw new Error('Network Error');
     });
@@ -370,6 +373,66 @@ describe('AiSchedules', () => {
     await schedules.tick();
     expect(await read()).toMatchObject({ state: 'done', completed: 1, lastHash: 'h1' });
     expect(chain.broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  describe('when the wallet gets locked', () => {
+    it('sends nothing while the run is stored, and makes it anew once unlocked', async () => {
+      const schedules = worker();
+      await start(schedules);
+      afterWrite(() => {
+        locked = true;
+      });
+      await schedules.tick();
+      expect(chain.sign).toHaveBeenCalledOnce();
+      expect(sentHashes()).toEqual([]);
+      expect(await read()).toMatchObject({ state: 'active', nextSlot: 0 });
+      expect((await read()).pending).toBeUndefined();
+      locked = false;
+      await schedules.tick();
+      expect(sentHashes()).toEqual(['h2']);
+    });
+
+    it('sends nothing again while the retry is stored, and still finds the run', async () => {
+      const schedules = worker();
+      await start(schedules);
+      chain.broadcast.mockReset().mockResolvedValue(undefined);
+      await schedules.tick();
+      afterWrite(() => {
+        locked = true;
+      });
+      now += 15_000;
+      await schedules.tick();
+      expect(sentHashes()).toEqual(['h1']);
+      locked = false;
+      land('h1');
+      await schedules.tick();
+      expect(await read()).toMatchObject({ completed: 1, lastHash: 'h1' });
+    });
+  });
+
+  it.each<[string, (schedules: AiSchedules, id: string) => unknown]>([
+    ['the wallet is locked', () => { locked = true; }],
+    ['it is stopped', (schedules, id) => schedules.stop(id)],
+    ['the AI is turned off', () => { allowed = false; }],
+    ['its account is removed', () => { accounts = []; }],
+  ])('goes on to no other node once %s, and still finds the run', async (_, change) => {
+    const schedules = worker();
+    const { id } = await start(schedules);
+    const answers: boolean[] = [];
+    chain.broadcast.mockReset().mockImplementation(async (__: AiSchedule, ___: string, maySend: () => Promise<boolean>) => {
+      answers.push(await maySend());
+      await change(schedules, id);
+      answers.push(await maySend());
+      throw new Error('Network Error');
+    });
+    await schedules.tick();
+    expect(answers).toEqual([true, false]);
+    // The first node may have got it.
+    expect((await read()).pending).toMatchObject({ hash: 'h1' });
+    [locked, allowed, accounts] = [false, true, ['a1']];
+    land('h1');
+    await schedules.tick();
+    expect(await read()).toMatchObject({ completed: 1, lastHash: 'h1' });
   });
 
   it('makes a run anew when the computer slept while it was stored', async () => {

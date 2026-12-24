@@ -42,8 +42,8 @@ export interface ScheduleChain {
     secret: ScheduleSecret,
     options: { sequence: number; now: number; isUnlocked: () => Promise<boolean> },
   ): Promise<{ hash: string; tx: string }>;
-  /** Asks `isTimely` before every request, as a node that does not answer leads to another one. */
-  broadcast(schedule: AiSchedule, tx: string, isTimely: () => boolean): Promise<void>;
+  /** Asks `maySend` before every request, as a node that does not answer leads to another one. */
+  broadcast(schedule: AiSchedule, tx: string, maySend: () => Promise<boolean>): Promise<void>;
   lookup(schedule: AiSchedule, hash: string): Promise<'confirmed' | 'failed' | 'not_found'>;
 }
 
@@ -308,17 +308,14 @@ export class AiSchedules {
           && this.isTimely(current, pending.signedAt);
         return { pending: { ...pending, attempts: pending.attempts + 1 } };
       });
-      const isTimely = (): boolean => this.isTimely(schedule, pending.signedAt);
-      if (again && isTimely()) await chain.broadcast(schedule, pending.tx, isTimely).catch(() => undefined);
+      const maySend = (): Promise<boolean> => this.maySend(schedule, pending);
+      if (again && await maySend()) await chain.broadcast(schedule, pending.tx, maySend).catch(() => undefined);
       return;
     }
     await this.act(schedule);
   };
 
-  /**
-   * Whether a run may still be sent. Asked again right before each broadcast, with nothing awaited
-   * in between: signing and storing take time, and the computer may have slept meanwhile.
-   */
+  /** Signing and storing take time, and the computer may have slept meanwhile. */
   private isTimely = (schedule: AiSchedule, signedAt: number): boolean =>
     this.now() < windowEnd(schedule) && this.now() - signedAt <= FRESH_MS;
 
@@ -327,6 +324,21 @@ export class AiSchedules {
     await this.options.isAllowed(owner)
     && await this.options.hasAccount(accountId)
     && (await this.options.getVaultKey()) !== null;
+
+  /**
+   * Whether a stored run may be sent now. Asked right before every request, since the wallet may be
+   * locked or the schedule stopped at any time. The deadline comes last, with nothing awaited after it.
+   */
+  private maySend = async ({ id }: AiSchedule, { hash, signedAt }: { hash: string; signedAt: number }): Promise<boolean> => {
+    try {
+      const current = (await readSchedules()).find(item => item.id === id);
+      return current?.state === 'active' && current.pending?.hash === hash
+        && await this.mayRun(current) && this.isTimely(current, signedAt);
+    }
+    catch {
+      return false;
+    }
+  };
 
   /** Checks the condition once in every interval and makes a run when it is met. */
   private act = async (schedule: AiSchedule): Promise<void> => {
@@ -400,13 +412,14 @@ export class AiSchedules {
       };
     });
     if (!accepted) return;
-    if (!this.isTimely(schedule, began)) {
+    const maySend = (): Promise<boolean> => this.maySend(schedule, { hash: signed.hash, signedAt: began });
+    if (!(await maySend())) {
       // It was never sent, so its result must not be looked for.
       await this.change(schedule.id, current =>
         current.pending?.hash === signed.hash ? { nextSlot: schedule.nextSlot, pending } : null);
       return;
     }
-    await chain.broadcast(schedule, signed.tx, () => this.isTimely(schedule, began)).catch(console.warn);
+    await chain.broadcast(schedule, signed.tx, maySend).catch(console.warn);
   };
 
   /** Leaves this interval without a run. Without a price it looks again before the next one. */

@@ -440,7 +440,7 @@ export class GnoProvider extends GnoJSONRPCProvider {
   }
 
   /** `maySend` is asked right before every request, so also before the one to the fallback. */
-  public async sendTransactionSync(tx: string, maySend?: () => boolean): Promise<BroadcastTxSyncResult> {
+  public async sendTransactionSync(tx: string, maySend?: () => Promise<boolean>): Promise<BroadcastTxSyncResult> {
     type RawSyncResult = {
       error: { [key: string]: string } | null;
       data: string | null;
@@ -448,8 +448,8 @@ export class GnoProvider extends GnoJSONRPCProvider {
       hash: string;
     };
 
-    const rpcResponse = await this.endpoints.run((baseURL) => {
-      if (maySend && !maySend()) throw new Error('The transaction may not be sent any more');
+    const rpcResponse = await this.endpoints.run(async (baseURL) => {
+      if (maySend && !(await maySend())) throw new Error('The transaction may not be sent any more');
       return axios.post<RPCResponse<RawSyncResult>>(baseURL, {
         jsonrpc: '2.0',
         id: 1,
