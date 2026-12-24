@@ -116,8 +116,10 @@ export class ChatSession {
   // Counts the times a chat was asked for, to tell whether one is wanted again.
   private opens = 0;
   private discarding = false;
-  // What the user typed, by the message it was sent as with the address of a saved name.
+  // What the user typed, by the id of the message that has the address of a saved name added.
   private readonly typedTexts = new Map<string, string>();
+  // Sent with an added address, until the chat holds the message. Dropped when it is refused.
+  private enriched: Pick<UncheckedMessage, 'text' | 'request' | 'known'> | null = null;
   private disposed = false;
   private storing: Promise<void> = Promise.resolve();
 
@@ -145,6 +147,7 @@ export class ChatSession {
     this.controller?.abort();
     this.controller = null;
     this.runId = null;
+    this.enriched = null;
     this.update(EMPTY_CHAT);
   };
 
@@ -154,7 +157,10 @@ export class ChatSession {
   public open = async (threadId: string, reload = false): Promise<void> => {
     this.opens++;
     if (this.disposed || (this.snapshot.threadId === threadId && !reload)) return;
-    if (this.snapshot.threadId !== threadId) this.ready.clear();
+    if (this.snapshot.threadId !== threadId) {
+      this.ready.clear();
+      this.enriched = null;
+    }
     this.runId = null;
     const controller = this.begin({ ...EMPTY_CHAT, threadId, status: 'loading' });
     const { ai, identity, lastChats } = this.options;
@@ -239,7 +245,10 @@ export class ChatSession {
   };
 
   /** Without the line this session added; one that may have been typed stays. */
-  public typedText = (text: string): string => this.typedTexts.get(text) ?? text;
+  public typedText = ({ id, text }: { id: string; text: string }): string => {
+    if (id === LOCAL_MESSAGE_ID && this.enriched?.text === text) return this.enriched.request;
+    return this.typedTexts.get(id) ?? text;
+  };
 
   /** The user sends this proposal from here, so the chat goes on once its result is known. */
   public expectResult = (proposalId: string): void => {
@@ -355,6 +364,7 @@ export class ChatSession {
     const { threadId } = this.snapshot;
     this.runId = null;
     this.unchecked = null;
+    this.enriched = null;
     const withText = (text: string): ChatMessage[] => [...previous, { kind: 'user', id: LOCAL_MESSAGE_ID, text }];
     const controller = this.begin({
       ...this.snapshot,
@@ -378,8 +388,7 @@ export class ChatSession {
       }
       if (text !== request) this.update({ messages: withText(text) });
     }
-    if (text === request) this.typedTexts.delete(text);
-    else this.typedTexts.set(text, request);
+    if (text !== request) this.enriched = { text, request, known: new Set(previous.map(({ id }) => id)) };
     try {
       await this.follow(
         ai.chat.send(
@@ -399,7 +408,10 @@ export class ChatSession {
       // The service deletes chats after a while, and the cards in them cannot be used then.
       const deleted = threadId !== null && error instanceof AiServiceError && error.kind === 'not_found';
       // A confirmed run has the message: offering the text again would send it twice.
-      if (!this.runId) this.update({ messages: previous, unsentText: fromCard && !deleted ? null : request });
+      if (!this.runId) {
+        this.enriched = null;
+        this.update({ messages: previous, unsentText: fromCard && !deleted ? null : request });
+      }
       if (deleted) this.forget(threadId);
       this.fail(error);
     }
@@ -633,9 +645,20 @@ export class ChatSession {
     if (this.snapshot.threadId === threadId) this.startNew();
   };
 
+  private noteAccepted = (messages: readonly ChatMessage[]): void => {
+    if (!this.enriched) return;
+    const { text, request, known } = this.enriched;
+    const accepted = [...messages].reverse().find(message =>
+      message.kind === 'user' && message.text === text && message.id !== LOCAL_MESSAGE_ID && !known.has(message.id));
+    if (!accepted) return;
+    this.typedTexts.set(accepted.id, request);
+    this.enriched = null;
+  };
+
   private update = (patch: Partial<ChatSnapshot>): void => {
     if (this.disposed) return;
     this.snapshot = { ...this.snapshot, ...patch };
+    if (patch.messages) this.noteAccepted(patch.messages);
     // However a run ends, its steps go with it.
     if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
       this.snapshot = { ...this.snapshot, progress: [] };

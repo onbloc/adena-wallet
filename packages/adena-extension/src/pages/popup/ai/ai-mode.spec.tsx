@@ -593,6 +593,41 @@ describe('AI mode', () => {
       expect(screen.getByRole('textbox')).toHaveValue(typed);
     });
 
+    it('changes no earlier request that was typed with the same address', async () => {
+      const request = 'Send 10 GNS to jin';
+      const typed = `${request}\n\nRecipient: jin (${JIN})`;
+      mocks.addressBook = [{ name: 'jin', address: JIN }];
+      const sent = chat();
+      const sentAs = (...ids: string[]): Reply => (init) => {
+        sent.bodies.push(String(init.body));
+        const messages = ids.map(id => ({ ...human, id, content: typed }));
+        return stream(STARTED, sse('values', { messages: [...messages, answer] }, 2), sse('end', { status: 'success' }, 3))(init);
+      };
+      const recall = (): HTMLElement => {
+        const input = screen.getByRole('textbox');
+        fireEvent.change(input, { target: { value: '' } });
+        fireEvent.keyDown(input, { key: 'ArrowUp' });
+        return input;
+      };
+      replies['POST /threads/t1/runs/stream'] = sentAs('h1');
+      await ask(typed);
+      await waitFor(() => expect(sent.bodies).toHaveLength(1));
+      await screen.findByRole('button', { name: 'Send' });
+
+      replies['POST /threads/t1/runs/stream'] = json({}, 422);
+      await ask(request);
+      await screen.findByRole('alert');
+      expect(screen.getByRole('textbox')).toHaveValue(request);
+      expect(recall()).toHaveValue(typed);
+
+      // Accepted, it is recalled as it was typed.
+      replies['POST /threads/t1/runs/stream'] = sentAs('h1', 'h2');
+      await ask(request);
+      await waitFor(() => expect(sent.bodies).toHaveLength(2));
+      await screen.findByRole('button', { name: 'Send' });
+      await waitFor(() => expect(recall()).toHaveValue(request));
+    });
+
     it('that is only similar sends no address', async () => {
       mocks.addressBook = [{ name: 'jim', address: JIN }];
       const sent = chat();

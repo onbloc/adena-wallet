@@ -154,14 +154,14 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     }
   };
 
-  const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
+  const requests = messages.flatMap(message => (message.kind === 'user' ? [message] : []));
   const renderProposal = (turn: ChatMessage[]) => (
     proposed: TransactionRequest,
     proposedDisplay: ProposalDisplay,
   ): ReactElement => {
     const { request, display } = renewals[proposed.proposalId] ?? { request: proposed, display: proposedDisplay };
     const question = turn.find(message => message.kind === 'user');
-    const questionText = question?.kind === 'user' ? session.typedText(question.text) : '';
+    const questionText = question?.kind === 'user' ? session.typedText(question) : '';
     // Calls hold arguments the AI worked out, which may be out of date: ask in the user's words.
     const askAgain = (): void => {
       if (singleSend(request)) onAsk(repeatRequestText(request));
@@ -272,7 +272,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     setText('');
   };
 
-  const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : withoutRecipient(requests[0] ?? 'New chat');
+  const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : withoutRecipient(requests[0]?.text ?? 'New chat');
   const lastMessage = messages[messages.length - 1];
   const reconnecting = status === 'reconnecting';
   // An unchecked message can carry the 404 of its run while the chat is still there.
