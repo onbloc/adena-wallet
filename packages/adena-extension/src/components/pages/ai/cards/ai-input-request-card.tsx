@@ -5,11 +5,11 @@ import {
   inputRequestMessage,
   readAmountAnswer,
 } from '@adena-wallet/ai-sdk';
+import { holdsPrivateKey, holdsSeedPhrase } from '@common/ai/secret-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { addressValidationCheck } from '@common/utils/client-utils';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
-import { EnglishMnemonic } from 'adena-module';
 import React, { FormEvent, ReactElement, useState } from 'react';
 import styled from 'styled-components';
 
@@ -20,29 +20,30 @@ import { CardNote, CardOption, CardOptionText, CardPath, CardSection } from './c
 
 const GNOT_DECIMALS = 6;
 
-const isSeedPhrase = (answer: string): boolean => {
-  try {
-    return Boolean(new EnglishMnemonic((answer.toLowerCase().match(/[a-z]+/g) ?? []).join(' ')));
-  }
-  catch {
-    return false;
-  }
-};
+const SEED_PHRASE_ERROR = 'This is a seed phrase. Never share it, not even with the AI.';
 
 /** Why an answer cannot be sent, or null. An empty one is only missing. */
 const answerError = ({ type, unit }: InputField, answer: string): string | null => {
   const text = answer.trim();
   if (!text) return null;
-  if (isSeedPhrase(text)) return 'This is a seed phrase. Never share it, not even with the AI.';
+  if (holdsSeedPhrase(text)) return SEED_PHRASE_ERROR;
   if (type === 'address') {
     return text.startsWith('g1') && addressValidationCheck(text) ? null : 'This is not a valid Gno.land address.';
   }
-  if (type !== 'amount') return null;
+  if (type !== 'amount') {
+    return holdsPrivateKey(text)
+      ? 'This looks like a private key. Never share one. If it is a transaction hash, ask about it in the chat.'
+      : null;
+  }
   if (!readAmountAnswer(text)) return 'Enter a number above 0, such as 1.5.';
   return unit === GNOT_TOKEN.symbol && (text.split('.')[1] ?? '').length > GNOT_DECIMALS
     ? `GNOT has up to ${GNOT_DECIMALS} decimals.`
     : null;
 };
+
+/** A seed phrase can be spread over the fields that take words. */
+const isSplitSeedPhrase = (fields: InputField[], answers: string[]): boolean =>
+  holdsSeedPhrase(answers.filter((_, index) => ['text', 'choice'].includes(fields[index].type)).join(' '));
 
 /** Answering only sends a message; a transaction it leads to is still reviewed and signed. */
 export const AiInputRequestCard = (
@@ -54,17 +55,26 @@ export const AiInputRequestCard = (
 
   const setAnswer = (index: number, answer: string): void =>
     setAnswers(current => current.map((value, at) => (at === index ? answer : value)));
-  const valid = fields.every((field, index) => answerError(field, answers[index]) === null);
-  const message = valid ? inputRequestMessage(card, answers) : null;
+  const toMessage = (values: string[]): string | null =>
+    fields.every((field, index) => answerError(field, values[index]) === null) && !isSplitSeedPhrase(fields, values)
+      ? inputRequestMessage(card, values)
+      : null;
+  const message = toMessage(answers);
+  // A field that holds all of it says so itself.
+  const split = isSplitSeedPhrase(fields, answers) && !answers.some(holdsSeedPhrase);
+  // Every answer leaves the form here, after its check.
+  const send = (values: string[]): void => {
+    const checked = toMessage(values);
+    if (canAsk && checked) onAsk(checked);
+  };
   const onSubmit = (event: FormEvent): void => {
     event.preventDefault();
-    if (canAsk && message) onAsk(message);
+    send(answers);
   };
   // One choice is an answer by itself.
   const onlyChoice = fields.length === 1 && fields[0].type === 'choice';
   const onChoose = (index: number, value: string): void => {
-    const chosen = onlyChoice ? inputRequestMessage(card, [value]) : null;
-    if (chosen) onAsk(chosen);
+    if (onlyChoice && toMessage([value])) send([value]);
     else setAnswer(index, value);
   };
 
@@ -80,12 +90,14 @@ export const AiInputRequestCard = (
                 key={field.label}
                 {...props}
                 sends={onlyChoice}
+                showsLabel={!onlyChoice || request !== null}
                 disabled={!canAsk}
                 onChoose={(value): void => onChoose(index, value)}
               />
             )
           : <Input key={field.label} {...props} />;
       })}
+      {split && <Problem role='alert'>{SEED_PHRASE_ERROR}</Problem>}
       <CardNote>Answers go to the AI service. Never enter a seed phrase, private key or password.</CardNote>
       {(!onlyChoice || message) && (
         <SubmitButton $primary disabled={!canAsk || !message}>Continue</SubmitButton>
@@ -127,18 +139,20 @@ const Input = ({ field, answer, onChange }: FieldProps): ReactElement => {
   );
 };
 
-const Choice = ({ field, answer, onChange, sends, disabled, onChoose }: FieldProps & {
+const Choice = ({ field, answer, onChange, sends, showsLabel, disabled, onChoose }: FieldProps & {
   /** Choosing an option sends it at once. */
   sends: boolean;
+  /** Set when the label is part of what is sent. */
+  showsLabel: boolean;
   disabled: boolean;
   onChoose: (value: string) => void;
 }): ReactElement => {
   const { label, options } = field;
   const [other, setOther] = useState(false);
-  const error = other ? answerError(field, answer) : null;
+  const error = answerError(field, answer);
   return (
     <Options role='group' aria-label={label}>
-      {!sends && <span>{label}</span>}
+      {showsLabel && <span>{label}</span>}
       {options.map((option, index) => (
         <Option
           key={index}
@@ -162,6 +176,8 @@ const Choice = ({ field, answer, onChange, sends, disabled, onChoose }: FieldPro
                 value={answer}
                 aria-label={`Other: ${label}`}
                 placeholder='Type your answer'
+                autoComplete='off'
+                spellCheck={false}
                 onChange={(event): void => onChange(event.target.value)}
               />
             </InputBox>

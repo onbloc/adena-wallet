@@ -10,6 +10,7 @@ const OWNER = `g1${'q'.repeat(38)}`;
 const OTHER = `g1${'p'.repeat(38)}`;
 const HASH = 'ab'.repeat(32);
 const NOW = 1_000_000;
+const RPC = 'https://rpc';
 
 const requestOf = (patch: Partial<TransactionRequest> = {}): TransactionRequest => ({
   proposalId: 'p1',
@@ -21,7 +22,7 @@ const requestOf = (patch: Partial<TransactionRequest> = {}): TransactionRequest 
 });
 
 const wallet: AiWalletContext = {
-  accountId: 'a1', chainId: 'onyx-1', rpcUrl: 'https://rpc', fallbackRpcUrl: 'https://fallback', owner: OWNER, signer: OWNER,
+  accountId: 'a1', chainId: 'onyx-1', rpcUrl: RPC, fallbackRpcUrl: 'https://fallback', owner: OWNER, signer: OWNER,
 };
 
 describe('AiTransactions', () => {
@@ -61,7 +62,7 @@ describe('AiTransactions', () => {
 
   it('records the approval, the hash before the broadcast and the result', async () => {
     const { transactions } = startWorker();
-    expect(await transactions.request(requestOf(), OWNER)).toEqual({ ok: true, status: 'started', requestKey: 'key-1' });
+    expect(await transactions.request(requestOf(), OWNER, RPC)).toEqual({ ok: true, status: 'started', requestKey: 'key-1' });
     expect(await record()).toMatchObject({ state: 'reviewing', items: [{ kind: 'send', to: OTHER, amount: '5ugnot' }] });
 
     expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(true);
@@ -74,7 +75,7 @@ describe('AiTransactions', () => {
 
   it('opens one approval for a double click or two windows', async () => {
     const { transactions } = startWorker();
-    const replies = await Promise.all([1, 2, 3].map(() => transactions.request(requestOf(), OWNER)));
+    const replies = await Promise.all([1, 2, 3].map(() => transactions.request(requestOf(), OWNER, RPC)));
     expect(replies.map(reply => reply.ok && reply.status).sort()).toEqual(['already_started', 'already_started', 'started']);
   });
 
@@ -88,9 +89,16 @@ describe('AiTransactions', () => {
   ])('refuses %s without a trace', async (_name, arrange, request, signer, reason) => {
     arrange();
     const { transactions } = startWorker();
-    expect(await transactions.request(request, signer)).toEqual({ ok: false, reason });
+    expect(await transactions.request(request, signer, RPC)).toEqual({ ok: false, reason });
     expect(await record()).toBeUndefined();
   });
+
+  it.each([['another node', 'https://other'], ['no node', undefined]])(
+    'refuses a fee approved for %s without a trace', async (_name, rpcUrl) => {
+      const { transactions } = startWorker();
+      expect(await transactions.request(requestOf(), OWNER, rpcUrl as string)).toEqual({ ok: false, reason: 'refused' });
+      expect(await record()).toBeUndefined();
+    });
 
   describe('the gate before a broadcast', () => {
     it.each([
@@ -101,18 +109,50 @@ describe('AiTransactions', () => {
       ['the node changed', () => (context = { ...wallet, rpcUrl: 'https://evil' })],
     ])('stays closed when %s meanwhile', async (_name, change) => {
       const { transactions } = startWorker();
-      await transactions.request(requestOf(), OWNER);
+      await transactions.request(requestOf(), OWNER, RPC);
       change();
       expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(false);
       expect((await record())?.state).toBe('reviewing');
     });
 
+    it.each([
+      ['the wallet is locked', () => (locked = true)],
+      ['the account changes', () => (context = { ...wallet, accountId: 'a2' })],
+      ['the node changes', () => (context = { ...wallet, rpcUrl: 'https://other' })],
+    ])('closes again when %s while the hash is written', async (_name, change) => {
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC);
+      const set = chrome.storage.local.set.bind(chrome.storage.local);
+      vi.spyOn(chrome.storage.local, 'set').mockImplementationOnce(async (items: object) => {
+        await set(items);
+        change();
+      });
+      expect(await transactions.markSubmitted('key-1', HASH)).toBe(false);
+      expect(await record()).toMatchObject({ state: 'reviewing' });
+      expect(await record()).not.toHaveProperty('hash');
+      await transactions.answer('key-1', { outcome: 'failure', notSent: true });
+      expect((await record())?.state).toBe('rejected');
+    });
+
+    it('does not bring back records that were removed while the hash was written', async () => {
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC);
+      const set = chrome.storage.local.set.bind(chrome.storage.local);
+      vi.spyOn(chrome.storage.local, 'set').mockImplementationOnce(async (items: object) => {
+        await set(items);
+        await clearAiStorage();
+        locked = true;
+      });
+      expect(await transactions.markSubmitted('key-1', HASH)).toBe(false);
+      expect(await record()).toBeUndefined();
+    });
+
     it('opens once, and only for the latest approval of a proposal', async () => {
       const { transactions } = startWorker();
-      await transactions.request(requestOf(), OWNER);
+      await transactions.request(requestOf(), OWNER, RPC);
       void transactions.answer('key-1', { outcome: 'failure' });
       await stateBecomes('rejected');
-      await transactions.request(requestOf(), OWNER);
+      await transactions.request(requestOf(), OWNER, RPC);
 
       expect(await transactions.markSubmitted('key-1', HASH)).toBe(false);
       const both = await Promise.all([1, 2].map(() => transactions.markSubmitted('key-2', HASH)));
@@ -121,7 +161,7 @@ describe('AiTransactions', () => {
 
     it('stays closed for an unknown key, a bad hash and after a wallet reset', async () => {
       const { transactions } = startWorker();
-      await transactions.request(requestOf(), OWNER);
+      await transactions.request(requestOf(), OWNER, RPC);
       expect(await transactions.markSubmitted('key-9', HASH)).toBe(false);
       expect(await transactions.markSubmitted(`key-${keys}`, 'x')).toBe(false);
       await clearAiStorage();
@@ -131,19 +171,19 @@ describe('AiTransactions', () => {
 
   it('can be opened again after a refusal, but never after it was sent', async () => {
     const { transactions } = startWorker();
-    await transactions.request(requestOf(), OWNER);
+    await transactions.request(requestOf(), OWNER, RPC);
     void transactions.answer('key-1', { outcome: 'failure' });
     await stateBecomes('rejected');
-    expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'started' });
+    expect(await transactions.request(requestOf(), OWNER, RPC)).toMatchObject({ status: 'started' });
     await transactions.markSubmitted(`key-${keys}`, HASH);
     void transactions.answer('key-2', { outcome: 'failure' });
     await stateBecomes('unknown');
-    expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'already_started' });
+    expect(await transactions.request(requestOf(), OWNER, RPC)).toMatchObject({ status: 'already_started' });
   });
 
   it('can be opened again when the screen stopped before the broadcast', async () => {
     const { transactions } = startWorker();
-    await transactions.request(requestOf(), OWNER);
+    await transactions.request(requestOf(), OWNER, RPC);
     await transactions.markSubmitted(`key-${keys}`, HASH);
     void transactions.answer('key-1', { outcome: 'failure', notSent: true });
     await stateBecomes('rejected');
@@ -153,7 +193,7 @@ describe('AiTransactions', () => {
   describe('a failure answer after the broadcast', () => {
     const send = async (answer: TransactionAnswer): Promise<void> => {
       const { transactions } = startWorker();
-      await transactions.request(requestOf(), OWNER);
+      await transactions.request(requestOf(), OWNER, RPC);
       await transactions.markSubmitted(`key-${keys}`, HASH);
       void transactions.answer('key-1', answer);
     };
@@ -178,12 +218,12 @@ describe('AiTransactions', () => {
 
     it('stays open to a later result when no node has it yet, and cannot be sent again', async () => {
       const { transactions } = startWorker();
-      await transactions.request(requestOf(), OWNER);
+      await transactions.request(requestOf(), OWNER, RPC);
       await transactions.markSubmitted(`key-${keys}`, HASH);
       // Even an answer that calls it refused by the chain settles nothing.
       void transactions.answer('key-1', { outcome: 'failure', rejectedByChain: true } as TransactionAnswer);
       await stateBecomes('unknown');
-      expect(await transactions.request(requestOf(), OWNER)).toMatchObject({ status: 'already_started' });
+      expect(await transactions.request(requestOf(), OWNER, RPC)).toMatchObject({ status: 'already_started' });
 
       lookup.mockResolvedValue('confirmed');
       await transactions.reconcile(true);
@@ -200,7 +240,7 @@ describe('AiTransactions', () => {
   describe('after the background restarted', () => {
     it('ends a send whose page is gone, and it can no longer send', async () => {
       const first = startWorker();
-      await first.transactions.request(requestOf(), OWNER);
+      await first.transactions.request(requestOf(), OWNER, RPC);
       const second = startWorker();
       await second.transactions.reconcile();
       expect((await record())?.state).toBe('rejected');
@@ -209,7 +249,7 @@ describe('AiTransactions', () => {
 
     it('finds the result of a sent transaction, also after it was unknown', async () => {
       const first = startWorker();
-      await first.transactions.request(requestOf(), OWNER);
+      await first.transactions.request(requestOf(), OWNER, RPC);
       await first.transactions.markSubmitted(`key-${keys}`, HASH);
       const second = startWorker();
       await second.transactions.reconcile();
@@ -225,7 +265,7 @@ describe('AiTransactions', () => {
 
   it('leaves nothing behind when a reset meets a write in progress', async () => {
     const { transactions } = startWorker();
-    await transactions.request(requestOf(), OWNER);
+    await transactions.request(requestOf(), OWNER, RPC);
     void transactions.answer('key-1', { outcome: 'failure' });
     await transactions.clear();
     expect(await record()).toBeUndefined();
@@ -234,11 +274,11 @@ describe('AiTransactions', () => {
   it('keeps old records in check without forgetting one that could be sent again', async () => {
     const { transactions } = startWorker();
     for (let index = 0; index < 101; index++) {
-      await transactions.request(requestOf({ proposalId: `p${index}`, expiresAt: NOW + (index === 0 ? 90_000 : 10) }), OWNER);
+      await transactions.request(requestOf({ proposalId: `p${index}`, expiresAt: NOW + (index === 0 ? 90_000 : 10) }), OWNER, RPC);
       await transactions.answer(`key-${index + 1}`, { outcome: 'failure' });
     }
     now = NOW + 20;
-    await transactions.request(requestOf({ proposalId: 'last' }), OWNER);
+    await transactions.request(requestOf({ proposalId: 'last' }), OWNER, RPC);
     const list = await deviceActivitySource.list(wallet);
     expect(list).toHaveLength(101);
     expect(list.some(({ proposalId }) => proposalId === 'p0')).toBe(true);
@@ -278,7 +318,7 @@ describe('AiTransactions', () => {
   it('keeps the chat of a proposal and marks only the state that was reported', async () => {
     const { transactions } = startWorker();
     const id = aiActivityId(wallet, 'p1');
-    await transactions.request(requestOf(), OWNER, 't-1');
+    await transactions.request(requestOf(), OWNER, RPC, 't-1');
     expect(await record()).toMatchObject({ threadId: 't-1' });
     await transactions.answer(`key-${keys}`, { outcome: 'failure' });
 
@@ -290,7 +330,7 @@ describe('AiTransactions', () => {
     expect(await record()).toMatchObject({ state: 'rejected', reported: 'rejected', updatedAt });
 
     // Opened again while `rejected` was on its way, then confirmed.
-    await transactions.request(requestOf(), OWNER, 't-1');
+    await transactions.request(requestOf(), OWNER, RPC, 't-1');
     await transactions.markReported(id, 'rejected');
     expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(true);
     await transactions.answer(`key-${keys}`, { outcome: 'success' });
@@ -301,7 +341,7 @@ describe('AiTransactions', () => {
 
   it.each([undefined, 1, '', '../me', 'x'.repeat(65)])('opens a proposal without the invalid chat %s', async (threadId) => {
     const { transactions } = startWorker();
-    expect(await transactions.request(requestOf(), OWNER, threadId)).toMatchObject({ ok: true });
+    expect(await transactions.request(requestOf(), OWNER, RPC, threadId)).toMatchObject({ ok: true });
     expect(await record()).not.toHaveProperty('threadId');
   });
 });

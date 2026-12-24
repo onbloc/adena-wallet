@@ -39,6 +39,11 @@ describe('readAnswerCard', () => {
     });
   });
 
+  it('reads a form with line breaks and emoji', () => {
+    const request = 'Send 1 GNOT\n\u26a0\ufe0f today';
+    expect(read({ ...form, request })).toMatchObject({ request });
+  });
+
   it('ignores the tool name and unknown fields', () => {
     const card = readAnswerCard(
       { ...toolMessage, name: 'gnoswap_swap', artifact: { ...realms, later: 1 } },
@@ -81,6 +86,10 @@ describe('readAnswerCard', () => {
     ['a label that could look like an answer', { ...form, fields: [{ ...form.fields[0], label: 'To: g1x' }] }],
     ['a choice of one', { ...form, fields: [{ ...form.fields[1], options: form.fields[1].options.slice(1) }] }],
     ['an amount with options', { ...form, fields: [{ ...form.fields[1], type: 'amount' }] }],
+    ...['\u200b', '\u200e', '\u061c', '\u2060', '\ufeff', '\u{e0041}', '\u{e0100}', '\u3164', '\u0000'].map((hidden): [string, object] => [
+      `the hidden character ${JSON.stringify(hidden)}`, { ...form, request: `Send${hidden} 1 GNOT` },
+    ]),
+    ['a hidden character in a label', { ...form, fields: [{ ...form.fields[0], label: 'To\u200b' }] }],
     ['text that is shown in another order', { ...form, request: `Send to \u202e${OWNER}` }],
     ['a missing not_found list', { ...realms, not_found: undefined }],
     ...['http://a.example', 'javascript:alert(1)', 'https://u:p@a.example', '//a.example', 'a.example', null].map(

@@ -17,7 +17,7 @@ it('keeps showing the approved amounts while it signs', () => {
         usesDevice
         loading={false}
         error={null}
-        fee={{ gasFee: 1_000_000, gasWanted: 5 }}
+        fee={{ gasFee: 1_000_000, gasWanted: 5, rpcUrl: 'https://rpc' }}
         storageDeposit={2_000_000}
         storageRefund={0}
         onApprove={onApprove}
@@ -26,10 +26,10 @@ it('keeps showing the approved amounts while it signs', () => {
       />
     </ThemeProvider>
   );
-  const later = { fee: { gasFee: 9_000_000, gasWanted: 9 }, storageDeposit: 8_000_000 };
+  const later = { fee: { gasFee: 9_000_000, gasWanted: 9, rpcUrl: 'https://rpc' }, storageDeposit: 8_000_000 };
   const { rerender } = render(panel({}));
   fireEvent.click(screen.getByText('Approve'));
-  expect(onApprove).toHaveBeenCalledWith({ gasFee: 1_000_000, gasWanted: 5 });
+  expect(onApprove).toHaveBeenCalledWith({ gasFee: 1_000_000, gasWanted: 5, rpcUrl: 'https://rpc' });
   rerender(panel({ sending: true, ...later }));
   expect(screen.getByText('1 GNOT')).toBeInTheDocument();
   expect(screen.getByText('2 GNOT')).toBeInTheDocument();

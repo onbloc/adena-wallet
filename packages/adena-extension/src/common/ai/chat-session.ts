@@ -102,8 +102,11 @@ export class ChatSession {
   private unchecked: UncheckedMessage | null = null;
   // Transactions sent from here by their proposal, with the number of questions at that time.
   private readonly expected = new Map<string, { threadId: string; questions: number }>();
+  // Recorded results the AI still has to reply to, one after the other.
+  private readonly ready = new Map<string, { threadId: string; questions: number }>();
   // Counts the times a chat was asked for, to tell whether one is wanted again.
   private opens = 0;
+  private discarding = false;
   private disposed = false;
   private storing: Promise<void> = Promise.resolve();
 
@@ -127,6 +130,7 @@ export class ChatSession {
   };
 
   public startNew = (): void => {
+    this.ready.clear();
     this.controller?.abort();
     this.controller = null;
     this.runId = null;
@@ -139,6 +143,7 @@ export class ChatSession {
   public open = async (threadId: string, reload = false): Promise<void> => {
     this.opens++;
     if (this.disposed || (this.snapshot.threadId === threadId && !reload)) return;
+    if (this.snapshot.threadId !== threadId) this.ready.clear();
     this.runId = null;
     const controller = this.begin({ ...EMPTY_CHAT, threadId, status: 'loading' });
     const { ai, identity, lastChats } = this.options;
@@ -179,6 +184,9 @@ export class ChatSession {
       }
       if (this.unchecked?.threadId === threadId) this.keepUnchecked(this.unchecked);
       this.fail(error);
+    }
+    finally {
+      this.goOn(controller);
     }
   };
 
@@ -221,21 +229,41 @@ export class ChatSession {
     if (threadId) this.expected.set(proposalId, { threadId, questions: questionCount(messages) });
   };
 
-  public dropResult = (proposalId: string): void => void this.expected.delete(proposalId);
+  public dropResult = (proposalId: string): void => {
+    this.expected.delete(proposalId);
+    this.ready.delete(proposalId);
+  };
 
   public expectsResult = (proposalId: string): boolean => this.expected.has(proposalId);
 
   /**
    * Has the AI reply to a result the service has recorded, at most once. It costs
    * a request, so not when another chat is open or the user has gone on in this one.
+   * While an answer is coming the result waits for its end.
    */
   public followUp = (proposalId: string): void => {
     const expected = this.expected.get(proposalId);
     this.expected.delete(proposalId);
-    const { threadId, status, messages } = this.snapshot;
-    if (this.disposed || !expected || expected.threadId !== threadId || status !== 'idle' || this.unchecked) return;
-    if (questionCount(messages) !== expected.questions) return;
-    this.runFollowUp(threadId, proposalId).catch(console.warn);
+    const stopping = this.runId !== null && this.stopping === this.runId;
+    if (!expected || stopping || this.discarding) return;
+    this.ready.set(proposalId, expected);
+    this.replyToNext();
+  };
+
+  private replyToNext = (): void => {
+    for (const [proposalId, { threadId, questions }] of this.ready) {
+      // Checked only when idle: a chat that is loading has no messages to count yet.
+      if (this.disposed || this.snapshot.status !== 'idle') return;
+      this.ready.delete(proposalId);
+      if (threadId !== this.snapshot.threadId || this.unchecked) continue;
+      if (questionCount(this.snapshot.messages) !== questions) continue;
+      this.runFollowUp(threadId, proposalId, questions).catch(console.warn);
+    }
+  };
+
+  /** After an operation ended. A reply would hide its error, so the results wait then. */
+  private goOn = (controller: AbortController): void => {
+    if (this.owns(controller) && this.snapshot.error === null) this.replyToNext();
   };
 
   public stop = async (): Promise<void> => {
@@ -243,6 +271,8 @@ export class ChatSession {
     const { runId, controller } = this;
     if (!threadId || !runId || !controller) return;
     this.stopping = runId;
+    // Another reply must not start in place of the stopped one.
+    this.ready.clear();
     this.update({ canStop: false });
     try {
       await this.options.ai.chat.cancel(this.options.identity, { threadId, runId });
@@ -258,6 +288,17 @@ export class ChatSession {
    * history. When that fails the chat stays as it is, since the answer goes on.
    */
   public discard = async (): Promise<void> => {
+    this.discarding = true;
+    this.ready.clear();
+    try {
+      await this.cancelAndLeave();
+    }
+    finally {
+      this.discarding = false;
+    }
+  };
+
+  private cancelAndLeave = async (): Promise<void> => {
     const { threadId, status, messages } = this.snapshot;
     const { runId, controller, opens } = this;
     if (!threadId) {
@@ -325,10 +366,13 @@ export class ChatSession {
       if (threadId && error instanceof AiServiceError && error.kind === 'not_found') this.forget(threadId);
       this.fail(error);
     }
+    finally {
+      this.goOn(controller);
+    }
   };
 
   /** Nothing the user wrote is lost when it fails, and the result is on screen, so no error is shown. */
-  private runFollowUp = async (threadId: string, proposalId: string): Promise<void> => {
+  private runFollowUp = async (threadId: string, proposalId: string, questions: number): Promise<void> => {
     const { ai, identity, locale, timezone } = this.options;
     this.runId = null;
     const controller = this.begin({
@@ -340,6 +384,16 @@ export class ChatSession {
       incomplete: false,
     });
     try {
+      // Another window can have gone on in this chat.
+      const active = await ai.chat.findActiveRun(identity, threadId, controller.signal);
+      const messages = await ai.threads.getMessages(identity, threadId, controller.signal);
+      if (!this.owns(controller)) return;
+      this.update({ messages });
+      if (active || this.discarding || questionCount(messages) !== questions) {
+        if (active) await this.recover(threadId, controller);
+        if (this.owns(controller)) this.update({ status: 'idle', canStop: false });
+        return;
+      }
       await this.follow(
         ai.chat.followUp(identity, { threadId, proposalId, locale, timezone }, controller.signal),
         controller,
@@ -349,11 +403,18 @@ export class ChatSession {
       if (!this.owns(controller)) return;
       console.warn(error);
       if (error instanceof AiServiceError && error.runMayExist) {
-        await this.recover(threadId, controller).catch(console.warn);
+        await this.recover(threadId, controller).catch((reason: unknown) => {
+          console.warn(reason);
+          // The run may still be going, so no other one is started beside it.
+          if (this.owns(controller)) this.ready.clear();
+        });
         if (!this.owns(controller)) return;
       }
       this.update({ status: 'idle', canStop: false });
       this.options.onChanged?.();
+    }
+    finally {
+      this.goOn(controller);
     }
   };
 
