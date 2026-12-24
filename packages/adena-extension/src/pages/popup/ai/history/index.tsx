@@ -1,5 +1,5 @@
 import type { ChatThread } from '@adena-wallet/ai-sdk';
-import { activityResultLines } from '@common/ai/activity-result-line';
+import { ActivityResultLine, activityResultLines, latestActivities, threadResultLine } from '@common/ai/activity-result-line';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { groupThreadsByDay } from '@common/ai/group-threads';
 import { AiAccount } from '@common/provider/ai/ai-context';
@@ -20,7 +20,7 @@ import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { RoutePath } from '@types';
-import React, { ReactElement, useMemo, useState } from 'react';
+import React, { ReactElement, useEffect, useMemo, useState } from 'react';
 import { generatePath, useNavigate } from 'react-router';
 import styled from 'styled-components';
 
@@ -56,12 +56,29 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
   const limits = useAiRunLimits(account);
   const activities = useAiActivities(identity);
   const results = useMemo(() => activityResultLines(activities ?? []), [activities]);
+  const records = useMemo(() => latestActivities(activities ?? []), [activities]);
+  // This device's record first. The thread's result waits until the records are read.
+  const lineOf = (thread: ChatThread): ActivityResultLine | undefined => {
+    const { id, result } = thread;
+    const record = records.get(id);
+    // What was declined here can have been sent from another device afterwards.
+    const sentSince = record?.state === 'rejected' && result && 'proposalId' in result
+      && result.at > record.updatedAt;
+    return (sentSince ? undefined : results.get(id))
+      ?? (activities === undefined ? undefined : threadResultLine(thread));
+  };
 
-  const groups = useMemo(() => {
-    // Offsets move when a chat is added, so a page can repeat a thread.
-    const unique = new Map((threads.data?.pages.flat() ?? []).map(thread => [thread.id, thread]));
-    return groupThreadsByDay([...unique.values()], Date.now());
-  }, [threads.data]);
+  const loaded = useMemo(() => threads.data?.pages.flat() ?? [], [threads.data]);
+  // Offsets move when a chat does, so a page can repeat a thread.
+  const unique = useMemo(() => [...new Map(loaded.map(thread => [thread.id, thread])).values()], [loaded]);
+  const groups = useMemo(() => groupThreadsByDay(unique, Date.now()), [unique]);
+  const repeated = unique.length < loaded.length;
+  const { refetch } = threads;
+
+  // A repeat means a chat moved to the top, past the pages read, so they are read again.
+  useEffect(() => {
+    if (repeated) refetch().catch(console.warn);
+  }, [repeated, loaded, refetch]);
 
   const openChat = (threadId?: string): void => {
     if (!threadId) session.startNew();
@@ -156,8 +173,8 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
                             <AiRow
                               icon='chat'
                               title={thread.title || 'Untitled chat'}
-                              description={thread.isRunning ? 'Answering...' : results.get(thread.id)?.text}
-                              success={!thread.isRunning && results.get(thread.id)?.executed}
+                              description={thread.isRunning ? 'Answering...' : lineOf(thread)?.text}
+                              success={!thread.isRunning && lineOf(thread)?.executed}
                               onClick={(): void => openChat(thread.id)}
                             />
                             <AiIconButton

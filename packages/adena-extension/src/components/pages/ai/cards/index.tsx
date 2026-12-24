@@ -2,6 +2,7 @@ import type { AnswerCard, AnswerCardKind, AnswerCardOf } from '@adena-wallet/ai-
 import React, { ComponentType, ReactElement } from 'react';
 
 import { AiStoppedCard } from '../ai-transaction-stopped';
+import { AiAlternativesCard } from './ai-alternatives-card';
 import { AiBalanceCard, AiShortfallCard } from './ai-balance-card';
 import { AiDepositAddressCard } from './ai-deposit-address-card';
 import { AiExchangesCard } from './ai-exchanges-card';
@@ -22,6 +23,7 @@ const views: { [Kind in AnswerCardKind]: ComponentType<AiCardProps<AnswerCardOf<
   schedule: AiScheduleCard,
   balance_shortfall: AiShortfallCard,
   verification_stopped: AiStoppedCard,
+  alternatives: AiAlternativesCard,
 };
 
 export const AiAnswerCard = ({ card, ...context }: AiCardContext & { card: AnswerCard }): ReactElement => {

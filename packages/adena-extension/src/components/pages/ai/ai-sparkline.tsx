@@ -2,19 +2,25 @@ import type { TokenPriceHistory } from '@adena-wallet/ai-sdk';
 import React, { ReactElement } from 'react';
 import styled from 'styled-components';
 
-const WIDTH = 96;
-const HEIGHT = 34;
-const TOP = 6;
-const BOTTOM = 27;
+const SIZES = {
+  small: { width: 96, height: 34, top: 6, bottom: 27 },
+  /** As wide as the card it stands in. */
+  large: { width: 290, height: 96, top: 8, bottom: 88 },
+};
 
 /** The line of a price over the days the service gives. */
-export const AiSparkline = ({ history, symbol }: { history: TokenPriceHistory; symbol: string }): ReactElement => {
+export const AiSparkline = ({ history, symbol, large = false }: {
+  history: TokenPriceHistory;
+  symbol: string;
+  large?: boolean;
+}): ReactElement => {
+  const { width, height, top, bottom } = SIZES[large ? 'large' : 'small'];
   const prices = history.points.map(({ price }) => Number(price));
   const low = Math.min(...prices);
   const span = Math.max(...prices) - low;
   const points = prices.map((price, index) => {
-    const x = 1 + (index * (WIDTH - 2)) / (prices.length - 1);
-    const y = span > 0 ? BOTTOM - ((price - low) / span) * (BOTTOM - TOP) : HEIGHT / 2;
+    const x = 1 + (index * (width - 2)) / (prices.length - 1);
+    const y = span > 0 ? bottom - ((price - low) / span) * (bottom - top) : height / 2;
     return [Number(x.toFixed(2)), Number(y.toFixed(2))];
   });
   const rising = prices[prices.length - 1] >= prices[0];
@@ -24,9 +30,9 @@ export const AiSparkline = ({ history, symbol }: { history: TokenPriceHistory; s
       $rising={rising}
       role='img'
       aria-label={`${symbol} price, last ${history.days} days, trending ${rising ? 'up' : 'down'}`}
-      width={WIDTH}
-      height={HEIGHT}
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      width={large ? '100%' : width}
+      height={large ? undefined : height}
+      viewBox={`0 0 ${width} ${height}`}
       fill='none'
     >
       <title>{`${history.days}-day price · ${history.source}`}</title>

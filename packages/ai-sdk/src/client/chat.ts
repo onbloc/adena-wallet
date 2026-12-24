@@ -8,6 +8,7 @@ import { HttpTransport, pathSegment } from '../transport/http';
 import { parseSse, SseEvent } from '../transport/sse';
 import { ChatMessage, MessageAccumulator } from './messages';
 import { Progress, ProgressTracker } from './progress';
+import { THREAD_RESULT_KEY, ThreadResult } from './threads';
 
 export type RunEndStatus = 'success' | 'error' | 'interrupted';
 
@@ -153,8 +154,11 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
     title: string,
     signal?: AbortSignal,
   ): Promise<string> => {
+    // A thread with a result was made by a host that keeps it up to date.
+    const viewed: ThreadResult = { state: 'viewed' };
+    const metadata = { title, [THREAD_RESULT_KEY]: viewed };
     const thread = asRecord(await session.withToken(
-      token => http.json('/threads', { method: 'POST', body: { metadata: { title } }, token, signal }),
+      token => http.json('/threads', { method: 'POST', body: { metadata }, token, signal }),
       signal,
     ));
     if (typeof thread?.thread_id !== 'string' || !thread.thread_id) {

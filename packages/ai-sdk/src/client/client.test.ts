@@ -126,7 +126,7 @@ describe('AI service client over HTTP', () => {
   it('names a thread by its title and sends the whole text', async () => {
     routes[RUN_STREAM] = [stream([sse('end', { status: 'success' }, 1)])];
     await collect(ai.chat.send(identity, { text: 'Pay jin\n\nRecipient: jin', title: 'Pay jin' }));
-    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: 'Pay jin' } });
+    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: 'Pay jin', wallet_result: { state: 'viewed' } } });
     expect(calls.find(({ path }) => path === '/threads/thread-1/runs/stream')?.body).toMatchObject({
       input: { messages: [{ type: 'human', content: 'Pay jin\n\nRecipient: jin' }] },
     });
@@ -161,7 +161,7 @@ describe('AI service client over HTTP', () => {
       { kind: 'assistant', text: '1 GNOT 있어요' },
     ]);
 
-    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: '잔액 알려줘' } });
+    expect(calls.find(({ path }) => path === '/threads')?.body).toEqual({ metadata: { title: '잔액 알려줘', wallet_result: { state: 'viewed' } } });
     const started = calls.find(({ path }) => path === '/threads/thread-1/runs/stream');
     expect(started?.headers.authorization).toBe('Bearer token');
     expect(started?.body).toEqual({
@@ -596,6 +596,62 @@ describe('AI service client over HTTP', () => {
     await expect(ai.threads.delete(identity, '..')).rejects.toMatchObject({ kind: 'rejected' });
     await expect(ai.threads.delete(identity, '../../me')).rejects.toMatchObject({ kind: 'not_found' });
     expect(calls[calls.length - 1].path).toBe('/threads/..%2F..%2Fme');
+  });
+
+  const threadWith = (metadata: object): ReturnType<typeof json> => json({
+    thread_id: 'thread-1',
+    metadata: { title: 't', ...metadata },
+    created_at: '2026-12-22T09:00:00Z',
+    updated_at: '2026-12-22T09:30:00Z',
+  });
+  const marked = { wallet_result: { state: 'viewed' } };
+  const sent = { state: 'confirmed', at: 5, proposalId: 'p1', action: 'call', func: 'Deposit' };
+  const confirmed = { 'wallet_tx.confirmed.p1': { at: 5, action: 'call', func: 'Deposit' } };
+
+  it.each<[string, object, object]>([
+    ['nothing was sent', {}, { state: 'viewed' }],
+    ['it was confirmed', confirmed, sent],
+    [
+      'a later proposal waits for its result',
+      { ...confirmed, 'wallet_tx.submitted.p2': { at: 6 } },
+      { state: 'submitted', at: 6, proposalId: 'p2' },
+    ],
+    ['the later one was not sent', { ...confirmed, 'wallet_tx.submitted.p2': { at: 6 }, 'wallet_tx.unsent.p2': { at: 7 } }, sent],
+    ['another device confirmed what was not sent here', { ...confirmed, 'wallet_tx.unsent.p1': { at: 9 } }, sent],
+    ['a stale window told it as sent afterwards', { ...confirmed, 'wallet_tx.submitted.p1': { at: 8 } }, sent],
+    [
+      'it was sent again after not being sent',
+      { 'wallet_tx.unsent.p1': { at: 7 }, 'wallet_tx.submitted.p1': { at: 8 } },
+      { state: 'submitted', at: 8, proposalId: 'p1' },
+    ],
+    [
+      'what is there is not as the wallet writes it',
+      {
+        'wallet_tx.lost.p1': { at: 5 },
+        'wallet_tx.failed.': { at: 5 },
+        'wallet_tx.failed.p1': { at: '5' },
+        'wallet_tx.submitted.p2': { at: 9e15 },
+        'wallet_tx.confirmed.p3': { at: 5 },
+        'wallet_tx.confirmed.p4': { at: 5, action: 'call', func: 'Deposit now' },
+      },
+      { state: 'viewed' },
+    ],
+  ])('reads the result of a chat when %s', async (_name, metadata, result) => {
+    routes['GET /threads/thread-1'] = [threadWith({ ...marked, ...metadata })];
+    expect((await ai.threads.get(identity, 'thread-1')).result).toStrictEqual(result);
+  });
+
+  it('reads no result from a thread without the marker, and adds to one a key at a time', async () => {
+    routes['GET /threads/thread-1'] = [threadWith(confirmed)];
+    routes['PATCH /threads/thread-1'] = [json({}), json({})];
+    expect(await ai.threads.get(identity, 'thread-1')).not.toHaveProperty('result');
+
+    await ai.threads.setActed(identity, 'thread-1');
+    expect(calls[calls.length - 1].body).toStrictEqual({ metadata: { wallet_acted: true } });
+    await ai.threads.addOutcome(identity, 'thread-1', { state: 'unsent', at: 5, proposalId: 'p.1' });
+    expect(calls[calls.length - 1]).toMatchObject({
+      method: 'PATCH', body: { metadata: { 'wallet_tx.unsent.p.1': { at: 5 } } },
+    });
   });
 
   it('reads limited and unlimited quotas', async () => {

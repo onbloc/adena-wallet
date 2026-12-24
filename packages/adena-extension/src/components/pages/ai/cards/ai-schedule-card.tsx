@@ -24,6 +24,7 @@ import {
   revokeSession,
   stopSchedule,
 } from '@common/ai/start-ai-schedule';
+import { markThreadActed } from '@common/ai/thread-results';
 import { formatCoins } from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import type { AiAccount } from '@common/provider/ai/ai-context';
@@ -80,7 +81,11 @@ const KnownSchedule = ({ card, account, schedule }: {
   // Kept above both views: the record changes while the approval is still sent.
   const approval = useScheduleApproval({
     quote: signing => quoteSchedule(signing, card, account.identity),
-    approve: approveSchedule,
+    approve: async (signing, quote, signal) => {
+      const { threadId } = account.session.getSnapshot();
+      // Noted as it is sent: a refused approval did nothing, and this window can close after it.
+      await approveSchedule(signing, quote, signal, () => void markThreadActed(account.key, threadId));
+    },
     discard: ({ schedule: unused }) => discardSchedule(unused),
   });
   return schedule && schedule.state !== 'preparing' && !approval.sending

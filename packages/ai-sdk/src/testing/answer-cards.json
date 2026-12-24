@@ -135,5 +135,10 @@
     "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
     "reason": "timeout",
     "transfer": true
+  },
+  "alternatives": {
+    "kind": "alternatives",
+    "chain_id": "onyx-1",
+    "items": ["exchanges", "deposit_address", "capabilities"]
   }
 }

@@ -293,6 +293,8 @@ export const approveSchedule = async (
   signing: AiScheduleWallet,
   { schedule, messages, fee, allowances }: AiScheduleQuote,
   signal: AbortSignal,
+  /** Called once nothing can refuse it any more, right before it is sent. */
+  onSending?: () => void,
 ): Promise<void> => {
   const { id, sessionAddress, chainId } = schedule;
   const request = { chainId, messages, expiresAt: schedule.createdAt + APPROVAL_MS };
@@ -305,6 +307,7 @@ export const approveSchedule = async (
       await stopSchedule(schedule);
       throw new AiTransactionError('cancelled');
     }
+    onSending?.();
     // It may still get into a block after an error, so the background looks for the session.
     await signed.broadcast().catch(console.warn);
     await post({ type: AI_SCHEDULE_TICK }).catch(() => undefined);

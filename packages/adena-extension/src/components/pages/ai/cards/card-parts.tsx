@@ -83,7 +83,21 @@ export const CardChip = styled.button.attrs({ type: 'button' })`
   font-weight: 500;
   color: ${getTheme('neutral', '_2')};
 
-  &:hover {
+  &:hover:not(:disabled) {
     background-color: ${getTheme('neutral', '_7')};
   }
+
+  &[aria-pressed='true'] {
+    background-color: ${getTheme('neutral', '_7')};
+  }
+
+  &:disabled {
+    opacity: 0.5;
+  }
+`;
+
+export const CardChips = styled.div`
+  ${mixins.flex({ direction: 'row', justify: 'flex-start' })};
+  flex-wrap: wrap;
+  gap: 6px;
 `;

@@ -1,4 +1,5 @@
 import type { RealmsCard } from '@adena-wallet/ai-sdk';
+import { withoutRecipient } from '@common/ai/saved-addresses';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import React, { FormEvent, ReactElement, useState } from 'react';
@@ -27,17 +28,36 @@ export interface RealmUsage {
 /** What only the wallet knows of a realm; the service is never asked for it. */
 export interface RealmCardWallet {
   networkName: string;
-  /** Undefined while the history is not read. */
-  usageOf: (path: string) => RealmUsage | undefined;
+  /** How often any of them was called. Undefined while the history is not read. */
+  usageOf: (paths: readonly string[]) => RealmUsage | undefined;
   onOpenScanner: (path: string) => void;
 }
 
 type RealmsProps = AiCardProps<RealmsCard> & { wallet?: RealmCardWallet };
 type Item = RealmsCard['items'][number];
 
-/** The message a chosen or typed realm sends. */
-export const realmMessage = ({ request }: RealmsCard, path: string): string =>
-  request ? `${request}\n\nRealm: ${path}` : `Use ${path}`;
+// Where a written path ends is read as the AI service reads it.
+const inText = (path: string): RegExp =>
+  new RegExp(`(?:https?://)?${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_/-])`, 'g');
+
+const WRITTEN_PATH = /^gno\.land\/r(?:\/[a-zA-Z0-9_-]+)+$/;
+
+/** The text with its one wrong path replaced, or null when it does not hold exactly one. */
+const withRealm = ({ notFound }: RealmsCard, path: string, text: string): string | null => {
+  // A saved address added to it earlier can be out of date by now, so it is not sent again.
+  if (withoutRecipient(text) !== text) return null;
+  // Only a path can be taken out of what the user wrote, never other words the card names.
+  const [wrong, ...others] = [...new Set(notFound)]
+    .filter(missing => WRITTEN_PATH.test(missing) && inText(missing).test(text));
+  return wrong && others.length === 0 ? text.replace(inText(wrong), () => path) : null;
+};
+
+/** The message a chosen or typed realm sends; `question` is what the user wrote in that turn. */
+export const realmMessage = (card: RealmsCard, path: string, question?: string): string => {
+  const replaced = question ? withRealm(card, path, question) : null;
+  if (replaced !== null) return replaced;
+  return card.request ? `${card.request}\n\nRealm: ${path}` : `Use ${path}`;
+};
 
 /** Whether the card waits for the user to say which realm is meant. */
 export const asksForRealm = ({ purpose }: RealmsCard): boolean => purpose === 'choose' || purpose === 'not_found';
@@ -112,10 +132,18 @@ const nextIcon = (title: string): AiIconName => {
   return /send/i.test(title) ? 'send' : 'app';
 };
 
+/** The first realm and the others of its app. A realm that only looks like one of them never counts. */
+const appPaths = ([first, ...others]: Item[]): string[] => [
+  first.path,
+  ...others
+    .filter(({ app, status }) => first.app !== null && app === first.app && status !== 'look_alike')
+    .map(({ path }) => path),
+];
+
 const RealmInfo = (props: RealmsProps): ReactElement => {
   const { card, wallet, answer, onAsk, onOpenLink } = props;
   const [first] = card.items;
-  const usage = first && wallet?.usageOf(first.path);
+  const usage = first && wallet?.usageOf(appPaths(card.items));
   const { website, docs } = card.links ?? {};
   const used = usage && (usage.count > 0 || usage.never) ? usage : null;
   const links = [
@@ -188,7 +216,7 @@ const optionNote = (card: RealmsCard, { path, app, status }: Item, wallet?: Real
   const exists = status !== 'verified' && 'Exists on-chain';
   const rest = card.purpose === 'not_found' && card.notFound.length > 0
     ? ['Exists on-chain', describeDifference(path, card.notFound)]
-    : [exists, app, usageText(wallet?.usageOf(path))];
+    : [exists, app, usageText(wallet?.usageOf([path]))];
   return rest.filter(Boolean).join(' · ');
 };
 
@@ -219,7 +247,7 @@ const RealmChoice = (props: RealmsProps): ReactElement => {
       {items.length > 0 && (
         <CardSection as='div'>
           {items.map(item => (
-            <Option key={item.path} onClick={(): void => onAsk(realmMessage(card, item.path))}>
+            <Option key={item.path} onClick={(): void => onAsk(realmMessage(card, item.path, question))}>
               <OptionText>
                 <CardPath>{item.path}</CardPath>
                 <OptionNote>
@@ -234,7 +262,9 @@ const RealmChoice = (props: RealmsProps): ReactElement => {
         </CardSection>
       )}
       {/* What a choice sends must be readable when it is not what the user wrote. */}
-      {request && !question?.toLowerCase().includes(request.toLowerCase()) && (
+      {request && !question?.toLowerCase().includes(request.toLowerCase())
+        // A replaced path sends the user's own words instead.
+        && !(question && withRealm(card, '', question) !== null) && (
         <CardNote>{`Choosing or pasting a realm sends: ${request}`}</CardNote>
       )}
       {latest && !missing && items.length > 0 && <CardNote>None of these? Paste the full realm path below.</CardNote>}
