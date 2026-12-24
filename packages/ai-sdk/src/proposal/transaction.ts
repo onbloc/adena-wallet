@@ -56,7 +56,7 @@ const FUNCTION_NAME = /^[A-Z][A-Za-z0-9_]*$/;
 const DECIMAL = /^(?:0|[1-9]\d{0,18})$/;
 const PROPOSAL_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-const isAddress = (value: unknown): value is string =>
+export const isAddress = (value: unknown): value is string =>
   typeof value === 'string' && ADDRESS.test(value);
 
 const isCoins = (value: unknown): value is string => {
@@ -115,6 +115,12 @@ const parseMessage = (input: unknown, owner: string): TransactionMessage => {
   };
 };
 
+/** Throws like `parseTransactionRequest`, for messages that come without a request. */
+export const parseTransactionMessages = (input: unknown, owner: string): TransactionMessage[] => {
+  if (!Array.isArray(input) || input.length === 0) throw malformed('messages');
+  return input.map(message => parseMessage(message, owner));
+};
+
 const REQUEST_KEYS = ['proposalId', 'chainId', 'owner', 'expiresAt', 'messages'];
 
 const parseStorageDeposit = (input: unknown): { grossUgnot: string } => {
@@ -140,13 +146,12 @@ export const parseTransactionRequest = (input: unknown): TransactionRequest => {
   if (typeof chainId !== 'string' || !chainId) throw malformed('chainId');
   if (!isAddress(owner)) throw malformed('owner');
   if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) throw malformed('expiresAt');
-  if (!Array.isArray(messages) || messages.length === 0) throw malformed('messages');
   return {
     proposalId,
     chainId,
     owner,
     expiresAt,
-    messages: messages.map(message => parseMessage(message, owner)),
+    messages: parseTransactionMessages(messages, owner),
     ...(hasDeposit ? { storageDeposit: parseStorageDeposit(request.storageDeposit) } : {}),
   };
 };

@@ -8,6 +8,7 @@ import styled from 'styled-components';
 import { AiButton, AiButtonRow } from './ai-button';
 import { AiIcon, AiIconName } from './ai-icons';
 import { AiBeta, AiLayout } from './ai-layout';
+import { AiRunningSchedules } from './ai-running-schedules';
 
 const POINTS: { icon: AiIconName; title: string; text: string }[] = [
   {
@@ -18,7 +19,7 @@ const POINTS: { icon: AiIconName; title: string; text: string }[] = [
   {
     icon: 'shield',
     title: 'You own the approval',
-    text: 'Adena AI never touches your keys. You review and sign every transaction in your wallet.',
+    text: 'Adena AI never touches your keys. You approve every transaction in your wallet, or once for a schedule within the limits it shows.',
   },
   {
     icon: 'eye',
@@ -59,6 +60,7 @@ export const AiConsent = ({ networkName }: { networkName: string }): ReactElemen
 
   return (
     <AiLayout walletMode networkName={networkName}>
+      <AiRunningSchedules />
       <Card>
         <Title>
           <AiIcon name='sparkle' size={18} />

@@ -14,6 +14,7 @@ const core = {
   isLockedBy: async (): Promise<boolean> => false,
   getCurrentAccount: async (): Promise<unknown> => core.account,
   getCurrentNetwork: async () => ({ chainId: 'onyx-1', rpcUrl: 'https://rpc', addressPrefix: 'g' }),
+  getAgentPolicyKey: async () => ({ password: 'pw', salt: new Uint8Array(16) }),
 };
 vi.mock('@inject/message/methods/core', () => ({
   InjectCore: vi.fn(function InjectCore(): typeof core {
@@ -32,6 +33,11 @@ vi.mock('@inject/side-panel/side-panel-host', async importOriginal => ({
       kept = false;
     };
   },
+}));
+vi.mock('@common/ai/ai-schedule-store', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  // jsdom has its own Uint8Array, which the cipher refuses.
+  sealSecret: async (secret: unknown): Promise<unknown> => secret,
 }));
 vi.mock('./lookup-transaction', () => ({ lookupTransaction: lookup }));
 
@@ -157,6 +163,44 @@ describe('AI transactions in the background', () => {
     const { reply } = await start();
     expect(await submit(reply.requestKey, sender)).toBeUndefined();
     expect((await activity())?.state).toBe('reviewing');
+  });
+
+  it('lets only its own pages reach the schedules', async () => {
+    const { send } = await startWorker();
+    const draft = {
+      id: 'd1',
+      expiresAt: Date.now() + 600_000,
+      intervalSeconds: 60,
+      checks: 2,
+      maxRuns: 2,
+      trigger: { kind: 'interval' },
+      action: {
+        kind: 'messages',
+        messages: [{
+          type: '/bank.MsgSend',
+          value: { from_address: OWNER, to_address: `g1${'p'.repeat(38)}`, amount: '1ugnot' },
+        }],
+      },
+    };
+    const prepare = { type: 'ADENA_AI_SCHEDULE_PREPARE', draft, limits: { gasWanted: 1, gasFee: 1, maxDeposit: 0 } };
+    expect(await send(prepare, webPage)).toBeUndefined();
+    const reply = await send(prepare) as { ok: true; schedule: { id: string } };
+    expect(reply).toMatchObject({ ok: true, schedule: { state: 'preparing', owner: OWNER, chainId: 'onyx-1' } });
+
+    const stop = { type: 'ADENA_AI_SCHEDULE_STOP', id: reply.schedule.id };
+    expect(await send(stop, webPage)).toBeUndefined();
+    expect(await send(stop)).toEqual({ stopped: true });
+
+    areas.local.set('ADENA_AI_CONSENTS', []);
+    expect(await send(prepare)).toEqual({ ok: false, reason: 'disabled' });
+  });
+
+  it('ends the schedules as soon as the AI is turned off', async () => {
+    const schedule = { id: 's1', owner: OWNER, state: 'active', trigger: { kind: 'interval' }, action: { kind: 'messages', messages: [{ type: '/bank.MsgSend', value: { to_address: OWNER, amount: '1ugnot' } }] } };
+    areas.local.set('ADENA_AI_SCHEDULES', [schedule]);
+    await startWorker();
+    await chrome.storage.local.set({ ADENA_AI_CONSENTS: [] });
+    await vi.waitFor(() => expect(areas.local.get('ADENA_AI_SCHEDULES')).toMatchObject([{ state: 'failed', reason: 'disabled' }]));
   });
 
   it('leaves the ports of others alone', async () => {

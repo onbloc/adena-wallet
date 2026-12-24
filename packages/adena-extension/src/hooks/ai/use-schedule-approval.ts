@@ -1,0 +1,124 @@
+import { scheduleErrorText } from '@common/ai/ai-schedule-text';
+import type { AiScheduleQuote, AiScheduleWallet } from '@common/ai/start-ai-schedule';
+import { useAdenaContext, useWalletContext } from '@hooks/use-context';
+import { useCurrentAccount } from '@hooks/use-current-account';
+import { useEffect, useRef, useState } from 'react';
+
+export interface ScheduleApprovalSteps {
+  quote: (signing: AiScheduleWallet) => Promise<AiScheduleQuote>;
+  approve: (signing: AiScheduleWallet, quote: AiScheduleQuote, signal: AbortSignal) => Promise<void>;
+  /** The quote was not used. */
+  discard?: (quote: AiScheduleQuote) => Promise<void>;
+}
+
+export interface ScheduleApproval {
+  /** The review is open; its quote may still be loading. */
+  open: boolean;
+  quote: AiScheduleQuote | null;
+  sending: boolean;
+  error: string | null;
+  start: () => void;
+  approve: () => void;
+  cancel: () => void;
+}
+
+/** One transaction that is worked out, shown and then signed for the user's click. */
+export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleApproval => {
+  const { transactionService, transactionGasService } = useAdenaContext();
+  const { wallet, gnoProvider } = useWalletContext();
+  const { currentAccount, currentAddress } = useCurrentAccount();
+  const [open, setOpen] = useState(false);
+  const [quote, setQuote] = useState<AiScheduleQuote | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Belongs to the open review. An aborted one must not change the state any more.
+  const controllerRef = useRef<AbortController | null>(null);
+  const quoteRef = useRef<AiScheduleQuote | null>(null);
+
+  const signingWallet = (): AiScheduleWallet | null => gnoProvider && transactionGasService && currentAddress
+    ? { wallet, currentAccount, transactionService, transactionGasService, gnoProvider, signer: currentAddress }
+    : null;
+
+  /** Takes the quote, so that it is either approved or discarded once. */
+  const takeQuote = (): AiScheduleQuote | null => {
+    const taken = quoteRef.current;
+    quoteRef.current = null;
+    return taken;
+  };
+
+  const close = (): void => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    const unused = takeQuote();
+    if (unused) steps.discard?.(unused).catch(console.warn);
+  };
+  const closeRef = useRef(close);
+  useEffect(() => {
+    closeRef.current = close;
+  });
+  // Leaving the chat stops it, unless its broadcast has started.
+  useEffect(() => () => closeRef.current(), []);
+
+  const reset = (message: string | null): void => {
+    controllerRef.current = null;
+    setOpen(false);
+    setSending(false);
+    setQuote(null);
+    setError(message);
+  };
+
+  const start = async (): Promise<void> => {
+    const signing = signingWallet();
+    if (controllerRef.current || !signing) return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setError(null);
+    setOpen(true);
+    try {
+      const made = await steps.quote(signing);
+      if (controller.signal.aborted) {
+        await steps.discard?.(made);
+        return;
+      }
+      quoteRef.current = made;
+      setQuote(made);
+    }
+    catch (reason) {
+      if (!controller.signal.aborted) reset(scheduleErrorText(reason));
+    }
+  };
+
+  const approve = async (): Promise<void> => {
+    const controller = controllerRef.current;
+    const signing = signingWallet();
+    if (!controller || !signing) return;
+    const taken = takeQuote();
+    if (!taken) return;
+    setSending(true);
+    try {
+      await steps.approve(signing, taken, controller.signal);
+      if (controllerRef.current === controller) reset(null);
+    }
+    catch (reason) {
+      await steps.discard?.(taken).catch(console.warn);
+      if (controllerRef.current === controller) reset(scheduleErrorText(reason));
+    }
+  };
+
+  return {
+    open,
+    quote,
+    sending,
+    error,
+    start: () => {
+      start().catch(console.warn);
+    },
+    approve: () => {
+      approve().catch(console.warn);
+    },
+    cancel: () => {
+      close();
+      reset(null);
+    },
+  };
+};

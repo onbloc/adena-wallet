@@ -352,6 +352,8 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  // The auto-lock alarm itself must not sign anything.
+  if (alarm?.name !== AlarmKey.AUTO_LOCK_TIMER) aiBackground.tick();
   try {
     const currentTime = new Date().getTime();
     chrome.storage.local.set({ SESSION: currentTime });

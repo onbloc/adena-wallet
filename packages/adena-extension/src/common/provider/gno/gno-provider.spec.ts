@@ -1,8 +1,8 @@
-import { stringToBase64 } from '@gnolang/tm2-js-client';
+import { Any, ResponseDeliverTx, stringToBase64, Tx, uint8ArrayToBase64 } from '@gnolang/tm2-js-client';
 import axios from 'axios';
 import type { Mock } from 'vitest';
 
-import { GnoProvider } from './gno-provider';
+import { GnoProvider, SimulationRefusedError } from './gno-provider';
 import { postABCIResponse } from './utils';
 
 vi.mock('./utils', async () => ({
@@ -34,6 +34,26 @@ describe('GnoProvider', () => {
       const result = await provider.sendTransactionSync('encoded-tx');
 
       expect(result.hash).toBe(hexHash);
+    });
+  });
+
+  describe('simulateTx', () => {
+    it('tells a refusal of the chain from an error of the connection', async () => {
+      const provider = new GnoProvider('https://rpc.example', 'test-13');
+      // A panic of a contract arrives as a bare text, not as an error type of the chain.
+      const panic = Any.encode({ type_url: 'halted', value: new Uint8Array() }).finish();
+      const refused = ResponseDeliverTx.encode(ResponseDeliverTx.fromPartial({
+        response_base: { error: { type_url: '/abci.StringError', value: panic }, log: 'msg:0,success:false' },
+      })).finish();
+      axiosPostMock.mockResolvedValue({ data: { result: { response: { Value: uint8ArrayToBase64(refused) } } } });
+      const error = await provider.simulateTx(Tx.fromPartial({})).catch(e => e);
+      expect(error).toBeInstanceOf(SimulationRefusedError);
+      expect(error.message).toBe('halted');
+
+      axiosPostMock.mockRejectedValue(new Error('timeout'));
+      const lost = await provider.simulateTx(Tx.fromPartial({})).catch(e => e);
+      expect(lost).toBeInstanceOf(Error);
+      expect(lost).not.toBeInstanceOf(SimulationRefusedError);
     });
   });
 

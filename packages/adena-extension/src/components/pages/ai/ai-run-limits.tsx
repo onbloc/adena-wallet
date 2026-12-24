@@ -51,7 +51,7 @@ export const AiComposerNote = ({ limits }: { limits: RunLimits | undefined }): R
               {' free requests left today on this account'}
             </>
           )
-        : 'AI can be wrong. You approve every transaction.'}
+        : 'AI can be wrong. It moves nothing without your approval.'}
     </Note>
   );
 };

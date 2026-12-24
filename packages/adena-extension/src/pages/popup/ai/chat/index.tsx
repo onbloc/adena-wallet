@@ -9,7 +9,6 @@ import {
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
-import { checkRecipients } from '@common/ai/recipient-check';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { AiDepositChain, SWAP_GNOT_MESSAGE } from '@common/ai/suggestions';
 import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
@@ -31,12 +30,11 @@ import { AiAnswerCard } from '@components/pages/ai/cards';
 import { NATIVE_ASSET } from '@components/pages/ai/cards/ai-token-price-card';
 import { useAi } from '@hooks/ai/use-ai';
 import { useAiActivities } from '@hooks/ai/use-ai-activities';
-import { useAiHistory } from '@hooks/ai/use-ai-history';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
 import { useChatSession } from '@hooks/ai/use-chat-session';
 import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
+import { useRecipientCheck } from '@hooks/ai/use-recipient-check';
 import useAppNavigate from '@hooks/use-app-navigate';
-import { useAdenaContext } from '@hooks/use-context';
 import useLink from '@hooks/use-link';
 import { useNetwork } from '@hooks/use-network';
 import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
@@ -75,8 +73,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const { threadId, messages, status, progress, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
   const { openScannerLink } = useLink();
   const activities = useAiActivities(identity);
-  const { transactionHistoryService } = useAdenaContext();
-  const history = useAiHistory();
+  const checkRecipients = useRecipientCheck(activities);
   const [text, setText] = useState('');
   // What arrow up put into the input, while the input still starts with it.
   const recalledRef = useRef<string | null>(null);
@@ -153,13 +150,6 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   };
 
   const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
-  const transactions = history.data?.transactions ?? [];
-  const sends = {
-    transactions,
-    // The indexer source hides its errors, and an empty answer can be one too.
-    complete: transactionHistoryService.supportedApi && history.isSuccess && !history.isFetching
-      && transactions.length > 0 && !history.data?.page.hasNext,
-  };
   const renderProposal = (turn: ChatMessage[]) => (
     proposed: TransactionRequest,
     proposedDisplay: ProposalDisplay,
@@ -181,7 +171,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         renewed={proposed.proposalId in renewals}
         activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
         ready={activities !== undefined}
-        recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
+        recipients={checkRecipients(request)}
         onSend={onSendTransaction}
         renderReview={review => <AiTransactionReview request={request} {...review} />}
         onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}

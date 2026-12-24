@@ -1,4 +1,3 @@
-import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import type { Tx } from '@gnolang/tm2-js-client';
 import type { TransactionService } from '@services/index';
 import { Account, AdenaLedgerConnector, Document, isLedgerAccount, LedgerAccount, LedgerError, Wallet } from 'adena-module';
@@ -42,17 +41,24 @@ export interface AiTransactionFee {
 const broadcastSigned = (transactionService: TransactionService, signed: Tx): Promise<unknown> =>
   transactionService.getGnoProvider().sendTransactionCommit(transactionService.encodeTransaction(signed));
 
-const assertDeviceCanGoOn = (request: TransactionRequest, signal: AbortSignal): void => {
+const assertDeviceCanGoOn = (request: Pick<AiSigningRequest, 'expiresAt'>, signal: AbortSignal): void => {
   if (signal.aborted) throw new AiTransactionError('cancelled');
   if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');
 };
+
+/** A checked proposal, or messages the wallet made itself. */
+export interface AiSigningRequest {
+  chainId: string;
+  expiresAt: number;
+  messages: readonly unknown[];
+}
 
 /** Waits for a device that is not ready until the user cancels or the proposal expires. */
 const signWithLedger = async (
   { transactionService }: AiSigningWallet,
   account: LedgerAccount,
   document: Document,
-  request: TransactionRequest,
+  request: AiSigningRequest,
   signal: AbortSignal,
 ): Promise<SignedAiTransaction> => {
   for (;;) {
@@ -85,7 +91,7 @@ const signWithLedger = async (
 /** Signs exactly the messages of the checked request, with the fee the user saw. */
 export const signAiTransaction = async (
   signing: AiSigningWallet,
-  request: TransactionRequest,
+  request: AiSigningRequest,
   signer: string,
   fee: AiTransactionFee,
   signal: AbortSignal,
@@ -93,7 +99,7 @@ export const signAiTransaction = async (
   const { wallet, currentAccount, transactionService } = signing;
   const account = await findSigningAccount(wallet?.accounts ?? [], currentAccount, signer);
   const document = await transactionService.createDocument(
-    account, request.chainId, request.messages, 'g', fee.gasWanted, fee.gasFee,
+    account, request.chainId, [...request.messages], 'g', fee.gasWanted, fee.gasFee,
   );
   if (isLedgerAccount(account)) return signWithLedger(signing, account, document, request, signal);
 

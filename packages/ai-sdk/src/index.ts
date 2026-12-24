@@ -25,6 +25,14 @@ export {
   type AnswerCardKind,
   type AnswerCardOf,
 } from './cards/registry';
+export {
+  isTokenKey,
+  parseScheduleDraft,
+  type ScheduleAction,
+  type ScheduleCard,
+  type ScheduleDraft,
+  type ScheduleTrigger,
+} from './cards/schedule';
 export { type TokenPriceCard } from './cards/token-price';
 export {
   type ChatClient,
