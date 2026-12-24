@@ -14,8 +14,11 @@ export const AiTurn = ({
   messages,
   renderProposal,
   renderCard,
+  unfinished,
 }: {
   messages: ChatMessage[];
+  /** Ids of the answers still being written, whose numbers are not shown yet. */
+  unfinished?: readonly string[];
   renderProposal: (request: TransactionRequest, display: ProposalDisplay) => ReactNode;
   renderCard: (card: AnswerCard) => ReactNode;
 }): ReactElement => (
@@ -27,7 +30,7 @@ export const AiTurn = ({
         case 'assistant':
           // The service repeats the question of a form as text, for clients without forms.
           if (isQuestionOf(messages[index - 1], message.text)) return null;
-          return <AiMarkdown key={message.id} text={message.text} />;
+          return <AiMarkdown key={message.id} text={message.text} maskNumbers={unfinished?.includes(message.id)} />;
         case 'proposal':
           return message.proposal.status === 'valid'
             ? (

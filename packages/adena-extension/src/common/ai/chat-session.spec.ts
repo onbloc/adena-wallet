@@ -586,7 +586,7 @@ describe('ChatSession', () => {
     const shown = (session: ChatSession): { texts: string[] } => {
       const seen = { texts: [] as string[] };
       session.subscribe(() => {
-        const last = session.getSnapshot().messages.at(-1);
+        const [last] = session.getSnapshot().messages.slice(-1);
         if (last?.kind === 'assistant') seen.texts.push(last.text);
       });
       return seen;
@@ -598,7 +598,7 @@ describe('ChatSession', () => {
       const seen = shown(session);
       ai.chat.send.mockImplementation(events(thread, run, ...burst(400), pause));
       session.send('hi');
-      await vi.waitFor(() => expect(seen.texts.at(-1)).toBe('text 399'));
+      await vi.waitFor(() => expect(seen.texts.slice(-1)).toEqual(['text 399']));
       expect(seen.texts.length).toBeLessThan(10);
     });
 
@@ -607,7 +607,7 @@ describe('ChatSession', () => {
       const seen = shown(session);
       ai.chat.send.mockImplementation(events(thread, run, ...burst(3), pause));
       session.send('hi');
-      await vi.waitFor(() => expect(session.getSnapshot().messages.at(-1)).toMatchObject({ text: 'text 2' }));
+      await vi.waitFor(() => expect(session.getSnapshot().messages.slice(-1)).toMatchObject([{ text: 'text 2' }]));
       const count = seen.texts.length;
       session.dispose();
       await new Promise(resolve => setTimeout(resolve, 200));
@@ -631,9 +631,32 @@ describe('ChatSession', () => {
       await settled();
       expect(failed).toBe(true);
       expect(session.getSnapshot()).toMatchObject({ error: null, messages: [user, answer] });
-      expect(seen.at(-1)).toBe('idle');
+      expect(seen.slice(-1)).toEqual(['idle']);
       warn.mockRestore();
     });
+  });
+
+  it('marks only the answers of the running run as unfinished', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, run, messages, end()));
+    session.send('hi');
+    await settled();
+    expect(session.getSnapshot().unfinished).toEqual([]);
+
+    const next: ChatMessage = { kind: 'assistant', id: 'a2', text: 'So 5' };
+    let finish = (): void => undefined;
+    ai.chat.send.mockImplementation(events(
+      run,
+      { type: 'messages', messages: [user, answer, { ...user, id: 'h2' }, next] },
+      new Promise<void>(resolve => (finish = resolve)),
+      end({ status: 'interrupted' }),
+    ));
+    session.send('more');
+    // The answer before it was shown already, so it is not hidden again.
+    await vi.waitFor(() => expect(session.getSnapshot().unfinished).toEqual(['a2']));
+    finish();
+    await settled();
+    expect(session.getSnapshot()).toMatchObject({ unfinished: [], incomplete: true });
   });
 
   it('replaces the steps of a run and drops them however it ends', async () => {

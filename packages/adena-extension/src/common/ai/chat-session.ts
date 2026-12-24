@@ -28,6 +28,8 @@ export interface ChatSnapshot {
   unsentText: string | null;
   /** Whether the last message arrived could not be checked. */
   maybeSent: boolean;
+  /** Ids of the answers the running run is still writing. */
+  unfinished: string[];
 }
 
 export const EMPTY_CHAT: ChatSnapshot = {
@@ -40,6 +42,7 @@ export const EMPTY_CHAT: ChatSnapshot = {
   incomplete: false,
   unsentText: null,
   maybeSent: false,
+  unfinished: [],
 };
 
 const LOCAL_MESSAGE_ID = 'local-user-message';
@@ -91,7 +94,9 @@ const isSameButText = (before: ChatMessage, after: ChatMessage): boolean =>
 const isStreamUpdate = (previous: ChatSnapshot, next: ChatSnapshot): boolean => {
   if (previous.status !== 'answering') return false;
   const keys = Object.keys(next) as (keyof ChatSnapshot)[];
-  if (keys.some(key => key !== 'messages' && key !== 'progress' && previous[key] !== next[key])) return false;
+  // `unfinished` changes only when a message joins, which is checked below.
+  const streamed: (keyof ChatSnapshot)[] = ['messages', 'progress', 'unfinished'];
+  if (keys.some(key => !streamed.includes(key) && previous[key] !== next[key])) return false;
   return previous.messages.length === next.messages.length
     && next.messages.every((message, index) => isSameButText(previous.messages[index], message));
 };
@@ -583,9 +588,15 @@ export class ChatSession {
           this.storeRun(event.threadId, event.runId);
           this.update({ canStop: this.stopping !== event.runId });
           break;
-        case 'messages':
-          this.update({ messages: withEarlier(event.messages, before), status: 'answering' });
+        case 'messages': {
+          const messages = withEarlier(event.messages, before);
+          const known = new Set(before.map(({ id }) => id));
+          const unfinished = messages
+            .filter(({ kind, id }) => kind === 'assistant' && !known.has(id))
+            .map(({ id }) => id);
+          this.update({ messages, unfinished, status: 'answering' });
           break;
+        }
         case 'progress':
           this.update(event.steps.length > 0
             ? { progress: event.steps, status: 'answering' }
@@ -680,6 +691,10 @@ export class ChatSession {
     // However a run ends, its steps go with it.
     if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {
       this.snapshot = { ...this.snapshot, progress: [] };
+    }
+    // An answer that ended, however it did, is shown as it is.
+    if (this.snapshot.status !== 'answering' && this.snapshot.status !== 'reconnecting') {
+      if (this.snapshot.unfinished.length > 0) this.snapshot = { ...this.snapshot, unfinished: [] };
     }
     if (isStreamUpdate(previous, this.snapshot)) {
       this.notifySoon();
