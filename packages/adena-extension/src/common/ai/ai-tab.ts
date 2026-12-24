@@ -1,4 +1,4 @@
-import { closeUnlessSidePanel } from '@common/utils/side-panel';
+import { closeUnlessSidePanel, isAiTab } from '@common/utils/side-panel';
 import type { RouteParams, RoutePath } from '@types';
 
 import { holdsPrivateKey, holdsSeedPhrase } from './secret-text';
@@ -16,10 +16,7 @@ export interface AiTabHandoff {
   state?: RouteParams[RoutePath.AiChat];
 }
 
-const tabParams = (): URLSearchParams =>
-  new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
-
-export const isAiTab = (): boolean => tabParams().get('view') === 'tab';
+export { isAiTab };
 
 type StoredHandoff = AiTabHandoff & { at: number };
 
@@ -48,8 +45,9 @@ export const openAiTab = async ({ text, ...handoff }: AiTabHandoff): Promise<voi
 
 /** Read once, by the tab it was opened for, on the account and screen it was left for. */
 export const takeAiTabHandoff = async (accountKey: string, path: string): Promise<AiTabHandoff | null> => {
-  const id = tabParams().get('handoff');
-  if (!isAiTab() || !id) return null;
+  if (!isAiTab()) return null;
+  const id = new URLSearchParams(window.location.search).get('handoff');
+  if (!id) return null;
   const key = HANDOFF_PREFIX + id;
   const value = (await chrome.storage.session.get(key))[key] as StoredHandoff | undefined;
   if (!value || value.accountKey !== accountKey || value.path !== path) return null;
