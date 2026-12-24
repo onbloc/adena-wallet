@@ -8,6 +8,7 @@ import {
 } from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
+import { isAiTab, openAiTab } from '@common/ai/ai-tab';
 import { toChatTurns } from '@common/ai/chat-turns';
 import { withoutRecipient } from '@common/ai/saved-addresses';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
@@ -38,6 +39,7 @@ import { NATIVE_ASSET } from '@components/pages/ai/cards/ai-token-price-card';
 import { useAi } from '@hooks/ai/use-ai';
 import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useAiRunLimits } from '@hooks/ai/use-ai-run-limits';
+import { useAiTabHandoff } from '@hooks/ai/use-ai-tab-handoff';
 import { useChatSession } from '@hooks/ai/use-chat-session';
 import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
 import { useRecipientCheck } from '@hooks/ai/use-recipient-check';
@@ -106,6 +108,19 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       setText('');
     }
     return sent;
+  };
+
+  useAiTabHandoff(account, (handoff) => {
+    setText(current => current || handoff.text);
+    if (handoff.state) navigatePath(generatePath(RoutePath.AiChat, { threadId: routeThreadId }), { replace: true, state: handoff.state });
+  });
+  const onOpenPage = (): void => {
+    openAiTab({
+      accountKey: account.key,
+      path: generatePath(RoutePath.AiChat, { threadId: threadId ?? undefined }),
+      text,
+      state: params,
+    }).catch(console.warn);
   };
 
   const onChange = (value: string): void => {
@@ -347,6 +362,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
                   }}
                   onSend={onSend}
                   onStop={onStop}
+                  onOpenPage={isAiTab() ? undefined : onOpenPage}
+                  // Until the run is confirmed, closing the popup could lose the message.
+                  openPageDisabled={answering && !canStop}
                 />
               )}
         </AiLoginGate>

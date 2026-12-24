@@ -19,7 +19,6 @@ import { TopMenu } from './top-menu';
 const Wrapper = styled.header`
   display: flex;
   flex-shrink: 0;
-  width: 100%;
   height: 50px;
   background-color: ${getTheme('neutral', '_8')};
   /* Pinned to the viewport so scroll/overscroll on any nested container
@@ -27,8 +26,8 @@ const Wrapper = styled.header`
      in global-style.ts so this overlay does not cover page content. */
   position: fixed;
   top: 0px;
-  left: 0px;
-  right: 0px;
+  left: var(--adena-page-inset, 0px);
+  right: var(--adena-page-inset, 0px);
   z-index: 20;
 `;
 

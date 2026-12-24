@@ -100,7 +100,7 @@ const column = (gap: number): React.CSSProperties => ({ display: 'flex', flexDir
 
 const Composer = ({ remaining = 18 }: { remaining?: number }): ReactElement => (
   <div style={column(6)}>
-    <AiComposer value='' placeholder='Ask or tell Adena what to do' onChange={noop} onSend={noop} />
+    <AiComposer value='' placeholder='Ask or tell Adena what to do' onChange={noop} onSend={noop} onOpenPage={noop} />
     <AiComposerNote limits={limitsOf(remaining)} />
   </div>
 );
@@ -167,7 +167,7 @@ export const Chat: StoryObj = {
     <AiLayout
       networkName='Mainnet'
       header={chatHeader('GNOT price')}
-      footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
+      footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} onOpenPage={noop} />}
     >
       <div style={column(10)}>
         <AiTurn messages={[question]} renderProposal={noProposal} renderCard={noCard} />
@@ -198,7 +198,7 @@ export const ChatWorking: StoryObj = {
     <AiLayout
       networkName='Mainnet'
       header={chatHeader('GNOT price')}
-      footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} />}
+      footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} onOpenPage={noop} />}
     >
       <div style={column(10)}>
         <AiTurn messages={[question]} renderProposal={noProposal} renderCard={noCard} />
@@ -212,7 +212,7 @@ const WorkingStory = ({ steps }: { steps: ProgressStep[] }): ReactElement => (
   <AiThread
     networkName='Mainnet'
     header={chatHeader('Send GNOT')}
-    footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} />}
+    footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} onOpenPage={noop} />}
     turns={[<AiTurn key='1' messages={[question]} renderProposal={noProposal} renderCard={noCard} />]}
   >
     <AiWorkingCard reconnecting={false} steps={steps} />
@@ -230,7 +230,7 @@ const CardStory = ({ text, card, chainId = 'gnoland-1' }: { text: string; card: 
   <AiThread
     networkName='Mainnet'
     header={chatHeader(text)}
-    footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
+    footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} onOpenPage={noop} />}
     turns={[
       <AiTurn
         key='1'
@@ -300,7 +300,7 @@ export const ChatDeposit: StoryObj = {
     <AiLayout
       networkName='Mainnet'
       header={chatHeader('Deposit GNOT')}
-      footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
+      footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} onOpenPage={noop} />}
     >
       <div style={column(10)}>
         <AiTurn messages={[{ kind: 'user', id: '1', text: 'I want to deposit GNOT' }]} renderProposal={noProposal} renderCard={noCard} />
@@ -320,7 +320,7 @@ export const ChatLongAnswer: StoryObj = {
     <AiThread
       networkName='Mainnet'
       header={chatHeader('GNOT price')}
-      footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
+      footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} onOpenPage={noop} />}
       turns={[1, 2, 3].map(id => (
         <AiTurn
           key={id}
@@ -340,7 +340,7 @@ export const ChatFollowUp: StoryObj = {
     <AiThread
       networkName='Mainnet'
       header={chatHeader('GNOT price')}
-      footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} />}
+      footer={<AiComposer compact value='' placeholder='Adena is working...' answering canStop onChange={noop} onSend={noop} onOpenPage={noop} />}
       turns={[
         <AiTurn key='1' messages={[question, { kind: 'assistant', id: '2', text: answer }]} renderProposal={noProposal} renderCard={noCard} />,
         <AiTurn key='2' messages={[{ ...question, text: 'Now swap 50 GNOT for GNS on GnoSwap' }]} renderProposal={noProposal} renderCard={noCard} />,
@@ -398,7 +398,7 @@ const ProposalStory = (
   <AiThread
     networkName='Mainnet'
     header={chatHeader('Send GNOT')}
-    footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} />}
+    footer={<AiComposer compact value='' placeholder='Ask a follow-up' onChange={noop} onSend={noop} onOpenPage={noop} />}
     turns={[
       <React.Fragment key='1'>
         <AiTurn messages={[{ ...question, text: 'Send 1.5 GNOT to g1pp...pppp' }]} renderProposal={noProposal} renderCard={noCard} />
