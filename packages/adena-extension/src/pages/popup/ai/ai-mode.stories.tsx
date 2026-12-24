@@ -17,6 +17,7 @@ import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
+import { AiReviewPanel } from '@components/pages/ai/ai-transaction-review';
 import { AiWorkingCard } from '@components/pages/ai/ai-working';
 import { Labs } from '@pages/popup/certify/labs';
 import type { Meta, StoryObj } from '@storybook/react-vite';
@@ -41,6 +42,7 @@ const context: AiContextProps = {
   setMode: noopAsync,
   giveConsent: noopAsync,
   connectDevice: noopAsync,
+  sendTransaction: noopAsync,
 };
 
 const portfolio = {
@@ -374,6 +376,8 @@ const sendRequest = proposal([
 
 const known = { address: FRIEND, sentCount: 6, complete: true, lookAlike: null };
 
+const reviewFee = { fee: { gasWanted: 1_000_000, gasFee: 12_000, rpcUrl: 'https://rpc' }, loading: false, storageDeposit: 0, storageRefund: 0, error: null };
+
 const ProposalStory = (
   { recipients = [known], ...props }: Partial<React.ComponentProps<typeof AiProposalCard>>,
 ): ReactElement => (
@@ -388,7 +392,8 @@ const ProposalStory = (
           ready
           request={sendRequest}
           recipients={recipients}
-          onReview={noopAsync}
+          onSend={noopAsync}
+          renderReview={(review): ReactElement => <AiReviewPanel {...review} {...reviewFee} usesDevice={false} />}
           onOpenScanner={noop}
           onAskAgain={noop}
           onEdit={noop}
@@ -400,6 +405,20 @@ const ProposalStory = (
 );
 
 export const ProposalReady: StoryObj = { render: () => <ProposalStory /> };
+const reviewPanel = (props: Partial<React.ComponentProps<typeof AiReviewPanel>>): ReactElement => (
+  <AiReviewPanel sending={false} onApprove={noop} onCancel={noop} {...reviewFee} usesDevice={false} {...props} />
+);
+export const ProposalReview: StoryObj = {
+  render: () => (
+    <div style={column(24)}>
+      <div style={column(10)}>{reviewPanel({ storageDeposit: 1_250_000 })}</div>
+      <div style={column(10)}>{reviewPanel({ fee: null, loading: true })}</div>
+      <div style={column(10)}>{reviewPanel({ fee: null, error: 'Not enough GNOT for the amount and the network fee.' })}</div>
+      <div style={column(10)}>{reviewPanel({ sending: true })}</div>
+      <div style={column(10)}>{reviewPanel({ sending: true, usesDevice: true })}</div>
+    </div>
+  ),
+};
 const verification = { checkedAt: 1, blockHeight: 2477839, gasUsed: 1236842 };
 export const ProposalVerified: StoryObj = { render: () => <ProposalStory display={{ verification }} /> };
 export const ProposalVerifiedNewAddress: StoryObj = {

@@ -22,7 +22,7 @@ const mockTx = vi.hoisted(() => ({
 }));
 
 const mockAccount = { id: 'ledger-account' };
-const mockParams: { document: unknown; requestData: { key: string; protocol?: string; data: Record<string, unknown> } } = {
+const mockParams: { document: unknown; requestData: { key: string; data: Record<string, unknown> } } = {
   document: { msgs: [] },
   requestData: { key: 'k1', data: {} },
 };
@@ -113,31 +113,6 @@ describe('Ledger transaction approval', () => {
     expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ status: 'success', key: 'k2' }));
     await act(async () => undefined);
     expect(mockNavigate).not.toHaveBeenCalled();
-  });
-
-  describe('of an AI proposal', () => {
-    const request = { key: 'adena-ai-1', protocol: 'adena-ai:', data: { expiresAt: 1 } };
-
-    it('is recorded after signing and before the broadcast', async () => {
-      mockParams.requestData = request;
-      sendMessage.mockImplementationOnce(async () => {
-        expect(mockTx.createTransactionWithLedger).toHaveBeenCalled();
-        expect(mockTx.sendTransactionByLedger).not.toHaveBeenCalled();
-        return { accepted: true } as unknown as undefined;
-      });
-      render(<ApproveTransactionLedgerLoading />);
-      await waitFor(() => expect(mockTx.sendTransactionByLedger).toHaveBeenCalled());
-      expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ requestKey: 'adena-ai-1', hash: 'hash' }));
-    });
-
-    it('is not sent when it expired while the device waited, and shows that', async () => {
-      mockParams.requestData = { ...request, key: 'adena-ai-2' };
-      sendMessage.mockImplementationOnce(async () => ({ accepted: false }) as unknown as undefined);
-      render(<ApproveTransactionLedgerLoading />);
-      await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
-      expect(mockTx.sendTransactionByLedger).not.toHaveBeenCalled();
-      expect(mockNavigate.mock.calls[0][1].state.response).toMatchObject({ status: 'failure', data: { notSent: true } });
-    });
   });
 
   // The side panel stays open, so a device left open fails the next approval

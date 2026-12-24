@@ -74,6 +74,19 @@ describe('ChatSession', () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
+  it('keeps the earlier messages while only text of the next answer has arrived', async () => {
+    const { ai, session, settled } = setup();
+    ai.chat.send.mockImplementation(events(thread, run, messages, end()));
+    session.send('hi');
+    await settled();
+    const text: ChatMessage = { kind: 'assistant', id: 'a2', text: 'So' };
+    ai.chat.send.mockImplementation(events(run, { type: 'messages', messages: [text] }, new Promise(() => undefined)));
+    session.send('more');
+    await vi.waitFor(() => expect(session.getSnapshot().messages).toMatchObject([
+      user, answer, { kind: 'user', text: 'more' }, text,
+    ]));
+  });
+
   it('takes one message at a time', async () => {
     const { ai, session } = setup();
     ai.chat.send.mockImplementation(events(thread, new Promise(() => undefined)));

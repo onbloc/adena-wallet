@@ -9,6 +9,7 @@ import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { toChatTurns } from '@common/ai/chat-turns';
 import { checkRecipients } from '@common/ai/recipient-check';
+import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { AiDepositChain, SWAP_GNOT_MESSAGE } from '@common/ai/suggestions';
 import { repeatRequestText, singleSend } from '@common/ai/transaction-text';
 import { AiAccount } from '@common/provider/ai/ai-context';
@@ -23,6 +24,7 @@ import { AiPriceCard, formatUnitPrice } from '@components/pages/ai/ai-price-card
 import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
 import { AiOutOfRunsInput, isOutOfRuns } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
+import { AiTransactionReview } from '@components/pages/ai/ai-transaction-review';
 import { AiWorkingCard, AiWorkingLine } from '@components/pages/ai/ai-working';
 import { AiAnswerCard } from '@components/pages/ai/cards';
 import { NATIVE_ASSET } from '@components/pages/ai/cards/ai-token-price-card';
@@ -65,12 +67,12 @@ export const AiChat = (): ReactElement => (
 );
 
 const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
-  const { ai, identity, session } = account;
+  const { identity, session } = account;
   const { threadId: routeThreadId } = useParams<{ threadId: string }>();
   const { navigate, params } = useAppNavigate<RoutePath.AiChat>();
   const navigatePath = useNavigate();
   const { currentNetwork } = useNetwork();
-  const { login } = useAi();
+  const { login, sendTransaction } = useAi();
   const limits = useAiRunLimits(account);
   const { threadId, messages, status, progress, canStop, error, incomplete, unsentText, maybeSent } = useChatSession(session);
   const { openScannerLink } = useLink();
@@ -111,11 +113,11 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   };
 
   // The only place an action runs, and only for the user's click.
-  const onReview = async (request: TransactionRequest): Promise<void> => {
-    await ai.execute(identity, { name: 'requestTransaction', version: 1, params: request }, {
-      threadId: threadId ?? undefined,
-    });
-  };
+  const onSendTransaction = (
+    request: TransactionRequest,
+    fee: AiTransactionFee,
+    signal: AbortSignal,
+  ): Promise<void> => sendTransaction(request, { fee, signal, threadId: threadId ?? undefined });
 
   const requests = messages.flatMap(message => (message.kind === 'user' ? [message.text] : []));
   const transactions = history.data?.transactions ?? [];
@@ -145,7 +147,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         activity={activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId))}
         ready={activities !== undefined}
         recipients={history.isLoading ? undefined : checkRecipients(request, sends, activities ?? [])}
-        onReview={onReview}
+        onSend={onSendTransaction}
+        renderReview={review => <AiTransactionReview request={request} {...review} />}
         onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
         onAskAgain={askAgain}
         onEdit={(): void => offer(questionText)}

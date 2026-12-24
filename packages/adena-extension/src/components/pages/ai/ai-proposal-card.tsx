@@ -1,6 +1,7 @@
 import type { ProposalDisplay, TransactionMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity } from '@common/ai/ai-activity';
 import { RecipientCheck } from '@common/ai/recipient-check';
+import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { formatCoins, singleSend, transactionErrorText } from '@common/ai/transaction-text';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import mixins from '@styles/mixins';
@@ -12,6 +13,12 @@ import styled from 'styled-components';
 import { AiButton, AiButtonRow } from './ai-button';
 import { AiIcon, AiIconName } from './ai-icons';
 
+export interface AiReviewProps {
+  sending: boolean;
+  onApprove: (fee: AiTransactionFee) => void;
+  onCancel: () => void;
+}
+
 export interface AiProposalCardProps {
   request: TransactionRequest;
   /** What the service adds for display; nothing here decides whether the user can sign. */
@@ -21,7 +28,10 @@ export interface AiProposalCardProps {
   ready: boolean;
   /** What the wallet knows about the recipients; undefined while it is read. */
   recipients: RecipientCheck[] | undefined;
-  onReview: (request: TransactionRequest) => Promise<void>;
+  /** Signs and sends it here. Throws when nothing was sent. */
+  onSend: (request: TransactionRequest, fee: AiTransactionFee, signal: AbortSignal) => Promise<void>;
+  /** The fees and the buttons to approve or cancel, shown after the user asked to sign. */
+  renderReview: (review: AiReviewProps) => ReactNode;
   onOpenScanner: (hash: string) => void;
   /** Asks the AI for a new proposal like this one. */
   onAskAgain: () => void;
@@ -47,44 +57,62 @@ const expiryText = (milliseconds: number): string => {
 };
 
 interface Review {
-  opening: boolean;
+  open: boolean;
+  sending: boolean;
   error: string | null;
   /** The user confirmed a new address. */
   checked: boolean;
   setChecked: (checked: boolean) => void;
-  open: () => void;
+  start: () => void;
+  approve: (fee: AiTransactionFee) => void;
+  cancel: () => void;
 }
 
-/** Kept above the states: opening an approval shows another one before it can fail. */
-const useReview = ({ request, onReview }: AiProposalCardProps): Review => {
-  const [opening, setOpening] = useState(false);
-  const openingRef = useRef(false);
+/** Kept above the states: the record changes while the card still signs. */
+const useReview = ({ request, onSend }: AiProposalCardProps): Review => {
+  const [open, setOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const controllerRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
 
-  const review = async (): Promise<void> => {
-    if (openingRef.current) return;
-    openingRef.current = true;
-    setOpening(true);
+  // Leaving the chat stops it, unless its broadcast has started.
+  useEffect(() => () => controllerRef.current?.abort(), []);
+
+  const send = async (fee: AiTransactionFee): Promise<void> => {
+    if (controllerRef.current) return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setSending(true);
     setError(null);
     try {
-      await onReview(request);
+      await onSend(request, fee, controller.signal);
     }
     catch (reason) {
-      setError(transactionErrorText(reason));
+      if (!controller.signal.aborted) setError(transactionErrorText(reason));
     }
     finally {
-      openingRef.current = false;
-      setOpening(false);
+      controllerRef.current = null;
+      setSending(false);
+      setOpen(false);
     }
   };
   return {
-    opening,
+    open,
+    sending,
     error,
     checked,
     setChecked,
-    open: () => {
-      review().catch(console.warn);
+    start: () => {
+      setError(null);
+      setOpen(true);
+    },
+    approve: (fee) => {
+      send(fee).catch(console.warn);
+    },
+    cancel: () => {
+      if (controllerRef.current) controllerRef.current.abort();
+      else setOpen(false);
     },
   };
 };
@@ -105,7 +133,8 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
 
   if (!ready) return null;
 
-  switch (activity?.state) {
+  const signingHere = review.sending && activity?.state === 'reviewing';
+  switch (signingHere ? undefined : activity?.state) {
     case 'confirmed':
       return (
         <Section>
@@ -150,7 +179,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
       return (
         <Section>
           <Badge icon='history'>
-            {activity.state === 'submitted' ? 'Sent, waiting for the result' : 'Waiting for your approval'}
+            {activity?.state === 'submitted' ? 'Sent, waiting for the result' : 'Being signed in another window'}
           </Badge>
           <Messages request={request} />
           <AiButtonRow>{scanButton()}</AiButtonRow>
@@ -159,7 +188,7 @@ export const AiProposalCard = (props: AiProposalCardProps): ReactElement | null 
   }
 
   const rejected = activity?.state === 'rejected';
-  if (expired) {
+  if (expired && !review.sending) {
     return (
       <Section>
         <Badge icon='history'>Expired</Badge>
@@ -187,9 +216,10 @@ const OpenProposal = ({
   display: { verification, estimatedOutput } = {},
   recipients,
   onEdit,
+  renderReview,
   note,
   rejected,
-  review: { opening, error, checked, setChecked, open },
+  review: { open, sending, error, checked, setChecked, start, approve, cancel },
 }: AiProposalCardProps & { note: string; rejected: boolean; review: Review }): ReactElement => {
   const newRecipients = recipients?.filter(({ sentCount }) => sentCount === 0) ?? [];
   const canReview = recipients !== undefined && (newRecipients.length === 0 || checked);
@@ -214,57 +244,57 @@ const OpenProposal = ({
             </>
           )}
       {newRecipients.some(({ lookAlike }) => lookAlike) && (
-        <Warning role='alert'>
+        <AiWarning role='alert'>
           <AiIcon name='warning' />
           It starts and ends like an address you have sent to, but it is a different one.
-        </Warning>
+        </AiWarning>
       )}
       <Messages request={request} recipients={recipients} />
       {request.storageDeposit && (
         <>
-          <Card>
-            <Row
+          <AiFacts>
+            <AiFactRow
               name='Storage deposit (estimate)'
               value={formatCoins(`${request.storageDeposit.grossUgnot}${GNOT_TOKEN.denom}`)}
             />
-          </Card>
-          <Note>The approval screen shows the final storage deposit.</Note>
+          </AiFacts>
+          {!open && <AiNote>You see the final storage deposit before you approve.</AiNote>}
         </>
       )}
       {newRecipients.length > 0 && verification && (
         // Says nothing about who the recipient is, so it does not get the badge here.
-        <Note>{`The transaction was simulated at block ${formatBlock(verification.blockHeight)}.`}</Note>
+        <AiNote>{`The transaction was simulated at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
       )}
       {estimatedOutput && <EstimatedOutput output={estimatedOutput} />}
-      <Note>{rejected ? `Not sent yet. ${note}` : note}</Note>
+      <AiNote>{rejected ? `Not sent yet. ${note}` : note}</AiNote>
       {error && (
-        <Warning role='alert'>
+        <AiWarning role='alert'>
           <AiIcon name='warning' />
           {error}
-        </Warning>
+        </AiWarning>
       )}
       {newRecipients.length > 0 && (
         <Check>
           <input
             type='checkbox'
             checked={checked}
+            disabled={open}
             onChange={(event): void => setChecked(event.target.checked)}
           />
           I checked the full address
         </Check>
       )}
-      <AiButtonRow>
-        <AiButton
-          $primary
-          $fill
-          disabled={opening || !canReview}
-          onClick={open}
-        >
-          {opening ? 'Opening...' : recipients === undefined ? 'Checking the address...' : 'Review and sign'}
-          {!opening && recipients !== undefined && <AiIcon name='right' size={14} />}
-        </AiButton>
-        <AiButton onClick={onEdit}>Edit</AiButton>
-      </AiButtonRow>
+      {open
+        ? renderReview({ sending, onApprove: approve, onCancel: cancel })
+        : (
+            <AiButtonRow>
+              <AiButton $primary $fill disabled={!canReview} onClick={start}>
+                {recipients === undefined ? 'Checking the address...' : 'Review and sign'}
+                {recipients !== undefined && <AiIcon name='right' size={14} />}
+              </AiButton>
+              <AiButton onClick={onEdit}>Edit</AiButton>
+            </AiButtonRow>
+          )}
     </Section>
   );
 };
@@ -278,11 +308,11 @@ const EstimatedOutput = (
   const value = BigNumber(amount).shiftedBy(-decimals).toFormat();
   return (
     <>
-      <Card>
-        <Row name='You get (estimate)' value={isGnot ? `${value} ${GNOT_TOKEN.symbol}` : value} />
+      <AiFacts>
+        <AiFactRow name='You get (estimate)' value={isGnot ? `${value} ${GNOT_TOKEN.symbol}` : value} />
         {!isGnot && <LongRow name='Token' value={token} />}
-      </Card>
-      <Note>The amount can change. The minimum is in the transaction above.</Note>
+      </AiFacts>
+      <AiNote>The amount can change. The minimum is in the transaction above.</AiNote>
     </>
   );
 };
@@ -309,7 +339,7 @@ const Messages = ({
 }): ReactElement => (
   <>
     {messages.map((message, index) => (
-      <Card key={index}><Message message={message} recipients={recipients} /></Card>
+      <AiFacts key={index}><Message message={message} recipients={recipients} /></AiFacts>
     ))}
   </>
 );
@@ -329,20 +359,20 @@ const Message = ({
             tag={sentText(recipients?.find(({ address }) => address === value.to_address))}
             value={value.to_address}
           />
-          <Row name='Amount' value={formatCoins(value.amount)} />
+          <AiFactRow name='Amount' value={formatCoins(value.amount)} />
         </>
       )
     : (
         <>
           <LongRow name='Realm' value={value.pkg_path} />
-          <Row name='Function' value={value.func} />
-          {(value.args ?? []).map((arg, index) => <Row key={index} name={`Arg ${index + 1}`} value={arg} />)}
-          {value.send && <Row name='Send' value={formatCoins(value.send)} />}
-          {value.max_deposit && <Row name='Max deposit' value={formatCoins(value.max_deposit)} />}
+          <AiFactRow name='Function' value={value.func} />
+          {(value.args ?? []).map((arg, index) => <AiFactRow key={index} name={`Arg ${index + 1}`} value={arg} />)}
+          {value.send && <AiFactRow name='Send' value={formatCoins(value.send)} />}
+          <AiFactRow name='Max deposit' value={value.max_deposit ? formatCoins(value.max_deposit) : 'Not set'} />
         </>
       );
 
-const Row = ({ name, value }: { name: string; value: string }): ReactElement => (
+export const AiFactRow = ({ name, value }: { name: string; value: string }): ReactElement => (
   <div>
     <dt>{name}</dt>
     <dd>{value || '""'}</dd>
@@ -388,7 +418,7 @@ const Section = styled.section`
   gap: 10px;
 `;
 
-const Card = styled.dl`
+export const AiFacts = styled.dl`
   padding: 0 14px;
   border: 1px solid ${getTheme('neutral', '_7')};
   border-radius: 16px;
@@ -484,13 +514,13 @@ const LeadBox = styled.div`
   }
 `;
 
-const Note = styled.p`
+export const AiNote = styled.p`
   font-size: 12px;
   line-height: 17px;
   color: ${getTheme('neutral', '_3')};
 `;
 
-const Warning = styled.p`
+export const AiWarning = styled.p`
   ${mixins.flex({ direction: 'row', align: 'flex-start', justify: 'flex-start' })};
   gap: 8px;
   font-size: 12.5px;

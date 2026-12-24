@@ -4,6 +4,7 @@ import {
   hasSidePanelApprovals,
   initSidePanelHost,
   isSidePanelOpenIn,
+  keepSidePanels,
   openApprovalInSidePanel,
   PANEL_REGISTER_WAIT_MS,
   resetSidePanelHostForTest,
@@ -127,6 +128,19 @@ describe('side panel host', () => {
   afterEach(() => {
     vi.useRealTimers();
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
+
+  it('leaves a page that is signing in place until it is done', async () => {
+    const { connectPanel, open } = setup();
+    const panel = connectPanel(1);
+    const release = keepSidePanels();
+    trackRequestWindow('k1', 1);
+    expect((await open('k1')).opened).toBe(false);
+    expect(panel.posted).toEqual([]);
+
+    release();
+    trackRequestWindow('k2', 1);
+    expect((await open('k2')).opened).toBe(true);
   });
 
   it('opens the approval in the panel of the request\'s window', async () => {
@@ -502,7 +516,7 @@ describe('side panel host', () => {
   });
 
   describe('AI agent approvals', () => {
-    const openAgent = (key: string, sendResponse = vi.fn(), windowId?: number) =>
+    const openAgent = (key: string, sendResponse = vi.fn()) =>
       openApprovalInSidePanel({
         key,
         path: `/approve/wallet/transaction?key=${key}`,
@@ -511,7 +525,6 @@ describe('side panel host', () => {
         isResponseSender: sender => (sender.url ?? '').startsWith(ORIGIN),
         sendResponse,
         agent: true,
-        windowId,
       }).then(approval => ({ approval, sendResponse }));
 
     it('opens in the panel of the window the user last focused', async () => {
@@ -524,17 +537,6 @@ describe('side panel host', () => {
 
       expect(approval).not.toBeNull();
       expect(focused.posted).toContainEqual(expect.objectContaining({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'a1' }));
-    });
-
-    it('opens only in the panel of the window an extension page asked from', async () => {
-      const { connectPanel, focusedWindow } = setup(true);
-      connectPanel(1);
-      const asking = connectPanel(2);
-      focusedWindow.id = 1;
-
-      await openAgent('a1', vi.fn(), 2);
-      expect(asking.posted).toContainEqual(expect.objectContaining({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'a1' }));
-      expect((await openAgent('a2', vi.fn(), 3)).approval).toBeNull();
     });
 
     it('accepts the answer only from a side panel, not a tab or popup page', async () => {

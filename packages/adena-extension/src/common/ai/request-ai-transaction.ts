@@ -1,26 +1,153 @@
-import type { WalletActionHandlers } from '@adena-wallet/ai-sdk';
+import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 
 import {
-  AI_TRANSACTION_REQUEST,
+  AI_ACTIVITY_REFRESH,
+  AI_SEND_PORT,
+  AI_TRANSACTION_SUBMIT,
+  AiActivityRefreshMessage,
+  AiSendPortMessage,
   AiTransactionError,
   AiTransactionReply,
-  AiTransactionRequestMessage,
+  AiTransactionSubmitMessage,
+  TransactionAnswer,
 } from './ai-transaction-messages';
 
-/** Hands a proposal to the background, which checks it again and opens the approval. */
-export const requestAiTransaction: NonNullable<WalletActionHandlers['requestTransaction']> = async (
-  request,
-  { identity, threadId },
-) => {
-  const { id: windowId } = await chrome.windows.getCurrent();
-  const message: AiTransactionRequestMessage = {
-    type: AI_TRANSACTION_REQUEST,
-    request,
-    signer: identity.signer,
-    threadId,
-    windowId,
+// Chrome stops an idle worker after 30 seconds.
+const PING_INTERVAL_MS = 20_000;
+const SUBMIT_TIMEOUT_MS = 10_000;
+const SELECTION_TIMEOUT_MS = 5_000;
+// After this the background looks for the transaction instead.
+const BROADCAST_TIMEOUT_MS = 60_000;
+
+export interface SignedAiTransaction {
+  hash: string;
+  /** Resolves once a block has it. */
+  broadcast: () => Promise<unknown>;
+  release?: () => Promise<void>;
+}
+
+export interface AiSendOptions {
+  signer: string;
+  rpcUrl: string;
+  threadId?: string;
+  sign: () => Promise<SignedAiTransaction>;
+  /** Whether the wallet is unlocked and still has selected what was approved. */
+  isStillSelected: () => Promise<boolean>;
+  /** Stops the send until the broadcast starts. */
+  signal: AbortSignal;
+}
+
+const withTimeout = async <T>(task: Promise<T>, milliseconds: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out')), milliseconds);
+      }),
+    ]);
+  }
+  finally {
+    clearTimeout(timer);
+  }
+};
+
+/** Does not wait for a device that the user no longer wants to use. */
+const signUnlessAborted = async (
+  sign: () => Promise<SignedAiTransaction>,
+  signal: AbortSignal,
+): Promise<SignedAiTransaction> => {
+  const signing = sign();
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = (): void => reject(new AiTransactionError('cancelled'));
+    if (signal.aborted) onAbort();
+    signal.addEventListener('abort', onAbort);
+  });
+  try {
+    return await Promise.race([signing, aborted]);
+  }
+  catch (error) {
+    signing.then(({ release }) => release?.()).catch(() => undefined);
+    throw error;
+  }
+  finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
+};
+
+/** The background's last check. Only its yes allows the broadcast. */
+const submit = async (requestKey: string, hash: string): Promise<boolean> => {
+  const message: AiTransactionSubmitMessage = { type: AI_TRANSACTION_SUBMIT, requestKey, hash };
+  const reply: unknown = await withTimeout(chrome.runtime.sendMessage(message), SUBMIT_TIMEOUT_MS).catch(() => null);
+  return (reply as { accepted?: unknown } | null | undefined)?.accepted === true;
+};
+
+/**
+ * Signs and broadcasts in this page while the background keeps the record.
+ * Throws only when nothing was sent; how a sent one ended is in its record.
+ */
+export const requestAiTransaction = async (
+  request: TransactionRequest,
+  { signer, rpcUrl, threadId, sign, isStillSelected, signal }: AiSendOptions,
+): Promise<{ status: 'started' | 'already_started' }> => {
+  const port = chrome.runtime.connect({ name: AI_SEND_PORT });
+  let connected = true;
+  let notSent: string | undefined;
+  const post = (message: AiSendPortMessage): void => {
+    if (connected) port.postMessage(message);
   };
-  const reply = await chrome.runtime.sendMessage(message) as AiTransactionReply | undefined;
-  if (!reply?.ok) throw new AiTransactionError(reply?.reason ?? 'failed');
-  return { status: reply.status };
+  const ping = setInterval(() => post({ type: 'ping' }), PING_INTERVAL_MS);
+  try {
+    const reply = await new Promise<AiTransactionReply>((resolve) => {
+      port.onMessage.addListener(resolve);
+      port.onDisconnect.addListener(() => {
+        connected = false;
+        resolve({ ok: false, reason: 'failed' });
+      });
+      post({ type: 'request', request, signer, rpcUrl, threadId });
+    });
+    if (!reply.ok) throw new AiTransactionError(reply.reason);
+    if (reply.status === 'already_started') return { status: 'already_started' };
+
+    let answer: TransactionAnswer = { outcome: 'failure', notSent: true };
+    let signed: SignedAiTransaction | undefined;
+    try {
+      signed = await signUnlessAborted(sign, signal);
+      const accepted = await submit(reply.requestKey, signed.hash);
+      if (signal.aborted) throw new AiTransactionError('cancelled');
+      if (!accepted) throw new AiTransactionError('refused');
+      // The wallet can change while the yes is on its way. Nothing may be awaited after this read.
+      const selected = await withTimeout(isStillSelected(), SELECTION_TIMEOUT_MS).catch(() => false);
+      if (signal.aborted) throw new AiTransactionError('cancelled');
+      if (!selected) throw new AiTransactionError('refused');
+      if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');
+      answer = { outcome: 'failure' };
+      try {
+        await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS);
+        answer = { outcome: 'success' };
+      }
+      catch (error) {
+        // It may still get into a block, so the background looks for it.
+        console.warn(error);
+      }
+    }
+    finally {
+      if (answer.notSent) notSent = reply.requestKey;
+      post({ type: 'answer', ...answer });
+      await signed?.release?.();
+    }
+    return { status: 'started' };
+  }
+  finally {
+    clearInterval(ping);
+    if (connected) {
+      port.disconnect();
+    }
+    else {
+      // A background that restarted has not heard the answer.
+      const refresh: AiActivityRefreshMessage = { type: AI_ACTIVITY_REFRESH, ...(notSent ? { notSent } : {}) };
+      chrome.runtime.sendMessage(refresh).catch(() => undefined);
+    }
+  }
 };

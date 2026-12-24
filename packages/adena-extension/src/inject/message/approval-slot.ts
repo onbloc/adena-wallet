@@ -6,8 +6,8 @@ import { hasSidePanelApprovals } from '@inject/side-panel/side-panel-host';
 let held: symbol | null = null;
 
 /**
- * Takes the one approval agent and AI requests may show at a time. Returns its
- * release, or null while any approval is open in Adena.
+ * Takes the one slot agent approvals and AI sends share. Returns its release,
+ * or null while any approval is open in Adena.
  */
 export const takeApprovalSlot = async (): Promise<(() => void) | null> => {
   if (held) {

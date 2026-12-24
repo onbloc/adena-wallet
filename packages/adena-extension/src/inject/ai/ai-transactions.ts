@@ -13,7 +13,7 @@ import {
   readAiActivities,
   toActivityItems,
 } from '@common/ai/ai-activity';
-import { AiTransactionError, AiTransactionReply } from '@common/ai/ai-transaction-messages';
+import { AiTransactionError, AiTransactionRefusal, AiTransactionReply, TransactionAnswer } from '@common/ai/ai-transaction-messages';
 
 /** What the wallet has selected. Taken from the background's own state, never from a message. */
 export interface AiWalletContext {
@@ -32,43 +32,13 @@ interface TransactionRecord extends AiActivity {
   accountId: string;
   rpcUrl: string;
   fallbackRpcUrl?: string;
-  /** Identifies one opened approval. An earlier one of the same proposal cannot send. */
+  /** Identifies one attempt. An earlier one of the same proposal cannot send. */
   requestKey: string;
-  windowId?: number;
-}
-
-export interface TransactionExecution {
-  requestKey: string;
-  request: TransactionRequest;
-  context: AiWalletContext;
-  requestWindowId?: number;
-}
-
-export interface TransactionAnswer {
-  outcome: 'success' | 'failure';
-  /** The executor stopped before broadcasting. */
-  notSent?: boolean;
-}
-
-/**
- * Obtains a signature and broadcasts. It must call `markSubmitted` with its
- * request key right before the broadcast and send only when that returns true.
- * It never changes a record itself, so every executor passes the same checks.
- */
-export interface TransactionExecutor {
-  /** Resolves once started and throws when it could not. `onAnswer` is called once, at its end. */
-  start(
-    execution: TransactionExecution,
-    report: { onWindow: (windowId: number) => void; onAnswer: (answer: TransactionAnswer) => void },
-  ): Promise<void>;
-  /** Whether an approval from before a worker restart is still on screen. */
-  isStillOpen(windowId: number): Promise<boolean>;
 }
 
 export type TransactionLookup = (rpcUrl: string, hash: string) => Promise<'confirmed' | 'failed' | 'not_found'>;
 
 export interface AiTransactionsOptions {
-  executor: TransactionExecutor;
   /** Null while locked. Throws an AiTransactionError for an account that cannot use it. */
   getContext: () => Promise<AiWalletContext | null>;
   getSelection: () => Promise<AiWalletSelection>;
@@ -88,10 +58,8 @@ const isUnsettled = ({ state }: AiActivity): boolean => state === 'reviewing' ||
 /** The only writer of AI activity, and the only gate before a broadcast. */
 export class AiTransactions {
   private queue: Promise<unknown> = Promise.resolve();
-  // Approvals this worker opened and still listens to.
+  // Attempts whose page this worker still listens to.
   private readonly active = new Set<string>();
-  // Those and the ones already answered here. A late message of theirs is no answer.
-  private readonly handled = new Set<string>();
   private readonly settling = new Set<string>();
   private readonly now: () => number;
 
@@ -99,11 +67,11 @@ export class AiTransactions {
     this.now = options.now ?? Date.now;
   }
 
-  /** Opens a proposal for approval. One proposal is open or sent at most once. */
+  /** Records that a page is about to sign. One proposal is signed or sent at most once at a time. */
   public request = async (
     input: unknown,
     signer: string,
-    requestWindowId?: number,
+    rpcUrl: string,
     threadId?: unknown,
   ): Promise<AiTransactionReply> => {
     try {
@@ -112,13 +80,14 @@ export class AiTransactions {
       if (!context) throw new AiTransactionError('wallet_locked');
       assertTransactionRequestUsable(request, context, this.now());
       if (context.signer !== signer) throw new AiTransactionError('account_mismatch');
+      // The page would sign and send through another node than the one recorded here.
+      if (context.rpcUrl !== rpcUrl) throw new AiTransactionError('refused');
       await this.reconcile();
-      return { ok: true, status: await this.start(request, context, requestWindowId, threadId) };
+      return await this.start(request, context, threadId);
     }
     catch (error) {
-      if (error instanceof InvalidRequestError || error instanceof AiTransactionError) {
-        return { ok: false, reason: error.reason };
-      }
+      if (error instanceof InvalidRequestError) return { ok: false, reason: error.reason };
+      if (error instanceof AiTransactionError) return { ok: false, reason: error.reason as AiTransactionRefusal };
       console.warn(error);
       return { ok: false, reason: 'failed' };
     }
@@ -127,18 +96,15 @@ export class AiTransactions {
   private start = async (
     request: TransactionRequest,
     context: AiWalletContext,
-    requestWindowId?: number,
     threadId?: unknown,
-  ): Promise<'started' | 'already_started'> => {
+  ): Promise<AiTransactionReply> => {
     const requestKey = this.options.createKey();
     const id = aiActivityId(context, request.proposalId);
     this.active.add(requestKey);
-    this.handled.add(requestKey);
-    let previous: TransactionRecord | undefined;
     let claimed = false;
     try {
       claimed = await this.update((records) => {
-        previous = records.find(record => record.id === id);
+        const previous = records.find(record => record.id === id);
         if (previous && previous.state !== 'rejected') return null;
         const now = this.now();
         const record: TransactionRecord = {
@@ -159,32 +125,11 @@ export class AiTransactions {
         };
         return [record, ...records.filter(item => item !== previous)];
       });
-      if (!claimed) {
-        this.active.delete(requestKey);
-        return 'already_started';
-      }
-      await this.options.executor.start({ requestKey, request, context, requestWindowId }, {
-        onWindow: (windowId) => {
-          this.change(requestKey, record => ({ ...record, windowId })).catch(console.warn);
-        },
-        onAnswer: (answer) => {
-          this.answer(requestKey, answer).catch(console.warn);
-        },
-      });
-      return 'started';
     }
-    catch (error) {
-      this.active.delete(requestKey);
-      // It never reached the user: leave no trace of it.
-      if (claimed) {
-        await this.update(records =>
-          records.flatMap(record =>
-            record.requestKey !== requestKey || record.state !== 'reviewing'
-              ? [record]
-              : previous ? [previous] : []));
-      }
-      throw error;
+    finally {
+      if (!claimed) this.active.delete(requestKey);
     }
+    return claimed ? { ok: true, status: 'started', requestKey } : { ok: true, status: 'already_started' };
   };
 
   /**
@@ -194,7 +139,6 @@ export class AiTransactions {
   public markSubmitted = async (requestKey: string, hash: string): Promise<boolean> => {
     if (!/^[0-9a-f]{64}$/i.test(hash)) return false;
     return this.enqueue(async () => {
-      const selection = await this.options.getSelection();
       const records = await readAiActivities<TransactionRecord>();
       const record = records.find(item => item.requestKey === requestKey);
       const now = this.now();
@@ -202,23 +146,32 @@ export class AiTransactions {
         !record
         || record.state !== 'reviewing'
         || now >= record.expiresAt
-        || selection.locked
-        || selection.accountId !== record.accountId
-        || selection.chainId !== record.chainId
-        || selection.rpcUrl !== record.rpcUrl
+        || !(await this.isStillSelected(record))
       ) {
         return false;
       }
       await this.write(records.map(item =>
         item === record ? { ...item, state: 'submitted', hash, updatedAt: now } : item));
-      return true;
+      // The write takes time, so the wallet may have changed during it.
+      if (await this.isStillSelected(record).catch(() => false)) return true;
+      // Read again: a wallet reset may have removed the records meanwhile.
+      const current = await readAiActivities<TransactionRecord>();
+      await this.write(current.map(item => (item.requestKey === requestKey ? record : item)));
+      return false;
     });
+  };
+
+  private isStillSelected = async (record: TransactionRecord): Promise<boolean> => {
+    const { locked, accountId, chainId, rpcUrl } = await this.options.getSelection();
+    return !locked
+      && accountId === record.accountId
+      && chainId === record.chainId
+      && rpcUrl === record.rpcUrl;
   };
 
   /** What an answer means depends on how far the transaction got, not on its type. */
   public answer = async (requestKey: string, answer: TransactionAnswer): Promise<void> => {
     this.active.delete(requestKey);
-    this.handled.add(requestKey);
     let sent: TransactionRecord | undefined;
     await this.change(requestKey, (record) => {
       if (record.state === 'reviewing' || (record.state === 'submitted' && answer.notSent)) {
@@ -232,9 +185,6 @@ export class AiTransactions {
     if (sent) await this.settle(sent);
   };
 
-  /** Whether this worker hears, or already had, the answer of an approval. */
-  public isHandled = (requestKey: string): boolean => this.handled.has(requestKey);
-
   /** Marks only the state that was sent: one that changed since is still to be reported. */
   public markReported = async (id: string, state: AiActivityState): Promise<void> => {
     await this.update(records =>
@@ -246,17 +196,12 @@ export class AiTransactions {
   /** Queued, so a write in progress cannot bring the records back. */
   public clear = (): Promise<void> => this.enqueue(clearAiActivities);
 
-  public findWindow = async (requestKey: string): Promise<number | undefined> =>
-    (await readAiActivities<TransactionRecord>()).find(record => record.requestKey === requestKey)?.windowId;
-
   /** Settles what a stopped worker left behind. With `includeUnknown` it also looks for those again. */
   public reconcile = async (includeUnknown = false): Promise<void> => {
     const records = await readAiActivities<TransactionRecord>();
     for (const record of records) {
       if (this.active.has(record.requestKey)) continue;
       if (record.state === 'reviewing') {
-        const { windowId } = record;
-        if (windowId !== undefined && (await this.options.executor.isStillOpen(windowId))) continue;
         await this.change(record.requestKey, current =>
           current.state === 'reviewing' && !this.active.has(current.requestKey)
             ? { ...current, state: 'rejected' }

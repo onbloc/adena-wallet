@@ -1,4 +1,4 @@
-import { AGENT_REQUEST_PROTOCOL, AI_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
+import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
 import type { InjectionMessage } from '@inject/message/message';
 
 import { createPopup, isPopupResponseSender, removePopups } from './common';
@@ -83,9 +83,9 @@ describe('removePopups', () => {
   const request = (protocol: string): InjectionMessage =>
     ({ key: 'k', type: 'DO_CONTRACT', protocol, hostname: 'h', data: {} }) as unknown as InjectionMessage;
 
-  it.each([AGENT_REQUEST_PROTOCOL, AI_REQUEST_PROTOCOL])('keeps %s approval popups open', async (protocol) => {
+  it('keeps agent approval popups open', async () => {
     const { remove } = install();
-    await createPopup('/approve', request(protocol), request(protocol), vi.fn());
+    await createPopup('/approve', request(AGENT_REQUEST_PROTOCOL), request(AGENT_REQUEST_PROTOCOL), vi.fn());
     await createPopup('/approve', request('https:'), request('https:'), vi.fn());
 
     await removePopups();

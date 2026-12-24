@@ -32,7 +32,7 @@ export const PANEL_REGISTER_WAIT_MS = 3_000;
 
 type PendingApproval = {
   key: string;
-  // Agent and AI approvals are never replaced or cancelled by dApp requests.
+  // Agent approvals are never replaced or cancelled by dApp requests.
   agent: boolean;
   // The panel reserved this request before starting its irreversible step
   // (e.g. broadcasting); replacing it now would fail a request that may succeed.
@@ -54,6 +54,17 @@ type RequestSource = { windowId: number; tabId?: number };
 const requestWindows = new Map<string, RequestSource>();
 const pendingOpens = new Map<string, { resolve: (opened: boolean) => void; timer: ReturnType<typeof setTimeout> }>();
 const registerWaiters = new Map<number, Set<(port: chrome.runtime.Port) => void>>();
+
+const panelKeepers = new Set<symbol>();
+
+/** Until released, dApp requests open in a popup window, so none replaces a page that is signing. */
+export const keepSidePanels = (): (() => void) => {
+  const keeper = Symbol('panel');
+  panelKeepers.add(keeper);
+  return () => {
+    panelKeepers.delete(keeper);
+  };
+};
 
 const post = (port: chrome.runtime.Port, message: SidePanelHostMessage): void => {
   try {
@@ -320,17 +331,14 @@ export const openApprovalInSidePanel = async (options: {
   isResponseSender: (sender: chrome.runtime.MessageSender) => boolean;
   sendResponse: (response: unknown) => void;
   agent?: boolean;
-  // The window an extension page asked from; its panel is used and no other.
-  windowId?: number;
 }): Promise<SidePanelApproval | null> => {
   const agent = options.agent === true;
   const source = agent ? undefined : takeRequestWindow(options.key);
-  const port = !options.key
+  // Also asked again below: a page may have started to sign meanwhile.
+  const port = !options.key || panelKeepers.size > 0
     ? undefined
     : agent
-      ? await (options.windowId === undefined
-          ? resolveAgentPanel()
-          : resolvePanel({ windowId: options.windowId }))
+      ? await resolveAgentPanel()
       : source === undefined
         ? undefined
         : await resolvePanel(source);
@@ -338,10 +346,10 @@ export const openApprovalInSidePanel = async (options: {
     return null;
   }
 
-  // Neither an agent approval nor one already being carried out is replaced;
+  // Neither an agent approval, a page that is signing nor one already being carried out is replaced;
   // the new request opens in a popup window instead.
   const current = pendingByPanel.get(port);
-  if ((agent && current) || current?.agent || current?.reserved) {
+  if (panelKeepers.size > 0 || (agent && current) || current?.agent || current?.reserved) {
     return null;
   }
 
@@ -411,6 +419,7 @@ export const resetSidePanelHostForTest = (): void => {
   panelsByWindow.clear();
   windowsByPanel.clear();
   pendingByPanel.clear();
+  panelKeepers.clear();
   requestWindows.clear();
   registerWaiters.clear();
   pendingOpens.forEach(entry => clearTimeout(entry.timer));

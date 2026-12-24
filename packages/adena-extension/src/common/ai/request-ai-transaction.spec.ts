@@ -1,0 +1,165 @@
+import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+
+import { requestAiTransaction, SignedAiTransaction } from './request-ai-transaction';
+
+const HASH = 'ab'.repeat(32);
+const request = { proposalId: 'p1', expiresAt: 1_600_000 } as TransactionRequest;
+
+describe('requestAiTransaction', () => {
+  let posted: Record<string, unknown>[];
+  let dropPort: () => void;
+  const disconnect = vi.fn();
+  const sendMessage = vi.fn();
+  const broadcast = vi.fn();
+  const isStillSelected = vi.fn();
+  const release = vi.fn(async () => undefined);
+  const signed: SignedAiTransaction = { hash: HASH, broadcast, release };
+
+  const send = (sign = async (): Promise<SignedAiTransaction> => signed, signal = new AbortController().signal) =>
+    requestAiTransaction(request, { signer: 'g1a', rpcUrl: 'https://rpc', sign, isStillSelected, signal });
+  const answers = (): unknown[] => posted.filter(({ type }) => type === 'answer');
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    posted = [];
+    disconnect.mockReset();
+    release.mockClear();
+    broadcast.mockReset().mockResolvedValue({});
+    isStillSelected.mockReset().mockResolvedValue(true);
+    sendMessage.mockReset().mockResolvedValue({ accepted: true });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        connect: () => {
+          let reply = (_message: unknown): void => undefined;
+          return {
+            onMessage: { addListener: (listener: typeof reply) => (reply = listener) },
+            onDisconnect: { addListener: (listener: () => void) => (dropPort = listener) },
+            disconnect,
+            postMessage: (message: Record<string, unknown>) => {
+              posted.push(message);
+              if (message.type === 'request') reply({ ok: true, status: 'started', requestKey: 'k' });
+            },
+          };
+        },
+      },
+    };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
+
+  it('answers with the end of the broadcast and lets go of the device', async () => {
+    await expect(send()).resolves.toEqual({ status: 'started' });
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'ADENA_AI_TRANSACTION_SUBMIT', requestKey: 'k', hash: HASH });
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'success' }]);
+    expect(release).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  it('sends nothing when the background does not answer in time', async () => {
+    sendMessage.mockReturnValue(new Promise(() => undefined));
+    const result = expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await result;
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it('sends nothing when it was cancelled during the last check', async () => {
+    const controller = new AbortController();
+    sendMessage.mockImplementation(async () => {
+      controller.abort();
+      return { accepted: true };
+    });
+    await expect(send(undefined, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it.each([
+    ['changed', async () => false],
+    ['cannot be read', () => Promise.reject(new Error('no'))],
+    ['is not read in time', () => new Promise(() => undefined)],
+  ])('sends nothing when the wallet %s after the yes of the background', async (_name, check) => {
+    isStillSelected.mockImplementation(check);
+    const result = expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await result;
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it('sends nothing when it was cancelled while the wallet was read', async () => {
+    const controller = new AbortController();
+    isStillSelected.mockImplementation(async () => {
+      controller.abort();
+      return true;
+    });
+    await expect(send(undefined, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it.each([
+    ['sends just before the proposal expires', 1_599_999, 1],
+    ['sends nothing when it expires while the wallet is read', 1_600_000, 0],
+  ])('%s', async (_name, now, sent) => {
+    isStillSelected.mockImplementation(async () => {
+      vi.setSystemTime(now);
+      return true;
+    });
+    const result = send();
+    if (sent) await result;
+    else await expect(result).rejects.toMatchObject({ reason: 'expired' });
+    expect(broadcast).toHaveBeenCalledTimes(sent);
+    expect(answers()).toEqual([sent
+      ? { type: 'answer', outcome: 'success' }
+      : { type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it('does not wait forever for a node and never says it was not sent', async () => {
+    broadcast.mockReturnValue(new Promise(() => undefined));
+    const result = send();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(result).resolves.toEqual({ status: 'started' });
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure' }]);
+  });
+
+  it('keeps the background running while a device is waited for, and lets a late signature go', async () => {
+    const controller = new AbortController();
+    let confirm = (_signed: SignedAiTransaction): void => undefined;
+    const result = expect(send(() => new Promise(resolve => (confirm = resolve)), controller.signal))
+      .rejects.toMatchObject({ reason: 'cancelled' });
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(posted.filter(({ type }) => type === 'ping')).toHaveLength(2);
+    controller.abort();
+    await result;
+    confirm(signed);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(release).toHaveBeenCalledOnce();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('tells a restarted background that nothing was sent when its yes was lost', async () => {
+    sendMessage.mockImplementationOnce(async () => {
+      dropPort();
+      throw new Error('The message port closed');
+    });
+    await expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenLastCalledWith({ type: 'ADENA_AI_ACTIVITY_REFRESH', notSent: 'k' });
+  });
+
+  it('asks a restarted background to look for the transaction', async () => {
+    broadcast.mockImplementation(async () => dropPort());
+    await send();
+    expect(answers()).toEqual([]);
+    expect(sendMessage).toHaveBeenLastCalledWith({ type: 'ADENA_AI_ACTIVITY_REFRESH' });
+  });
+});

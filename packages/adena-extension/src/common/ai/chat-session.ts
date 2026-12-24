@@ -65,6 +65,13 @@ const holds = (
 ): boolean =>
   messages.some(message => message.kind === 'user' && message.text === text && !known.has(message.id));
 
+/** Text can arrive before the first full state, which is the one that holds the questions too. */
+const withEarlier = (messages: ChatMessage[], before: readonly ChatMessage[]): ChatMessage[] => {
+  if (messages.some(({ kind }) => kind === 'user')) return messages;
+  const ids = new Set(messages.map(({ id }) => id));
+  return [...before.filter(({ id }) => !ids.has(id)), ...messages];
+};
+
 export interface ChatSessionOptions {
   ai: Pick<AdenaAi, 'chat' | 'threads'>;
   identity: WalletIdentity;
@@ -376,6 +383,7 @@ export class ChatSession {
     events: AsyncGenerator<ChatEvent, void, undefined>,
     controller: AbortController,
   ): Promise<void> => {
+    const before = this.snapshot.messages;
     for await (const event of events) {
       if (!this.owns(controller)) return;
       switch (event.type) {
@@ -390,7 +398,7 @@ export class ChatSession {
           this.update({ canStop: this.stopping !== event.runId });
           break;
         case 'messages':
-          this.update({ messages: event.messages, status: 'answering' });
+          this.update({ messages: withEarlier(event.messages, before), status: 'answering' });
           break;
         case 'progress':
           this.update(event.steps.length > 0

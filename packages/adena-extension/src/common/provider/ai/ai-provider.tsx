@@ -5,6 +5,8 @@ import {
   FetchLike,
   identityKey,
   SignLogin,
+  TransactionRequest,
+  WalletActionHandlers,
   WalletIdentity,
 } from '@adena-wallet/ai-sdk';
 import {
@@ -26,24 +28,32 @@ import {
   watchAiSettings,
 } from '@common/ai/ai-settings';
 import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '@common/ai/ai-token-store';
+import { AiTransactionError } from '@common/ai/ai-transaction-messages';
 import { ChatSession } from '@common/ai/chat-session';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { requestAiTransaction } from '@common/ai/request-ai-transaction';
+import { signAiTransaction } from '@common/ai/sign-ai-transaction';
 import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
+import type { TransactionService } from '@services/index';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AdenaLedgerConnector, isLedgerAccount } from 'adena-module';
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { AiAccount, AiContext, AiContextProps, AiLoginState } from './ai-context';
+import { AiAccount, AiContext, AiContextProps, AiLoginState, AiSendTransactionOptions } from './ai-context';
 
 const AI_QUERY_KEY = 'ai';
 // The SDK signs in again when less than this is left.
 const TOKEN_MARGIN_MS = 60_000;
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
+
+interface AiApproval extends AiSendTransactionOptions {
+  accountId: string;
+  transactionService: TransactionService;
+}
 
 interface AiProviderProps {
   children: ReactNode;
@@ -68,7 +78,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   fetch,
 }) => {
   const queryClient = useQueryClient();
-  const { transactionService } = useAdenaContext();
+  const { accountService, chainService, transactionService } = useAdenaContext();
   const { wallet } = useWalletContext();
   const { currentAccount, currentAddress, currentFundingAddress } = useCurrentAccount();
   const { currentNetwork } = useNetwork();
@@ -141,9 +151,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   }, []);
 
   // Read when a login is signed, which can be long after the client was made.
-  const signerRef = useRef({ wallet, currentAccount, transactionService });
+  const signer = {
+    wallet, currentAccount, accountService, chainService, transactionService, rpcUrl: currentNetwork.rpcUrl,
+  };
+  const signerRef = useRef(signer);
   useEffect(() => {
-    signerRef.current = { wallet, currentAccount, transactionService };
+    signerRef.current = signer;
   });
   const deviceLoginRef = useRef(false);
 
@@ -177,6 +190,40 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
   }, [queryClient]);
 
+  // What the user approved, for the handler that runs once the request passed its checks.
+  const approvalsRef = useRef(new Map<string, AiApproval>());
+  const requestTransaction = useCallback<NonNullable<WalletActionHandlers['requestTransaction']>>(
+    async (request, { identity, threadId }) => {
+      const approval = approvalsRef.current.get(request.proposalId);
+      if (!approval) throw new AiTransactionError('cancelled');
+      const { fee, signal, accountId } = approval;
+      const isStillSelected = async (): Promise<boolean> => {
+        const { accountService, chainService } = signerRef.current;
+        const [selectedId, network] = await Promise.all([
+          accountService.getCurrentAccountId(),
+          chainService.getCurrentNetwork(),
+        ]);
+        return selectedId === accountId
+          && network.chainId === request.chainId
+          && network.rpcUrl === fee.rpcUrl
+          && isWalletUnlocked();
+      };
+      return requestAiTransaction(request, {
+        signer: identity.signer,
+        rpcUrl: fee.rpcUrl,
+        threadId,
+        signal,
+        isStillSelected,
+        sign: () => {
+          const { wallet, currentAccount } = signerRef.current;
+          const signing = { wallet, currentAccount, transactionService: approval.transactionService };
+          return signAiTransaction(signing, request, identity.signer, fee, signal);
+        },
+      });
+    },
+    [],
+  );
+
   const ai = useMemo<AdenaAi | null>(
     () => labsEnabled
       ? createAdenaAi({
@@ -184,12 +231,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
           origin: extensionOrigin(),
           tokenStore: aiTokenStore,
           signLogin,
-          handlers: { requestTransaction: requestAiTransaction },
+          handlers: { requestTransaction },
           cards: ANSWER_CARD_KINDS,
           fetch,
         })
       : null,
-    [labsEnabled, serviceUrl, signLogin, fetch],
+    [labsEnabled, serviceUrl, signLogin, requestTransaction, fetch],
   );
 
   useEffect(() => {
@@ -276,6 +323,28 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
   }, [account, queryClient]);
 
+  const sendTransaction = useCallback(async (
+    request: TransactionRequest,
+    options: AiSendTransactionOptions,
+  ): Promise<void> => {
+    const approvals = approvalsRef.current;
+    if (!account || approvals.has(request.proposalId)) return;
+    const { currentAccount, transactionService, rpcUrl } = signerRef.current;
+    if (!currentAccount || rpcUrl !== options.fee.rpcUrl) throw new AiTransactionError('refused');
+    // The service keeps its node, so a later network change cannot move the send to another one.
+    approvals.set(request.proposalId, { ...options, accountId: currentAccount.id, transactionService });
+    try {
+      await account.ai.execute(
+        account.identity,
+        { name: 'requestTransaction', version: 1, params: request },
+        { threadId: options.threadId },
+      );
+    }
+    finally {
+      approvals.delete(request.proposalId);
+    }
+  }, [account]);
+
   const setLabsEnabled = useCallback(async (enabled: boolean): Promise<void> => {
     await setAiLabsEnabled(enabled);
     setSettings(await getAiSettings());
@@ -321,7 +390,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     setMode,
     giveConsent,
     connectDevice,
-  }), [settings, locked, labsEnabled, inAiMode, resolving, consented, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, giveConsent, connectDevice]);
+    sendTransaction,
+  }), [settings, locked, labsEnabled, inAiMode, resolving, consented, unsupportedReason, isSupportedNetwork, account, login, loginError, setLabsEnabled, setMode, giveConsent, connectDevice, sendTransaction]);
 
   return <AiContext value={value}>{children}</AiContext>;
 };

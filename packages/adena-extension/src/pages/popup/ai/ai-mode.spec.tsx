@@ -1,6 +1,8 @@
 const mocks = vi.hoisted(() => ({
   account: null as unknown,
   chainId: 'onyx-1',
+  rpcUrl: 'https://rpc',
+  stored: {} as { accountId?: string; rpcUrl?: string },
   sign: vi.fn(),
   signWithLedger: vi.fn(),
   openLedger: vi.fn(),
@@ -9,6 +11,13 @@ const mocks = vi.hoisted(() => ({
   walletHistory: [] as unknown[] | null,
   walletHistoryFailed: false,
   historyApi: true,
+  steps: [] as string[],
+  balance: 5_000_000,
+  networkFee: {} as Record<string, unknown>,
+  createDocument: vi.fn(),
+  createTransaction: vi.fn(),
+  createWithLedger: vi.fn(),
+  broadcast: vi.fn(),
 }));
 
 vi.mock('@hooks/use-current-account', () => ({
@@ -19,13 +28,32 @@ vi.mock('@hooks/use-current-account', () => ({
 }));
 vi.mock('@hooks/use-network', () => ({
   useNetwork: (): unknown => ({
-    currentNetwork: { chainId: mocks.chainId, networkId: mocks.chainId, networkName: 'Onyx' },
+    currentNetwork: { chainId: mocks.chainId, rpcUrl: mocks.rpcUrl, networkId: mocks.chainId, networkName: 'Onyx' },
   }),
 }));
 vi.mock('@hooks/use-context', () => ({
-  useWalletContext: (): unknown => ({ wallet: { accounts: [mocks.account] } }),
+  useWalletContext: (): unknown => ({
+    wallet: { accounts: [mocks.account], clone: (): object => ({}) },
+    gnoProvider: { getBalance: async (): Promise<number> => mocks.balance },
+  }),
   useAdenaContext: (): unknown => ({
-    transactionService: { signArbitraryDoc: mocks.sign, signArbitraryDocWithLedger: mocks.signWithLedger },
+    accountService: { getCurrentAccountId: async () => mocks.stored.accountId ?? (mocks.account as { id: string }).id },
+    chainService: {
+      getCurrentNetwork: async () => ({ chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl }),
+    },
+    transactionService: {
+      signArbitraryDoc: mocks.sign,
+      signArbitraryDocWithLedger: mocks.signWithLedger,
+      createDocument: mocks.createDocument,
+      createTransaction: mocks.createTransaction,
+      createTransactionWithLedger: mocks.createWithLedger,
+      createHash: (): string => 'ab'.repeat(32),
+      encodeTransaction: (): string => 'tx',
+      // Like the real service, each one keeps the node it was made for.
+      getGnoProvider: ((rpcUrl: string) => (): object => ({
+        sendTransactionCommit: (tx: string): unknown => mocks.broadcast(tx, rpcUrl),
+      }))(mocks.rpcUrl),
+    },
     transactionHistoryService: { supported: true, supportedApi: mocks.historyApi, fetchAllTransactionHistory: mocks.history },
   }),
 }));
@@ -40,6 +68,7 @@ vi.mock('@hooks/ai/use-wallet-history', () => ({
   }),
 }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
+vi.mock('@hooks/wallet/use-network-fee', () => ({ useNetworkFee: (): unknown => mocks.networkFee }));
 vi.mock('@hooks/wallet/use-home-lifecycle', () => ({ useHomeLifecycle: vi.fn() }));
 vi.mock('@hooks/wallet/use-main-portfolio', () => ({
   useMainPortfolio: (): unknown => ({
@@ -67,6 +96,7 @@ vi.mock('adena-module', async importOriginal => ({
 }));
 
 import { aiActivityId } from '@common/ai/ai-activity';
+import type { AiSendPortMessage, AiTransactionReply } from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
 import { getTokenPriceKeyOf } from '@common/utils/price-utils';
@@ -76,6 +106,7 @@ import theme from '@styles/theme';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RoutePath, TokenModel } from '@types';
+import { LedgerError } from 'adena-module';
 import { Provider as JotaiProvider } from 'jotai';
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -186,6 +217,8 @@ describe('AI mode', () => {
     calls = [];
     mocks.account = accountOf('HD_WALLET');
     mocks.chainId = 'onyx-1';
+    mocks.rpcUrl = 'https://rpc';
+    mocks.stored = {};
     mocks.portfolio.gnot = null;
     mocks.portfolio.tokenPrices = {};
     mocks.sign.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
@@ -908,12 +941,35 @@ describe('AI mode', () => {
       },
     });
     const sendMessage = vi.fn();
+    let posted: AiSendPortMessage[];
+    let reply: AiTransactionReply;
+    let accepted: boolean;
+    // The background's end of a send: it keeps the record like the real one.
+    const connect = (): object => {
+      const listeners = new Set<(message: AiTransactionReply) => void>();
+      return {
+        onMessage: { addListener: (listener: () => void) => listeners.add(listener) },
+        onDisconnect: { addListener: () => undefined },
+        disconnect: () => undefined,
+        postMessage: async (message: AiSendPortMessage) => {
+          posted.push(message);
+          if (message.type === 'request') {
+            if (reply.ok) await record('reviewing');
+            listeners.forEach(listener => listener(reply));
+          }
+          if (message.type === 'answer') {
+            mocks.steps.push(`answer ${message.outcome}${message.notSent ? ' not sent' : ''}`);
+            await (message.notSent ? record('rejected') : record(message.outcome === 'success' ? 'confirmed' : 'submitted', 'ab'));
+          }
+        },
+      };
+    };
+    let update = (): void => undefined;
     const openChat = async (expiresAt?: number, display: object = {}): Promise<void> => {
       enable();
-      Object.assign(chrome.runtime, { sendMessage });
-      Object.assign(chrome, { windows: { getCurrent: async () => ({ id: 7 }) } });
+      Object.assign(chrome.runtime, { sendMessage, connect });
       replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposal(expiresAt, display), answer] } });
-      renderApp('/ai/chat/t1');
+      ({ update } = renderApp('/ai/chat/t1'));
       await screen.findByText('1.5 GNOT');
     };
     const reviewButton = (): HTMLElement => screen.getByRole('button', { name: 'Review and sign' });
@@ -946,11 +1002,42 @@ describe('AI mode', () => {
         hash,
       }],
     });
-    const requests = (): unknown[] =>
-      sendMessage.mock.calls.filter(([{ type }]) => type === 'ADENA_AI_TRANSACTION_REQUEST').map(([message]) => message);
+    const requests = (): unknown[] => posted.filter(({ type }) => type === 'request');
+    const approve = async (): Promise<void> => {
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    };
 
     beforeEach(() => {
-      sendMessage.mockReset().mockResolvedValue({ ok: true, status: 'started' });
+      posted = [];
+      reply = { ok: true, status: 'started', requestKey: 'key-1' };
+      accepted = true;
+      mocks.steps = [];
+      mocks.balance = 5_000_000;
+      mocks.networkFee = {
+        isLoading: false,
+        isSimulateError: false,
+        networkFee: { amount: '0.012', denom: 'GNOT' },
+        currentGasInfo: { gasWanted: 700, gasFee: 12_000 },
+        currentGasFeeRawAmount: 12_000,
+        currentStorageDeposits: { storageDeposit: 0, unlockDeposit: 0 },
+      };
+      mocks.createDocument.mockReset().mockImplementation(async (_account, _chain, msgs) => ({ msgs }));
+      mocks.createTransaction.mockReset().mockImplementation(async () => {
+        mocks.steps.push('sign');
+        return { signed: {} };
+      });
+      mocks.createWithLedger.mockReset();
+      mocks.broadcast.mockReset().mockImplementation(async () => {
+        mocks.steps.push('broadcast');
+        return { hash: 'h' };
+      });
+      sendMessage.mockReset().mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        mocks.steps.push('submit');
+        if (accepted) await record('submitted', 'ab');
+        return { accepted };
+      });
       mocks.walletHistory = [];
       mocks.walletHistoryFailed = false;
       mocks.historyApi = true;
@@ -963,14 +1050,232 @@ describe('AI mode', () => {
       expect(screen.getByText(OTHER)).toBeInTheDocument();
       expect(await screen.findByText('Sent once')).toBeInTheDocument();
       expect(requests()).toEqual([]);
-      const button = reviewButton();
+      expect(mocks.createDocument).not.toHaveBeenCalled();
+      fireEvent.click(reviewButton());
+      expect(await screen.findByText('0.012 GNOT')).toBeInTheDocument();
+      expect(requests()).toEqual([]);
+      const button = await screen.findByRole('button', { name: 'Approve' });
       fireEvent.click(button);
       fireEvent.click(button);
-      await waitFor(() => expect(requests()).toHaveLength(1));
+      expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
+      expect(mocks.steps).toEqual(['sign', 'submit', 'broadcast', 'answer success']);
+      expect(requests()).toHaveLength(1);
       expect(requests()[0]).toMatchObject({
-        request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, windowId: 7, threadId: 't1',
+        request: { chainId: 'onyx-1', owner: OWNER }, signer: OWNER, rpcUrl: 'https://rpc', threadId: 't1',
       });
       expect(requests()[0]).not.toHaveProperty('request.threadId');
+      // Signed are the messages of the proposal with the fee that was on screen.
+      const [, chainId, messages, , gasWanted, gasFee] = mocks.createDocument.mock.lastCall ?? [];
+      expect({ chainId, messages, gasWanted, gasFee }).toEqual({
+        chainId: 'onyx-1',
+        messages: [{ type: '/bank.MsgSend', value: { from_address: OWNER, to_address: OTHER, amount: '1500000ugnot' } }],
+        gasWanted: 700,
+        gasFee: 12_000,
+      });
+      expect(path).toBe('/ai/chat/t1');
+    });
+
+    it('goes on with the chat after the result', async () => {
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      await screen.findByText('1.5 GNOT sent');
+      replies['POST /threads/t1/runs/stream'] = stream(
+        STARTED,
+        sse('values', { messages: [human, proposal(), answer, { ...human, id: 'h2', content: 'And now?' }, { ...answer, id: 'a2', content: 'Done' }] }, 2),
+        sse('end', { status: 'success' }, 3),
+      );
+      await ask('And now?');
+      expect(await screen.findByText('Done')).toBeInTheDocument();
+      await waitFor(() => expect(calls).toContain('POST /threads/t1/runs/stream'));
+      expect(screen.getByText('1.5 GNOT sent')).toBeInTheDocument();
+    });
+
+    it('sends nothing without the yes of the background, and says so', async () => {
+      accepted = false;
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was sent.');
+      expect(mocks.steps).toEqual(['sign', 'submit', 'answer failure not sent']);
+      expect(reviewButton()).toBeEnabled();
+    });
+
+    it.each([
+      ['the account changes', () => (mocks.stored.accountId = 'other')],
+      ['the node changes', () => (mocks.stored.rpcUrl = 'https://other')],
+      ['the wallet is locked', () => areas.session.delete('ENCRYPTED_PASSWORD')],
+    ])('sends nothing when %s after the yes of the background', async (_name, change) => {
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        await record('submitted', 'ab');
+        change();
+        return { accepted: true };
+      });
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was sent.');
+      expect(mocks.steps).toEqual(['sign', 'answer failure not sent']);
+    });
+
+    it('sends through the approved node although the page moved to another one', async () => {
+      let sign = (): void => undefined;
+      mocks.createTransaction.mockImplementation(() =>
+        new Promise(resolve => (sign = (): void => resolve({ signed: {} }))));
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      await waitFor(() => expect(mocks.createTransaction).toHaveBeenCalled());
+      // Moved and back in storage, while this page still renders the other one.
+      mocks.stored.rpcUrl = 'https://rpc';
+      mocks.rpcUrl = 'https://other';
+      update();
+      await act(async () => sign());
+      await waitFor(() => expect(mocks.steps).toContain('answer success'));
+      expect(mocks.broadcast).toHaveBeenCalledExactlyOnceWith('tx', 'https://rpc');
+    });
+
+    it('does not sign what was already sent', async () => {
+      reply = { ok: true, status: 'already_started' };
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      await waitFor(() => expect(requests()).toHaveLength(1));
+      await act(async () => undefined);
+      expect(mocks.steps).toEqual([]);
+    });
+
+    it('leaves the result to the background when the broadcast fails', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      mocks.broadcast.mockRejectedValue(new Error('timeout'));
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      expect(await screen.findByText('Sent, waiting for the result')).toBeInTheDocument();
+      await waitFor(() => expect(mocks.steps).toContain('answer failure'));
+      expect(screen.queryByText(/Nothing was sent/)).toBeNull();
+    });
+
+    it('finishes a broadcast after the chat was left', async () => {
+      let finish = (): void => undefined;
+      mocks.broadcast.mockImplementation(() => new Promise<void>(resolve => (finish = resolve)));
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      await approve();
+      await screen.findByText('Sent, waiting for the result');
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      await waitFor(() => expect(path).toBe(RoutePath.Wallet));
+      finish();
+      await waitFor(() => expect(mocks.steps).toContain('answer success'));
+    });
+
+    it.each([
+      ['the balance is too low', () => (mocks.balance = 1_500_000), 'Not enough GNOT for the amount and the network fee.'],
+      ['the simulation fails', () => Object.assign(mocks.networkFee, { isSimulateError: true }), 'This transaction would fail.'],
+    ])('cannot be approved when %s', async (_name, arrange, text) => {
+      arrange();
+      await openChat();
+      await screen.findByText('Sent once');
+      fireEvent.click(reviewButton());
+      expect(await screen.findByRole('alert')).toHaveTextContent(text);
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(reviewButton()).toBeEnabled();
+      expect(requests()).toEqual([]);
+    });
+
+    describe('with a Ledger', () => {
+      const signIn = async (proposed = proposal()): Promise<void> => {
+        enable();
+        Object.assign(chrome.runtime, { sendMessage, connect });
+        mocks.account = accountOf('LEDGER');
+        replies['GET /threads/t1/state'] = json({ values: { messages: [human, proposed, answer] } });
+        renderApp('/ai/chat/t1');
+        fireEvent.click(await screen.findByRole('button', { name: /Ledger/ }));
+        await screen.findByText('1.5 GNOT');
+        await screen.findByText('Sent once');
+      };
+
+      it('signs on the device without leaving the chat', async () => {
+        mocks.createWithLedger.mockImplementation(async () => {
+          mocks.steps.push('sign');
+          return { signed: {} };
+        });
+        await signIn();
+        fireEvent.click(reviewButton());
+        await approve();
+        expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
+        expect(mocks.steps).toEqual(['sign', 'submit', 'broadcast', 'answer success']);
+        expect(path).toBe('/ai/chat/t1');
+      });
+
+      it('keeps waiting for the device while the chat goes on', async () => {
+        let confirm = (): void => undefined;
+        mocks.createWithLedger.mockImplementation(() =>
+          new Promise(resolve => (confirm = (): void => resolve({ signed: {} }))));
+        const proposed = proposal();
+        await signIn(proposed);
+        fireEvent.click(reviewButton());
+        await approve();
+        await waitFor(() => expect(mocks.createWithLedger).toHaveBeenCalled());
+        const question = { ...human, id: 'h2', content: 'And now?' };
+        replies['POST /threads/t1/runs/stream'] = stream(
+          STARTED,
+          // Text before the first full state.
+          sse('messages', [{ id: 'a2', type: 'AIMessageChunk', content: 'Do' }, {}], 2),
+          sse('values', { messages: [human, proposed, answer, question, { ...answer, id: 'a2', content: 'Done' }] }, 3),
+          sse('end', { status: 'success' }, 4),
+        );
+        await ask('And now?');
+        expect(await screen.findByText('Done')).toBeInTheDocument();
+        expect(screen.getByText('Confirm on your Ledger')).toBeInTheDocument();
+        await act(async () => confirm());
+        expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
+        expect(mocks.steps).toEqual(['submit', 'broadcast', 'answer success']);
+      });
+
+      it('waits for a device that is still busy with an earlier prompt', async () => {
+        mocks.createWithLedger.mockResolvedValue({ signed: {} });
+        await signIn();
+        fireEvent.click(reviewButton());
+        mocks.openLedger.mockRejectedValueOnce(new Error('The device is already open.'));
+        await approve();
+        expect(await screen.findByText('1.5 GNOT sent', undefined, { timeout: 4_000 })).toBeInTheDocument();
+        expect(mocks.steps).toEqual(['submit', 'broadcast', 'answer success']);
+      });
+
+      it('stops when the device cannot read the transaction', async () => {
+        mocks.createWithLedger.mockRejectedValue(new LedgerError('DataRejected', 'no'));
+        await signIn();
+        fireEvent.click(reviewButton());
+        await approve();
+        expect(await screen.findByRole('alert')).toHaveTextContent('Your Ledger could not read this transaction');
+        expect(mocks.createWithLedger).toHaveBeenCalledTimes(1);
+        expect(mocks.steps).toEqual(['answer failure not sent']);
+      });
+
+      it('can be cancelled while the device waits, and a late signature is not sent', async () => {
+        let confirm = (): void => undefined;
+        mocks.createWithLedger.mockImplementation(() =>
+          new Promise(resolve => (confirm = (): void => resolve({ signed: {} }))));
+        await signIn();
+        fireEvent.click(reviewButton());
+        await approve();
+        expect(await screen.findByText('Confirm on your Ledger')).toBeInTheDocument();
+        await waitFor(() => expect(mocks.createWithLedger).toHaveBeenCalled());
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(reviewButton()).toBeEnabled());
+        await act(async () => confirm());
+        expect(mocks.steps).toEqual(['answer failure not sent']);
+      });
     });
 
     const verification = {
@@ -984,9 +1289,12 @@ describe('AI mode', () => {
       expect(screen.getByText('Verified on-chain · block 2,477,839')).toBeInTheDocument();
       expect(screen.getByText('1.25')).toBeInTheDocument();
       fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+      await approve();
       await waitFor(() => expect(requests()).toHaveLength(1));
       expect(JSON.stringify(requests())).not.toMatch(/2477839|1250000|verification|display/);
+      await screen.findByText('1.5 GNOT sent');
       cleanup();
+      areas.local.delete('ADENA_AI_ACTIVITY');
 
       await openChat();
       expect(screen.queryByText(/Verified/)).toBeNull();
@@ -1016,6 +1324,7 @@ describe('AI mode', () => {
       expect(reviewButton()).toBeDisabled();
       fireEvent.click(screen.getByRole('checkbox'));
       fireEvent.click(reviewButton());
+      await approve();
       await waitFor(() => expect(requests()).toHaveLength(1));
     });
 
@@ -1060,18 +1369,14 @@ describe('AI mode', () => {
       expect(reviewButton()).toBeEnabled();
     });
 
-    it('says why the approval did not open', async () => {
+    it('says why it was not signed', async () => {
+      reply = { ok: false, reason: 'approval_pending' };
       await openChat();
       await screen.findByText('Sent once');
-      sendMessage.mockImplementation(async ({ type }) => {
-        if (type !== 'ADENA_AI_TRANSACTION_REQUEST') return undefined;
-        // The background records the approval before it finds that it cannot open.
-        await act(() => record('reviewing'));
-        await act(() => chrome.storage.local.set({ ADENA_AI_ACTIVITY: [] }));
-        return { ok: false, reason: 'approval_pending' };
-      });
       fireEvent.click(reviewButton());
+      await approve();
       expect(await screen.findByRole('alert')).toHaveTextContent('Another approval is open');
+      expect(mocks.steps).toEqual([]);
     });
 
     it('cannot be opened after it expired and asks for a new one', async () => {

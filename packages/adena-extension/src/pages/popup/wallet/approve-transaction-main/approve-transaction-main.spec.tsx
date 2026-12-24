@@ -38,7 +38,6 @@ vi.mock('@hooks/wallet/use-fee-token-price', () => ({ useFeeTokenPrice: vi.fn() 
 const fee = vi.hoisted(() => ({ networkFee: { amount: '1', denom: 'GNOT' }, currentGasFeeRawAmount: 1, currentGasInfo: null }));
 vi.mock('@hooks/wallet/use-network-fee', () => ({ useNetworkFee: (): unknown => fee }));
 
-import { AI_TRANSACTION_SUBMIT } from '@common/ai/ai-transaction-messages';
 import { encodeParameter } from '@common/utils/client-utils';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
@@ -50,8 +49,7 @@ const MESSAGES = [
   { type: '/vm.m_call', value: { caller: 'g1owner', pkg_path: 'gno.land/r/demo/x', func: 'F', args: ['1'], send: '', max_deposit: '' } },
 ];
 
-describe('Approval of an AI proposal', () => {
-  let accepted: boolean;
+describe('Approval of a transaction', () => {
   const listeners = new Set<(message: unknown) => void>();
   const changeParamsOnPage = (): void => act(() => {
     // The screen skips the first update, which only repeats the initial state.
@@ -63,40 +61,29 @@ describe('Approval of an AI proposal', () => {
       }));
     }
   });
-  const sendMessage = vi.fn(async (message: { type?: string }): Promise<unknown> => {
-    if (message.type !== AI_TRANSACTION_SUBMIT) return undefined;
-    mocks.steps.push('submit');
-    return { accepted };
-  });
+  const sendMessage = vi.fn(async (): Promise<unknown> => undefined);
 
-  const show = async (patch: Record<string, unknown> = {}, protocol = 'adena-ai:', messages = 1): Promise<() => void> => {
+  const show = async (messages = 1): Promise<void> => {
     const message = {
-      key: 'adena-ai-1',
+      key: 'key-1',
       type: 'DO_CONTRACT',
-      protocol,
-      hostname: 'adena',
+      protocol: 'https:',
+      hostname: 'gno.land',
       data: {
         messages: MESSAGES,
         networkInfo: { chainId: 'onyx-1', rpcUrl: 'https://rpc' },
         signerAccountId: 'a1',
         commit: true,
-        expiresAt: Date.now() + 60_000,
-        ...patch,
       },
     };
-    const entry = `/approve?key=adena-ai-1&hostname=adena&protocol=${protocol}&data=${encodeParameter(message)}`;
-    const app = (): React.ReactElement => (
-      <MemoryRouter initialEntries={[entry]}><ApproveTransactionMain /></MemoryRouter>
-    );
-    const view = render(app());
+    const entry = `/approve?key=key-1&hostname=gno.land&protocol=https:&data=${encodeParameter(message)}`;
+    render(<MemoryRouter initialEntries={[entry]}><ApproveTransactionMain /></MemoryRouter>);
     await waitFor(() => expect((mocks.props?.transactionMessages as unknown[])?.length).toBe(messages));
-    return () => view.rerender(app());
   };
   const confirm = (): Promise<void> => act(async () => (mocks.props?.onClickConfirm as () => void)());
 
   beforeEach(() => {
     window.sessionStorage.clear();
-    accepted = true;
     feeCheck.short = false;
     mocks.props = null;
     mocks.steps = [];
@@ -148,25 +135,6 @@ describe('Approval of an AI proposal', () => {
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
   });
 
-  it('names Adena AI, keeps the messages fixed and is recorded before the broadcast', async () => {
-    await show();
-    expect(mocks.props).toMatchObject({ domain: 'Adena AI', messagesEditable: false });
-    await confirm();
-    expect(mocks.steps).toEqual(['sign', 'submit', 'broadcast']);
-    expect(await screen.findByText(/SUCCESS/)).toBeInTheDocument();
-  });
-
-  it('sends nothing when the background refuses, and says so', async () => {
-    accepted = false;
-    await show();
-    await confirm();
-    expect(mocks.send).not.toHaveBeenCalled();
-    expect(await screen.findByText(/FAILED Nothing was sent/)).toBeInTheDocument();
-    expect(sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'failure', key: 'adena-ai-1', data: expect.objectContaining({ notSent: true }) }),
-    );
-  });
-
   it('is not signed when the balance does not cover the network fee', async () => {
     feeCheck.short = true;
     await show();
@@ -175,45 +143,22 @@ describe('Approval of an AI proposal', () => {
     expect(mocks.steps).toEqual([]);
   });
 
-  it('cannot be approved once it expired', async () => {
-    await show({ expiresAt: Date.now() - 1 });
-    expect(mocks.props?.aiProposalBannerMessage).toMatch(/expired/);
-    await confirm();
-    expect(mocks.sign).not.toHaveBeenCalled();
-  });
-
-  it('stops after a network change instead of changing it back', async () => {
-    const update = await show();
-    mocks.network = { chainId: 'gnoland-1', rpcUrl: 'https://other', networkId: 'gnoland-1' };
-    update();
-    await waitFor(() => expect(mocks.props?.aiProposalBannerMessage).toMatch(/network was changed/));
-    await confirm();
-    expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.changeNetwork).not.toHaveBeenCalled();
-  });
-
-  it('explains a network change that came before the transaction was read', async () => {
-    mocks.network = { chainId: 'gnoland-1', rpcUrl: 'https://other', networkId: 'gnoland-1' };
-    await show({}, 'adena-ai:', 0);
-    await waitFor(() => expect(mocks.props?.aiProposalBannerMessage).toMatch(/network was changed/));
-    expect(mocks.props).toMatchObject({ loading: false, isErrorNetworkFee: false, requiresHoldConfirmation: false });
-  });
-
-  it('ignores parameters changed on a web page', async () => {
+  it('is signed and sent', async () => {
     await show();
-    changeParamsOnPage();
-    expect(mocks.props?.requiresHoldConfirmation).toBe(false);
-  });
-
-  it('leaves a web page’s approval as it was', async () => {
-    await show({}, 'https:');
-    expect(mocks.props).toMatchObject({ domain: 'adena', messagesEditable: true });
+    expect(mocks.props).toMatchObject({ domain: 'gno.land' });
     await confirm();
     expect(mocks.steps).toEqual(['sign', 'broadcast']);
+    expect(await screen.findByText(/SUCCESS/)).toBeInTheDocument();
   });
 
-  it('still follows parameters for a web page’s approval', async () => {
-    await show({}, 'https:');
+  it('changes to the network of the request', async () => {
+    mocks.network = { chainId: 'gnoland-1', rpcUrl: 'https://other', networkId: 'gnoland-1' };
+    await show(0);
+    expect(mocks.changeNetwork).toHaveBeenCalled();
+  });
+
+  it('follows parameters changed on the page', async () => {
+    await show();
     changeParamsOnPage();
     expect(mocks.props?.requiresHoldConfirmation).toBe(true);
   });
