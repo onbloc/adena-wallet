@@ -3,8 +3,9 @@ import React, { memo, ReactElement } from 'react';
 import Markdown, { Components } from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
-import styled, { css, keyframes, RuleSet } from 'styled-components';
+import styled, { keyframes } from 'styled-components';
 
+import { LEAD_CLASS, remarkLead } from './ai-lead';
 import { MASK_CLASS, rehypeMaskNumbers } from './ai-number-mask';
 
 // No images: loading one would tell its host who reads the answer.
@@ -14,8 +15,8 @@ const ALLOWED_ELEMENTS = [
 ];
 
 // CommonMark alone leaves `**` of Korean, Japanese and Chinese text on screen: `**1개(2)**입니다`.
-const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly];
-// Only the bars are spans, so they are let through only while numbers are hidden.
+const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly, remarkLead];
+// Only the bar is a span, so it is let through only while a number is hidden.
 const MASKED_ELEMENTS = [...ALLOWED_ELEMENTS, 'span'];
 const MASK_PLUGINS = [rehypeMaskNumbers];
 
@@ -43,13 +44,13 @@ const COMPONENTS: Components = {
   },
 };
 
-// A short first line is the answer itself; the rest explains it.
-const MAX_LEAD_LENGTH = 100;
-const hasLead = (text: string): boolean => text.trimStart().split('\n', 1)[0].length <= MAX_LEAD_LENGTH;
-
 /** Renders an answer. The text is untrusted: no HTML, no images, web links only. */
-export const AiMarkdown = memo(({ text, maskNumbers = false }: { text: string; maskNumbers?: boolean }): ReactElement => (
-  <Wrapper $lead={hasLead(text)}>
+export const AiMarkdown = memo(({ text, maskNumbers = false }: {
+  text: string;
+  /** The text is still being written, so its last number may not be complete. */
+  maskNumbers?: boolean;
+}): ReactElement => (
+  <Wrapper>
     <Markdown
       skipHtml
       allowedElements={maskNumbers ? MASKED_ELEMENTS : ALLOWED_ELEMENTS}
@@ -63,8 +64,20 @@ export const AiMarkdown = memo(({ text, maskNumbers = false }: { text: string; m
 ));
 AiMarkdown.displayName = 'AiMarkdown';
 
-const LEAD = css`
-  > p:first-child {
+const pulse = keyframes`
+  50% {
+    opacity: 0.45;
+  }
+`;
+
+const Wrapper = styled.div`
+  width: 100%;
+  font-size: 13px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+  color: ${getTheme('neutral', '_2')};
+
+  > .${LEAD_CLASS} {
     font-size: 15px;
     font-weight: 600;
     line-height: 21px;
@@ -74,21 +87,11 @@ const LEAD = css`
       color: inherit;
     }
   }
-`;
 
-const pulse = keyframes`
-  50% {
-    opacity: 0.45;
+  /* Headings keep their own color. */
+  > .${LEAD_CLASS} ~ :is(p, ul, ol, pre, table, blockquote) {
+    color: ${getTheme('neutral', '_3')};
   }
-`;
-
-const Wrapper = styled.div<{ $lead: boolean }>`
-  width: 100%;
-  font-size: 13px;
-  line-height: 19px;
-  overflow-wrap: anywhere;
-  color: ${({ $lead, theme }): string => ($lead ? theme.neutral._3 : theme.neutral._2)};
-  ${({ $lead }): RuleSet | false => $lead && LEAD}
 
   > * + * {
     margin-top: 8px;

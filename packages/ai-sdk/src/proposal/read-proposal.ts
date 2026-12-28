@@ -1,4 +1,5 @@
 import { readArtifact } from '../artifact';
+import { PromptSuggestion, toSuggestion } from '../client/suggestions';
 import { asRecord, isLine, isPositiveInteger, isUnsignedAmount, JsonRecord, parseZonedDate } from '../guards';
 import { DisplayToken, isSymbol, isTokenDecimals, readDisplayToken, TOKEN_PATH } from './display-token';
 import {
@@ -34,6 +35,8 @@ export interface ProposalDisplay {
   estimatedOutput?: { token: string; amount: string; decimals: number; symbol?: string };
   /** One entry per message; null for a send or when the names are not verified. */
   calls?: (CallDisplay | null)[];
+  /** What to offer once it is confirmed, chosen when it was proposed: none depends on the result. */
+  nextActions?: PromptSuggestion[];
 }
 
 export type ProposalReading
@@ -44,6 +47,7 @@ export type ProposalReading
 const PROPOSAL_ARTIFACT = 'unsigned_transaction';
 const SCHEMA_VERSION = 1;
 const MAX_NAME = 64;
+const MAX_NEXT_ACTIONS = 2;
 
 /**
  * Picks the known fields for `parseTransactionRequest`, which checks their
@@ -107,15 +111,23 @@ const readCalls = (input: unknown, messages: readonly TransactionMessage[]): Pro
   return calls.some(call => call !== null) ? calls : undefined;
 };
 
+const readNextActions = (input: unknown): ProposalDisplay['nextActions'] => {
+  if (!Array.isArray(input)) return undefined;
+  const actions = input.map(toSuggestion).filter((action): action is PromptSuggestion => action !== null);
+  return actions.length > 0 ? actions.slice(0, MAX_NEXT_ACTIONS) : undefined;
+};
+
 /** An invalid field is left out: it is only shown, so it must not stop a signature. */
 const toDisplay = (artifact: JsonRecord, messages: readonly TransactionMessage[]): ProposalDisplay => {
   const verification = readVerification(artifact.verification);
   const estimatedOutput = readEstimatedOutput(artifact.estimated_output);
   const calls = readCalls(artifact.calls, messages);
+  const nextActions = readNextActions(artifact.next_actions);
   return {
     ...(verification ? { verification } : {}),
     ...(estimatedOutput ? { estimatedOutput } : {}),
     ...(calls ? { calls } : {}),
+    ...(nextActions ? { nextActions } : {}),
   };
 };
 

@@ -21,7 +21,7 @@ export const AiTurn = ({
   unfinished,
 }: {
   messages: ChatMessage[];
-  /** Ids of the answers still being written, whose numbers are not shown yet. */
+  /** Ids of the answers still being written, whose last number may not be complete. */
   unfinished?: readonly string[];
   renderProposal: (request: TransactionRequest, display: ProposalDisplay) => ReactNode;
   renderCard: (card: AnswerCard, answer?: ReactNode) => ReactNode;

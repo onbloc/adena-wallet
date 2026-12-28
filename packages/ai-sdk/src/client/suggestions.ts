@@ -17,7 +17,7 @@ export interface PromptSuggestion {
 const MAX_SUGGESTIONS = 5;
 
 /** Null for a card that cannot be shown or sent, so one bad card does not hide the rest. */
-const toSuggestion = (input: unknown): PromptSuggestion | null => {
+export const toSuggestion = (input: unknown): PromptSuggestion | null => {
   const { kind, icon, title, reason, prompt } = asRecord(input) ?? {};
   return typeof kind === 'string' && typeof icon === 'string' && typeof reason === 'string'
     && typeof title === 'string' && title.trim() !== '' && typeof prompt === 'string' && prompt.trim() !== ''

@@ -1,5 +1,6 @@
-// Numbers, amounts and percentages. Addresses, paths and spans of time such as "24h" stay.
-const NUMBER = /(?<![A-Za-z0-9_/])(?<![A-Za-z0-9_][.,])[+\-−]?\$?\d+(?:[.,]\d+)*(?!(?:[hdmswy]|st|nd|rd|th)(?![A-Za-z])|\d|[.,]\d)%?/g;
+// Numbers and amounts, but no part of an address, a path or a name.
+// Only one at the very end: more digits may follow, also after a point or a comma.
+const LAST_NUMBER = /(?<![A-Za-z0-9_/])(?<![A-Za-z0-9_][.,])[+\-−]?\$?\d+(?:[.,]\d+)*(?=[.,]?\s*$)/;
 /** The class of the bar that stands for a number. */
 export const MASK_CLASS = 'ai-masked-number';
 
@@ -20,24 +21,31 @@ const bar = (length: number): Node => ({
 });
 
 const split = (value: string): Node[] => {
-  const nodes: Node[] = [];
-  let end = 0;
-  for (const match of value.matchAll(NUMBER)) {
-    nodes.push({ type: 'text', value: value.slice(end, match.index) }, bar(match[0].length));
-    end = match.index + match[0].length;
+  const match = LAST_NUMBER.exec(value);
+  if (!match) return [{ type: 'text', value }];
+  const end = match.index + match[0].length;
+  return [
+    { type: 'text', value: value.slice(0, match.index) },
+    bar(match[0].length),
+    { type: 'text', value: value.slice(end) },
+  ];
+};
+
+/** Returns whether the last text was found below the node. */
+const maskLast = (node: Node): boolean => {
+  const children = node.children ?? [];
+  for (let index = children.length - 1; index >= 0; index--) {
+    const child = children[index];
+    if (child.type === 'text' && child.value?.trim()) {
+      children.splice(index, 1, ...split(child.value));
+      return true;
+    }
+    if (maskLast(child)) return true;
   }
-  nodes.push({ type: 'text', value: value.slice(end) });
-  return nodes;
+  return false;
 };
 
-const mask = (node: Node): void => {
-  if (!node.children) return;
-  node.children = node.children.flatMap((child) => {
-    if (child.type === 'text') return split(child.value ?? '');
-    mask(child);
-    return [child];
-  });
+/** A rehype plugin that draws a number still being written as a bar, so that it is not read too early. */
+export const rehypeMaskNumbers = () => (tree: unknown): void => {
+  maskLast(tree as Node);
 };
-
-/** A rehype plugin that draws the numbers of an answer still being written as bars. */
-export const rehypeMaskNumbers = () => (tree: unknown): void => mask(tree as Node);

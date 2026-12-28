@@ -78,6 +78,7 @@ vi.mock('@hooks/use-token-metainfo', () => ({
 }));
 vi.mock('@hooks/wallet/use-get-account-info', () => ({
   useIsInitializedAccount: (): boolean => mocks.initialized,
+  useGetAccountInfo: (): unknown => ({ isLoading: false }),
 }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 vi.mock('@hooks/wallet/use-network-fee', () => ({ useNetworkFee: (): unknown => mocks.networkFee }));
@@ -714,7 +715,7 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall', 'verification_stopped', 'alternatives'] },
+      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall', 'verification_stopped', 'alternatives', 'next_actions'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());
@@ -1556,6 +1557,7 @@ describe('AI mode', () => {
     let posted: AiSendPortMessage[];
     let reply: AiTransactionReply;
     let accepted: boolean;
+    let settledAt: number;
     // The background's end of a send: it keeps the record like the real one.
     const connect = (): object => {
       const listeners = new Set<(message: AiTransactionReply) => void>();
@@ -1610,7 +1612,7 @@ describe('AI mode', () => {
         items: [{ kind: 'send', to: OTHER, amount: '1500000ugnot' }],
         expiresAt: 1,
         createdAt: Date.now(),
-        updatedAt: 1,
+        updatedAt: settledAt,
         hash,
         threadId: 't1',
       }],
@@ -1622,6 +1624,7 @@ describe('AI mode', () => {
     };
 
     beforeEach(() => {
+      settledAt = 1;
       posted = [];
       reply = { ok: true, status: 'started', requestKey: 'key-1' };
       accepted = true;
@@ -1711,6 +1714,9 @@ describe('AI mode', () => {
       expect(await screen.findByText('Sent once')).toBeInTheDocument();
       await act(() => new Promise(resolve => setTimeout(resolve, 20)));
       expect(mocks.createDocument).not.toHaveBeenCalled();
+      // The rows are there already, without values.
+      expect(screen.getByText('Network fee').parentElement).toHaveTextContent('Network fee-');
+      expect(screen.getByText('Balance after').parentElement).toHaveTextContent('Balance after-');
       fireEvent.click(reviewButton());
       expect(await screen.findByText('0.012 GNOT')).toBeInTheDocument();
       expect(mocks.createDocument).toHaveBeenCalled();
@@ -1736,12 +1742,8 @@ describe('AI mode', () => {
     it('says what comes next after a confirmation, and asks the AI only for a click', async () => {
       const card = (kind: string, title: string): object =>
         ({ kind, icon: 'swap', title, reason: 'why', prompt: `${title}, please` });
-      replies['GET /me/prompt-suggestions'] = json({
-        items: [card('send_gnot', 'Send GNOT again'), card('swap', 'Swap some GNOT')],
-        ad: null,
-      });
       let body: unknown;
-      await openChat();
+      await openChat(undefined, { next_actions: [card('send_gnot', 'Send GNOT again'), card('swap', 'Swap some GNOT')] });
       await act(() => record('confirmed', 'ab'));
       expect(await screen.findByText('1.5 GNOT sent')).toBeInTheDocument();
       expect(screen.getByText('Save g1pp...pppp as a contact')).toBeInTheDocument();
@@ -1755,6 +1757,44 @@ describe('AI mode', () => {
       expect(body).toBeUndefined();
       fireEvent.click(next);
       await waitFor(() => expect(JSON.stringify(body)).toContain('Swap some GNOT, please'));
+    });
+
+    it('takes the steps away once the proposal is there, though the answer is still written', async () => {
+      enable();
+      const steps = [{ id: 'verify', title: 'Verify on-chain', status: 'active' }];
+      let release = (): void => undefined;
+      let write = (): void => undefined;
+      let report = (): void => undefined;
+      let end = (): void => undefined;
+      replies['POST /threads/t1/runs/stream'] = stream(
+        STARTED,
+        sse('custom', { kind: 'progress', steps }, 2),
+        new Promise<void>(resolve => (release = resolve)),
+        sse('values', { messages: [human, proposal()] }, 3),
+        new Promise<void>(resolve => (write = resolve)),
+        sse('values', { messages: [human, proposal(), answer] }, 4),
+        new Promise<void>(resolve => (report = resolve)),
+        sse('custom', { kind: 'progress', steps }, 5),
+        new Promise<void>(resolve => (end = resolve)),
+        sse('end', { status: 'success' }, 6),
+      );
+      renderApp();
+      await ask();
+      expect(await screen.findByText('Verify on-chain')).toBeInTheDocument();
+      await act(async () => release());
+      expect(await screen.findByText('Amount')).toBeInTheDocument();
+      expect(screen.queryByText('Verify on-chain')).toBeNull();
+      expect(screen.getByText('Working on it...')).toBeInTheDocument();
+      await act(async () => write());
+      expect(await screen.findByText('smart contract')).toBeInTheDocument();
+      expect(screen.queryByText('Verify on-chain')).toBeNull();
+      // Neither do steps that are reported later bring them back.
+      await act(async () => report());
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText('Verify on-chain')).toBeNull();
+      expect(screen.getByText('Working on it...')).toBeInTheDocument();
+      await act(async () => end());
+      await waitFor(() => expect(screen.queryByText('Working on it...')).toBeNull());
     });
 
     it('opens the address book with the address of the recipient', async () => {
@@ -2674,74 +2714,161 @@ describe('AI mode', () => {
       });
     });
 
-    describe('that was confirmed just now', () => {
-      const SUGGESTIONS = 'GET /me/prompt-suggestions';
-      const suggest = (title: string): Reply => json({
-        items: [{ kind: 'swap', icon: 'swap', title, reason: 'why', prompt: `${title}, please` }], ad: null,
-      });
-      const confirmed = async (...ids: string[]): Promise<void> => {
-        await record('confirmed', 'ab'.repeat(32));
-        const { ADENA_AI_ACTIVITY: [first] } = await chrome.storage.local.get('ADENA_AI_ACTIVITY') as
-          { ADENA_AI_ACTIVITY: { updatedAt: number }[] };
-        first.updatedAt = Date.now();
-        await chrome.storage.local.set({
-          ADENA_AI_ACTIVITY: [first, ...ids.map(id => ({ ...first, id, proposalId: id }))],
-        });
+    describe('what comes next', () => {
+      const ROUTE = `PUT /session-reviews/t1/${PROPOSAL_ID}`;
+      const PRICE = { kind: 'token_price', icon: 'chart', title: 'Check the GNS price', reason: 'why', prompt: 'GNS price?' };
+      const ASSETS = { kind: 'assets', icon: 'wallet', title: 'What do I have?', reason: 'why', prompt: 'My assets?' };
+      const next_actions = [PRICE, ASSETS];
+      const reply = { ...answer, id: 'a2', content: 'It arrived.' };
+      const CONTACT = 'Save g1pp...pppp as a contact';
+      const gate = (): { open: () => void; opened: Promise<void> } => {
+        let open = (): void => undefined;
+        const opened = new Promise<void>(resolve => (open = resolve));
+        return { open, opened };
       };
-      const after = (seconds: number): Promise<unknown> => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
-
-      beforeEach(() => {
-        vi.useFakeTimers({ shouldAdvanceTime: true });
-        replies[SUGGESTIONS] = suggest('From before');
-      });
-      afterEach(() => {
-        vi.useRealTimers();
-      });
-
-      it('holds the cards of the service until they can know it, but not the contact', async () => {
-        await openChat();
-        await act(() => confirmed());
-        expect(await screen.findByText('Save g1pp...pppp as a contact')).toBeInTheDocument();
-        await after(9);
-        expect(screen.queryByText('From before')).toBeNull();
-        replies[SUGGESTIONS] = suggest('Knows it');
-        await after(5);
-        expect(await screen.findByText('Knows it')).toBeInTheDocument();
-        expect(screen.queryByText('From before')).toBeNull();
-      });
-
-      it('goes on holding them when the chat is opened again', async () => {
-        await openChat();
-        await act(() => confirmed());
-        await after(5);
-        cleanup();
+      const sign = async (): Promise<void> => {
+        settledAt = Date.now();
+        await openChat(undefined, { next_actions });
+        await screen.findByText('Sent once');
+        fireEvent.click(reviewButton());
+        await approve();
+        await screen.findByText('1.5 GNOT sent');
+      };
+      const pause = (): Promise<unknown> => act(() => new Promise(resolve => setTimeout(resolve, 30)));
+      const openEnded = async (state: string, ...later: object[]): Promise<void> => {
+        enable();
+        replies['GET /threads/t1/state'] = json({
+          values: { messages: [human, proposal(undefined, { next_actions }), ...later] },
+        });
+        await record(state, 'ab'.repeat(32));
         renderApp('/ai/chat/t1');
-        expect(await screen.findByText('Save g1pp...pppp as a contact')).toBeInTheDocument();
-        await after(3);
-        expect(screen.queryByText('From before')).toBeNull();
-        await after(5);
-        expect(await screen.findByText('From before')).toBeInTheDocument();
+        await screen.findByText('smart contract');
+        await pause();
+      };
+
+      it('shows it below the answer about the result, and not before', async () => {
+        const reported = gate();
+        const written = gate();
+        replies[ROUTE] = async init => reported.opened.then(() => json({ can_continue: true })(init));
+        replies['GET /threads/t1/runs'] = json([]);
+        const messages = [human, proposal(undefined, { next_actions }), answer, reply];
+        replies['POST /threads/t1/runs/stream'] = stream(
+          STARTED, sse('values', { messages }, 2), written.opened, sse('end', { status: 'success' }, 3),
+        );
+        await sign();
+        await waitFor(() => expect(count(ROUTE)).toBeGreaterThan(0));
+        await pause();
+        expect(screen.queryByText(CONTACT)).toBeNull();
+        await act(async () => reported.open());
+        const text = await screen.findByText('It arrived.');
+        expect(screen.queryByText(CONTACT)).toBeNull();
+        await act(async () => written.open());
+        const next = await screen.findByText(CONTACT);
+        expect(text.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(screen.getByText('Check the GNS price')).toBeInTheDocument();
+        // Two at most.
+        expect(screen.queryByText('What do I have?')).toBeNull();
       });
 
-      it('shows none rather than old ones when the read fails', async () => {
-        await openChat();
-        await act(() => confirmed());
-        replies[SUGGESTIONS] = json({}, 500);
-        await after(14);
-        expect(screen.getByText('Save g1pp...pppp as a contact')).toBeInTheDocument();
-        expect(screen.queryByText('From before')).toBeNull();
+      it('shows it at once when no answer follows', async () => {
+        replies[ROUTE] = json({ can_continue: false });
+        await sign();
+        expect(await screen.findByText('Check the GNS price', {}, { timeout: 500 })).toBeInTheDocument();
       });
 
-      it('waits again after another transaction', async () => {
-        await openChat();
-        await act(() => confirmed());
-        await after(14);
-        expect(await screen.findByText('From before')).toBeInTheDocument();
-        await act(() => confirmed('another'));
-        await waitFor(() => expect(screen.queryByText('From before')).toBeNull());
-        replies[SUGGESTIONS] = suggest('Knows both');
-        await after(14);
-        expect(await screen.findByText('Knows both')).toBeInTheDocument();
+      it('shows it at once when the result cannot be reported', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        replies[ROUTE] = json({}, 503);
+        await sign();
+        expect(await screen.findByText(CONTACT, {}, { timeout: 500 })).toBeInTheDocument();
+      });
+
+      it('does not wait for ever for a report without an end', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          replies[ROUTE] = () => new Promise<Response>(() => undefined);
+          await sign();
+          await waitFor(() => expect(count(ROUTE)).toBeGreaterThan(0));
+          await act(() => vi.advanceTimersByTimeAsync(6_000));
+          expect(screen.queryByText(CONTACT)).toBeNull();
+          await act(() => vi.advanceTimersByTimeAsync(9_000));
+          expect(screen.getByText(CONTACT)).toBeInTheDocument();
+        }
+        finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('is there when the chat is opened again', async () => {
+        await openEnded('confirmed', answer);
+        expect(screen.getByText('Check the GNS price')).toBeInTheDocument();
+      });
+
+      it.each(['failed', 'unknown', 'submitted'])('offers nothing for a transaction that is %s', async (state) => {
+        await openEnded(state, answer);
+        expect(screen.queryByText('Check the GNS price')).toBeNull();
+        expect(screen.queryByText(CONTACT)).toBeNull();
+      });
+
+      describe('with a card in the same turn', () => {
+        const tool = (artifact: object): object =>
+          ({ type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact: { chain_id: 'onyx-1', ...artifact } });
+        const form = tool({
+          kind: 'input_request',
+          question: 'How much next?',
+          request: 'Swap GNOT',
+          fields: [{ type: 'amount', label: 'Amount', unit: 'GNOT', options: [] }],
+        });
+        const realms = (purpose: string): object => tool({
+          kind: 'realms',
+          purpose,
+          request: 'Show me the realm',
+          items: [{ path: 'gno.land/r/gnoswap/router', app: 'GnoSwap', status: 'verified' }],
+          not_found: purpose === 'choose' ? [] : ['gno.land/r/gnoswap/routerr'],
+        });
+        const shortfall = tool({
+          kind: 'balance_shortfall',
+          account: OWNER,
+          recipient: OTHER,
+          asset: { path: 'ugnot', symbol: 'GNOT', decimals: 6 },
+          required: '500000000',
+          available: '412523340',
+          shortfall: '87476660',
+          reason: 'amount',
+        });
+        const openWith = async (before: object[], after: object[]): Promise<void> => {
+          enable();
+          const tools = [...before, proposal(undefined, { next_actions }), ...after];
+          replies['GET /threads/t1/state'] = json({ values: { messages: [human, ...tools, answer] } });
+          await record('confirmed', 'ab'.repeat(32));
+          renderApp('/ai/chat/t1');
+          await screen.findByText('smart contract');
+          await pause();
+        };
+
+        it.each([
+          ['a form', form, 'How much next?'],
+          ['a choice of a realm', realms('choose'), 'Verified'],
+          ['a realm that was not found', realms('not_found'), 'Not verified · realm not found'],
+        ])('offers nothing beside %s, wherever it stands', async (_, card, shown) => {
+          await openWith([card], []);
+          expect(screen.getAllByText(shown).length).toBeGreaterThan(0);
+          expect(screen.queryByText(CONTACT)).toBeNull();
+          cleanup();
+          await openWith([], [card]);
+          expect(screen.getAllByText(shown).length).toBeGreaterThan(0);
+          expect(screen.queryByText(CONTACT)).toBeNull();
+        });
+
+        it('takes a shortfall before the transaction as settled, but not one after it', async () => {
+          await openWith([shortfall], []);
+          expect(screen.getByText('Short by')).toBeInTheDocument();
+          expect(screen.getByText(CONTACT)).toBeInTheDocument();
+          cleanup();
+          await openWith([], [shortfall]);
+          expect(screen.getByText('Short by')).toBeInTheDocument();
+          expect(screen.queryByText(CONTACT)).toBeNull();
+        });
       });
 
       it('does not offer the swap again that followed a wrap', async () => {
@@ -2749,19 +2876,18 @@ describe('AI mode', () => {
           ({ type: '/vm.m_call', value: { caller: OWNER, pkg_path, func, args: [], send, max_deposit: '' } });
         const tool = proposal(undefined, {
           messages: [call('gno.land/r/gnoland/wugnot', 'Deposit', '100ugnot'), call('gno.land/r/gnoswap/router', 'ExactInSwapRoute')],
-        });
-        // What was only prepared by it can still be offered.
-        const { items } = await (await suggest('From before')({})).json() as { items: object[] };
-        replies[SUGGESTIONS] = json({
-          items: [...items, { kind: 'send_token', icon: 'send', title: 'Send wugnot', reason: 'why', prompt: 'Send 1 gno.land/r/gnoland/wugnot' }],
-          ad: null,
+          // What was only prepared by it can still be offered.
+          next_actions: [
+            { ...PRICE, kind: 'swap', title: 'Swap again' },
+            { ...PRICE, kind: 'send_token', title: 'Send wugnot', prompt: 'Send 1 gno.land/r/gnoland/wugnot' },
+          ],
         });
         enable();
         replies['GET /threads/t1/state'] = json({ values: { messages: [human, tool, answer] } });
         await record('confirmed', 'ab'.repeat(32));
         renderApp('/ai/chat/t1');
         expect(await screen.findByText('Send wugnot')).toBeInTheDocument();
-        expect(screen.queryByText('From before')).toBeNull();
+        expect(screen.queryByText('Swap again')).toBeNull();
       });
     });
 

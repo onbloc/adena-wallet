@@ -7,7 +7,7 @@ import { useOpenTransfer } from '@hooks/ai/use-open-transfer';
 import { useTransactionResult } from '@hooks/ai/use-transaction-result';
 import React, { ReactElement } from 'react';
 
-import { AiNextList } from './ai-transaction-done';
+import { AiNextList } from './ai-next-actions';
 
 /** What can follow a failed transaction. Nothing runs until it is clicked. */
 export const AiFailedNext = ({ activity, request, canAsk, onAsk }: {

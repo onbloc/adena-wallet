@@ -23,11 +23,31 @@ const toResult = ({ state, hash }: AiActivity): ProposalResult | null => {
  * sent in, so an outcome that changed meanwhile is sent again.
  */
 export const reportAiResults = async (
-  { ai, identity, session }: Pick<AiAccount, 'ai' | 'identity' | 'session'>,
+  account: Pick<AiAccount, 'ai' | 'identity' | 'session'>,
   signal: AbortSignal,
 ): Promise<void> => {
+  const { identity, session } = account;
   // Read here, not from a screen, which can still hold another account's records.
-  for (const activity of await deviceActivitySource.list(identity)) {
+  const activities = await deviceActivitySource.list(identity);
+  try {
+    await reportEach(account, activities, signal);
+  }
+  finally {
+    // Whatever stopped it, no reply comes to a result the service did not get now.
+    if (!signal.aborted) {
+      activities
+        .filter(({ state, proposalId }) => (state === 'confirmed' || state === 'failed') && session.expectsResult(proposalId))
+        .forEach(({ proposalId }) => session.reportFailed(proposalId));
+    }
+  }
+};
+
+const reportEach = async (
+  { ai, identity, session }: Pick<AiAccount, 'ai' | 'identity' | 'session'>,
+  activities: readonly AiActivity[],
+  signal: AbortSignal,
+): Promise<void> => {
+  for (const activity of activities) {
     const { id, state, proposalId, threadId, reported, createdAt } = activity;
     const result = toResult(activity);
     // Another window can have reported it first; saying it again tells whether the chat can go on.

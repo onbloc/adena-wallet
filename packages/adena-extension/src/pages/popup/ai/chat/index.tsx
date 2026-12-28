@@ -26,6 +26,7 @@ import { AiComposer } from '@components/pages/ai/ai-composer';
 import { AiIconButton, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiLoginGate } from '@components/pages/ai/ai-login-gate';
 import { AiTurn, AiUserBubble } from '@components/pages/ai/ai-messages';
+import { AiNextActions } from '@components/pages/ai/ai-next-actions';
 import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiPriceCard } from '@components/pages/ai/ai-price-card';
 import { AiProposalCard } from '@components/pages/ai/ai-proposal-card';
@@ -103,6 +104,25 @@ const withTextFirst = (turn: ChatMessage[]): ChatMessage[] => {
   return ordered;
 };
 
+/** Whether the card asks the user something, which stays open wherever it stands in the last turn. */
+const isQuestion = (card: AnswerCard): boolean =>
+  card.kind === 'input_request' || (card.kind === 'realms' && asksForRealm(card));
+
+// After a proposal they say that the request goes on. Before it, the proposal has settled them.
+const UNFINISHED_CARDS: readonly AnswerCard['kind'][] = [
+  'alternatives', 'verification_stopped', 'balance_shortfall', 'insufficient_balance',
+];
+
+/** The proposal a turn ended with, or null while the turn asks for something or goes on with the request. */
+const lastProposal = (turn: readonly ChatMessage[]): { request: TransactionRequest; display: ProposalDisplay } | null => {
+  const index = turn.map(({ kind }) => kind).lastIndexOf('proposal');
+  const message = turn[index];
+  if (message?.kind !== 'proposal' || message.proposal.status !== 'valid') return null;
+  const goesOn = turn.some((other, at) => other.kind === 'card'
+    && (isQuestion(other.card) || (at > index && UNFINISHED_CARDS.includes(other.card.kind))));
+  return goesOn ? null : message.proposal;
+};
+
 /** What the input suggests while a card waits for an answer. */
 const followUpPlaceholder = (
   turn: readonly ChatMessage[],
@@ -136,6 +156,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const limits = useAiRunLimits(account);
   const {
     threadId, messages, status, progress, understood, canStop, error, incomplete, unsentText, maybeSent, unfinished,
+    awaited,
   } = useChatSession(session);
   const { openScannerLink } = useLink();
   const activities = useAiActivities(identity);
@@ -254,9 +275,6 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     }
   };
 
-  const settledAt = Math.max(0, ...(activities ?? [])
-    .filter(({ state }) => state === 'confirmed' || state === 'failed')
-    .map(({ updatedAt }) => updatedAt));
   const requests = messages.flatMap(message => (message.kind === 'user' ? [message] : []));
   const canAsk = status === 'idle' && login === 'ready' && !isOutOfRuns(limits);
   const renderProposal = (turn: ChatMessage[], latestTurn: boolean) => (
@@ -309,14 +327,9 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         )}
         renderConfirmed={(activity): ReactElement => (
           <AiTransactionDone
-            account={account}
             activity={activity}
-            settledAt={settledAt}
             request={request}
-            recipient={recipients?.find(({ sentCount }) => sentCount > 0)}
             latest={latest}
-            canAsk={canAsk}
-            onAsk={onAsk}
             onOpenScanner={(txhash): void => openScannerLink('/transactions/details', { txhash })}
             onAskAgain={askAgain}
           />
@@ -329,6 +342,23 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     );
   };
   const onCardAsk = (message: string): void => onAsk(message, { fromCard: true });
+  /** Below everything that answers the last question, and only once that is complete. */
+  const renderNext = (): ReactNode => {
+    const proposed = status === 'idle' ? lastProposal(lastTurn) : null;
+    if (!proposed) return null;
+    const { request, display } = renewals[proposed.request.proposalId] ?? proposed;
+    const activity = activities?.find(({ id }) => id === aiActivityId(identity, request.proposalId));
+    return activity?.state === 'confirmed' && (
+      <AiNextActions
+        activity={activity}
+        request={request}
+        actions={canAsk ? display.nextActions ?? [] : []}
+        recipient={checkRecipients(request)?.find(({ sentCount }) => sentCount > 0)}
+        awaited={awaited.includes(request.proposalId)}
+        onAsk={onAsk}
+      />
+    );
+  };
   const renderCard = (latest: boolean, question: string | undefined, proposed: boolean) => (
     card: AnswerCard,
     answer?: ReactNode,
@@ -478,6 +508,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : withoutRecipient(requests[0]?.text ?? 'New chat');
   const lastMessage = messages[messages.length - 1];
+  // Also for the rest of the run, and for the one that reports its result.
+  const proposed = lastTurn.some(({ kind }) => kind === 'proposal');
   const reconnecting = status === 'reconnecting';
   // An unchecked message can carry the 404 of its run while the chat is still there.
   const deleted = status === 'idle' && !maybeSent && error instanceof AiServiceError && error.kind === 'not_found';
@@ -534,7 +566,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       )}
     >
       {status === 'loading' && <Hint role='status'>Loading chat...</Hint>}
-      {answering && (lastMessage?.kind === 'user' || progress.length > 0
+      {/* A proposal is the answer itself, so its steps make room for it. */}
+      {answering && (!proposed && (lastMessage?.kind === 'user' || progress.length > 0)
         ? (
             <AiWorkingCard
               reconnecting={reconnecting}
@@ -568,6 +601,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
               : undefined}
         />
       )}
+      {renderNext()}
     </AiThread>
   );
 };

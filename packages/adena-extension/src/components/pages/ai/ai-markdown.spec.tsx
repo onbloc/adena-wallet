@@ -60,19 +60,28 @@ describe('AiMarkdown', () => {
     const bars = (container: HTMLElement): number => container.querySelectorAll('.ai-masked-number').length;
 
     it.each([
-      ['GNOT is $0.0337, +0.72% in 24h', 'GNOT is ,  in 24h', 2],
-      ['You hold 412.52334 GNOT, worth $13.90.', 'You hold  GNOT, worth .', 2],
-      ['**1,000.5** GNS and `2 GNOT` over 7d', ' GNS and  GNOT over 7d', 2],
-      ['-6.75% then 10-20, 5GNOT, 1000000ugnot, 1.5x', ' then -, GNOT, ugnot, x', 6],
-      ['지금 0.03달러이고 3개입니다', '지금 달러이고 개입니다', 2],
-    ])('draws the numbers of %j as bars', (text, shown, count) => {
+      ['GNOT is $0.03', 'GNOT is '],
+      ['You hold 412.52334 GNOT, worth $13.90.', 'You hold 412.52334 GNOT, worth .'],
+      ['You hold 1,', 'You hold ,'],
+      ['2 GNS and **1,000.5**', '2 GNS and '],
+      ['- 5 GNOT\n- `2`', '5 GNOT'],
+      ['지금 0.03달러이고 3', '지금 0.03달러이고 '],
+    ])('draws only the number at the end of %j as a bar', (text, shown) => {
       const container = renderText(text, true);
-      expect(container.textContent).toBe(shown);
-      expect(bars(container)).toBe(count);
+      expect(container.textContent?.trim()).toBe(shown.trim());
+      expect(bars(container)).toBe(1);
     });
 
-    it('keeps addresses, paths, names with digits and spans of time', () => {
-      const text = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 gno.land/r/demo/foo20 GRC20 v1.2 24h 30d 1st';
+    it('shows a number as soon as something follows it', () => {
+      const text = 'GNOT is $0.0337, +0.72% in 24h';
+      const container = renderText(text, true);
+      expect(container.textContent).toBe(text);
+      expect(bars(container)).toBe(0);
+    });
+
+    it.each([
+      'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', 'gno.land/r/demo/foo20', 'GRC20', 'v1.2', '24h',
+    ])('keeps %s at the end', (text) => {
       const container = renderText(text, true);
       expect(container.textContent).toBe(text);
       expect(bars(container)).toBe(0);
@@ -80,6 +89,90 @@ describe('AiMarkdown', () => {
 
     it('shows the numbers once it is done', () => {
       expect(renderText('worth $13.90').textContent).toBe('worth $13.90');
+    });
+  });
+
+  describe('the first sentence', () => {
+    const LONG = 'The rest explains it in many more words, so that the whole line is far too long to be read as the answer itself.';
+    const paragraphs = (container: HTMLElement): (string | null)[] =>
+      Array.from(container.querySelectorAll('p'), ({ textContent }) => textContent);
+    const size = (container: HTMLElement): string =>
+      getComputedStyle(container.querySelector('p') as Element).fontSize;
+
+    it.each([
+      ['Your swap is done.', LONG],
+      ['**1 GNOT를 GNS로 스왑했습니다.**', `자세한 내용은 다음과 같습니다. ${LONG}`],
+      ['交换已完成。', LONG],
+      ['It costs $0.0337 (approx. 45 KRW).', LONG],
+      ['기준일은 2026. 12. 28.입니다.', LONG],
+      ['“可以。”', LONG],
+      ['完了しました！！', LONG],
+      ['「送金しました。」と表示されます。', LONG],
+      ['It ends at 5 p.m. UTC in the U.S. market.', LONG],
+      ['See gno.land/r/demo/foo_bar.', LONG],
+    ])('stands above the rest: %s', (first, rest) => {
+      const container = renderText(`${first} ${rest}`);
+      expect(paragraphs(container)).toEqual([first.replace(/\*/g, ''), rest]);
+      expect(size(container)).toBe('15px');
+    });
+
+    it('keeps its size while the line grows', () => {
+      const text = `Your swap is done. ${LONG}`;
+      const sizes = new Set(Array.from(text, (_, index) => size(renderText(text.slice(0, index + 1), true))));
+      expect([...sizes]).toEqual(['15px']);
+    });
+
+    it.each([
+      ['code', '`foo_bar.` Done. It works', ['foo_bar. Done.', 'It works']],
+      ['a link', '[Done.](https://gno.land) It works', ['Done. (gno.land)', 'It works']],
+      ['bold text', 'Your **swap** is done. **It** works', ['Your swap is done.', 'It works']],
+    ])('is cut beside %s', (_, text, expected) => {
+      expect(paragraphs(renderText(text))).toEqual(expected);
+    });
+
+    it.each([
+      ['indented code', '    Done. Balance', 'pre'],
+      ['fenced code', '```\nDone. Balance\n```', 'pre'],
+      ['a list', '- Done. Balance', 'li'],
+      ['a heading', '# Done. Balance', 'h1'],
+    ])('leaves %s as it is', (_, text, tag) => {
+      const container = renderText(text);
+      expect(container.querySelector(tag)?.textContent?.trim()).toBe('Done. Balance');
+      expect(container.querySelector('p')).toBeNull();
+    });
+
+    it.each([
+      ['a table without its second row', '| A. B | c |'],
+      ['bold text that is still open', '**One. Two'],
+      ['a link that is still open', '[One. Two](https://gno'],
+    ])('is not cut out of %s', (_, text) => {
+      expect(paragraphs(renderText(text, true))).toHaveLength(1);
+    });
+
+    it('stays cut when a bar follows in the text', () => {
+      expect(paragraphs(renderText('Transfer complete. Details'))).toEqual(['Transfer complete.', 'Details']);
+      expect(paragraphs(renderText('Transfer complete. Details | GnoScan')))
+        .toEqual(['Transfer complete.', 'Details | GnoScan']);
+    });
+
+    it('does not turn what follows into a list', () => {
+      expect(renderText('Yes. - a').querySelector('li')).toBeNull();
+      expect(renderText('It costs $1.20. 3. x').querySelector('li')).toBeNull();
+    });
+
+    it.each([
+      ['a list', '- One. Two'],
+      ['a table', '| A. B | c |\n| - | - |\n| 1 | 2 |'],
+      ['a link', '[One. Two](https://gno.land)'],
+      ['bold text', '**One. Two**'],
+      ['emphasis', '_One. Two_'],
+      ['struck text', '~~One. Two~~'],
+      ['a quote', '「一。二」です'],
+      ['a small letter', 'gno.land vs. gnoswap. fine'],
+    ])('is not cut out of %s', (_, text) => {
+      const before = renderText(text);
+      expect(before.querySelectorAll('p').length).toBeLessThanOrEqual(1);
+      expect(before.textContent).not.toMatch(/[*[\]_~]/);
     });
   });
 });
