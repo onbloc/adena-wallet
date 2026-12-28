@@ -360,7 +360,7 @@ describe('AI service client over HTTP', () => {
     expect(lastMessages(events)).toMatchObject([
       { kind: 'user' }, { kind: 'card', id: 'tool-1', card: { kind: 'realms' } }, { kind: 'assistant' },
     ]);
-    expect(calls.find(({ path }) => path.endsWith('/runs/stream'))?.body).toMatchObject({ context: { cards: ['realms'] } });
+    expect(calls.find(({ path }) => path.endsWith('/runs/stream'))?.body).toMatchObject({ context: { cards: ['realms', 'next_actions'] } });
   });
 
   it.each([

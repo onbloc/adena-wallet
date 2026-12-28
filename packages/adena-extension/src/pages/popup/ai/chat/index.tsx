@@ -104,18 +104,22 @@ const withTextFirst = (turn: ChatMessage[]): ChatMessage[] => {
   return ordered;
 };
 
-// Cards that still wait for the user, so the request is not over yet.
-const OPEN_CARDS: readonly AnswerCard['kind'][] = [
-  'input_request', 'alternatives', 'verification_stopped', 'balance_shortfall', 'insufficient_balance',
+/** Whether the card asks the user something, which stays open wherever it stands in the last turn. */
+const isQuestion = (card: AnswerCard): boolean =>
+  card.kind === 'input_request' || (card.kind === 'realms' && asksForRealm(card));
+
+// After a proposal they say that the request goes on. Before it, the proposal has settled them.
+const UNFINISHED_CARDS: readonly AnswerCard['kind'][] = [
+  'alternatives', 'verification_stopped', 'balance_shortfall', 'insufficient_balance',
 ];
 
-/** The proposal a turn ended with, or null when the answer after it goes on with the request. */
+/** The proposal a turn ended with, or null while the turn asks for something or goes on with the request. */
 const lastProposal = (turn: readonly ChatMessage[]): { request: TransactionRequest; display: ProposalDisplay } | null => {
   const index = turn.map(({ kind }) => kind).lastIndexOf('proposal');
   const message = turn[index];
   if (message?.kind !== 'proposal' || message.proposal.status !== 'valid') return null;
-  const goesOn = turn.slice(index + 1).some(after =>
-    after.kind === 'card' && OPEN_CARDS.includes(after.card.kind));
+  const goesOn = turn.some((other, at) => other.kind === 'card'
+    && (isQuestion(other.card) || (at > index && UNFINISHED_CARDS.includes(other.card.kind))));
   return goesOn ? null : message.proposal;
 };
 
@@ -504,6 +508,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
 
   const title = deposit ? `Deposit ${deposit.symbols.join(' and ')}` : withoutRecipient(requests[0]?.text ?? 'New chat');
   const lastMessage = messages[messages.length - 1];
+  // Also for the rest of the run, and for the one that reports its result.
+  const proposed = lastTurn.some(({ kind }) => kind === 'proposal');
   const reconnecting = status === 'reconnecting';
   // An unchecked message can carry the 404 of its run while the chat is still there.
   const deleted = status === 'idle' && !maybeSent && error instanceof AiServiceError && error.kind === 'not_found';
@@ -561,7 +567,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     >
       {status === 'loading' && <Hint role='status'>Loading chat...</Hint>}
       {/* A proposal is the answer itself, so its steps make room for it. */}
-      {answering && (lastMessage?.kind !== 'proposal' && (lastMessage?.kind === 'user' || progress.length > 0)
+      {answering && (!proposed && (lastMessage?.kind === 'user' || progress.length > 0)
         ? (
             <AiWorkingCard
               reconnecting={reconnecting}

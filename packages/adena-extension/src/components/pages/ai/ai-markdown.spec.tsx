@@ -122,6 +122,33 @@ describe('AiMarkdown', () => {
       expect([...sizes]).toEqual(['15px']);
     });
 
+    it.each([
+      ['code', '`foo_bar.` Done. It works', ['foo_bar. Done.', 'It works']],
+      ['a link', '[Done.](https://gno.land) It works', ['Done. (gno.land)', 'It works']],
+      ['bold text', 'Your **swap** is done. **It** works', ['Your swap is done.', 'It works']],
+    ])('is cut beside %s', (_, text, expected) => {
+      expect(paragraphs(renderText(text))).toEqual(expected);
+    });
+
+    it.each([
+      ['indented code', '    Done. Balance', 'pre'],
+      ['fenced code', '```\nDone. Balance\n```', 'pre'],
+      ['a list', '- Done. Balance', 'li'],
+      ['a heading', '# Done. Balance', 'h1'],
+    ])('leaves %s as it is', (_, text, tag) => {
+      const container = renderText(text);
+      expect(container.querySelector(tag)?.textContent?.trim()).toBe('Done. Balance');
+      expect(container.querySelector('p')).toBeNull();
+    });
+
+    it.each([
+      ['a table without its second row', '| A. B | c |'],
+      ['bold text that is still open', '**One. Two'],
+      ['a link that is still open', '[One. Two](https://gno'],
+    ])('is not cut out of %s', (_, text) => {
+      expect(paragraphs(renderText(text, true))).toHaveLength(1);
+    });
+
     it('does not turn what follows into a list', () => {
       expect(renderText('Yes. - a').querySelector('li')).toBeNull();
       expect(renderText('It costs $1.20. 3. x').querySelector('li')).toBeNull();

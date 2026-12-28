@@ -356,7 +356,8 @@ export const createChatClient = (options: ChatClientOptions): ChatClient => {
         chain_id: identity.chainId,
         ...(locale ? { locale } : {}),
         ...(timezone ? { timezone } : {}),
-        ...(cards.length > 0 ? { cards } : {}),
+        // Not a card: it asks for the next actions of a proposal.
+        ...(cards.length > 0 ? { cards: [...cards, 'next_actions'] } : {}),
         ...(proposalId ? { finished_proposal: proposalId } : {}),
       },
       stream_mode: ['values', 'messages-tuple', 'custom'],

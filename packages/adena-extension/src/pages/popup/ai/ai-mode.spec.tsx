@@ -715,7 +715,7 @@ describe('AI mode', () => {
     await ask();
     expect(await screen.findByText('Looking up data')).toHaveTextContent('In progress: Looking up data');
     expect(body).toMatchObject({
-      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall', 'verification_stopped', 'alternatives'] },
+      context: { cards: ['insufficient_balance', 'deposit_address', 'token_price', 'exchanges', 'realms', 'input_request', 'schedule', 'balance_shortfall', 'verification_stopped', 'alternatives', 'next_actions'] },
       stream_mode: ['values', 'messages-tuple', 'custom'],
     });
     await act(async () => next());
@@ -1764,6 +1764,8 @@ describe('AI mode', () => {
       const steps = [{ id: 'verify', title: 'Verify on-chain', status: 'active' }];
       let release = (): void => undefined;
       let write = (): void => undefined;
+      let report = (): void => undefined;
+      let end = (): void => undefined;
       replies['POST /threads/t1/runs/stream'] = stream(
         STARTED,
         sse('custom', { kind: 'progress', steps }, 2),
@@ -1771,7 +1773,10 @@ describe('AI mode', () => {
         sse('values', { messages: [human, proposal()] }, 3),
         new Promise<void>(resolve => (write = resolve)),
         sse('values', { messages: [human, proposal(), answer] }, 4),
-        sse('end', { status: 'success' }, 5),
+        new Promise<void>(resolve => (report = resolve)),
+        sse('custom', { kind: 'progress', steps }, 5),
+        new Promise<void>(resolve => (end = resolve)),
+        sse('end', { status: 'success' }, 6),
       );
       renderApp();
       await ask();
@@ -1782,6 +1787,14 @@ describe('AI mode', () => {
       expect(screen.getByText('Working on it...')).toBeInTheDocument();
       await act(async () => write());
       expect(await screen.findByText('smart contract')).toBeInTheDocument();
+      expect(screen.queryByText('Verify on-chain')).toBeNull();
+      // Neither do steps that are reported later bring them back.
+      await act(async () => report());
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText('Verify on-chain')).toBeNull();
+      expect(screen.getByText('Working on it...')).toBeInTheDocument();
+      await act(async () => end());
+      await waitFor(() => expect(screen.queryByText('Working on it...')).toBeNull());
     });
 
     it('opens the address book with the address of the recipient', async () => {
@@ -2797,17 +2810,65 @@ describe('AI mode', () => {
         expect(screen.queryByText(CONTACT)).toBeNull();
       });
 
-      it('offers nothing beside a form about the remaining steps', async () => {
-        const artifact = {
+      describe('with a card in the same turn', () => {
+        const tool = (artifact: object): object =>
+          ({ type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact: { chain_id: 'onyx-1', ...artifact } });
+        const form = tool({
           kind: 'input_request',
-          chain_id: 'onyx-1',
           question: 'How much next?',
           request: 'Swap GNOT',
           fields: [{ type: 'amount', label: 'Amount', unit: 'GNOT', options: [] }],
+        });
+        const realms = (purpose: string): object => tool({
+          kind: 'realms',
+          purpose,
+          request: 'Show me the realm',
+          items: [{ path: 'gno.land/r/gnoswap/router', app: 'GnoSwap', status: 'verified' }],
+          not_found: purpose === 'choose' ? [] : ['gno.land/r/gnoswap/routerr'],
+        });
+        const shortfall = tool({
+          kind: 'balance_shortfall',
+          account: OWNER,
+          recipient: OTHER,
+          asset: { path: 'ugnot', symbol: 'GNOT', decimals: 6 },
+          required: '500000000',
+          available: '412523340',
+          shortfall: '87476660',
+          reason: 'amount',
+        });
+        const openWith = async (before: object[], after: object[]): Promise<void> => {
+          enable();
+          const tools = [...before, proposal(undefined, { next_actions }), ...after];
+          replies['GET /threads/t1/state'] = json({ values: { messages: [human, ...tools, answer] } });
+          await record('confirmed', 'ab'.repeat(32));
+          renderApp('/ai/chat/t1');
+          await screen.findByText('smart contract');
+          await pause();
         };
-        await openEnded('confirmed', answer, { type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact });
-        expect(screen.getByText('How much next?')).toBeInTheDocument();
-        expect(screen.queryByText(CONTACT)).toBeNull();
+
+        it.each([
+          ['a form', form, 'How much next?'],
+          ['a choice of a realm', realms('choose'), 'Verified'],
+          ['a realm that was not found', realms('not_found'), 'Not verified · realm not found'],
+        ])('offers nothing beside %s, wherever it stands', async (_, card, shown) => {
+          await openWith([card], []);
+          expect(screen.getAllByText(shown).length).toBeGreaterThan(0);
+          expect(screen.queryByText(CONTACT)).toBeNull();
+          cleanup();
+          await openWith([], [card]);
+          expect(screen.getAllByText(shown).length).toBeGreaterThan(0);
+          expect(screen.queryByText(CONTACT)).toBeNull();
+        });
+
+        it('takes a shortfall before the transaction as settled, but not one after it', async () => {
+          await openWith([shortfall], []);
+          expect(screen.getByText('Short by')).toBeInTheDocument();
+          expect(screen.getByText(CONTACT)).toBeInTheDocument();
+          cleanup();
+          await openWith([], [shortfall]);
+          expect(screen.getByText('Short by')).toBeInTheDocument();
+          expect(screen.queryByText(CONTACT)).toBeNull();
+        });
       });
 
       it('does not offer the swap again that followed a wrap', async () => {

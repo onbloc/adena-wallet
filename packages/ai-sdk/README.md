@@ -133,6 +133,7 @@ A successful tool result is a card when its own `artifact.kind` is one of `ANSWE
 The service makes only the cards named in the `cards` option, and none without it. A card that
 is unknown, invalid, of another account or chain, or not named in `cards` is left out, because
 the answer's text is enough without it. This also holds for the cards already in a thread.
+Naming any card also asks for the next actions of a proposal (`display.nextActions`).
 
 An `input_request` card is a form for a missing value or an unclear request. Send the text of
 `inputRequestMessage(card, answers)` as an ordinary message. The AI wrote the `request` and the
