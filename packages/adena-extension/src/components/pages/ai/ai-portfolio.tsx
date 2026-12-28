@@ -21,11 +21,14 @@ export interface AiPortfolioProps {
 }
 
 /** Counts what is held; empty while a missing balance could still be one. */
-const assetCountText = ({ tokens, headline }: AiPortfolioProps['portfolio']): string => {
+const assetCountText = ({ tokens, headline, balance }: AiPortfolioProps['portfolio']): string => {
   const amounts = tokens.map(({ balanceAmount }) => BigNumber(balanceAmount.value.replace(/,/g, '')));
   const held = amounts.filter(amount => amount.gt(0)).length;
   if (held > 0) return `${held} ${held === 1 ? 'asset' : 'assets'}`;
-  return headline.loading || amounts.some(amount => amount.isNaN()) ? '' : 'No asset';
+  // A failed network keeps its last balances, so a zero there says nothing.
+  const failed = balance.currentBalances.some(({ display, networkId }) =>
+    display && balance.errorNetworkIds.has(networkId));
+  return failed || headline.loading || amounts.some(amount => amount.isNaN()) ? '' : 'No asset';
 };
 
 export const AiPortfolio = ({
