@@ -9,13 +9,15 @@ export interface AiSettings {
   consents: string[];
 }
 
+/** Used until the stored settings are read, and when they cannot be. */
 export const DEFAULT_AI_SETTINGS: AiSettings = { labsEnabled: false, aiMode: false, consents: [] };
 
 const KEYS = [AI_LABS_STORAGE_KEY, AI_MODE_STORAGE_KEY, AI_CONSENT_STORAGE_KEY];
 
 export const getAiSettings = async (): Promise<AiSettings> => {
   const values = await chrome.storage.local.get(KEYS);
-  const labsEnabled = values[AI_LABS_STORAGE_KEY] === true;
+  // On unless it was turned off.
+  const labsEnabled = values[AI_LABS_STORAGE_KEY] !== false;
   const consents = values[AI_CONSENT_STORAGE_KEY];
   return {
     labsEnabled,
@@ -34,6 +36,9 @@ export const setAiLabsEnabled = async (enabled: boolean): Promise<void> => {
     [AI_CONSENT_STORAGE_KEY]: [],
   });
 };
+
+/** Back to a new install, for a wallet reset. */
+export const clearAiSettings = (): Promise<void> => chrome.storage.local.remove(KEYS);
 
 export const addAiConsent = async (address: string): Promise<void> => {
   const { labsEnabled, consents } = await getAiSettings();

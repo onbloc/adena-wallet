@@ -7,7 +7,7 @@ import styled from 'styled-components';
 
 import { AiIcon } from './ai-icons';
 
-/** Switches between the wallet and AI mode; hidden until the beta is on in Labs. */
+/** Switches between the wallet and AI mode; hidden while the beta is off in Labs. */
 export const AiModeButton = (): ReactElement | null => {
   const { labsEnabled, active, unsupportedReason, setMode } = useAi();
   const { navigate } = useAppNavigate();

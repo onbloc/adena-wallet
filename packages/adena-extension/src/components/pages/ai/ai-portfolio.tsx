@@ -4,6 +4,7 @@ import { MainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
+import BigNumber from 'bignumber.js';
 import React, { ReactElement, useState } from 'react';
 import styled from 'styled-components';
 
@@ -18,6 +19,17 @@ export interface AiPortfolioProps {
   historyDisabled?: boolean;
   onClickHistory: () => void;
 }
+
+/** Counts what is held; empty while a missing balance could still be one. */
+const assetCountText = ({ tokens, headline, balance }: AiPortfolioProps['portfolio']): string => {
+  const amounts = tokens.map(({ balanceAmount }) => BigNumber(balanceAmount.value.replace(/,/g, '')));
+  const held = amounts.filter(amount => amount.gt(0)).length;
+  if (held > 0) return `${held} ${held === 1 ? 'asset' : 'assets'}`;
+  // A failed network keeps its last balances, so a zero there says nothing.
+  const failed = balance.currentBalances.some(({ display, networkId }) =>
+    display && balance.errorNetworkIds.has(networkId));
+  return failed || headline.loading || amounts.some(amount => amount.isNaN()) ? '' : 'No asset';
+};
 
 export const AiPortfolio = ({
   portfolio,
@@ -50,7 +62,7 @@ export const AiPortfolio = ({
         <Summary type='button' aria-expanded={open} onClick={(): void => setOpen(!open)}>
           <Total>{total}</Total>
           {changeRate !== null && <AiChangeChip rate={changeRate} />}
-          <Count>{`${tokens.length} ${tokens.length === 1 ? 'asset' : 'assets'}`}</Count>
+          <Count>{assetCountText(portfolio)}</Count>
           <AiIcon name={open ? 'up' : 'down'} size={16} />
         </Summary>
         <HistoryButton

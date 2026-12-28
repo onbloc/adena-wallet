@@ -10,7 +10,7 @@ import React, { ReactElement, useState } from 'react';
 import { Navigate } from 'react-router';
 import styled, { useTheme } from 'styled-components';
 
-/** Experiments the user can turn on. AI mode asks for consent itself, per account. */
+/** Experiments the user can turn on or off. AI mode asks for consent itself, per account. */
 export const Labs = (): ReactElement => {
   const theme = useTheme();
   const { goBack } = useAppNavigate();
