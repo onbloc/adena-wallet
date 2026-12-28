@@ -1,9 +1,10 @@
 import type { TokenPriceHistory } from '@adena-wallet/ai-sdk';
+import { BUY_GNOT_MESSAGE } from '@common/ai/suggestions';
 import { formatUSD } from '@common/utils/price-utils';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import BigNumber from 'bignumber.js';
-import React, { ReactElement } from 'react';
+import React, { ReactElement, useState } from 'react';
 import styled from 'styled-components';
 
 import { AiButton, AiCard } from './ai-button';
@@ -11,7 +12,7 @@ import { AiChangeChip } from './ai-change-chip';
 import { AiIcon } from './ai-icons';
 import { AiLabel } from './ai-layout';
 import { AiSparkline } from './ai-sparkline';
-import { CardNote, CardPath } from './cards/card-parts';
+import { CardChip, CardChips, CardNote, CardPath } from './cards/card-parts';
 
 export interface AiPriceCardProps {
   /** A number of the wallet, or the decimal text of the AI service. */
@@ -62,51 +63,73 @@ export const AiPriceCard = ({
   onClickBuy,
   onClickSend,
   onClickScan,
-}: AiPriceCardProps): ReactElement => (
-  <Wrapper aria-label='Price'>
-    <AiCard>
-      <Top>
-        <Column>
-          <AiLabel>{[symbol, 'price', change24h !== null && '· 24h'].filter(Boolean).join(' ')}</AiLabel>
-          <PriceRow>
-            <Price title={source}>
-              {typeof price === 'number' ? formatUnitPrice(price) : formatPriceText(price)}
-            </Price>
-            {change24h !== null && <ChangeChip rate={change24h} />}
-          </PriceRow>
-          {/* Anyone can make a token with a known symbol. */}
-          {assetPath && <CardPath>{assetPath}</CardPath>}
-        </Column>
-        {history && <AiSparkline history={history} symbol={symbol} />}
-      </Top>
-      <Divider />
-      <Details>
-        <Column $gap={2}>
-          <AiLabel>You hold</AiLabel>
-          <Value>{balance === null ? '-' : `${balance} ${balanceSymbol}`}</Value>
-        </Column>
-        <Column $gap={2}>
-          <AiLabel>Worth</AiLabel>
-          <Value>{worth === null ? '-' : formatUSD(worth)}</Value>
-        </Column>
-      </Details>
-    </AiCard>
-    {notes.map(note => <CardNote key={note}>{note}</CardNote>)}
-    {(onClickSwap || onClickBuy || onClickSend || onClickScan) && (
-      <Actions>
-        {onClickSwap && <Action $primary $height={38} disabled={disabled} onClick={onClickSwap}>Swap GNOT</Action>}
-        {onClickBuy && <Action $height={38} disabled={disabled} onClick={onClickBuy}>Buy GNOT</Action>}
-        {onClickSend && <Action $height={38} disabled={disabled} onClick={onClickSend}>Send</Action>}
-        {onClickScan && (
-          <Action $height={38} onClick={onClickScan}>
-            GnoScan
-            <AiIcon name='external' size={11} />
-          </Action>
+}: AiPriceCardProps): ReactElement => {
+  // Drawn from the card's own history, so it asks nothing.
+  const [enlarged, setEnlarged] = useState(false);
+  const chart = history && enlarged ? history : null;
+  return (
+    <Wrapper aria-label='Price'>
+      <AiCard>
+        <Top>
+          <Column>
+            <AiLabel>{[symbol, 'price', change24h !== null && '· 24h'].filter(Boolean).join(' ')}</AiLabel>
+            <PriceRow>
+              <Price title={source}>
+                {typeof price === 'number' ? formatUnitPrice(price) : formatPriceText(price)}
+              </Price>
+              {change24h !== null && <ChangeChip rate={change24h} />}
+            </PriceRow>
+            {/* Anyone can make a token with a known symbol. */}
+            {assetPath && <CardPath>{assetPath}</CardPath>}
+          </Column>
+          {history && !chart && <AiSparkline history={history} symbol={symbol} />}
+        </Top>
+        {chart && (
+          <Column $gap={6}>
+            <AiSparkline history={chart} symbol={symbol} large />
+            <AiLabel>{`${chart.days}-day price · ${chart.source}`}</AiLabel>
+          </Column>
         )}
-      </Actions>
-    )}
-  </Wrapper>
-);
+        <Divider />
+        <Details>
+          <Column $gap={2}>
+            <AiLabel>You hold</AiLabel>
+            <Value>{balance === null ? '-' : `${balance} ${balanceSymbol}`}</Value>
+          </Column>
+          <Column $gap={2}>
+            <AiLabel>Worth</AiLabel>
+            <Value>{worth === null ? '-' : formatUSD(worth)}</Value>
+          </Column>
+        </Details>
+      </AiCard>
+      {notes.map(note => <CardNote key={note}>{note}</CardNote>)}
+      {(onClickSwap || onClickBuy || onClickSend || onClickScan) && (
+        <Actions>
+          {onClickSwap && <Action $primary $height={38} disabled={disabled} onClick={onClickSwap}>Swap GNOT</Action>}
+          {onClickBuy && <Action $height={38} disabled={disabled} onClick={onClickBuy}>Buy GNOT</Action>}
+          {onClickSend && <Action $height={38} disabled={disabled} onClick={onClickSend}>Send</Action>}
+          {onClickScan && (
+            <Action $height={38} onClick={onClickScan}>
+              GnoScan
+              <AiIcon name='external' size={11} />
+            </Action>
+          )}
+        </Actions>
+      )}
+      {/* The buy action is given for GNOT only. */}
+      {(onClickBuy || history) && (
+        <CardChips>
+          {onClickBuy && <CardChip disabled={disabled} onClick={onClickBuy}>{BUY_GNOT_MESSAGE}</CardChip>}
+          {history && (
+            <CardChip aria-pressed={enlarged} onClick={(): void => setEnlarged(current => !current)}>
+              {`${history.days}-day chart`}
+            </CardChip>
+          )}
+        </CardChips>
+      )}
+    </Wrapper>
+  );
+};
 
 const Wrapper = styled.section`
   ${mixins.flex({ align: 'stretch' })};

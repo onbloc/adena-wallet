@@ -20,9 +20,9 @@ export const AiWalletRealmsCard = (props: AiCardProps<RealmsCard>): ReactElement
       {...props}
       wallet={{
         networkName: currentNetwork.networkName,
-        usageOf: (path) => {
+        usageOf: (paths) => {
           if (!isSuccess) return undefined;
-          const count = countRealmCalls(transactions, called => called === path);
+          const count = countRealmCalls(transactions, called => paths.includes(called));
           return { count, complete, never: count === 0 && complete && !hasRun };
         },
         onOpenScanner: (path): void => openScannerLink('/realms/details', { path }),

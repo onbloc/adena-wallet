@@ -1,3 +1,5 @@
+import { threadSyncStore } from './thread-sync-store';
+
 const LAST_CHAT_PREFIX = 'ADENA_AI_LAST_CHAT:';
 const RUN_PREFIX = 'ADENA_AI_RUN:';
 
@@ -32,6 +34,7 @@ export const aiLastChatStore: AiLastChatStore = {
   },
   forget: async (key, threadId) => {
     await chrome.storage.local.remove(runName(key, threadId));
+    await threadSyncStore.forget(key, threadId);
     if ((await read(LAST_CHAT_PREFIX + key)) === threadId) {
       await chrome.storage.local.remove(LAST_CHAT_PREFIX + key);
     }

@@ -26,6 +26,8 @@ export interface InputRequestCard {
   /** The request the answers complete. Null when the user picks between requests. */
   request: string | null;
   fields: InputField[];
+  /** Of a form that only asks for an address: the amount the user already wrote. */
+  knownAmount?: { value: string; unit: string };
 }
 
 const TYPES: readonly InputField['type'][] = ['choice', 'amount', 'address', 'text'];
@@ -58,14 +60,25 @@ const parseField = (input: unknown): InputField | null => {
   return { type, label, unit, options, ...(type === 'address' && isLine(name) && { name }) };
 };
 
-export const parseInputRequest: CardParser<InputRequestCard> = ({ question, request, fields: input }) => {
+const DECIMAL = /^\d{1,30}(?:\.\d{1,30})?$/;
+
+const parseKnownAmount = (input: unknown, fields: InputField[]): InputRequestCard['knownAmount'] => {
+  const { value, unit } = asRecord(input) ?? {};
+  if (fields.length !== 1 || fields[0].type !== 'address') return undefined;
+  if (typeof value !== 'string' || !DECIMAL.test(value) || !/[1-9]/.test(value)) return undefined;
+  return isText(unit, 32) && !/\s/.test(unit) ? { value, unit } : undefined;
+};
+
+export const parseInputRequest: CardParser<InputRequestCard> = (artifact) => {
+  const { question, request, fields: input } = artifact;
   if (!isText(question, 300) || (request !== null && !isText(request, 1000))) return null;
   if (!Array.isArray(input) || input.length === 0 || input.length > MAX_FIELDS) return null;
   const fields = input.map(parseField).filter((field): field is InputField => field !== null);
   if (fields.length !== input.length) return null;
   // Without a request the answer is the whole message, so there can only be one.
   if (request === null && (fields.length !== 1 || fields[0].type !== 'choice')) return null;
-  return { kind: 'input_request', question, request, fields };
+  const knownAmount = parseKnownAmount(artifact.known_amount, fields);
+  return { kind: 'input_request', question, request, fields, ...(knownAmount && { knownAmount }) };
 };
 
 /** The typed amount as it is sent, or null when it is not a positive decimal number with a point. */

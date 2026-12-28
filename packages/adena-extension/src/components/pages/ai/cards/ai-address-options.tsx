@@ -3,7 +3,7 @@ import { RecentRecipient } from '@common/ai/recent-recipients';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import dayjs from 'dayjs';
-import React, { ReactElement, useContext, useState } from 'react';
+import React, { ReactElement, useContext, useRef, useState } from 'react';
 import styled from 'styled-components';
 
 import { AiButton } from '../ai-button';
@@ -34,21 +34,33 @@ const sentText = ({ count, lastAt }: RecentRecipient, complete: boolean): string
  * Saved and recent addresses the user can choose from. They stay on this device: only
  * the address of the chosen one goes into the answer.
  */
-export const AddressOptions = ({ request, value, wallet, missingName, onChoose }: {
+export const AddressOptions = ({ request, value, wallet, missingName, sends, disabled, onChoose }: {
   request: string;
   value: string;
   wallet?: AddressWallet;
   /** A name the user wrote that nothing saved here has. */
   missingName?: string;
+  /** Choosing one sends it at once. */
+  sends?: boolean;
+  disabled?: boolean;
   onChoose: (address: string) => void;
 }): ReactElement | null => {
   const saved = useContext(AiSavedAddressContext);
   const [showAll, setShowAll] = useState(false);
+  // The history can arrive while the user aims at a row, so rows stay where they were drawn
+  // until the saved names change.
+  const drawnRef = useRef<{ saved: typeof saved; order: string[] }>({ saved, order: [] });
+  const order = drawnRef.current.saved === saved ? drawnRef.current.order : [];
   const { likely, others } = addressCandidates(request, saved, wallet?.recent ?? []);
-  const all = [...likely, ...others];
+  const rank = ({ address }: { address: string }): number => {
+    const at = order.indexOf(address);
+    return at < 0 ? order.length : at;
+  };
+  const all = [...likely, ...others].sort((a, b) => rank(a) - rank(b));
+  drawnRef.current = { saved, order: [...new Set(all.map(({ address }) => address))] };
   if (all.length === 0) return null;
   // Similar names are never cut, or one of two equal ones could look like the only one.
-  const shown = showAll ? all : all.slice(0, Math.max(likely.length, MAX_FIRST));
+  const shown = showAll ? all : all.filter((candidate, index) => index < MAX_FIRST || likely.includes(candidate));
   const hasUnsaved = all.some(candidate => !candidate.saved);
   const title = (): string => {
     if (likely.length > 0) return 'Did you mean one of these?';
@@ -68,17 +80,19 @@ export const AddressOptions = ({ request, value, wallet, missingName, onChoose }
       {shown.map(({ address, saved: entry, sent }) => (
         <Candidate
           key={`${entry?.source}|${entry?.name}|${address}`}
-          aria-pressed={value.trim() === address}
+          aria-pressed={sends ? undefined : value.trim() === address}
+          disabled={disabled}
           onClick={(): void => onChoose(address)}
         >
           <IconBox>
             <AiIcon name='send' size={14} />
           </IconBox>
-          <CardOptionText>
+          <CandidateText>
             {entry && <AiSavedName saved={entry} />}
             <CardPath>{address}</CardPath>
             {sent && <small>{sentText(sent, !!wallet?.complete)}</small>}
-          </CardOptionText>
+          </CandidateText>
+          {sends && <AiIcon name='right' size={14} />}
         </Candidate>
       ))}
       {shown.length < all.length && (
@@ -92,6 +106,10 @@ export const AddressOptions = ({ request, value, wallet, missingName, onChoose }
 
 const Candidate = styled(SelectableOption)`
   justify-content: flex-start;
+`;
+
+const CandidateText = styled(CardOptionText)`
+  flex: 1;
 `;
 
 const IconBox = styled.span`

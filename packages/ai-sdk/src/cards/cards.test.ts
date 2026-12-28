@@ -35,6 +35,7 @@ describe('readAnswerCard', () => {
       sourceChain: 'gnoland-1',
     });
     expect(read(exchanges)).toStrictEqual({ kind: 'exchanges', sourceChain: 'gnoland-1', items: exchanges.items });
+    expect(read(samples.alternatives)).toStrictEqual({ kind: 'alternatives', items: samples.alternatives.items });
     expect(read(realms)).toStrictEqual({ kind: 'realms', items: realms.items, notFound: realms.not_found });
     expect(read(form)).toStrictEqual({
       kind: 'input_request', question: form.question, request: form.request, fields: form.fields,
@@ -182,6 +183,67 @@ describe('readAnswerCard', () => {
       { chainId: realms.chain_id, owner: OWNER },
     )).toBeNull();
   });
+});
+
+describe('exchange pairs', () => {
+  const [first, second] = exchanges.items;
+
+  it('keeps a pair, and drops only the field when it is not one short line', () => {
+    const items = [
+      { ...first, pair: 'GNOT / USDT' },
+      { ...second, pair: 'x'.repeat(61) },
+      { ...first, pair: 'GNOT\nUSDT' },
+      { ...first, pair: 7 },
+    ];
+    expect(read({ ...exchanges, items })).toStrictEqual({
+      kind: 'exchanges', sourceChain: 'gnoland-1', items: [{ ...first, pair: 'GNOT / USDT' }, second, first, first],
+    });
+  });
+});
+
+describe('a known amount', () => {
+  const address = { type: 'address', label: 'Recipient', unit: null, options: [] };
+  const asked = { ...form, fields: [address] };
+  const knownOf = (card: object): unknown => (read(card) as InputRequestCard).knownAmount;
+
+  it('is read on a form that only asks for an address', () => {
+    expect(knownOf({ ...asked, known_amount: { value: '50', unit: 'GNOT' } })).toEqual({ value: '50', unit: 'GNOT' });
+  });
+
+  it.each<[string, object]>([
+    ['zero', { value: '0.0', unit: 'GNOT' }],
+    ['a negative value', { value: '-1', unit: 'GNOT' }],
+    ['a number', { value: 50, unit: 'GNOT' }],
+    ['words', { value: '50 GNOT and more', unit: 'GNOT' }],
+    ['no unit', { value: '50' }],
+    ['a unit with a space', { value: '50', unit: 'GNOT now' }],
+  ])('is dropped without the form for %s', (_, known) => {
+    const card = read({ ...asked, known_amount: known }) as InputRequestCard;
+    expect(card.fields).toEqual([address]);
+    expect(card.knownAmount).toBeUndefined();
+  });
+
+  it('is dropped on any other form', () => {
+    const amount = { value: '50', unit: 'GNOT' };
+    expect(knownOf({ ...asked, fields: [address, { ...address, label: 'Other' }], known_amount: amount })).toBeUndefined();
+    expect(knownOf({ ...asked, fields: [{ ...address, type: 'text' }], known_amount: amount })).toBeUndefined();
+  });
+});
+
+describe('alternatives', () => {
+  const card = { kind: 'alternatives', chain_id: 'onyx-1' };
+
+  it('keeps the known ones once, in the order sent', () => {
+    const items = ['capabilities', 'bridge', 'exchanges', 'capabilities', 7, 'deposit_address'];
+    expect(read({ ...card, items })).toStrictEqual({
+      kind: 'alternatives', items: ['capabilities', 'exchanges', 'deposit_address'],
+    });
+  });
+
+  it.each<[string, unknown]>([['only unknown ones', ['bridge']], ['none', []], ['no list', 'exchanges']])(
+    'is no card with %s',
+    (_, items) => expect(read({ ...card, items })).toBeNull(),
+  );
 });
 
 describe('answers to a form', () => {

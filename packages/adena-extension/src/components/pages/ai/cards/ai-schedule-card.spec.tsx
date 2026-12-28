@@ -36,7 +36,13 @@ vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
   quoteRevoke: mocks.revoke,
   hasSession: async (): Promise<boolean> => mocks.present,
 }));
-vi.mock('@hooks/ai/use-ai', () => ({ useAi: (): unknown => ({ account: { identity } }) }));
+const chat = vi.hoisted(() => ({ threadId: null as string | null, acted: vi.fn() }));
+vi.mock('@common/ai/thread-results', () => ({ markThreadActed: chat.acted }));
+vi.mock('@hooks/ai/use-ai', () => ({
+  useAi: (): unknown => ({
+    account: { identity, session: { getSnapshot: (): unknown => ({ threadId: chat.threadId }) } },
+  }),
+}));
 vi.mock('@hooks/ai/use-ai-activities', () => ({ useAiActivities: (): unknown => [] }));
 vi.mock('@hooks/ai/use-recipient-check', () => ({
   useRecipientCheck: () => ({ messages }: { messages: unknown[] }): unknown =>
@@ -185,12 +191,16 @@ describe('AiScheduleCard', () => {
   it('goes on with the approval when the record changes to started meanwhile', async () => {
     let signal: AbortSignal | undefined;
     let finish: () => void = () => undefined;
-    mocks.approve.mockImplementation((_: unknown, __: unknown, given: AbortSignal) => {
+    mocks.approve.mockImplementation((_: unknown, __: unknown, given: AbortSignal, onSending: () => void) => {
       signal = given;
       return new Promise<void>((resolve) => {
-        finish = resolve;
+        finish = (): void => {
+          onSending();
+          resolve();
+        };
       });
     });
+    chat.threadId = 't1';
     showCard();
     fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
     await screen.findByText('60.12 GNOT');
@@ -199,8 +209,12 @@ describe('AiScheduleCard', () => {
     await chrome.storage.local.set({ [AI_SCHEDULE_STORAGE_KEY]: [schedule({ state: 'starting' })] });
     await waitFor(() => expect(mocks.approve).toHaveBeenCalledOnce());
     expect(signal?.aborted).toBe(false);
+    // Nothing is noted before it is sent. Another chat is open by then: the mark still goes to the card's chat.
+    expect(chat.acted).not.toHaveBeenCalled();
+    chat.threadId = 't2';
     finish();
     expect(await screen.findByText(/Waiting for the permission/)).toBeInTheDocument();
+    await waitFor(() => expect(chat.acted).toHaveBeenCalledWith(undefined, 't1'));
     expect(signal?.aborted).toBe(false);
     expect(mocks.discard).not.toHaveBeenCalled();
   });

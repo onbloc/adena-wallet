@@ -286,6 +286,20 @@ describe('starting a schedule', () => {
     expect(posted).toEqual([]);
   });
 
+  it('tells that it is being sent only when nothing can refuse it any more', async () => {
+    const made = await quote();
+    const onSending = vi.fn(() => expect(mocks.broadcast).not.toHaveBeenCalled());
+    mocks.sign.mockRejectedValueOnce(new Error('refused to sign'));
+    await expect(approveSchedule(signing, made, new AbortController().signal, onSending)).rejects.toThrow();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(approveSchedule(signing, made, controller.signal, onSending)).rejects.toThrow();
+    expect(onSending).not.toHaveBeenCalled();
+    await approveSchedule(signing, made, new AbortController().signal, onSending);
+    expect(onSending).toHaveBeenCalledOnce();
+    expect(mocks.broadcast).toHaveBeenCalledOnce();
+  });
+
   it('broadcasts only after the yes of the background', async () => {
     const made = await quote();
     accepted = false;
