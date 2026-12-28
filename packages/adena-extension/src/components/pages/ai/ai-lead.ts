@@ -66,8 +66,9 @@ const paragraph = (children: Node[], isLead: boolean): Node => ({
 const splitLead = (nodes: Node[]): Node[] => {
   const text = nodes.map(textOf).join('');
   const [line] = text.split('\n', 1);
-  // The first row of a table is a paragraph until its second row is written.
-  if (!line.includes('|')) {
+  // The first row of a table is a paragraph until its second row is written. A bar later in the
+  // line is prose: it must not join what was already split.
+  if (!line.startsWith('|')) {
     for (const match of line.matchAll(SENTENCE_END)) {
       const end = match.index + match[0].length;
       if (end > MAX_LEAD_LENGTH) break;

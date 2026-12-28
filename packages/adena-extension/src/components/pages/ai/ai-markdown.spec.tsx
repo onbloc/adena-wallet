@@ -149,6 +149,12 @@ describe('AiMarkdown', () => {
       expect(paragraphs(renderText(text, true))).toHaveLength(1);
     });
 
+    it('stays cut when a bar follows in the text', () => {
+      expect(paragraphs(renderText('Transfer complete. Details'))).toEqual(['Transfer complete.', 'Details']);
+      expect(paragraphs(renderText('Transfer complete. Details | GnoScan')))
+        .toEqual(['Transfer complete.', 'Details | GnoScan']);
+    });
+
     it('does not turn what follows into a list', () => {
       expect(renderText('Yes. - a').querySelector('li')).toBeNull();
       expect(renderText('It costs $1.20. 3. x').querySelector('li')).toBeNull();
