@@ -10,6 +10,8 @@ import { AiDepositCard } from '@components/pages/ai/ai-deposit-card';
 import { AiIconButton, AiLayout, AiPageHeader } from '@components/pages/ai/ai-layout';
 import { AiTurn } from '@components/pages/ai/ai-messages';
 import { AiModeButton } from '@components/pages/ai/ai-mode-button';
+import { AiMarkdown } from '@components/pages/ai/ai-markdown';
+import { AiNextList } from '@components/pages/ai/ai-next-actions';
 import { AiNotice } from '@components/pages/ai/ai-notice';
 import { AiPortfolio } from '@components/pages/ai/ai-portfolio';
 import { AiPriceCard } from '@components/pages/ai/ai-price-card';
@@ -25,7 +27,7 @@ import { AiSavedAddressContext } from '@components/pages/ai/ai-saved-address';
 import { AiResumeCard } from '@components/pages/ai/ai-resume-card';
 import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from '@components/pages/ai/ai-run-limits';
 import { AiThread } from '@components/pages/ai/ai-thread';
-import { AiDonePanel, AiNextList } from '@components/pages/ai/ai-transaction-done';
+import { AiDonePanel } from '@components/pages/ai/ai-transaction-done';
 import { AiResultPanel } from '@components/pages/ai/ai-transaction-result';
 import { AiSendMaxButton } from '@components/pages/ai/ai-send-max';
 import { AiApproveButtons, AiReviewPanel } from '@components/pages/ai/ai-transaction-review';
@@ -443,11 +445,13 @@ interface ProposalStoryProps extends Partial<React.ComponentProps<typeof AiPropo
   title?: string;
   text?: string;
   placeholder?: string;
+  /** Follows everything that answers the question. */
+  next?: React.ReactNode;
 }
 
 const ProposalStory = ({
   recipients = [known], estimateOf = estimate, title = 'Send GNOT', text = 'Send 1.5 GNOT to g1pp...pppp',
-  placeholder = 'Change the amount or address', ...props
+  placeholder = 'Change the amount or address', next, ...props
 }: ProposalStoryProps): ReactElement => (
   <AiThread
     networkName='Mainnet'
@@ -476,7 +480,9 @@ const ProposalStory = ({
         />
       </React.Fragment>,
     ]}
-  />
+  >
+    {next}
+  </AiThread>
 );
 
 const DoneStory = (): ReactElement => (
@@ -487,10 +493,6 @@ const DoneStory = (): ReactElement => (
     balance={312_522_340}
     onOpenScanner={noop}
     onAskAgain={noop}
-    next={[
-      { key: 'contact', icon: 'send', title: 'Save g153...1231 as a contact', description: 'You have sent there 7 times', onClick: noop },
-      { key: 'swap', icon: 'swap', title: 'Swap some GNOT for GNS', description: 'You used GnoSwap 14 times', onClick: noop },
-    ]}
   />
 );
 
@@ -653,7 +655,24 @@ export const ProposalSwap: StoryObj = {
 };
 
 export const ProposalDone: StoryObj = {
-  render: () => <ProposalStory text={PAYEE_TEXT} placeholder='Ask a follow-up' activity={activityOf('1', 'confirmed')} />,
+  render: () => (
+    <ProposalStory
+      text={PAYEE_TEXT}
+      placeholder='Ask a follow-up'
+      activity={activityOf('1', 'confirmed')}
+      next={(
+        <>
+          <AiMarkdown text='100 GNOT was sent to g153...1231.' />
+          <AiNextList
+            items={[
+              { key: 'contact', icon: 'send', title: 'Save g153...1231 as a contact', description: 'You have sent there 7 times', onClick: noop },
+              { key: 'assets', icon: 'chart', title: 'What do I have?', description: 'See your balances', onClick: noop },
+            ]}
+          />
+        </>
+      )}
+    />
+  ),
 };
 
 const ShortfallStory = ({ problem }: { problem?: string }): ReactElement => (

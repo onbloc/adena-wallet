@@ -32,6 +32,8 @@ export interface ChatSnapshot {
   maybeSent: boolean;
   /** Ids of the answers the running run is still writing. */
   unfinished: string[];
+  /** Proposals sent from here whose result the AI may still reply to. */
+  awaited: string[];
 }
 
 export const EMPTY_CHAT: ChatSnapshot = {
@@ -46,6 +48,7 @@ export const EMPTY_CHAT: ChatSnapshot = {
   unsentText: null,
   maybeSent: false,
   unfinished: [],
+  awaited: [],
 };
 
 const LOCAL_MESSAGE_ID = 'local-user-message';
@@ -135,6 +138,8 @@ export class ChatSession {
   private unchecked: UncheckedMessage | null = null;
   // Transactions sent from here by their proposal, with the number of questions at that time.
   private readonly expected = new Map<string, { threadId: string; questions: number }>();
+  // Those whose result did not reach the service. It is tried again later, but nothing waits for that.
+  private readonly unreported = new Set<string>();
   // Recorded results the AI still has to reply to, one after the other.
   private readonly ready = new Map<string, { threadId: string; questions: number }>();
   // Counts the times a chat was asked for, to tell whether one is wanted again.
@@ -281,11 +286,20 @@ export class ChatSession {
   public expectResult = (proposalId: string): void => {
     const { threadId, messages } = this.snapshot;
     if (threadId) this.expected.set(proposalId, { threadId, questions: questionCount(messages) });
+    this.unreported.delete(proposalId);
+    this.syncAwaited();
   };
 
   public dropResult = (proposalId: string): void => {
     this.expected.delete(proposalId);
     this.ready.delete(proposalId);
+    this.syncAwaited();
+  };
+
+  /** The result could not be recorded now. A later report can still have the AI reply to it. */
+  public reportFailed = (proposalId: string): void => {
+    this.unreported.add(proposalId);
+    this.syncAwaited();
   };
 
   public expectsResult = (proposalId: string): boolean => this.expected.has(proposalId);
@@ -298,10 +312,25 @@ export class ChatSession {
   public followUp = (proposalId: string): void => {
     const expected = this.expected.get(proposalId);
     this.expected.delete(proposalId);
+    this.unreported.delete(proposalId);
     const stopping = this.runId !== null && this.stopping === this.runId;
-    if (!expected || stopping || this.discarding) return;
-    this.ready.set(proposalId, expected);
-    this.replyToNext();
+    if (expected && !stopping && !this.discarding) {
+      this.ready.set(proposalId, expected);
+      this.replyToNext();
+    }
+    // After the reply has started, so that nothing shows as over in between.
+    this.syncAwaited();
+  };
+
+  private awaitedIds = (): string[] => {
+    const ids = [...this.expected.keys(), ...this.ready.keys()].filter(id => !this.unreported.has(id));
+    const { awaited } = this.snapshot;
+    return ids.length === awaited.length && ids.every(id => awaited.includes(id)) ? awaited : ids;
+  };
+
+  /** For a change that comes without an update of the chat. */
+  private syncAwaited = (): void => {
+    if (this.awaitedIds() !== this.snapshot.awaited) this.update({});
   };
 
   private replyToNext = (): void => {
@@ -318,6 +347,7 @@ export class ChatSession {
   /** After an operation ended. A reply would hide its error, so the results wait then. */
   private goOn = (controller: AbortController): void => {
     if (this.owns(controller) && this.snapshot.error === null) this.replyToNext();
+    this.syncAwaited();
   };
 
   public stop = async (): Promise<void> => {
@@ -699,7 +729,7 @@ export class ChatSession {
   private update = (patch: Partial<ChatSnapshot>): void => {
     if (this.disposed) return;
     const previous = this.snapshot;
-    this.snapshot = { ...this.snapshot, ...patch };
+    this.snapshot = { ...this.snapshot, ...patch, awaited: this.awaitedIds() };
     if (patch.messages) this.noteAccepted(patch.messages);
     // However a run ends, its steps go with it.
     if (this.snapshot.status !== 'answering' && this.snapshot.progress.length > 0) {

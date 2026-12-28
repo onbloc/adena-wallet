@@ -117,6 +117,41 @@ describe('ChatSession', () => {
       );
     });
 
+    it('names the result as awaited until its reply has started, with no idle moment between', async () => {
+      const { session, settled } = await start();
+      expect(session.getSnapshot()).toMatchObject({ status: 'idle', awaited: ['p1'] });
+      const over: boolean[] = [];
+      session.subscribe(() => {
+        const { status, awaited, messages } = session.getSnapshot();
+        if (status === 'idle' && awaited.length === 0) over.push(messages.includes(reply));
+      });
+      session.followUp('p1');
+      expect(session.getSnapshot()).toMatchObject({ status: 'answering', awaited: [] });
+      await settled();
+      expect(over.length).toBeGreaterThan(0);
+      expect(over).not.toContain(false);
+    });
+
+    it('does not await a result that could not be reported, but still replies to it later', async () => {
+      const { ai, session, settled } = await start();
+      session.reportFailed('p1');
+      expect(session.getSnapshot().awaited).toEqual([]);
+      session.followUp('p1');
+      await settled();
+      expect(ai.chat.followUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('awaits nothing more once the result is dropped', async () => {
+      const { session } = await start();
+      const seen = vi.fn();
+      session.subscribe(seen);
+      session.dropResult('p1');
+      expect(session.getSnapshot().awaited).toEqual([]);
+      expect(seen).toHaveBeenCalledTimes(1);
+      session.dropResult('p1');
+      expect(seen).toHaveBeenCalledTimes(1);
+    });
+
     it.each<[string, (context: Awaited<ReturnType<typeof start>>) => unknown]>([
       ['was not sent from here', ({ session }) => session.dropResult('p1')],
       ['belongs to a chat that was left', ({ session }) => session.startNew()],

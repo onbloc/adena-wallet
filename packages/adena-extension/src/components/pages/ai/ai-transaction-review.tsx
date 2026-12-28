@@ -4,7 +4,7 @@ import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { AiTransactionFeeState, useAiTransactionFee } from '@hooks/ai/use-ai-transaction-fee';
 import { useGnotQuote } from '@hooks/ai/use-gnot-quote';
 import { useCurrentAccount } from '@hooks/use-current-account';
-import { useIsInitializedAccount } from '@hooks/wallet/use-get-account-info';
+import { useGetAccountInfo, useIsInitializedAccount } from '@hooks/wallet/use-get-account-info';
 import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import { isLedgerAccount } from 'adena-module';
 import React, { ReactElement, useState } from 'react';
@@ -35,11 +35,14 @@ export const AiTransactionEstimate = ({ request, run, children }: {
   // An account that has sent nothing yet is simulated with its real signature, and a
   // signed transaction must not leave the wallet before the user asks to sign.
   const initialized = useIsInitializedAccount(currentAddress);
+  const { isLoading } = useGetAccountInfo(currentAddress);
   const enabled = run === 'review' || (run === 'auto' && initialized === true);
   const { refresh, ...state } = useAiTransactionFee(request, enabled);
-  return children(enabled
+  return children(run !== null
     ? {
         ...state,
+        // Without a simulation the rows are there too, so the card keeps its size.
+        loading: enabled ? state.loading : isLoading,
         usesDevice: currentAccount !== null && isLedgerAccount(currentAccount),
         gnotPrice: price?.usd ?? null,
       }

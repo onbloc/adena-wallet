@@ -12,7 +12,7 @@ describe('reportAiResults', () => {
   let areas: ReturnType<typeof installFakeChrome>;
   const report = vi.fn<AdenaAi['reportProposalResult']>();
   const sendMessage = vi.fn(async () => undefined);
-  const session = { expectsResult: vi.fn(() => false), followUp: vi.fn(), dropResult: vi.fn() };
+  const session = { expectsResult: vi.fn(() => false), followUp: vi.fn(), dropResult: vi.fn(), reportFailed: vi.fn() };
   const account = {
     ai: { reportProposalResult: report } as unknown as AdenaAi,
     identity,
@@ -44,6 +44,7 @@ describe('reportAiResults', () => {
     session.expectsResult.mockReset().mockReturnValue(false);
     session.followUp.mockClear();
     session.dropResult.mockClear();
+    session.reportFailed.mockClear();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => {
@@ -92,6 +93,29 @@ describe('reportAiResults', () => {
     await run();
     expect(session.followUp).not.toHaveBeenCalled();
     expect(session.dropResult.mock.calls).toEqual([['a']]);
+  });
+
+  it.each([
+    new AiServiceError('unavailable', '', { status: 503 }),
+    new Error('DeviceLoginRequiredError'),
+  ])('ends the wait for every settled result after %o, also of an earlier one', async (error) => {
+    session.expectsResult.mockReturnValue(true);
+    store(
+      recordOf('old', 'failed', { hash: HASH }), recordOf('new', 'confirmed', { hash: HASH }),
+      recordOf('open', 'submitted', { hash: HASH }), recordOf('no', 'rejected'),
+    );
+    report.mockRejectedValue(error);
+    await expect(run()).rejects.toBe(error);
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(session.reportFailed.mock.calls).toEqual([['old'], ['new']]);
+  });
+
+  it('ends the wait for a result that cannot be reported', async () => {
+    session.expectsResult.mockReturnValue(true);
+    store(recordOf('a', 'confirmed'));
+    await run();
+    expect(report).not.toHaveBeenCalled();
+    expect(session.reportFailed.mock.calls).toEqual([['a']]);
   });
 
   it.each([404, 409])('is done with a proposal after %s', async (status) => {

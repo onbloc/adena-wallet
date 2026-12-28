@@ -363,6 +363,8 @@ const OpenProposal = ({
   const lookup = withWrappedGnot(tokens);
   const swap = call !== null && swapArguments(call.args ?? [], callDisplay) !== null;
   const fees = feeRows(request, shown);
+  // Not so for an account that has sent nothing, until the user goes on to sign.
+  const simulated = estimate !== null && Boolean(estimate.loading || estimate.fee || estimate.error);
   const badge = newRecipients.length === 0 && recipients !== undefined && verification;
 
   return (
@@ -449,7 +451,7 @@ const OpenProposal = ({
                 {fees && <AiValueRows aria-label='Fees'>{fees}</AiValueRows>}
               </>
             )}
-      {request.storageDeposit && !estimate && <AiNote>You see the final storage deposit before you approve.</AiNote>}
+      {request.storageDeposit && !simulated && <AiNote>You see the final storage deposit before you approve.</AiNote>}
       {newRecipients.length > 0 && verification && (
         // Says nothing about who the recipient is, so it does not get the badge here.
         <AiNote>{`The transaction was simulated at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
@@ -548,16 +550,21 @@ const feeRows = (request: TransactionRequest, estimate: AiEstimate | null): Reac
       : null;
   }
   const { fee, loading, storageDeposit, storageRefund } = estimate;
+  // Every row that can get a value is there from the start, so the buttons below do not move.
+  const calls = request.messages.some(({ type }) => type === '/vm.m_call');
   const left = balanceAfter(request, estimate);
+  const pending = loading ? 'Calculating...' : '-';
+  const storageText = (amount: number): string => (amount > 0 || fee ? ugnot(amount) : pending);
+  // A node now and then leaves the storage out of a simulation, so a zero does not replace the service's amount.
+  const serviceDeposit = storageDeposit === 0 ? request.storageDeposit : undefined;
   return (
     <>
-      <AiValueRow name='Network fee' value={fee ? ugnot(fee.gasFee) : loading ? 'Calculating...' : '-'} />
-      {!fee && storageDeposit === 0 && request.storageDeposit && (
-        <AiValueRow name='Storage deposit (estimate)' value={ugnot(request.storageDeposit.grossUgnot)} />
-      )}
-      {storageDeposit > 0 && <AiValueRow name='Storage deposit' value={ugnot(storageDeposit)} />}
-      {storageRefund > 0 && <AiValueRow name='Storage deposit refund' value={ugnot(storageRefund)} />}
-      {left !== null && <AiValueRow name='Balance after' value={ugnot(left)} />}
+      <AiValueRow name='Network fee' value={fee ? ugnot(fee.gasFee) : pending} />
+      {serviceDeposit
+        ? <AiValueRow name='Storage deposit (estimate)' value={ugnot(serviceDeposit.grossUgnot)} />
+        : (calls || storageDeposit > 0) && <AiValueRow name='Storage deposit' value={storageText(storageDeposit)} />}
+      {(calls || storageRefund > 0) && <AiValueRow name='Storage deposit refund' value={storageText(storageRefund)} />}
+      {!calls && <AiValueRow name='Balance after' value={left === null ? pending : ugnot(left)} />}
     </>
   );
 };

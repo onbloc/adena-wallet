@@ -99,6 +99,24 @@ describe('the open proposal card', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['a send', send('2000000ugnot'), ['Network fee', 'Balance after']],
+    ['a call', swap([GNS, '100000000', '47000000']), ['Network fee', 'Storage deposit', 'Storage deposit refund']],
+  ])('has every fee row of %s before the estimate ends', (_, message, rows) => {
+    const shown = (): string[] => ['Network fee', 'Storage deposit', 'Storage deposit refund', 'Balance after']
+      .filter(name => screen.queryByText(name));
+    const request = requestOf(message);
+    const { rerender } = render(card({ request, estimate: estimateOf({ fee: null, balance: null, loading: true }) }));
+    expect(shown()).toEqual(rows);
+    expect(screen.getAllByText('Calculating...')).toHaveLength(rows.length);
+    rerender(card({ request, estimate: estimateOf({ storageDeposit: message.type === '/vm.m_call' ? 700_000 : 0 }) }));
+    expect(shown()).toEqual(rows);
+    expect(screen.queryByText('Calculating...')).toBeNull();
+    rerender(card({ request, estimate: estimateOf({ fee: null, balance: null, error: 'It would fail.' }) }));
+    expect(shown()).toEqual(rows);
+    expect(screen.getAllByText('-')).toHaveLength(rows.length);
+  });
+
   it('shows an address in full when another one looks the same shortened', () => {
     render(card({ recipients: [{ ...known, sharesEdges: true }] }));
     expect(screen.getByText(TO)).toBeInTheDocument();
@@ -209,6 +227,13 @@ describe('the open proposal card', () => {
     }));
     expect(screen.queryByText('Storage deposit (estimate)')).toBeNull();
     expect(screen.getByText('Storage deposit')).toBeInTheDocument();
+  });
+
+  it('keeps the storage deposit of the service when the wallet reads none', () => {
+    const request = { ...requestOf(swap([GNS, '1', '1'])), storageDeposit: { grossUgnot: '700000' } } as TransactionRequest;
+    render(card({ request }));
+    expect(screen.getByText('Storage deposit (estimate)').parentElement).toHaveTextContent('0.7 GNOT');
+    expect(screen.queryByText('Storage deposit')).toBeNull();
   });
 
   it('names the token path at review when the call is not shown as a swap', () => {
