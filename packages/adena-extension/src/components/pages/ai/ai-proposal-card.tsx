@@ -7,16 +7,19 @@ import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import {
   approvalOf,
   approvedBefore,
-  approvedToken,
   CallDisplay,
   compareApproval,
   describedCall,
+  grantsSpending,
   isAddressText,
   isAmount,
+  isSwapOutput,
   isWrongSpender,
+  knownApp,
   mainCallIndex,
   SignedCall,
   SignedCallDisplay,
+  signedMinimum,
   transferRecipient,
   withWrappedGnot,
   wrappedUgnot,
@@ -63,6 +66,8 @@ export interface AiEstimate {
   storageDeposit: number;
   storageRefund: number;
   error: string | null;
+  /** The latest simulation passed; the fee may be an earlier one's. */
+  simulationPassed: boolean;
   usesDevice: boolean;
   /** USD for one GNOT, when the wallet has its own price. */
   gnotPrice: number | null;
@@ -366,7 +371,12 @@ const OpenProposal = ({
   const fees = feeRows(request, shown);
   // Not so for an account that has sent nothing, until the user goes on to sign.
   const simulated = estimate !== null && Boolean(estimate.loading || estimate.fee || estimate.error);
-  const badge = newRecipients.length === 0 && recipients !== undefined && verification;
+  // Green is the wallet's latest simulation only; otherwise the check is named as the service's.
+  const passed = Boolean(shown?.fee && shown.simulationPassed);
+  const badgeText = passed
+    ? 'Simulation passed in Adena'
+    : verification && `Checked by the AI service · block ${formatBlock(verification.blockHeight)}`;
+  const badge = newRecipients.length === 0 && recipients !== undefined && badgeText;
 
   return (
     <AiSection aria-label='Proposed transaction'>
@@ -377,8 +387,12 @@ const OpenProposal = ({
         </>
       )}
       {badge && (
-        <AiBadge icon='shield' tone='good' details={<AiMessages request={request} recipients={recipients} />}>
-          {`Verified on-chain · block ${formatBlock(badge.blockHeight)}`}
+        <AiBadge
+          icon={passed ? 'check' : 'history'}
+          tone={passed ? 'good' : 'none'}
+          details={<AiMessages request={request} recipients={recipients} />}
+        >
+          {badge}
         </AiBadge>
       )}
       {newRecipients.length === 0 && !call && (
@@ -405,8 +419,8 @@ const OpenProposal = ({
             <>
               <AiRealmBlock
                 path={call.pkg_path}
-                verified={Boolean(verification && callDisplay?.app)}
-                summary={realmSummary(call.func, callDisplay?.app ?? null, realmUses?.(call.pkg_path))}
+                known={knownApp(call.pkg_path) !== null}
+                summary={realmSummary(call.func, knownApp(call.pkg_path), realmUses?.(call.pkg_path))}
               />
               <AiValueRows>
                 <CallRows
@@ -431,7 +445,7 @@ const OpenProposal = ({
                   full={open}
                 />
               )}
-              {!badge && callDisplay && <AllArguments request={request} />}
+              {!badge && calls && callDisplay && <AllArguments request={request} />}
             </>
           )
         : single && message.type === '/bank.MsgSend' && newRecipients.length === 0
@@ -453,12 +467,18 @@ const OpenProposal = ({
                 {fees && <AiValueRows aria-label='Fees'>{fees}</AiValueRows>}
               </>
             )}
+      {/* Beside a main call, OtherMessages warns for each approval. */}
+      {(main === null || single)
+        && request.messages.some((each, index) => grantsSpending(each, describedCall(request, calls, index), lookup))
+        && <ApprovalNote kind='later' />}
       {request.storageDeposit && !simulated && <AiNote>You see the final storage deposit before you approve.</AiNote>}
       {newRecipients.length > 0 && verification && (
         // Says nothing about who the recipient is, so it does not get the badge here.
-        <AiNote>{`The transaction was simulated at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
+        <AiNote>{`The AI service simulated it at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
       )}
-      {estimatedOutput && !swap && <EstimatedOutput output={estimatedOutput} tokens={lookup} />}
+      {estimatedOutput && !swap && call && isSwapOutput(call, estimatedOutput.token) && !signedMinimum(call) && (
+        <EstimatedOutput output={estimatedOutput} tokens={lookup} />
+      )}
       {shown?.error && !sending && (
         <AiWarning role='alert'>
           <AiIcon name='warning' />
@@ -616,6 +636,19 @@ const realmSummary = (func: string, app: string | null, use: RealmUse | undefine
     && `used ${use.count === 1 ? 'once' : `${use.count} times`}${use.complete ? '' : ' recently'}`,
   ].filter(Boolean).join(' · ');
 
+/** The signed minimum leads; the service's estimate only stands under it. */
+const ReceiveRow = ({ minimum, estimated, path }: {
+  minimum: string;
+  estimated: string | null;
+  path: string | null;
+}): ReactElement => (
+  <AiValueRow
+    name='You receive'
+    value={`at least ${minimum}`}
+    sub={[estimated && `est. ${estimated}`, path].filter(Boolean).join(' · ')}
+  />
+);
+
 /** The values are the signed ones; the service only names them. */
 const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, full, recipients }: {
   call: SignedCall;
@@ -637,6 +670,16 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
   // A symbol alone does not tell two tokens apart.
   const pathOf = (path: string, known: boolean): string | null =>
     (!known || (full && path !== GNOT_TOKEN.denom) ? path : null);
+  const approval = approvalOf({ type: '/vm.m_call', value: call });
+  if (approval) {
+    return (
+      <>
+        <ApprovalRows spender={approval.spender} amount={approvedText(approval.amount, display, tokens)} />
+        {call.send && <AiValueRow name='Send' value={formatCoins(call.send)} />}
+        {maxDeposit}
+      </>
+    );
+  }
   if (swap) {
     const { pays, min } = swap;
     const minimum = formatTokenAmount(min.raw, min.token, tokens);
@@ -673,19 +716,22 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
           if (isAddressText(raw) && raw !== owner) return <AiLongRow key={index} name={label} value={raw} />;
           return full ? <Argument key={index} name={label} value={raw} row={AiValueRow} /> : null;
         })}
-        {estimated
-          ? (
-              <AiValueRow
-                name='You receive'
-                prefix='est.'
-                value={estimated.text}
-                sub={[`min ${minimum.text}`, minimumPath].filter(Boolean).join(' · ')}
-              />
-            )
-          : <AiValueRow name='You receive' value={`at least ${minimum.text}`} sub={minimumPath} />}
+        <ReceiveRow minimum={minimum.text} estimated={estimated?.text ?? null} path={minimumPath} />
         {full && maxDeposit}
       </>
     );
+  }
+  // Also of a swap the service left undescribed: the minimum is signed, and an estimate only
+  // goes under it, both scaled by the wallet's own metadata.
+  const least = signedMinimum(call);
+  let receive: ReactElement | null = null;
+  if (least) {
+    const token = { path: least.path, decimals: tokens(least.path)?.decimals ?? 0 };
+    const minimum = formatTokenAmount(least.raw, token, tokens);
+    const estimated = estimatedOutput && isSwapOutput(call, estimatedOutput.token)
+      ? formatTokenAmount(estimatedOutput.amount, token, tokens).text
+      : null;
+    receive = <ReceiveRow minimum={minimum.text} estimated={estimated} path={pathOf(least.path, minimum.known)} />;
   }
   return (
     <>
@@ -700,6 +746,7 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
         return <Argument key={index} name={label} value={raw} row={AiValueRow} />;
       })}
       {call.send && <AiValueRow name='Send' value={formatCoins(call.send)} />}
+      {receive}
       {maxDeposit}
     </>
   );
@@ -725,7 +772,7 @@ const OtherMessages = ({ request, main, calls, tokens, recipients, full }: {
         return (
           <React.Fragment key={index}>
             <AiFacts><Message message={message} recipients={recipients} /></AiFacts>
-            {message.type === '/vm.m_call' && message.value.func === 'Approve' && <ApprovalNote />}
+            {message.type === '/vm.m_call' && message.value.func === 'Approve' && <ApprovalNote kind='unmatched' />}
           </React.Fragment>
         );
       }
@@ -737,13 +784,11 @@ const OtherMessages = ({ request, main, calls, tokens, recipients, full }: {
             {wrapped !== null && <AiValueRow name='Wrap GNOT' value={ugnot(wrapped)} sub={source} />}
             {approval && (
               <>
-                <AiValueRow
-                  name='Approve spending'
-                  prefix='up to'
-                  value={approvedText(approval.amount, pkg_path, describedCall(request, calls, index), tokens)}
+                <ApprovalRows
+                  spender={approval.spender}
+                  amount={approvedText(approval.amount, describedCall(request, calls, index), tokens)}
                   sub={source}
                 />
-                <AiLongRow name='Spender' value={approval.spender} />
                 {send && <AiValueRow name='Send' value={formatCoins(send)} />}
               </>
             )}
@@ -751,24 +796,32 @@ const OtherMessages = ({ request, main, calls, tokens, recipients, full }: {
               <AiValueRow name='Max deposit' value={max_deposit ? formatCoins(max_deposit) : 'Not set'} />
             )}
           </AiValueRows>
-          {approval && <ApprovalWarning request={request} index={index} main={main} calls={calls} approval={approval} />}
+          {grantsSpending(message, describedCall(request, calls, index), tokens) && approval && (
+            <ApprovalWarning request={request} index={index} main={main} approval={approval} />
+          )}
         </React.Fragment>
       );
     })}
   </OtherSection>
 );
 
-const approvedText = (amount: string, realm: string, described: CallDisplay | null, tokens: TokenLookup): string => {
-  const token = approvedToken(realm, described);
+const ApprovalRows = ({ spender, amount, sub }: { spender: string; amount: string; sub?: string }): ReactElement => (
+  <>
+    <AiValueRow name='Approve spending' prefix='up to' value={amount} sub={sub} />
+    <AiLongRow name='Spender' value={spender} />
+  </>
+);
+
+const approvedText = (amount: string, described: CallDisplay | null, tokens: TokenLookup): string => {
+  const token = described?.args[1]?.token;
   return token ? formatTokenAmount(amount, token, tokens).text : `${BigNumber(amount).toFormat()} base units`;
 };
 
-const ApprovalWarning = ({ request, index, main, calls, approval: { spender, amount } }: {
+const ApprovalWarning = ({ request, index, main, approval: { spender } }: {
   request: TransactionRequest;
   index: number;
   main: number;
-  calls: ProposalDisplay['calls'];
-  approval: { spender: string; amount: string };
+  approval: { spender: string };
 }): ReactElement | null => {
   const approve = request.messages[index];
   const paying = request.messages[main];
@@ -777,17 +830,22 @@ const ApprovalWarning = ({ request, index, main, calls, approval: { spender, amo
   // After the main call all of it stays approved.
   const result = index > main || isWrongSpender(spender, paying.value)
     ? 'unmatched'
-    : compareApproval({ realm, amount: approvedBefore(request, main, realm) }, paying.value, describedCall(request, calls, main));
-  if (result === 'covered' || BigNumber(amount).isZero()) return null;
-  return <ApprovalNote more={result === 'more'} />;
+    : compareApproval({ realm, amount: approvedBefore(request, main, realm) }, paying.value);
+  if (result === 'covered') return null;
+  return <ApprovalNote kind={result === 'unknown' ? 'later' : result} />;
 };
 
-const ApprovalNote = ({ more = false }: { more?: boolean }): ReactElement => (
+const APPROVAL_NOTES = {
+  more: 'This approves more than you pay here. The spender can take the rest later.',
+  unmatched: 'This approval does not match what you pay here. Check the spender and the amount.',
+  /** The wallet cannot tell what is paid with it. */
+  later: 'The spender can take what is approved here later. Check the spender and what it covers.',
+};
+
+const ApprovalNote = ({ kind }: { kind: keyof typeof APPROVAL_NOTES }): ReactElement => (
   <AiWarning role='note'>
     <AiIcon name='warning' />
-    {more
-      ? 'This approves more than you pay here. The spender can take the rest later.'
-      : 'This approval does not match what you pay here. Check the spender and the amount.'}
+    {APPROVAL_NOTES[kind]}
   </AiWarning>
 );
 
@@ -799,6 +857,7 @@ const AllArguments = ({ request }: { request: TransactionRequest }): ReactElemen
   </Details>
 );
 
+/** Only for a swap that signs no minimum, so nothing here reads as one. */
 const EstimatedOutput = ({ output: { token, amount, decimals }, tokens }: {
   output: NonNullable<ProposalDisplay['estimatedOutput']>;
   tokens: TokenLookup;
@@ -812,7 +871,7 @@ const EstimatedOutput = ({ output: { token, amount, decimals }, tokens }: {
         <AiFactRow name='You get (estimate)' value={value} />
         {token !== GNOT_TOKEN.denom && <AiLongRow name='Token' value={token} />}
       </AiFacts>
-      <AiNote>The amount can change. The minimum is in the transaction above.</AiNote>
+      <AiNote>The amount can change.</AiNote>
     </>
   );
 };
@@ -954,13 +1013,13 @@ export const AiBadge = ({ icon, tone = 'none', children, details }: {
 const AGO_TICK_MS = 30_000;
 
 /** Null when the clocks do not agree or it was just now. */
-export const verifiedAgoText = (milliseconds: number): string | null => {
+export const checkedAgoText = (milliseconds: number): string | null => {
   const minutes = Math.floor(milliseconds / 60_000);
   if (!(minutes >= 1)) return null;
   const hours = Math.floor(minutes / 60);
   const days = Math.floor(hours / 24);
   const age = days > 0 ? `${days} ${days === 1 ? 'day' : 'days'}` : hours > 0 ? `${hours} h` : `${minutes} min`;
-  return `Verified over ${age} ago · out of date`;
+  return `Checked over ${age} ago · out of date`;
 };
 
 const ExpiredBadge = ({ checkedAt }: { checkedAt: number | undefined }): ReactElement => {
@@ -969,7 +1028,7 @@ const ExpiredBadge = ({ checkedAt }: { checkedAt: number | undefined }): ReactEl
     const timer = setInterval(() => setNow(Date.now()), AGO_TICK_MS);
     return () => clearInterval(timer);
   }, []);
-  return <AiBadge icon='history'>{(checkedAt !== undefined && verifiedAgoText(now - checkedAt)) || 'Expired'}</AiBadge>;
+  return <AiBadge icon='history'>{(checkedAt !== undefined && checkedAgoText(now - checkedAt)) || 'Expired'}</AiBadge>;
 };
 
 export const AiLead = ({ title, text }: { title: string; text?: string }): ReactElement => (

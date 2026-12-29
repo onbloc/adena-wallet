@@ -1843,6 +1843,7 @@ describe('AI mode', () => {
       mocks.networkFee = {
         isLoading: false,
         isSimulateError: false,
+        simulationPassed: true,
         networkFee: { amount: '0.012', denom: 'GNOT' },
         currentGasInfo: { gasWanted: 700, gasFee: 12_000 },
         currentGasFeeRawAmount: 12_000,
@@ -2279,12 +2280,14 @@ describe('AI mode', () => {
       status: 'simulated', checked_at: '2026-12-23T00:00:00Z', block_height: 2477839, gas_used: 1236842,
     };
 
-    it('is verified only when the service says so, and is signed without that', async () => {
+    it('turns green with its own simulation only, and is signed without the word of the service', async () => {
       await openChat(undefined, {
         verification, estimated_output: { token: 'gno.land/r/x/gns.GNS', amount: '1250000', decimals: 6 },
       });
-      expect(screen.getByText('Verified on-chain · block 2,477,839')).toBeInTheDocument();
-      expect(screen.getByText('1.25')).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Simulation passed in Adena' })).toBeInTheDocument();
+      expect(screen.queryByText(/2,477,839/)).toBeNull();
+      // A send has no swap to estimate.
+      expect(screen.queryByText('1.25')).toBeNull();
       fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
       await approve();
       await waitFor(() => expect(requests()).toHaveLength(1));
@@ -2294,7 +2297,7 @@ describe('AI mode', () => {
       areas.local.delete('ADENA_AI_ACTIVITY');
 
       await openChat();
-      expect(screen.queryByText(/Verified/)).toBeNull();
+      expect(screen.queryByText(/Checked by/)).toBeNull();
       expect(await screen.findByRole('button', { name: 'Review and sign' })).toBeEnabled();
     });
 
@@ -2302,14 +2305,14 @@ describe('AI mode', () => {
       mocks.history.mockReturnValue(new Promise(() => undefined));
       await openChat(undefined, { verification });
       expect(await screen.findByText('Checking the address...')).toBeInTheDocument();
-      expect(screen.queryByText(/Verified/)).toBeNull();
+      expect(screen.queryByText(/Simulation passed|Checked by/)).toBeNull();
     });
 
     it('shows no badge beside a new address', async () => {
       knownSends([sendTo(OWNER)]);
       await openChat(undefined, { verification });
       expect(await screen.findByText('New address')).toBeInTheDocument();
-      expect(screen.queryByText(/Verified/)).toBeNull();
+      expect(screen.queryByText(/Simulation passed|Checked by/)).toBeNull();
     });
 
     it('asks to check an address the account never sent to', async () => {

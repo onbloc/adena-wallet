@@ -25,6 +25,7 @@ describe('TransferSummary Component', () => {
       useNetworkFeeReturn: {
         isLoading: false,
         isSimulateError: false,
+        simulationPassed: false,
         currentGasInfo: null,
         currentGasFeeRawAmount: 0,
         currentStorageDeposits: null,
