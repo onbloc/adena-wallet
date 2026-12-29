@@ -387,6 +387,40 @@ describe('AiScheduleCard', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  describe('once the deadline of the quoted one passes', () => {
+    const quoteUntil = (approveBy: number): void => {
+      mocks.quote.mockResolvedValue({
+        schedule: schedule({ state: 'preparing', approveBy }), messages: [], fee: { gasWanted: 1, gasFee: 3000 }, storageDeposit: 0, removed: 0,
+      });
+    };
+    const review = async (): Promise<void> => {
+      showCard();
+      fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+    };
+
+    it('shows it as expired and drops what was quoted', async () => {
+      quoteUntil(Date.now() + 1_100);
+      await review();
+      const approve = await screen.findByRole('button', { name: 'Approve' });
+      expect(await screen.findByText(/out of date/, {}, { timeout: 4_000 })).toBeInTheDocument();
+      expect(approve).not.toBeInTheDocument();
+      expect(mocks.discard).toHaveBeenCalledOnce();
+      expect(mocks.approve).not.toHaveBeenCalled();
+    });
+
+    it('keeps the review of one that is being sent', async () => {
+      const approveBy = Date.now() + 1_100;
+      quoteUntil(approveBy);
+      mocks.approve.mockReturnValue(new Promise(() => undefined));
+      await review();
+      fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+      await act(() => new Promise(resolve => setTimeout(resolve, 2_200)));
+      expect(Date.now()).toBeGreaterThan(approveBy);
+      expect(screen.queryByText(/out of date/)).toBeNull();
+      expect(mocks.discard).not.toHaveBeenCalled();
+    });
+  });
+
   it('shows its progress and stops, also from the home', async () => {
     areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule()]);
     showCard();

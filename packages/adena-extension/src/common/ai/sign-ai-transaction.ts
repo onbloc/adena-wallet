@@ -38,8 +38,10 @@ export interface AiTransactionFee {
 }
 
 /** Needs no key or device, so nothing delays it after the last check. */
-const broadcastSigned = (transactionService: TransactionService, signed: Tx): Promise<unknown> =>
-  transactionService.getGnoProvider().sendTransactionCommit(transactionService.encodeTransaction(signed));
+const broadcastSigned = (
+  transactionService: TransactionService, signed: Tx, maySend?: () => Promise<boolean>,
+): Promise<unknown> =>
+  transactionService.getGnoProvider().sendTransactionCommit(transactionService.encodeTransaction(signed), maySend);
 
 const assertDeviceCanGoOn = (request: Pick<AiSigningRequest, 'expiresAt'>, signal: AbortSignal): void => {
   if (signal.aborted) throw new AiTransactionError('cancelled');
@@ -74,7 +76,7 @@ const signWithLedger = async (
         return {
           hash: transactionService.createHash(signed),
           sequence: Number(sequence),
-          broadcast: () => broadcastSigned(transactionService, signed),
+          broadcast: maySend => broadcastSigned(transactionService, signed, maySend),
           release,
         };
       }
@@ -111,6 +113,6 @@ export const signAiTransaction = async (
   return {
     hash: transactionService.createHash(signed),
     sequence: Number(sequence),
-    broadcast: () => broadcastSigned(transactionService, signed),
+    broadcast: maySend => broadcastSigned(transactionService, signed, maySend),
   };
 };

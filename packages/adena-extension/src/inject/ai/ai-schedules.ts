@@ -8,6 +8,7 @@ import {
   AiScheduleWait,
   brokenLimit,
   isAllowanceStale,
+  isApprovalOver,
   isOver,
   isRunning,
   MAX_RUNNING_SCHEDULES,
@@ -76,6 +77,13 @@ const HASH = /^[0-9a-f]{64}$/i;
 
 type Change = Partial<AiSchedule>;
 
+/** Whether an ended one still counts, so that it is not dropped as an old record. */
+const isStillNeeded = ({ pending, createCost, startAt, approvedAt = 0 }: AiSchedule, now: number): boolean =>
+  // Its result is still looked for, or the transaction that creates it may still be taken.
+  Boolean(pending || (createCost && !startAt))
+  // `approve` refuses what was prepared before this was approved.
+  || now - approvedAt < APPROVAL_SECONDS * 1000;
+
 /** The only writer of schedules apart from a password change, and the only signer for them. */
 export class AiSchedules {
   private ticking: Promise<void> | null = null;
@@ -137,6 +145,7 @@ export class AiSchedules {
       attempts: 0,
       createdAt: now,
       updatedAt: now,
+      approveBy: Math.min(draft.expiresAt, now + APPROVAL_SECONDS * 1000),
     };
     let refusal: 'already_started' | 'too_many' | 'wallet_locked' | undefined;
     await updateSchedules(async ({ schedules, secrets }) => {
@@ -150,7 +159,7 @@ export class AiSchedules {
       const sealed = await sealSecret({ id, privateKey, terms }, vaultKey);
       return {
         schedules: [schedule, ...schedules.filter(item => item !== previous)]
-          .filter((item, index) => index < MAX_RECORDS || !isOver(item)),
+          .filter((item, index) => index < MAX_RECORDS || !isOver(item) || isStillNeeded(item, now)),
         secrets: { ...secrets, [id]: sealed },
       };
     });
@@ -174,7 +183,7 @@ export class AiSchedules {
       const tokens = schedule.action.kind === 'swap' ? [...allowances, schedule.action.inputToken] : allowances;
       return schedule.state === 'preparing'
         && schedule.sessionAddress === sessionAddress
-        && this.now() < schedule.createdAt + APPROVAL_SECONDS * 1000
+        && !isApprovalOver(schedule, this.now())
         && all.filter(isRunning).length < MAX_RUNNING_SCHEDULES
         && allowed
         && !selection.locked
@@ -254,7 +263,7 @@ export class AiSchedules {
 
   private advance = async (schedule: AiSchedule): Promise<void> => {
     if (schedule.state === 'preparing') {
-      if (this.now() >= schedule.createdAt + APPROVAL_SECONDS * 1000) {
+      if (isApprovalOver(schedule, this.now())) {
         await this.discard(schedule.id, schedule.sessionAddress);
       }
       return;

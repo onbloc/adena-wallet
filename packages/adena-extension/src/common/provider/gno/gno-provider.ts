@@ -487,9 +487,14 @@ export class GnoProvider extends GnoJSONRPCProvider {
     };
   }
 
-  public async sendTransactionCommit(tx: string): Promise<BroadcastTxCommitResult> {
-    const response = this.sendTransaction(tx, TransactionEndpoint.BROADCAST_TX_COMMIT);
-    return response;
+  /** `maySend` is asked right before every request, so also before the one to the fallback. */
+  public async sendTransactionCommit(tx: string, maySend?: () => Promise<boolean>): Promise<BroadcastTxCommitResult> {
+    if (!maySend) return this.sendTransaction(tx, TransactionEndpoint.BROADCAST_TX_COMMIT);
+    return this.endpoints.run(async (baseURL) => {
+      if (!(await maySend())) throw new Error('The transaction may not be sent any more');
+      // Of this node only, so that another one is not tried without asking.
+      return new GnoProvider(baseURL, this.chainId).sendTransaction(tx, TransactionEndpoint.BROADCAST_TX_COMMIT);
+    });
   }
 
   async simulateTx(tx: Tx): Promise<ResponseDeliverTx> {

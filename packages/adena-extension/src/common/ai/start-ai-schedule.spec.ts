@@ -59,7 +59,10 @@ const schedule = {
   sessionAddress: 'session',
   sessionPublicKey: `02${'11'.repeat(32)}`,
   sessionExpiresAt: 1_900_000_000,
+  accountId: 'a1',
+  rpcUrl: 'https://rpc',
   createdAt: Date.now(),
+  approveBy: Date.now() + 600_000,
   state: 'preparing',
   completed: 0,
   nextSlot: 0,
@@ -76,7 +79,18 @@ describe('starting a schedule', () => {
   let present: string[];
   let balanceOf: string;
   let accountSequence: number;
+  let selected: { accountId: string; chainId: string; rpcUrl: string };
+  let readingNetwork: (() => unknown) | null;
   const signing = {
+    currentAccount: { id: 'a1' },
+    rpcUrl: 'https://rpc',
+    accountService: { getCurrentAccountId: async () => selected.accountId },
+    chainService: {
+      getCurrentNetwork: async () => {
+        await readingNetwork?.();
+        return selected;
+      },
+    },
     transactionService: { createDocument: async (_: unknown, chainId: string, msgs: unknown[]) => ({ chainId, msgs }) },
     transactionGasService: { simulateTx: async () => ({ gas_used: gas() }) },
     gnoProvider: {
@@ -92,6 +106,16 @@ describe('starting a schedule', () => {
   const quote = (input = draft) => quoteSchedule(signing, input, { chainId: 'onyx-1', owner: OWNER });
   const types = (): string[] => posted.map(({ type }) => type.replace('ADENA_AI_SCHEDULE_', ''));
 
+  const store = async (state: AiSchedule['state'], record: object): Promise<void> => {
+    const others = (areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[] ?? []).filter(({ id }) => id !== 's1');
+    await chrome.storage.local.set({ [AI_SCHEDULE_STORAGE_KEY]: [...others, { ...record, state }] });
+  };
+  /** A broadcast that was let through to a node, and what came of it. */
+  const sentThen = (result: () => Promise<unknown>) => async (maySend: () => Promise<boolean>): Promise<unknown> => {
+    if (!(await maySend())) throw new Error('held back');
+    return result();
+  };
+
   beforeEach(() => {
     areas = installFakeChrome();
     posted = [];
@@ -101,16 +125,26 @@ describe('starting a schedule', () => {
     present = [];
     balanceOf = '9000';
     accountSequence = 7;
+    selected = { accountId: 'a1', chainId: 'onyx-1', rpcUrl: 'https://rpc' };
+    readingNetwork = null;
+    areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
+    areas.session.set('ENCRYPTED_PASSWORD', 'sealed');
+    let prepared: object = schedule;
     chrome.runtime.sendMessage = (async (message: { type: string }) => {
       posted.push(message);
       if (message.type.endsWith('PREPARE')) {
         const { draft: terms, limits } = message as unknown as { draft: object; limits: object };
-        return { ok: true, schedule: { ...schedule, ...terms, ...limits, id: 's1' } };
+        prepared = { ...schedule, ...terms, ...limits, id: 's1' };
+        return { ok: true, schedule: prepared };
+      }
+      if (message.type.endsWith('APPROVE') && accepted === true) {
+        const { hash: createHash } = message as unknown as { hash: string };
+        await store('starting', { ...prepared, createHash });
       }
       return message.type.endsWith('APPROVE') ? { accepted } : undefined;
     }) as typeof chrome.runtime.sendMessage;
     mocks.sign.mockReset().mockResolvedValue({ hash: 'h', sequence: 7, broadcast: mocks.broadcast, release: mocks.release });
-    mocks.broadcast.mockReset().mockResolvedValue({});
+    mocks.broadcast.mockReset().mockImplementation(sentThen(async () => ({})));
     mocks.release.mockReset();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
@@ -411,7 +445,7 @@ describe('starting a schedule', () => {
 
   it('leaves a broadcast that never answers to the background', async () => {
     const made = await quote();
-    mocks.broadcast.mockReturnValue(new Promise(() => undefined));
+    mocks.broadcast.mockImplementation(sentThen(() => new Promise(() => undefined)));
     vi.useFakeTimers();
     const approved = approveSchedule(signing, made, new AbortController().signal);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -444,17 +478,142 @@ describe('starting a schedule', () => {
     const over = { ...schedule, ...draft, state: 'done' } as AiSchedule;
     const made = await quoteRevoke(signing, over);
     const revoke = (): Promise<unknown> => revokeSession(signing, made, new AbortController().signal);
-    mocks.broadcast.mockReturnValue(new Promise(() => undefined));
+    mocks.broadcast.mockImplementation(sentThen(() => new Promise(() => undefined)));
     await afterAMinute(revoke);
-    mocks.broadcast.mockRejectedValue(new Error('insufficient fee'));
+    mocks.broadcast.mockImplementation(sentThen(() => Promise.reject(new Error('insufficient fee'))));
     await expect(revoke()).rejects.toThrow('insufficient fee');
   }, 1_000);
 
   it('leaves a broadcast without an answer to the background', async () => {
-    mocks.broadcast.mockRejectedValue(new Error('timeout'));
+    mocks.broadcast.mockImplementation(sentThen(() => Promise.reject(new Error('timeout'))));
     await approveSchedule(signing, await quote(), new AbortController().signal);
     expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
     expect(types()).not.toContain('UNSENT');
+  });
+
+  it('signs it for no longer than it can be approved', async () => {
+    const made = await quote();
+    await approveSchedule(signing, made, new AbortController().signal);
+    expect(mocks.sign.mock.calls[0][1]).toMatchObject({ expiresAt: schedule.approveBy });
+  });
+
+  describe('the last check before each request', () => {
+    let requests: number;
+    /** Two nodes, of which the first does not answer. `change` comes before the request to `node`. */
+    const changingBefore = (node: number, change: () => unknown): void => {
+      mocks.broadcast.mockImplementation(async (maySend: () => Promise<boolean>) => {
+        for (let at = 0; at < 2; at += 1) {
+          if (at === node) await change();
+          if (!(await maySend())) throw new Error('held back');
+          requests += 1;
+        }
+        return {};
+      });
+    };
+    const lock = (): Promise<void> => chrome.storage.session.remove('ENCRYPTED_PASSWORD');
+    const stop = (): Promise<void> => store('stopped', schedule);
+    const turnOff = (): Promise<void> => chrome.storage.local.set({ ADENA_AI_CONSENTS: [] });
+    const account = (): void => {
+      selected.accountId = 'a2';
+    };
+    const node = (): void => {
+      selected.rpcUrl = 'https://other';
+    };
+    const chain = (): void => {
+      selected.chainId = 'other-1';
+    };
+    const expire = (): void => {
+      vi.spyOn(Date, 'now').mockReturnValue(schedule.approveBy ?? 0);
+    };
+    const walletChanges: [string, () => unknown][] = [
+      ['the wallet is locked', lock],
+      ['another account is selected', account],
+      ['another node is selected', node],
+      ['another network is selected', chain],
+    ];
+    const startChanges: [string, () => unknown][] = [
+      ...walletChanges,
+      ['it is stopped', stop],
+      ['the AI is turned off', turnOff],
+      ['the deadline passes', expire],
+    ];
+
+    beforeEach(() => {
+      requests = 0;
+    });
+
+    it.each(startChanges)('creates nothing when %s after the yes', async (_, change) => {
+      const made = await quote();
+      const onSending = vi.fn();
+      changingBefore(0, change);
+      await expect(approveSchedule(signing, made, new AbortController().signal, onSending))
+        .rejects.toMatchObject({ reason: 'refused' });
+      expect(requests).toBe(0);
+      expect(onSending).not.toHaveBeenCalled();
+      expect(posted).toContainEqual({ type: 'ADENA_AI_SCHEDULE_UNSENT', id: 's1', hash: 'h' });
+      expect(mocks.release).toHaveBeenCalledOnce();
+    });
+
+    it.each(startChanges)('does not try the second node when %s, and leaves the first to the background', async (_, change) => {
+      const made = await quote();
+      changingBefore(1, change);
+      await approveSchedule(signing, made, new AbortController().signal);
+      expect(requests).toBe(1);
+      expect(types()).not.toContain('UNSENT');
+      expect(types().slice(-1)).toEqual(['TICK']);
+    });
+
+    it('creates nothing when it is cancelled during the last check', async () => {
+      const made = await quote();
+      const controller = new AbortController();
+      const cancel = vi.fn(async () => undefined);
+      changingBefore(0, () => controller.abort());
+      await expect(approveSchedule(signing, made, controller.signal, undefined, cancel))
+        .rejects.toMatchObject({ reason: 'cancelled' });
+      expect(requests).toBe(0);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(types()).toContain('UNSENT');
+    });
+
+    it('reads again what changed while the wallet was read', async () => {
+      const made = await quote();
+      changingBefore(0, () => {
+        readingNetwork = () => {
+          readingNetwork = null;
+          return stop();
+        };
+      });
+      await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toMatchObject({ reason: 'refused' });
+      expect(requests).toBe(0);
+    });
+
+    /** Made on another node, by an account that was added again since. */
+    const removal = async (): Promise<() => Promise<unknown>> => {
+      const over = { ...schedule, ...draft, state: 'done', rpcUrl: 'https://old', accountId: 'gone' } as AiSchedule;
+      const made = await quoteRevoke(signing, over);
+      return () => revokeSession(signing, made, new AbortController().signal);
+    };
+
+    it.each(walletChanges)('removes nothing when %s before it is sent', async (_, change) => {
+      const revoke = await removal();
+      changingBefore(0, change);
+      await expect(revoke()).rejects.toMatchObject({ reason: 'refused' });
+      expect(requests).toBe(0);
+    });
+
+    it.each(walletChanges)('does not try the second node for a removal when %s', async (_, change) => {
+      const revoke = await removal();
+      changingBefore(1, change);
+      await revoke();
+      expect(requests).toBe(1);
+    });
+
+    it.each([0, 1])('removes a permission with the AI turned off before request %i', async (at) => {
+      const revoke = await removal();
+      changingBefore(at, turnOff);
+      await revoke();
+      expect(requests).toBe(2);
+    });
   });
 
   describe('beside other schedules', () => {

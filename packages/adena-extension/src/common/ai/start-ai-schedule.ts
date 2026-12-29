@@ -3,7 +3,7 @@ import { MINIMUM_GAS_PRICE } from '@common/constants/gas.constant';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { parseStorageDeposits } from '@common/provider/gno/event-parser';
 import { GnoProvider, SimulationRefusedError } from '@common/provider/gno/gno-provider';
-import type { TransactionService } from '@services/index';
+import type { ChainService, TransactionService, WalletAccountService } from '@services/index';
 import { createMessageOfCreateSession, createMessageOfRevokeSession } from '@services/transaction/message/auth/auth';
 import type { TransactionGasService } from '@services/transaction/transaction-gas';
 import { documentToDefaultTx, fromHex } from 'adena-module';
@@ -33,6 +33,8 @@ import {
   AiScheduleRefusal,
 } from './ai-schedule-messages';
 import { readSchedules } from './ai-schedule-store';
+import { isAiAllowed } from './ai-settings';
+import { isWalletUnlocked } from './ai-token-store';
 import { AiTransactionError } from './ai-transaction-messages';
 import { BROADCAST_TIMEOUT_MS, TimeoutError, withTimeout } from './request-ai-transaction';
 import { limitDeposit } from './schedule-run';
@@ -45,6 +47,10 @@ export interface AiScheduleWallet extends AiSigningWallet {
   gnoProvider: GnoProvider;
   /** Address of the key that signs. */
   signer: string;
+  accountService: Pick<WalletAccountService, 'getCurrentAccountId'>;
+  chainService: Pick<ChainService, 'getCurrentNetwork'>;
+  /** Of the node selected when the user asked for this. */
+  rpcUrl: string;
 }
 
 export interface AiScheduleQuote {
@@ -87,7 +93,10 @@ const SESSION_GAS = 500_000;
 const DEPOSIT_MARGIN = 1.5;
 /** 500 bytes, as a later run may store a little more than the first. */
 const MIN_DEPOSIT = 50_000;
-const APPROVAL_MS = 10 * 60_000;
+const REMOVAL_APPROVAL_MS = 10 * 60_000;
+/** For all the reads before one request. */
+const LAST_CHECK_TIMEOUT_MS = 5_000;
+const MAX_LAST_READS = 3;
 /** For what the background or the storage of the browser answers. */
 const REPLY_TIMEOUT_MS = 10_000;
 const MAX_CLEANUPS = 5;
@@ -340,6 +349,67 @@ export const discardSchedule = async ({ id, sessionAddress }: AiSchedule): Promi
   await post({ type: AI_SCHEDULE_DISCARD, id, sessionAddress }).catch(() => undefined);
 };
 
+/**
+ * Whether every read still says yes. A change of storage meanwhile reads them all again.
+ * The one that matters most goes last, as nothing is awaited after it.
+ */
+const stillHolds = async (reads: (() => Promise<boolean>)[]): Promise<boolean> => {
+  const deadline = Date.now() + LAST_CHECK_TIMEOUT_MS;
+  let changed = false;
+  const onChanged = (): void => {
+    changed = true;
+  };
+  chrome.storage.onChanged.addListener(onChanged);
+  try {
+    for (let attempt = 0; attempt < MAX_LAST_READS; attempt += 1) {
+      changed = false;
+      for (const read of reads) {
+        if (!(await withTimeout(read(), deadline - Date.now()).catch(() => false))) return false;
+      }
+      if (!changed) return true;
+    }
+    return false;
+  }
+  finally {
+    chrome.storage.onChanged.removeListener(onChanged);
+  }
+};
+
+/** Whether the wallet is unlocked and still has this account and node selected. */
+const isStillSelected = async (
+  { accountService, chainService }: AiScheduleWallet,
+  { accountId, chainId, rpcUrl }: { accountId: string | undefined; chainId: string; rpcUrl: string },
+): Promise<boolean> => {
+  const [selectedId, network] = await Promise.all([
+    accountService.getCurrentAccountId(),
+    chainService.getCurrentNetwork(),
+  ]);
+  return selectedId === accountId && network.chainId === chainId && network.rpcUrl === rpcUrl && isWalletUnlocked();
+};
+
+/** For every request of one broadcast. A cancel counts only until the first one is let through. */
+const sendGate = (
+  holds: () => Promise<boolean>,
+  { signal, expiresAt, onSending }: { signal: AbortSignal; expiresAt: number; onSending?: () => void },
+): { sent: boolean; held: boolean; maySend: () => Promise<boolean> } => {
+  const gate = {
+    sent: false,
+    held: false,
+    maySend: async (): Promise<boolean> => {
+      if (!(await holds()) || Date.now() >= expiresAt || (!gate.sent && signal.aborted)) {
+        gate.held = true;
+        return false;
+      }
+      if (!gate.sent) {
+        gate.sent = true;
+        onSending?.();
+      }
+      return true;
+    },
+  };
+  return gate;
+};
+
 /** Signs the one approval. Throws only when nothing was sent. */
 export const approveSchedule = async (
   signing: AiScheduleWallet,
@@ -350,8 +420,8 @@ export const approveSchedule = async (
   /** Stops it when it was cancelled too late. A card passes its own, to show that it is under way. */
   stop: (schedule: AiSchedule) => Promise<unknown> = stopSchedule,
 ): Promise<void> => {
-  const { id, sessionAddress, chainId } = schedule;
-  const request = { chainId, messages, expiresAt: schedule.createdAt + APPROVAL_MS };
+  const { id, sessionAddress, chainId, owner, approveBy = 0 } = schedule;
+  const request = { chainId, messages, expiresAt: approveBy };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
     if (signal.aborted) throw new AiTransactionError('cancelled');
@@ -366,14 +436,26 @@ export const approveSchedule = async (
       throw error;
     });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
-    if (signal.aborted) {
+    const cancel = async (): Promise<never> => {
       await tellUnsent();
       await stop(schedule);
       throw new AiTransactionError('cancelled');
-    }
-    onSending?.();
+    };
+    if (signal.aborted) await cancel();
+    // AI settings first, the wallet last. The record says when it was stopped.
+    const gate = sendGate(() => stillHolds([
+      () => isAiAllowed(owner),
+      async () => (await readSchedules())
+        .some(item => item.id === id && item.state === 'starting' && item.createHash === signed.hash),
+      () => isStillSelected(signing, schedule),
+    ]), { signal, expiresAt: approveBy, onSending });
     // It may still get into a block after an error, so the background looks for the session.
-    await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS).catch(console.warn);
+    await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).catch(console.warn);
+    if (!gate.sent) {
+      if (signal.aborted) await cancel();
+      await tellUnsent();
+      throw new AiScheduleError('refused');
+    }
     await withTimeout(post({ type: AI_SCHEDULE_TICK }), REPLY_TIMEOUT_MS).catch(() => undefined);
   }
   finally {
@@ -422,17 +504,24 @@ export const revokeSession = async (
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
 ): Promise<void> => {
-  const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + APPROVAL_MS };
+  const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + REMOVAL_APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
     // Read after signing: a swap approved from here on uses the same or a later account sequence.
     if (isAllowanceStale(await readSchedules(), schedule, allowances, quotedAt)) throw new AiScheduleError('refused');
     if (signal.aborted) throw new AiTransactionError('cancelled');
-    onSending?.();
-    await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS).catch((error) => {
-      // It may still get into a block, and the card asks the chain again.
-      if (!(error instanceof TimeoutError)) throw error;
+    // Not the AI settings, as turning the AI off must not keep a permission on chain.
+    const selected = { accountId: signing.currentAccount?.id, chainId: schedule.chainId, rpcUrl: signing.rpcUrl };
+    const gate = sendGate(
+      () => stillHolds([() => isStillSelected(signing, selected)]),
+      { signal, expiresAt: request.expiresAt, onSending },
+    );
+    await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).catch((error) => {
+      if (gate.held && !gate.sent) return;
+      // It may still get into a block, also when only a retry was held back. The card asks the chain again.
+      if (!(error instanceof TimeoutError) && !gate.held) throw error;
     });
+    if (!gate.sent) throw signal.aborted ? new AiTransactionError('cancelled') : new AiScheduleError('refused');
   }
   finally {
     await signed.release?.();

@@ -698,6 +698,72 @@ describe('AiSchedules', () => {
     expect(secrets()).toEqual([]);
   });
 
+  describe('the deadline of an approval', () => {
+    it.each<[string, number, number]>([
+      ['the draft expires first', 3 * MINUTE, 3 * MINUTE],
+      ['the approval window ends first', 60 * MINUTE, 10 * MINUTE],
+    ])('approves until the last moment when %s', async (_, expiresIn, deadline) => {
+      const schedules = worker();
+      const { id, sessionAddress, approveBy } = await prepare(schedules, { expiresAt: START + expiresIn });
+      expect(approveBy).toBe(START + deadline);
+      now = START + deadline - 1;
+      await schedules.tick();
+      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [])).toBe(true);
+    });
+
+    it.each<[string, number, number]>([
+      ['the draft expires first', 3 * MINUTE, 3 * MINUTE],
+      ['the approval window ends first', 60 * MINUTE, 10 * MINUTE],
+    ])('refuses and drops the key from then on when %s', async (_, expiresIn, deadline) => {
+      const schedules = worker();
+      const { id, sessionAddress } = await prepare(schedules, { expiresAt: START + expiresIn });
+      now = START + deadline;
+      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [])).toBe(false);
+      await schedules.tick();
+      expect(await readSchedules()).toEqual([]);
+      expect(secrets()).toEqual([]);
+    });
+
+    it('takes a record without one, of an earlier version, for expired', async () => {
+      const schedules = worker();
+      const { id, sessionAddress } = await prepare(schedules);
+      const { approveBy: _, ...earlier } = await read();
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [earlier]);
+      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [])).toBe(false);
+      await schedules.tick();
+      expect(await readSchedules()).toEqual([]);
+      expect(secrets()).toEqual([]);
+    });
+  });
+
+  describe('when old records are dropped for a new one', () => {
+    /** Prepares one behind 50 ended ones and `last`, and tells whether `last` is still there. */
+    const keeps = async (last: Partial<AiSchedule>): Promise<boolean> => {
+      const ended = { owner: OWNER, chainId: 'onyx-1', state: 'done' };
+      const older = Array.from({ length: 50 }, (_, index) => ({ ...ended, id: `old-${index}` }));
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [...older, { ...ended, ...last, id: 'last' }]);
+      await prepare(worker());
+      return (await readSchedules()).some(({ id }) => id === 'last');
+    };
+    const pending = { hash: 'h', tx: 'h', signedAt: START, attempts: 0, earlier: [] };
+
+    it.each<[string, Partial<AiSchedule>]>([
+      ['one whose last run is still looked for', { pending }],
+      ['one whose creation may still be taken', { state: 'stopped', createCost: 5000, createSequence: 7 }],
+      ['one approved within the approval window', { createCost: 0, approvedAt: START - 10 * MINUTE + 1 }],
+    ])('keeps %s', async (_, last) => {
+      expect(await keeps(last)).toBe(true);
+    });
+
+    it.each<[string, Partial<AiSchedule>]>([
+      ['one that only ended', {}],
+      ['one that was seen on chain', { createCost: 5000, startAt: START - 60 * MINUTE, approvedAt: START - 60 * MINUTE }],
+      ['one that was never sent', { state: 'stopped', createCost: 0, approvedAt: START - 10 * MINUTE }],
+    ])('drops %s', async (_, last) => {
+      expect(await keeps(last)).toBe(false);
+    });
+  });
+
   it('gives up when the session never comes', async () => {
     const schedules = worker();
     await start(schedules);

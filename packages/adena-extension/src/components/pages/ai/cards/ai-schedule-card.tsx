@@ -42,7 +42,7 @@ import useLink from '@hooks/use-link';
 import { useQuery } from '@tanstack/react-query';
 import { isLedgerAccount } from 'adena-module';
 import BigNumber from 'bignumber.js';
-import React, { ReactElement, useState } from 'react';
+import React, { ReactElement, useEffect, useState } from 'react';
 
 import { AiButton, AiButtonRow } from '../ai-button';
 import { AiIcon } from '../ai-icons';
@@ -256,16 +256,23 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
   approval: ScheduleApproval;
 }): ReactElement => {
   const checkRecipients = useRecipientCheck(useAiActivities(identity));
-  const now = useNow(card.expiresAt);
   const [checked, setChecked] = useState(false);
-  const { open, quote, error, start } = approval;
-  // What is signed once quoted. Only the expiry is the draft's own.
+  const { open, quote, sending, error, start, cancel } = approval;
+  // Once quoted, the deadline that the background and the signing go by.
+  const deadline = quote?.schedule.approveBy ?? card.expiresAt;
+  const now = useNow(deadline);
+  // What is signed once quoted.
   const terms = quote?.schedule ?? card;
   const chainId = quote?.schedule.chainId ?? identity.chainId;
   const { trigger, action } = terms;
 
-  const expired = now >= card.expiresAt && !open;
+  const expired = now >= deadline && !sending;
   const limit = brokenLimit(terms);
+  // A review that expired cannot be approved, so what was quoted for it is dropped.
+  const isStale = expired && open;
+  useEffect(() => {
+    if (isStale) cancel();
+  }, [isStale]);
   if (expired || limit) {
     return (
       <AiSection aria-label='Proposed schedule'>

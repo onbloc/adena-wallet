@@ -2,6 +2,8 @@ import { scheduleErrorText } from '@common/ai/ai-schedule-text';
 import type { AiScheduleQuote, AiScheduleWallet } from '@common/ai/start-ai-schedule';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
+import { NetworkState } from '@states';
+import { useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
 export interface ScheduleApprovalSteps {
@@ -29,9 +31,10 @@ export interface ScheduleApproval {
 
 /** One transaction that is worked out, shown and then signed for the user's click. */
 export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleApproval => {
-  const { transactionService, transactionGasService } = useAdenaContext();
+  const { accountService, chainService, transactionService, transactionGasService } = useAdenaContext();
   const { wallet, gnoProvider } = useWalletContext();
   const { currentAccount, currentAddress } = useCurrentAccount();
+  const currentNetwork = useAtomValue(NetworkState.currentNetwork);
   const [open, setOpen] = useState(false);
   const [quote, setQuote] = useState<AiScheduleQuote | null>(null);
   const [sending, setSending] = useState(false);
@@ -42,7 +45,17 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
   const quoteRef = useRef<AiScheduleQuote | null>(null);
 
   const signingWallet = (): AiScheduleWallet | null => gnoProvider && transactionGasService && currentAddress
-    ? { wallet, currentAccount, transactionService, transactionGasService, gnoProvider, signer: currentAddress }
+    ? {
+        wallet,
+        currentAccount,
+        transactionService,
+        transactionGasService,
+        gnoProvider,
+        signer: currentAddress,
+        accountService,
+        chainService,
+        rpcUrl: currentNetwork?.rpcUrl ?? '',
+      }
     : null;
 
   /** Takes the quote, so that it is either approved or discarded once. */

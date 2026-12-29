@@ -39,11 +39,16 @@ vi.mock('@hooks/ai/use-recipient-check', () => ({
   useRecipientCheck: () => (): unknown => [{ address: TO, sentCount: 2, complete: true, lookAlike: null }],
 }));
 vi.mock('@hooks/use-context', () => ({
-  useAdenaContext: (): unknown => ({ transactionService: {}, transactionGasService: {} }),
+  useAdenaContext: (): unknown => ({
+    transactionService: {},
+    transactionGasService: {},
+    accountService: { getCurrentAccountId: async (): Promise<string> => 'a1' },
+    chainService: { getCurrentNetwork: async (): Promise<unknown> => ({ chainId: 'onyx-1', rpcUrl: '' }) },
+  }),
   useWalletContext: (): unknown => ({ wallet: {}, gnoProvider: {} }),
 }));
 vi.mock('@hooks/use-current-account', () => ({
-  useCurrentAccount: (): unknown => ({ currentAccount: { type: 'HD_WALLET' }, currentAddress: OWNER }),
+  useCurrentAccount: (): unknown => ({ currentAccount: { id: 'a1', type: 'HD_WALLET' }, currentAddress: OWNER }),
 }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 
@@ -119,6 +124,8 @@ describe('stopping a schedule', () => {
       return type.endsWith('STOP') ? stop() : undefined;
     }) as typeof chrome.runtime.sendMessage;
     areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule()]);
+    areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
+    areas.session.set('ENCRYPTED_PASSWORD', 'sealed');
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => {
@@ -214,12 +221,17 @@ describe('stopping a schedule', () => {
     return { promise, resolve };
   };
   const fee = { gasWanted: 1, gasFee: 3000 };
+  /** As the node does: asks whether it may be sent, then answers when the test does. */
+  const sentOnce = (answer: Promise<unknown>) => async (maySend: () => Promise<boolean>): Promise<unknown> => {
+    await maySend();
+    return answer;
+  };
 
   /** Shows the draft, reviews it and presses Approve. The background answers with `approved`. */
   const approve = async (approved: Promise<unknown>): Promise<void> => {
     areas.local.set(AI_SCHEDULE_STORAGE_KEY, []);
     mocks.quote.mockResolvedValue({
-      schedule: schedule({ state: 'preparing', createdAt: Date.now() }),
+      schedule: schedule({ state: 'preparing', createdAt: Date.now(), approveBy: Date.now() + 600_000 }),
       messages: [],
       fee,
       storageDeposit: 0,
@@ -229,7 +241,10 @@ describe('stopping a schedule', () => {
     chrome.runtime.sendMessage = (async ({ type }: { type: string }) => {
       posted.push(type);
       if (type.endsWith('STOP')) return stop();
-      return type.endsWith('APPROVE') ? approved : undefined;
+      if (!type.endsWith('APPROVE')) return undefined;
+      const reply = await approved as { accepted?: boolean };
+      if (reply.accepted) await store(schedule({ state: 'starting', createHash: 'h' }));
+      return reply;
     }) as typeof chrome.runtime.sendMessage;
     show(element);
     fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
@@ -306,13 +321,13 @@ describe('stopping a schedule', () => {
       const signed = deferred<unknown>();
       const sent = deferred<unknown>();
       mocks.sign.mockReset().mockReturnValue(signed.promise);
-      mocks.broadcast.mockReset().mockReturnValue(sent.promise);
+      mocks.broadcast.mockReset().mockImplementation(sentOnce(sent.promise));
       await approve(Promise.resolve({ accepted: true }));
       expect(cancelButton()).toBeEnabled();
 
       await act(async () => signed.resolve({ hash: 'h', broadcast: mocks.broadcast }));
-      await waitFor(() => expect(mocks.broadcast).toHaveBeenCalledOnce());
-      expect(cancelButton()).toBeDisabled();
+      await waitFor(() => expect(cancelButton()).toBeDisabled());
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
 
       await act(async () => {
         await store(schedule({ state: 'starting' }));
@@ -332,12 +347,13 @@ describe('stopping a schedule', () => {
         schedule: over, messages: [], fee, storageDeposit: 0, removed: 1, allowances: [], quotedAt: Date.now(),
       });
       mocks.sign.mockReset().mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast });
-      mocks.broadcast.mockReset().mockReturnValue(sent.promise);
+      mocks.broadcast.mockReset().mockImplementation(sentOnce(sent.promise));
       show(element);
       fireEvent.click(await screen.findByRole('button', { name: 'Remove permission' }));
       await screen.findByText('0.003 GNOT');
       fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-      await waitFor(() => expect(mocks.broadcast).toHaveBeenCalledOnce());
+      await waitFor(() => expect(cancelButton()).toBeDisabled());
+      expect(mocks.broadcast).toHaveBeenCalledOnce();
       return async () => act(async () => sent.resolve({}));
     };
 

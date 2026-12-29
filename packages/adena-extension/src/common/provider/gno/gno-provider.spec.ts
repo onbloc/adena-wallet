@@ -1,4 +1,5 @@
 import { Any, ResponseDeliverTx, stringToBase64, Tx, uint8ArrayToBase64 } from '@gnolang/tm2-js-client';
+import { HttpClient } from '@gnolang/tm2-rpc';
 import axios from 'axios';
 import type { Mock } from 'vitest';
 
@@ -34,6 +35,34 @@ describe('GnoProvider', () => {
       const result = await provider.sendTransactionSync('encoded-tx');
 
       expect(result.hash).toBe(hexHash);
+    });
+  });
+
+  describe('sendTransactionCommit', () => {
+    const execute = (): Mock => vi.spyOn(HttpClient.prototype, 'execute')
+      .mockRejectedValue(new TypeError('Failed to fetch')) as unknown as Mock;
+    const provider = (): GnoProvider => new GnoProvider('https://rpc.example', 'test-13', 'https://fallback.example');
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('asks before every request, so also before the one to the fallback', async () => {
+      const requests = execute();
+      const maySend = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+
+      await expect(provider().sendTransactionCommit('dHg=', maySend)).rejects.toThrow('may not be sent');
+
+      expect(maySend).toHaveBeenCalledTimes(2);
+      expect(requests).toHaveBeenCalledOnce();
+    });
+
+    it('goes on to the fallback while it may', async () => {
+      const requests = execute();
+
+      await expect(provider().sendTransactionCommit('dHg=', async () => true)).rejects.toThrow('Failed to fetch');
+
+      expect(requests).toHaveBeenCalledTimes(2);
     });
   });
 
