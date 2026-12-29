@@ -3,7 +3,7 @@ import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
-import { withPasswordLock } from '@common/utils/password-lock';
+import { withPasswordLock, withSessionLock } from '@common/utils/password-lock';
 import {
   AgentPolicyKey,
   clearAgentStorage,
@@ -317,7 +317,7 @@ export class WalletService {
     this.currentWalletResolver = null;
 
     try {
-      await this.walletRepository.deleteWalletPassword();
+      await withSessionLock(() => this.walletRepository.deleteWalletPassword());
     }
     catch (e) {
       throw new WalletError('FAILED_TO_LOAD');
@@ -366,8 +366,8 @@ export class WalletService {
     }));
   };
 
-  // Writing the wallet is the commit point: a failure before it throws and keeps the
-  // previous password, and nothing after it may throw.
+  // Writing the wallet is the commit point: a failure before it keeps the previous
+  // password, and nothing after it may throw or report a failure.
   private replacePassword = async (password: string): Promise<boolean> => {
     const previous = await this.currentAgentPolicyKey();
     if (!previous) {
@@ -382,21 +382,14 @@ export class WalletService {
       next,
     );
 
-    // A lock made since the change began must not be undone by writing the session.
-    if ((await this.walletRepository.getWalletPassword()) !== previous.password) {
+    const stored = await withSessionLock(() =>
+      this.storePassword(previous.password, password, serializedWallet, addressBook),
+    );
+    if (stored === 'session-lost') {
+      await this.lockWallet().catch(console.warn);
+    }
+    if (stored !== 'stored') {
       return false;
-    }
-
-    // The session goes first, so that whoever sees the new wallet can open it.
-    try {
-      if (!(await this.walletRepository.updateWalletPassword(password))) {
-        throw new Error('could not store the session password');
-      }
-      await this.walletRepository.updateSerializedWallet(serializedWallet, addressBook);
-    }
-    catch (e) {
-      await this.restoreSessionPassword(previous.password);
-      throw e;
     }
 
     // Agent data and schedule keys that cannot be sealed again are removed. A page
@@ -412,14 +405,29 @@ export class WalletService {
     return true;
   };
 
-  private restoreSessionPassword = async (password: string): Promise<void> => {
-    // Nothing stored means the wallet was locked meanwhile, and it stays locked.
-    const { iv, encryptedPassword } = await this.walletRepository.getSessionCryptPasswords();
-    if (!iv || !encryptedPassword) {
-      return;
+  // Runs under the session lock: no lock comes between the check and the writes.
+  private storePassword = async (
+    previous: string,
+    next: string,
+    serializedWallet: string,
+    addressBook: string | null,
+  ): Promise<'stored' | 'unchanged' | 'session-lost'> => {
+    // A lock made since the change began must not be undone by writing the session.
+    if ((await this.walletRepository.getWalletPassword()) !== previous) {
+      return 'unchanged';
     }
-    if (!(await this.walletRepository.updateWalletPassword(password))) {
-      await this.lockWallet().catch(console.warn);
+    // The session goes first, so that whoever sees the new wallet can open it.
+    try {
+      if (!(await this.walletRepository.updateWalletPassword(next))) {
+        throw new Error('could not store the session password');
+      }
+      await this.walletRepository.updateSerializedWallet(serializedWallet, addressBook);
+      return 'stored';
+    }
+    catch (e) {
+      console.error(e);
+      const isRestored = await this.walletRepository.updateWalletPassword(previous);
+      return isRestored ? 'unchanged' : 'session-lost';
     }
   };
 

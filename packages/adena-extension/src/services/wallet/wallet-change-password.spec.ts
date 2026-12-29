@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { openSecret, sealSecret, updateSchedules } from '@common/ai/ai-schedule-store';
 import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
+import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { ChromeLocalStorage } from '@common/storage/chrome-local-storage';
 import { ChromeSessionStorage } from '@common/storage/chrome-session-storage';
 import { StorageManager } from '@common/storage/storage-manager';
@@ -10,6 +11,7 @@ import {
   readAgentPolicy,
   writeAgentPolicy,
 } from '@inject/agent-host/agent-host-settings';
+import { lockOnIdle } from '@inject/message/auto-lock';
 import { WalletAddressRepository, WalletRepository } from '@repositories/wallet';
 import { AdenaWallet } from 'adena-module';
 
@@ -261,22 +263,6 @@ describe('WalletService.changePassword', () => {
     expect(await state()).toEqual({ ...UNCHANGED, session: 'none' });
   });
 
-  it('does not unlock again when the wallet is locked during a write that fails', async () => {
-    const { service } = createService();
-    const set = chrome.storage.local.set.bind(chrome.storage.local);
-    vi.spyOn(chrome.storage.local, 'set').mockImplementation(async (values: object) => {
-      if (VAULT in values) {
-        session.clear();
-        throw new Error('cannot write');
-      }
-      await set(values as Record<string, unknown>);
-    });
-
-    await expect(service.changePassword(NEW)).resolves.toBe(false);
-
-    expect(await state()).toEqual({ ...UNCHANGED, session: 'none' });
-  });
-
   it('reports success and drops the agent data that could not be sealed again', async () => {
     const { service } = createService();
     failSet('local', POLICY);
@@ -444,5 +430,52 @@ describe('a browser closed during a password change', () => {
 
     await expect(recovered).resolves.not.toBeNull();
     expect(await state()).toEqual(CHANGED);
+  });
+});
+
+/** Asks for a lock at the nth write of the session key, and gives it time to finish first. */
+const lockAtSessionWrite = (nth: number, lock: () => Promise<void>): (() => Promise<void>) => {
+  const set = chrome.storage.session.set.bind(chrome.storage.session);
+  let writes = 0;
+  let locking: Promise<void> | null = null;
+  vi.spyOn(chrome.storage.session, 'set').mockImplementation(async (values: Record<string, unknown>) => {
+    // Removing a session value writes an empty one first, which is not a password write.
+    if (values[SESSION_KEY] && ++writes === nth) {
+      locking = lock();
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    await set(values);
+  });
+  return async (): Promise<void> => {
+    if (!locking) throw new Error('no lock was asked for');
+    await locking;
+  };
+};
+
+describe.each([
+  ['the lock button', (): Promise<void> => createService().service.lockWallet()],
+  ['the auto-lock', (): Promise<void> => lockOnIdle(new MemoryProvider())],
+])('a lock by %s during a password change', (_, lock) => {
+  beforeEach(() => {
+    Object.assign(chrome.storage.session, { clear: async () => session.clear() });
+  });
+
+  it('holds when it comes while the new password is being written', async () => {
+    const locked = lockAtSessionWrite(1, lock);
+
+    await expect(createService().service.changePassword(NEW)).resolves.toBe(true);
+    await locked();
+
+    expect(await state()).toEqual({ ...CHANGED, session: 'none' });
+  });
+
+  it('holds when it comes while the previous password is being restored', async () => {
+    failSet('local', VAULT);
+    const locked = lockAtSessionWrite(2, lock);
+
+    await expect(createService().service.changePassword(NEW)).resolves.toBe(false);
+    await locked();
+
+    expect(await state()).toEqual({ ...UNCHANGED, session: 'none' });
   });
 });

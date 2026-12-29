@@ -6,3 +6,10 @@ import { runExclusive } from './web-lock';
  */
 export const withPasswordLock = <T>(task: () => Promise<T>): Promise<T> =>
   runExclusive('adena-password-change', task);
+
+/**
+ * Held by the lock paths, and by a password change while it writes the session
+ * password, so that the change cannot undo a lock.
+ */
+export const withSessionLock = <T>(task: () => Promise<T>): Promise<T> =>
+  runExclusive('adena-session-password', task);
