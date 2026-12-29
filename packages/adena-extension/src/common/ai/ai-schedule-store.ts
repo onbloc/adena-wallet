@@ -88,6 +88,10 @@ const open = async (
 export const openSecret = async (id: string, key: ScheduleVaultKey): Promise<ScheduleSecret | null> =>
   open((await read()).secrets[id], id, key);
 
+/** When the keys cannot be moved to a new password. Their schedules end as `key_lost`. */
+export const dropScheduleSecrets = (): Promise<void> =>
+  withLock(() => chrome.storage.local.remove(AI_SCHEDULE_SECRETS_STORAGE_KEY));
+
 /** For a new password. A key that does not open is dropped, which ends its schedule. */
 export const reencryptSchedules = async (previous: ScheduleVaultKey | null, next: ScheduleVaultKey): Promise<void> => {
   await updateSchedules(async ({ schedules, secrets }) => {
