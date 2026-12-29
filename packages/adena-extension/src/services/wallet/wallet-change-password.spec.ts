@@ -26,18 +26,23 @@ vi.mock('@common/utils/crypto-utils', () => ({
   clearInMemoryKey: async (): Promise<void> => undefined,
 }));
 
-// The wallet seals itself inside adena-module, so this reaches only the extension's own sealing.
+// The wallet seals itself inside adena-module and keeps Argon2id; the extension's own
+// sealing is swapped for the fast one, which also lets a test make it fail.
 const sealing = vi.hoisted(() => ({ fail: false }));
 vi.mock('adena-module', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('adena-module')>();
+  const { withFastAead } = await import('@inject/agent-host/agent-host-test-aead');
+  const fast = await withFastAead(await importOriginal<typeof import('adena-module')>());
   return {
-    ...actual,
+    ...fast,
     encryptXChacha20: async (value: string, password: string, sealSalt: Uint8Array) => {
       if (sealing.fail) throw new Error('cannot seal');
-      return actual.encryptXChacha20(value, password, sealSalt);
+      return fast.encryptXChacha20(value, password, sealSalt);
     },
   };
 });
+
+// Each unlock check derives the vault key for real, which is slow on a busy machine.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const OLD = 'Old-password-1';
 const NEW = 'New-password-2';
@@ -269,6 +274,35 @@ describe('WalletService.changePassword', () => {
 
     expect(storedData().ADDRESS_BOOK).toBe(data.data.ADDRESS_BOOK);
     expect((await state()).vault).toBe('new');
+  });
+
+  it('keeps writes made from another window during the change under the new password', async () => {
+    const changing = createService().service;
+    const other = createService();
+    const otherBook = new WalletAddressBookService(
+      other.repository,
+      new WalletAddressRepository(new StorageManager(new ChromeLocalStorage())),
+    );
+    const wallet = await other.service.loadWallet();
+    const set = chrome.storage.session.set.bind(chrome.storage.session);
+    let writes: Promise<unknown> | null = null;
+    vi.spyOn(chrome.storage.session, 'set').mockImplementation(async (values: object) => {
+      if (SESSION_KEY in values && !writes) {
+        // Started while the previous password is still the session one.
+        writes = Promise.all([
+          other.service.updateWallet(wallet),
+          otherBook.addAddressBookItem({ name: 'later', address: 'g1later' }),
+        ]);
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      await set(values as Record<string, unknown>);
+    });
+
+    await expect(changing.changePassword(NEW)).resolves.toBe(true);
+    await writes;
+
+    expect(await state()).toEqual(CHANGED);
+    expect(await addressBookNames(NEW)).toEqual(['friend', 'later']);
   });
 
   it('keeps both changes working when two run at once', async () => {

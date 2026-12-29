@@ -1,3 +1,4 @@
+import { withPasswordLock } from '@common/utils/password-lock';
 import { AddressBookItem, WalletAddressRepository, WalletRepository } from '@repositories/wallet';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -33,21 +34,23 @@ export class WalletAddressBookService {
     name: string;
     address: string;
   }): Promise<void> => {
-    const { password, salt } = await this.getPasswordAndSalt();
-    const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
-    await this.walletAddressRepository.updateAddressBook(
-      [
-        ...addressBook,
-        {
-          id: uuidv4(),
-          name: addressBookItem.name,
-          address: addressBookItem.address,
-          createdAt: `${new Date().getTime()}`,
-        },
-      ],
-      password,
-      salt,
-    );
+    await withPasswordLock(async () => {
+      const { password, salt } = await this.getPasswordAndSalt();
+      const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
+      await this.walletAddressRepository.updateAddressBook(
+        [
+          ...addressBook,
+          {
+            id: uuidv4(),
+            name: addressBookItem.name,
+            address: addressBookItem.address,
+            createdAt: `${new Date().getTime()}`,
+          },
+        ],
+        password,
+        salt,
+      );
+    });
   };
 
   public updateAddressBookItemById = async (addressBookItem: {
@@ -55,32 +58,36 @@ export class WalletAddressBookService {
     name: string;
     address: string;
   }): Promise<void> => {
-    const { password, salt } = await this.getPasswordAndSalt();
-    const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
-    const changedAddressBook = addressBook.map((item) => {
-      if (item.id === addressBookItem.id) {
-        return {
-          ...item,
-          name: addressBookItem.name,
-          address: addressBookItem.address,
-        };
-      }
-      return item;
+    await withPasswordLock(async () => {
+      const { password, salt } = await this.getPasswordAndSalt();
+      const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
+      const changedAddressBook = addressBook.map((item) => {
+        if (item.id === addressBookItem.id) {
+          return {
+            ...item,
+            name: addressBookItem.name,
+            address: addressBookItem.address,
+          };
+        }
+        return item;
+      });
+      await this.walletAddressRepository.updateAddressBook(changedAddressBook, password, salt);
     });
-    await this.walletAddressRepository.updateAddressBook(changedAddressBook, password, salt);
   };
 
   public removeAddressBookItemByAccountId = async (
     accountId: string,
     addressBookId: string,
   ): Promise<void> => {
-    const { password, salt } = await this.getPasswordAndSalt();
-    const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
+    await withPasswordLock(async () => {
+      const { password, salt } = await this.getPasswordAndSalt();
+      const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
 
-    const changedAddressBook = addressBook.filter(
-      (item: AddressBookItem) => item.id !== addressBookId,
-    );
-    await this.walletAddressRepository.updateAddressBook(changedAddressBook, password, salt);
+      const changedAddressBook = addressBook.filter(
+        (item: AddressBookItem) => item.id !== addressBookId,
+      );
+      await this.walletAddressRepository.updateAddressBook(changedAddressBook, password, salt);
+    });
   };
 
   public clear = async (): Promise<boolean> => {

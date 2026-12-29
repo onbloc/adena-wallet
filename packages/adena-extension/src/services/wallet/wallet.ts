@@ -3,7 +3,7 @@ import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
-import { runExclusive } from '@common/utils/web-lock';
+import { withPasswordLock } from '@common/utils/password-lock';
 import {
   AgentPolicyKey,
   clearAgentStorage,
@@ -23,8 +23,6 @@ import {
 } from 'adena-module';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-
-const PASSWORD_CHANGE_LOCK = 'adena-password-change';
 
 export class WalletService {
   private _id: string;
@@ -206,14 +204,16 @@ export class WalletService {
   };
 
   public updateWallet = async (wallet: Wallet): Promise<void> => {
-    const password = await this.walletRepository.getWalletPassword();
-    const salt = await this.walletRepository.getKdfSalt();
-    if (!salt) {
-      throw new WalletError('FAILED_TO_LOAD');
-    }
-    const serializedWallet = await wallet.serialize(password, salt);
+    await withPasswordLock(async () => {
+      const password = await this.walletRepository.getWalletPassword();
+      const salt = await this.walletRepository.getKdfSalt();
+      if (!salt) {
+        throw new WalletError('FAILED_TO_LOAD');
+      }
+      const serializedWallet = await wallet.serialize(password, salt);
 
-    await this.walletRepository.updateSerializedWallet(serializedWallet);
+      await this.walletRepository.updateSerializedWallet(serializedWallet);
+    });
   };
 
   /**
@@ -346,7 +346,7 @@ export class WalletService {
    * under the new password; false means the previous one is still the valid one.
    */
   public changePassword = async (password: string): Promise<boolean> => {
-    return runExclusive(PASSWORD_CHANGE_LOCK, () => this.replacePassword(password)).catch((e) => {
+    return withPasswordLock(() => this.replacePassword(password)).catch((e) => {
       console.error(e);
       return false;
     });
@@ -359,7 +359,7 @@ export class WalletService {
    * @returns the wallet when it opens now, after any change still running
    */
   public loadWalletOrLock = async (): Promise<AdenaWallet | null> => {
-    return runExclusive(PASSWORD_CHANGE_LOCK, () => this.loadWallet().catch(async (e) => {
+    return withPasswordLock(() => this.loadWallet().catch(async (e) => {
       console.error(e);
       await this.lockWallet();
       return null;
@@ -394,8 +394,9 @@ export class WalletService {
       throw e;
     }
 
-    // The agent data and schedule keys are encrypted with the password too.
-    // What cannot be sealed again is removed rather than left unreadable.
+    // The agent data and schedule keys are encrypted with the password too. What
+    // cannot be sealed again is removed. A page closed in between leaves them under
+    // the old password: they read as the default, and schedules end as `key_lost`.
     await reencryptAgentStorage(previous, next).catch(async (e) => {
       console.warn(e);
       await clearAgentStorage().catch(console.warn);

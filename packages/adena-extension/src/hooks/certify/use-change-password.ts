@@ -166,8 +166,9 @@ export const useChangePassword = (): UseChangePasswordReturn => {
         return 'FINISH';
       }
       setErrorMessage('Failed to change password. Please try again.');
-      // A failed change may have locked the wallet; this shows the lock screen.
-      if (await walletService.isLocked()) {
+      // Locked by the failure, or left with a session password that does not open
+      // the wallet: either way the user has to unlock again before another try.
+      if (!(await walletService.loadWalletOrLock())) {
         await initWallet();
       }
     }

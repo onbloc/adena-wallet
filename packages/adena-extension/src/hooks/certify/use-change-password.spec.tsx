@@ -15,20 +15,20 @@ const NEXT = 'New-password-2';
 
 describe('useChangePassword', () => {
   const changePassword = vi.fn();
-  const isLocked = vi.fn();
+  const loadWalletOrLock = vi.fn();
   const initWallet = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     changePassword.mockResolvedValue(true);
-    isLocked.mockResolvedValue(false);
+    loadWalletOrLock.mockResolvedValue({});
     (useAdenaContext as Mock).mockReturnValue({
       walletService: {
         loadWalletPassword: vi.fn().mockResolvedValue(CURRENT),
         equalsPassword: vi.fn(async (password: string) => password === CURRENT),
         changePassword,
-        isLocked,
+        loadWalletOrLock,
       },
     });
     (useWalletContext as Mock).mockReturnValue({ initWallet });
@@ -81,9 +81,9 @@ describe('useChangePassword', () => {
     await waitFor(() => expect(goBack).toHaveBeenCalledTimes(1));
   });
 
-  it('goes to the lock screen when the failed change left the wallet locked', async () => {
+  it('goes to the lock screen when the wallet no longer opens after a failed change', async () => {
     changePassword.mockResolvedValue(false);
-    isLocked.mockResolvedValue(true);
+    loadWalletOrLock.mockResolvedValue(null);
     const view = await renderFilled();
 
     await save(view);
