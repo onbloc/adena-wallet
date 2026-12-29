@@ -115,6 +115,15 @@ export class ChromeLocalStorage implements Storage {
     return data?.data?.[key];
   };
 
+  public getMany = async (keys: readonly string[]): Promise<Record<string, any>> => {
+    const unknownKey = keys.find(key => !isStorageKey(key));
+    if (unknownKey) {
+      throw new Error('Unsupported key (' + unknownKey + ')');
+    }
+    const data = await this.getStorageData();
+    return Object.fromEntries(keys.map(key => [key, data?.data?.[key]]));
+  };
+
   /** Makes the next read come from storage, without waiting for a change event. */
   public invalidate = (): void => {
     this.current = null;

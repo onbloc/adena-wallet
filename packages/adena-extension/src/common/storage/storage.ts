@@ -10,6 +10,8 @@ export interface StorageModel<T = any> {
 
 export interface Storage {
   get: (key: string) => Promise<any>;
+  /** Several values from one read, so that they belong together. */
+  getMany?: (keys: readonly string[]) => Promise<Record<string, any>>;
   set: (key: string, value: any) => Promise<void>;
   /** Writes several values at once: all of them are stored, or none. */
   setMany?: (values: Record<string, unknown>) => Promise<void>;

@@ -22,6 +22,14 @@ export class StorageManager<T extends string = string> {
     await this.storage.set(valueType, `${value}`);
   };
 
+  /** Several values as stored, from one read, so that they belong together. */
+  getManyRaw = async (valueTypes: readonly T[]): Promise<Partial<Record<T, unknown>>> => {
+    if (!this.storage.getMany) {
+      throw new Error('This storage cannot read several values at once');
+    }
+    return this.storage.getMany(valueTypes) as Promise<Partial<Record<T, unknown>>>;
+  };
+
   /** The next read sees what other documents have stored. */
   invalidate = (): void => {
     this.storage.invalidate?.();

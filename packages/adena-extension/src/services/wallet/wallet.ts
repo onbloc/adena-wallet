@@ -93,6 +93,11 @@ export class WalletService {
     this.walletListener = listener;
   };
 
+  /** The next read sees what other windows have stored. */
+  public reload = (): void => {
+    this.walletRepository.reload();
+  };
+
   public existsWallet = (): Promise<boolean> => {
     return this.walletRepository
       .getSerializedWallet()
