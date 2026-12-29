@@ -69,6 +69,10 @@ const AddAddress = (): JSX.Element => {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => (): void => {
+    mountedRef.current = false;
+  }, []);
   const { addAddressBookItem, editAddressBookItem, removeAddressBookItem } = useAddressBook();
 
   const onChangeAddress = (e: React.ChangeEvent<HTMLTextAreaElement>): void => {
@@ -160,6 +164,10 @@ const AddAddress = (): JSX.Element => {
     setSaving(true);
     const saved = await change();
     savingRef.current = false;
+    // Left meanwhile with Back or Cancel.
+    if (!mountedRef.current) {
+      return;
+    }
     setSaving(false);
     if (saved) {
       goBack();

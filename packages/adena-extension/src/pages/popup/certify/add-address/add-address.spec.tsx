@@ -111,3 +111,20 @@ describe('AddAddress', () => {
     expect(mocks.goBack).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('AddAddress left while saving', () => {
+  it('does not go back again once the save ends', async () => {
+    mocks.params = { status: 'add', addressList: [], curr: { id: '', name: 'bob', address: 'g1bob', createdAt: '' } };
+    let finish: (saved: boolean) => void = () => undefined;
+    mocks.add.mockReturnValue(new Promise<boolean>((resolve) => {
+      finish = resolve;
+    }));
+    const { unmount } = render(<ThemeProvider theme={theme}><AddAddress /></ThemeProvider>);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    unmount();
+    await act(async () => finish(true));
+    expect(mocks.goBack).not.toHaveBeenCalled();
+  });
+});

@@ -82,7 +82,7 @@ export const AiNextActions = ({ activity, request, actions, recipient, awaited, 
 
   const saveContact = async (address: string): Promise<void> => {
     // The full list, so the address book rejects what it already has. One that does not
-    // open has nothing to compare with: saving starts a new one.
+    // open has nothing to compare with; the form says when saving fails.
     const addressList = await addressBookService.getAddressBook().catch((error) => {
       if (error instanceof AddressBookUnreadableError) return [];
       throw error;
