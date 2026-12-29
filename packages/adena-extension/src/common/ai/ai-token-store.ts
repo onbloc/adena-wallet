@@ -16,9 +16,12 @@ const isStoredToken = (value: unknown): value is StoredToken => {
 export const isWalletUnlocked = async (): Promise<boolean> =>
   Boolean((await chrome.storage.session.get(PASSWORD_KEY))[PASSWORD_KEY]);
 
-/** AI settings first, wallet last. `key` is an `identityKey`, which holds the owner second. */
+// The key is an `identityKey`, which holds the owner second.
+const ownerOf = (key: string): string => key.split('|')[1];
+
+/** AI settings first, wallet last. */
 const mayKeepToken = async (key: string): Promise<boolean> => {
-  const owner = key.split('|')[1];
+  const owner = ownerOf(key);
   const { labsEnabled, consents } = await getAiSettings();
   return labsEnabled && consents.includes(owner) && isWalletUnlocked();
 };
@@ -42,9 +45,22 @@ export const aiTokenStore: TokenStore = {
   exclusive: (key, task) => runExclusive(TOKEN_PREFIX + key, task),
 };
 
+const readTokenKeys = async (): Promise<string[]> =>
+  Object.keys(await chrome.storage.session.get(null)).filter(key => key.startsWith(TOKEN_PREFIX));
+
 export const clearAiTokens = async (): Promise<void> => {
-  const keys = Object.keys(await chrome.storage.session.get(null)).filter(key => key.startsWith(TOKEN_PREFIX));
+  const keys = await readTokenKeys();
   if (keys.length > 0) await chrome.storage.session.remove(keys);
+};
+
+/** For addresses that lost their consent, such as that of a removed account. */
+export const clearAiTokensWithoutConsent = async (): Promise<void> => {
+  // Tokens first: one stored after that has a consent the read below sees.
+  const keys = await readTokenKeys();
+  if (keys.length === 0) return;
+  const { consents } = await getAiSettings();
+  const dropped = keys.filter(key => !consents.includes(ownerOf(key.slice(TOKEN_PREFIX.length))));
+  if (dropped.length > 0) await chrome.storage.session.remove(dropped);
 };
 
 export const watchWalletLock = (listener: (locked: boolean) => void): (() => void) => {
