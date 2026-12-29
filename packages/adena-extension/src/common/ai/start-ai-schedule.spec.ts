@@ -703,7 +703,7 @@ describe('starting a schedule', () => {
     it('confirms a removal that the node took', async () => {
       const revoke = await removal();
       answering(accepts);
-      await expect(revoke()).resolves.toBeNull();
+      await expect(revoke()).resolves.toBeUndefined();
     });
 
     it.each<[string, (() => Promise<unknown>)[]]>([
@@ -713,8 +713,7 @@ describe('starting a schedule', () => {
     ])('leaves a removal unconfirmed when %s', async (_, answers) => {
       const revoke = await removal();
       answering(...answers);
-      // The sequence it was signed with.
-      await expect(revoke()).resolves.toBe(7);
+      await expect(revoke()).resolves.toBeUndefined();
       expect(requests).toBe(answers.length);
     });
 
@@ -731,6 +730,48 @@ describe('starting a schedule', () => {
       expect(types().slice(-1)).toEqual(['TICK']);
       expect(types()).not.toContain('UNSENT');
     });
+
+    const stored = (): number | undefined =>
+      (areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[])[0].removalSequence;
+    /** A removal of an ended schedule whose record is kept, signed with sequence 7. */
+    const kept = async (change: Partial<AiSchedule> = {}): Promise<() => Promise<unknown>> => {
+      const over = { ...schedule, ...draft, state: 'done', ...change } as AiSchedule;
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
+      const made = await quoteRevoke(signing, over);
+      return () => revokeSession(signing, made, new AbortController().signal);
+    };
+
+    it('records the removal before its request', async () => {
+      const revoke = await kept();
+      let during: number | undefined;
+      answering(async () => {
+        during = stored();
+      });
+      await revoke();
+      expect(during).toBe(7);
+    });
+
+    it.each<[string, (() => Promise<unknown>)[], number | undefined, number | undefined]>([
+      ['the node took it', [accepts], undefined, undefined],
+      ['the node took a retry of an open one', [accepts], 7, undefined],
+      ['the only node refused it', [refuses], undefined, undefined],
+      ['a retry of an open one is refused', [refuses], 7, 7],
+      ['its answer is lost', [loses], undefined, 7],
+      ['the answer of a retry is lost', [loses], 9, 9],
+    ])('keeps what is still open after %s', async (_, answers, before, after) => {
+      const revoke = await kept({ removalSequence: before });
+      answering(...answers);
+      await revoke().catch(() => undefined);
+      expect(stored()).toBe(after);
+    });
+
+    it.each<[string, number | undefined]>([['a first removal', undefined], ['a retry of an open one', 7]])(
+      'keeps only what was open when %s is never sent', async (_, before) => {
+        const revoke = await kept({ removalSequence: before });
+        changingBefore(0, lock);
+        await expect(revoke()).rejects.toMatchObject({ reason: 'refused' });
+        expect(stored()).toBe(before);
+      });
 
     it.each([0, 1])('removes a permission with the AI turned off before request %i', async (at) => {
       const revoke = await removal();

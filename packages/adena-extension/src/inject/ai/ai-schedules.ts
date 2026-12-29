@@ -99,7 +99,7 @@ const isStillNeeded = (schedule: AiSchedule, now: number, settled: Set<string>):
     || now - approvedAt < APPROVAL_SECONDS * 1000;
 };
 
-/** The only writer of schedules apart from a password change, and the only signer for them. */
+/** Writes schedules, as do only a password change and the note of a removal. The only signer for them. */
 export class AiSchedules {
   private ticking: Promise<void> | null = null;
   private isStale = false;

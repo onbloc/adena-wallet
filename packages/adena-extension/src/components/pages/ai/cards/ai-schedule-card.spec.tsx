@@ -401,11 +401,21 @@ describe('AiScheduleCard', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
     };
 
+    /** Once the review is up, so that no machine is too slow for the deadline. */
+    const passDeadline = (deadline: number): void => {
+      vi.spyOn(Date, 'now').mockReturnValue(deadline);
+    };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
     it('shows it as expired and drops what was quoted', async () => {
-      const expiresAt = Date.now() + 1_100;
+      const expiresAt = Date.now() + 600_000;
       quoteUntil(expiresAt);
       await review({ expiresAt });
       const approve = await screen.findByRole('button', { name: 'Approve' });
+      passDeadline(expiresAt);
       expect(await screen.findByText(/out of date/, {}, { timeout: 4_000 })).toBeInTheDocument();
       expect(approve).not.toBeInTheDocument();
       expect(mocks.discard).toHaveBeenCalledOnce();
@@ -413,9 +423,11 @@ describe('AiScheduleCard', () => {
     });
 
     it('says that only the review expired while the proposal is still valid', async () => {
-      quoteUntil(Date.now() + 1_100);
+      const approveBy = Date.now() + 60_000;
+      quoteUntil(approveBy);
       await review();
       await screen.findByRole('button', { name: 'Approve' });
+      passDeadline(approveBy);
       expect(await screen.findByText(/review expired/, {}, { timeout: 4_000 })).toBeInTheDocument();
       expect(screen.queryByText(/out of date/)).toBeNull();
       expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
@@ -427,13 +439,13 @@ describe('AiScheduleCard', () => {
     });
 
     it('keeps the review of one that is being sent', async () => {
-      const approveBy = Date.now() + 1_100;
+      const approveBy = Date.now() + 60_000;
       quoteUntil(approveBy);
       mocks.approve.mockReturnValue(new Promise(() => undefined));
       await review();
       fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+      passDeadline(approveBy + 1);
       await act(() => new Promise(resolve => setTimeout(resolve, 2_200)));
-      expect(Date.now()).toBeGreaterThan(approveBy);
       expect(screen.queryByText(/out of date/)).toBeNull();
       expect(mocks.discard).not.toHaveBeenCalled();
     });

@@ -1,5 +1,6 @@
 import type { ScheduleCard, ScheduleDraft as Draft } from '@adena-wallet/ai-sdk';
 import { AiSchedule, aiScheduleId, brokenLimit, isOver, totalUgnot } from '@common/ai/ai-schedule';
+import { readSchedules } from '@common/ai/ai-schedule-store';
 import {
   assetText,
   checkText,
@@ -67,6 +68,8 @@ import { AiCardProps } from './card-context';
 
 /** How long the review waits for the node after a removal. */
 const REFRESH_TIMEOUT_MS = 10_000;
+/** Well below the one above, so that it does not take the read of the permission with it. */
+const SEQUENCE_TIMEOUT_MS = 3_000;
 
 const gnot = (amount: string | bigint): string => formatCoins(`${amount}${GNOT_TOKEN.denom}`);
 
@@ -413,8 +416,12 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
     queryKey: ['ai', 'schedule-session', schedule.id],
     queryFn: async () => {
       if (!gnoProvider) return { present: false, sequence: 0 };
+      // Read here: what is drawn may be older than the removal this has to settle.
+      const open = (await readSchedules()).find(item => item.id === schedule.id)?.removalSequence;
       // The sequence first: a removal that lands between the reads must not look like a failed one.
-      const sequence = await gnoProvider.getAccountSequence(schedule.owner);
+      const sequence = open === undefined
+        ? 0
+        : await withTimeout(gnoProvider.getAccountSequence(schedule.owner), SEQUENCE_TIMEOUT_MS).catch(() => 0);
       return { present: await hasSession(gnoProvider, schedule), sequence };
     },
     enabled: !!gnoProvider,
@@ -422,16 +429,14 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
   });
   // When the read after a removal failed. Only a newer read settles what happened.
   const [unreadSince, setUnreadSince] = useState(0);
-  // Of a removal that no node confirmed. Finding the permission settles it only past this sequence.
-  const [openSequence, setOpenSequence] = useState<number | null>(null);
+  // Finding the permission settles a removal without an answer only past its sequence.
+  const { removalSequence } = schedule;
   const unconfirmed = dataUpdatedAt <= unreadSince
-    || (openSequence !== null && (data?.sequence ?? 0) <= openSequence);
+    || (removalSequence !== undefined && (data?.sequence ?? 0) <= removalSequence);
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
     approve: async (signing, quote, signal, onSending, leaving) => {
-      const sequence = await revokeSession(signing, quote, signal, onSending, leaving);
-      // Before the read, so that the permission it finds is not told as still on chain.
-      setOpenSequence(sequence);
+      await revokeSession(signing, quote, signal, onSending, leaving);
       const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
       if (!read || read.isError) setUnreadSince(Date.now());
     },
@@ -450,7 +455,7 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
         </AiNote>
       )}
       {approval.error && <Warning>{approval.error}</Warning>}
-      {unconfirmed && <Warning>{REMOVAL_UNCONFIRMED_TEXT}</Warning>}
+      {unconfirmed && !approval.sending && <Warning>{REMOVAL_UNCONFIRMED_TEXT}</Warning>}
       {approval.quote?.keepsAllowance && (
         <Warning>
           The token refuses to change what GnoSwap may still spend, so only the permission is removed. That allowance

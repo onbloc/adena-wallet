@@ -33,7 +33,7 @@ import {
   AiSchedulePrepareReply,
   AiScheduleRefusal,
 } from './ai-schedule-messages';
-import { readSchedules } from './ai-schedule-store';
+import { readSchedules, updateSchedules } from './ai-schedule-store';
 import { isAiAllowed } from './ai-settings';
 import { isWalletUnlocked } from './ai-token-store';
 import { AiTransactionError } from './ai-transaction-messages';
@@ -516,10 +516,16 @@ export const quoteRevoke = async (signing: AiScheduleWallet, schedule: AiSchedul
   };
 };
 
+/** Keeps on the record which removal may still be taken. Not a change of the schedule itself. */
+const noteRemoval = (id: string, next: (open?: number) => number | undefined): Promise<boolean> =>
+  updateSchedules(({ schedules, secrets }) => ({
+    schedules: schedules.map(item => (item.id === id ? { ...item, removalSequence: next(item.removalSequence) } : item)),
+    secrets,
+  }));
+
 /**
- * Takes the permission off the chain. The key is gone since the schedule ended. Null once the node
- * confirmed it. Sent without that, it gives the account sequence it was signed with: until the
- * account passes it, the removal may still be taken. Throws otherwise.
+ * Takes the permission off the chain. The key is gone since the schedule ended. Returns once it was
+ * confirmed or sent without an answer, which the record then says. Throws otherwise.
  */
 export const revokeSession = async (
   signing: AiScheduleWallet,
@@ -528,34 +534,51 @@ export const revokeSession = async (
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
   leaving?: Leaving,
-): Promise<number | null> => {
+): Promise<void> => {
   const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + REMOVAL_APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
     // Read after signing: a swap approved from here on uses the same or a later account sequence.
     if (isAllowanceStale(await readSchedules(), schedule, allowances, quotedAt)) throw new AiScheduleError('refused');
     if (signal.aborted) throw new AiTransactionError('cancelled');
+    // Before anything is sent, so that closing the view or the window does not forget it.
+    let earlier: number | undefined;
+    await noteRemoval(schedule.id, (open) => {
+      earlier = open;
+      return Math.max(open ?? 0, signed.sequence);
+    });
     // Not the AI settings, as turning the AI off must not keep a permission on chain.
     const selected = { accountId: signing.currentAccount?.id, chainId: schedule.chainId, rpcUrl: signing.rpcUrl };
     const gate = sendGate(
       () => stillHolds([() => isStillSelected(signing, selected)]),
       { signal, expiresAt: request.expiresAt, onSending, leaving },
     );
-    let confirmed = true;
-    await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).catch((error) => {
-      if (!gate.sent) {
-        // Told below as refused or cancelled.
-        if (gate.held || error instanceof TimeoutError) return;
-        throw error;
-      }
-      // Only a verdict of the one node asked proves that it failed: one asked before may have taken it.
-      if (gate.requests === 1 && error instanceof TM2Error) {
-        throw new AiScheduleError('removal_rejected', undefined, true);
-      }
-      confirmed = false;
-    });
-    if (!gate.sent) throw signal.aborted ? new AiTransactionError('cancelled') : new AiScheduleError('refused');
-    return confirmed ? null : signed.sequence;
+    let isOpen = false;
+    let isConfirmed = false;
+    try {
+      await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).then(
+        () => {
+          isConfirmed = gate.sent;
+        },
+        (error) => {
+          if (!gate.sent) {
+            // Told below as refused or cancelled.
+            if (gate.held || error instanceof TimeoutError) return;
+            throw error;
+          }
+          // Only a verdict of the one node asked proves that it failed: one asked before may have taken it.
+          if (gate.requests === 1 && error instanceof TM2Error) {
+            throw new AiScheduleError('removal_rejected', undefined, true);
+          }
+          isOpen = true;
+        },
+      );
+      if (!gate.sent) throw signal.aborted ? new AiTransactionError('cancelled') : new AiScheduleError('refused');
+    }
+    finally {
+      // Refused or never sent, only an earlier attempt can still be open. Confirmed, none is.
+      if (!isOpen) await noteRemoval(schedule.id, () => (isConfirmed ? undefined : earlier)).catch(console.warn);
+    }
   }
   finally {
     await signed.release?.();

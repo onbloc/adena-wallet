@@ -418,6 +418,64 @@ describe('stopping a schedule', () => {
       expect(screen.queryByText(NOT_REMOVED)).toBeNull();
     });
 
+    const openAgain = (): void => {
+      cleanup();
+      show(element);
+    };
+    const staysUnconfirmed = async (): Promise<void> => {
+      expect(await screen.findByText(NOT_REMOVED)).toBeInTheDocument();
+      expect(screen.queryByText(/still on chain/)).toBeNull();
+    };
+    const never = (): Promise<never> => new Promise(() => undefined);
+    const stopped = (change: Partial<AiSchedule> = {}): void => {
+      mocks.hasSession.mockResolvedValue(true);
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule({ state: 'stopped', ...change })]);
+      show(element);
+    };
+
+    it('remembers a removal without an answer when the chat is opened again', async () => {
+      await loseTheAnswer();
+      openAgain();
+      await staysUnconfirmed();
+    });
+
+    it('remembers a removal that was still being sent when the chat was left', async () => {
+      await remove();
+      openAgain();
+      await staysUnconfirmed();
+    });
+
+    it('does not warn about a removal while it is still being sent', async () => {
+      await remove();
+      await readAgain();
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
+    });
+
+    it('looks for the permission without the account when nothing was removed', async () => {
+      mocks.accountSequence.mockImplementation(never);
+      stopped();
+      expect(await screen.findByRole('button', { name: 'Remove permission' })).toBeInTheDocument();
+      expect(screen.getByText(/still on chain/)).toBeInTheDocument();
+      expect(mocks.accountSequence).not.toHaveBeenCalled();
+    });
+
+    it('looks for the permission although the account of an open removal cannot be read in time', async () => {
+      mocks.accountSequence.mockImplementation(never);
+      vi.useFakeTimers();
+      stopped({ removalSequence: 7 });
+      // Past the bound of the read. React draws between the acts, so it takes several.
+      for (let passed = 0; passed < 5_000; passed += 500) await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(screen.getByRole('button', { name: 'Remove permission' })).toBeInTheDocument();
+      expect(screen.getByText(NOT_REMOVED)).toBeInTheDocument();
+    });
+
+    it('tells that it is still on chain once the account has passed an open removal', async () => {
+      mocks.accountSequence.mockResolvedValue(8);
+      stopped({ removalSequence: 7 });
+      expect(await screen.findByText(/still on chain/)).toBeInTheDocument();
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
+    });
+
     it('drops the removal when its answer is lost but the permission is gone', async () => {
       await remove(() => {
         mocks.hasSession.mockResolvedValue(false);
