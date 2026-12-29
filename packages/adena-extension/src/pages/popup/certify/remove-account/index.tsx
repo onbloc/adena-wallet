@@ -27,9 +27,22 @@ export const RemoveAccount = (): JSX.Element => {
   const [, setState] = useAtom(WalletState.state);
   const resetFailedRef = useRef(false);
 
+  // Only a reset that removed everything moves on.
+  const resetWallet = (): Promise<void> =>
+    clear()
+      .then(() => navigate(RoutePath.Home))
+      .catch((error) => {
+        resetFailedRef.current = true;
+        console.error(error);
+      });
+
   const removeButtonClick = async (): Promise<void> => {
-    // A failed reset has already dropped the current account.
-    if (!currentAccount && !resetFailedRef.current) {
+    // A failed reset drops what the checks below read, so it is only run again.
+    if (resetFailedRef.current) {
+      await resetWallet();
+      return;
+    }
+    if (!currentAccount) {
       return;
     }
     // `availRemoveAccount` reads `wallet.accounts`, so a null wallet (still
@@ -46,19 +59,11 @@ export const RemoveAccount = (): JSX.Element => {
     // reset instead. This is the exit path for a revoked session account that
     // was imported on its own.
     if (!(await availRemoveAccount())) {
-      // Only a reset that removed everything moves on.
-      await clear()
-        .then(() => navigate(RoutePath.Home))
-        .catch((error) => {
-          resetFailedRef.current = true;
-          console.error(error);
-        });
+      await resetWallet();
       return;
     }
 
-    if (currentAccount) {
-      await removeAccount(currentAccount);
-    }
+    await removeAccount(currentAccount);
     navigate(RoutePath.Wallet);
   };
 

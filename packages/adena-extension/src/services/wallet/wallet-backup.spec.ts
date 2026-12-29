@@ -53,7 +53,8 @@ describe('migration backups outside a reset', () => {
     // Argon2id runs several times.
   }, 30_000);
 
-  it('leaves an old profile that a new wallet can be migrated on', async () => {
+  // The wallet's own removals only: a full reset also empties the networks, which the app fills again.
+  it('adds nothing that fails the migrations of an old profile', async () => {
     seed(29, {
       NETWORKS: [],
       CURRENT_CHAIN_ID: '',

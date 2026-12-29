@@ -48,23 +48,22 @@ export const useClear = (): UseClearReturn => {
     // token order write started in one of them would otherwise be free to
     // land after the caches below are cleared.
     await closeAllExtensionWindows().catch(console.warn);
+    const steps = [
+      () => walletService.clear(),
+      () => accountService.clear(),
+      () => accountService.deleteAccountNames(),
+      () => addressBookService.clear(),
+      () => chainService.clear(),
+      () => establishService.clear(),
+      () => establishAtomOneService.clear(),
+      () => sessionRepository.clear(),
+      () => tokenService.clear(),
+      // Keyed by account id, so the ids outlive the wallet unless dropped here.
+      clearTokenOrderCache,
+    ];
     try {
-      await runAllSteps([
-        () => walletService.clear(),
-        () => accountService.clear(),
-        () => accountService.deleteAccountNames(),
-        () => addressBookService.clear(),
-        () => chainService.clear(),
-        () => establishService.clear(),
-        () => establishAtomOneService.clear(),
-        () => sessionRepository.clear(),
-        () => tokenService.clear(),
-        // Keyed by account id, so the ids outlive the wallet unless dropped here.
-        clearTokenOrderCache,
-        // Again: a page still open may have finished a write it had started.
-        () => walletService.clear(),
-        () => tokenService.clear(),
-      ]);
+      // Twice: a page still open may have finished a write it had started.
+      await runAllSteps([...steps, ...steps]);
     }
     finally {
       queryClient.clear();

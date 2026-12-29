@@ -187,17 +187,26 @@ describe('wallet reset', () => {
 
   it('removes what another page wrote while it ran', async () => {
     seed();
-    const { chainService } = mocks.context as { chainService: ChainService };
-    const clearChains = chainService.clear;
-    chainService.clear = async (): Promise<void> => {
-      const written = { ...blob(), SERIALIZED: 'late', ACCOUNT_TOKEN_METAINFOS: { account: [] } };
-      await chrome.storage.local.set({ ADENA_DATA: JSON.stringify({ version: 30, data: written }) });
-      await clearChains();
+    const { tokenService } = mocks.context as { tokenService: TokenService };
+    const clearTokens = tokenService.clear;
+    let written = false;
+    // After every other removal has run once.
+    tokenService.clear = async (): Promise<boolean> => {
+      await clearTokens();
+      if (!written) {
+        written = true;
+        await chrome.storage.local.set({
+          ADENA_DATA: JSON.stringify({ version: 30, data: profile }),
+          'TOKEN_ORDER:account:chain:none': { order: [] },
+        });
+      }
+      return true;
     };
 
     await renderClear()();
 
     expectNoWalletData();
+    expect(areas.local.has('TOKEN_ORDER:account:chain:none')).toBe(false);
   });
 
   it('goes on when a window cannot be closed, and keeps its own window open', async () => {
