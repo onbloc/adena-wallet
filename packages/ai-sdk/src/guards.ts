@@ -30,6 +30,15 @@ export const isLabel = (value: unknown, maxLength = 200): value is string =>
 // Line breaks are control characters too. U+FE0F only changes how an emoji looks.
 const HIDDEN = /(?!\ufe0f)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
+// Joiners inside an emoji or a Persian word change how it looks, so they are seen.
+const VISIBLE_JOINERS = /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d(?=\p{Extended_Pictographic})|(?<=\p{Script=Arabic})\u200c(?=\p{Script=Arabic})/gu;
+
+export const withoutVisibleJoiners = (text: string): string => text.replace(VISIBLE_JOINERS, '');
+
 /** One line with nothing in it that the user cannot see. */
 export const isLine = (value: unknown, maxLength = 200): value is string =>
+  isLabel(value, maxLength) && !HIDDEN.test(withoutVisibleJoiners(value));
+
+/** For symbols, app and argument names, pairs and links: refuses every joiner, also a visible one. */
+export const isStrictLine = (value: unknown, maxLength = 200): value is string =>
   isLabel(value, maxLength) && !HIDDEN.test(value);

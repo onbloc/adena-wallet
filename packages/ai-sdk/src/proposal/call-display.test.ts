@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { artifact, callMessage, identity, sendMessage, toolMessage } from '../testing/fixtures';
+import { VISIBLE_JOINER_TEXTS } from '../testing/joiners';
 import { readProposal } from './read-proposal';
 
 const swap = { ...callMessage, value: { ...callMessage.value, args: ['ugnot', '1000000', '950000'] } };
@@ -59,6 +60,15 @@ describe('call display', () => {
         ],
       }],
     });
+  });
+
+  it.each(VISIBLE_JOINER_TEXTS)('allows no joiner in an app, argument or symbol: %j', (text) => {
+    const [first, ...others] = args;
+    expect(displayOf({ calls: [null, { app: 'GnoSwap', args: [{ ...first, name: text }, ...others] }] })).toEqual({});
+    const calls = [null, { app: text, args: [{ ...first, token: { ...gnot, symbol: text } }, ...others] }];
+    expect(displayOf({ calls })).toEqual({ calls: [null, { app: null, args }] });
+    const estimate = { token: gns.path, amount: '1', decimals: 6 };
+    expect(displayOf({ estimated_output: { ...estimate, symbol: text } })).toEqual({ estimatedOutput: estimate });
   });
 
   it('reads the symbol of an estimate and drops one that cannot be shown', () => {
