@@ -44,6 +44,10 @@ export const durationText = (seconds: number): string => {
 
 export const intervalText = (seconds: number): string => `Every ${durationText(seconds).replace(/^1 (\w+)$/, '$1')}`;
 
+export const NOT_STOPPED_TEXT = 'Adena could not confirm that this schedule stopped, so it may still run. Try again.';
+
+export const REMOVAL_UNCONFIRMED_TEXT = 'Adena could not confirm that the permission was removed.';
+
 export const failureText = (schedule: Pick<AiSchedule, 'reason'>): string =>
   schedule.reason ? FAILURE_TEXT[schedule.reason] : 'It was stopped.';
 
@@ -90,8 +94,12 @@ export const scheduleErrorText = (error: unknown): string => {
       return 'The network could not simulate it, so its costs are unknown. Check your balance and the commands.';
     case 'balance':
       return 'Not enough GNOT for all runs and their costs.';
+    case 'balance_reserved':
+      return 'Your other schedules may still spend GNOT, so not enough is free for this one and its costs. Stop them or try again later.';
     case 'token_balance':
       return 'This account does not hold enough of the token for every run.';
+    case 'token_reserved':
+      return 'Your other schedules may still spend this token, so not enough is free for this one. Stop them or try again later.';
     case 'swap_quote':
       return 'GnoSwap gives no quote for this swap now. Ask the AI for a new one.';
     case 'swap_rate':

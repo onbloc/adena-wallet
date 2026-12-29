@@ -90,6 +90,15 @@ describe('AI beta storage', () => {
     expect(listener.mock.calls).toEqual([[false], [true]]);
   });
 
+  it('fails a reset the background could not finish', async () => {
+    areas.session.set('ADENA_AI_TAB_HANDOFF:draft', { text: 'a draft', at: Date.now() });
+    vi.spyOn(chrome.runtime, 'sendMessage').mockResolvedValue({ cleared: false } as never);
+
+    await expect(clearAiStorage()).rejects.toThrow();
+
+    expect(areas.session.size).toBe(0);
+  });
+
   it.each([true, false])('removes everything on a wallet reset and nothing else, with the beta %s', async (enabled) => {
     areas.session.set('ENCRYPTED_PASSWORD', 'x');
     areas.local.set('NETWORKS', 'kept');

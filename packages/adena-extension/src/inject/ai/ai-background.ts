@@ -6,14 +6,23 @@ import {
   AI_SCHEDULE_PREPARE,
   AI_SCHEDULE_STOP,
   AI_SCHEDULE_TICK,
+  AI_SCHEDULE_UNSENT,
   AiScheduleMessage,
 } from '@common/ai/ai-schedule-messages';
 import { scheduleNotice } from '@common/ai/ai-schedule-text';
-import { isAiAllowed, watchAiSettings } from '@common/ai/ai-settings';
+import {
+  getAiSettings,
+  isAiAllowed,
+  isAiEnabled,
+  setAiLabsEnabled,
+  watchAiSettings,
+} from '@common/ai/ai-settings';
+import { clearAiTokens } from '@common/ai/ai-token-store';
 import {
   AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
   AI_ACTIVITY_REPORTED,
+  AI_ACTIVITY_UNLINK,
   AI_SEND_PORT,
   AI_TRANSACTION_SUBMIT,
   AiBackgroundMessage,
@@ -23,9 +32,11 @@ import {
   AiTransactionReply,
   TransactionAnswer,
 } from '@common/ai/ai-transaction-messages';
+import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { getWalletFundingAddress } from '@common/utils/account-address';
 import { isSessionMasterAccount, isSessionSupportedNetwork } from '@common/utils/account-session';
+import { runAllSteps } from '@common/utils/run-all-steps';
 import { takeApprovalSlot } from '@inject/message/approval-slot';
 import { InjectCore } from '@inject/message/methods/core';
 import { createNotification } from '@inject/message/methods/notification';
@@ -40,8 +51,9 @@ const KEY_PREFIX = 'adena-ai-';
 
 const AI_MESSAGE_TYPES: readonly unknown[]
   = [
-    AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_CLEAR,
+    AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_UNLINK, AI_ACTIVITY_CLEAR,
     AI_SCHEDULE_PREPARE, AI_SCHEDULE_APPROVE, AI_SCHEDULE_DISCARD, AI_SCHEDULE_STOP, AI_SCHEDULE_TICK,
+    AI_SCHEDULE_UNSENT,
   ];
 
 export const isAiBackgroundMessage = (message: unknown): message is AiBackgroundMessage | AiScheduleMessage =>
@@ -92,6 +104,15 @@ const getScheduleContext = async (memory: MemoryProvider): Promise<AiWalletConte
   return context;
 };
 
+/** A data consent taken back in the browser turns the AI off, as it does in an open page. */
+const applyDataConsent = async (): Promise<void> => {
+  // Before the first consent the browser has not been asked either.
+  const { consents } = await getAiSettings();
+  if (consents.length === 0 || (await hasDataConsent()) !== false) return;
+  await setAiLabsEnabled(false);
+  await clearAiTokens();
+};
+
 const notifySchedule = (schedule: AiSchedule): void => {
   const { title, text } = scheduleNotice(schedule);
   createNotification(`adena-ai-schedule-${schedule.sessionAddress}`, title, text);
@@ -133,6 +154,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
       return accounts?.some(({ id }) => id === accountId) ?? false;
     },
     isAllowed,
+    isEnabled: async () => Boolean(serviceUrl) && isAiEnabled(),
     chain: createScheduleChain(new InjectCore(memory).walletService),
     notify: notifySchedule,
   });
@@ -144,6 +166,19 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
     schedules.withdraw();
     tick();
   });
+
+  if (serviceUrl) {
+    const checkDataConsent = (): void => {
+      applyDataConsent().catch(console.warn);
+    };
+    // Registered while the worker starts, so that Firefox can wake it for this.
+    watchDataConsentRemoved(() => {
+      schedules.withdraw();
+      checkDataConsent();
+    });
+    // It may have been taken back while nothing was running.
+    checkDataConsent();
+  }
 
   const request = async (message: AiSendRequestMessage): Promise<AiTransactionReply> => {
     const { owner } = (message.request ?? {}) as { owner?: unknown };
@@ -249,10 +284,21 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
             .catch(console.warn)
             .then(() => sendResponse(undefined));
           return;
+        case AI_ACTIVITY_UNLINK:
+          // The page asks again until it hears that the link is gone.
+          transactions.unlinkThread(message, message.threadId).then(
+            () => sendResponse({ unlinked: true }),
+            (error) => {
+              console.warn(error);
+              sendResponse({ unlinked: false });
+            },
+          );
+          return;
         case AI_ACTIVITY_CLEAR:
-          Promise.all([transactions.clear(), schedules.clear()])
-            .catch(console.warn)
-            .then(() => sendResponse(undefined));
+          runAllSteps([() => transactions.clear(), () => schedules.clear()]).then(
+            () => sendResponse({ cleared: true }),
+            () => sendResponse({ cleared: false }),
+          );
           return;
         case AI_SCHEDULE_PREPARE:
           schedules.prepare(message.draft, message.limits)
@@ -263,7 +309,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
             .then(sendResponse);
           return;
         case AI_SCHEDULE_APPROVE:
-          schedules.approve(message.id, message.sessionAddress, message.hash, message.allowances)
+          schedules.approve(message.id, message.sessionAddress, message.hash, message.allowances, message.createCost, message.createSequence)
             .catch(() => false)
             .then(accepted => sendResponse({ accepted }));
           return;
@@ -276,6 +322,11 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
           schedules.stop(message.id)
             .catch(() => false)
             .then(stopped => sendResponse({ stopped }));
+          return;
+        case AI_SCHEDULE_UNSENT:
+          schedules.releaseUnsent(message.id, message.hash)
+            .catch(() => false)
+            .then(released => sendResponse({ released }));
           return;
         case AI_SCHEDULE_TICK:
           tick();

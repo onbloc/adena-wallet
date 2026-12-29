@@ -1,17 +1,18 @@
 import removeIcon from '@assets/icon-remove-blur.svg';
-import { Text } from '@components/atoms';
+import { ErrorText, Text } from '@components/atoms';
 import { CancelAndConfirmButton } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useClear } from '@hooks/use-clear';
 import { useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useRemoveAccount } from '@hooks/use-remove-account';
+import { useResetScreen } from '@hooks/use-reset-status';
 import { WalletState } from '@states';
 import mixins from '@styles/mixins';
 import { RoutePath } from '@types';
 import { useAtom } from 'jotai';
 import type { JSX } from 'react';
-import React from 'react';
+import React, { useRef } from 'react';
 import styled, { useTheme } from 'styled-components';
 
 const content
@@ -19,14 +20,32 @@ const content
 
 export const RemoveAccount = (): JSX.Element => {
   const theme = useTheme();
-  const { navigate, goBack } = useAppNavigate();
+  const { navigate } = useAppNavigate();
   const { currentAccount } = useCurrentAccount();
   const { wallet } = useWalletContext();
   const { availRemoveAccount, removeAccount } = useRemoveAccount();
   const { clear } = useClear();
   const [, setState] = useAtom(WalletState.state);
+  const { isResetting, isResetFailed, errorText, cancel } = useResetScreen();
+  // The checks before a reset are awaited, so a second click must not start over.
+  const isRemovingRef = useRef(false);
 
-  const removeButtonClick = async (): Promise<void> => {
+  // A reset that did not remove the wallet stays here.
+  const resetWallet = (): Promise<void> =>
+    clear()
+      .then((isDone) => {
+        if (isDone) {
+          navigate(RoutePath.Home);
+        }
+      })
+      .catch(console.error);
+
+  const remove = async (): Promise<void> => {
+    // A failed reset drops what the checks below read, so it is only run again.
+    if (isResetFailed) {
+      await resetWallet();
+      return;
+    }
     if (!currentAccount) {
       return;
     }
@@ -44,13 +63,25 @@ export const RemoveAccount = (): JSX.Element => {
     // reset instead. This is the exit path for a revoked session account that
     // was imported on its own.
     if (!(await availRemoveAccount())) {
-      await clear();
-      navigate(RoutePath.Home);
+      await resetWallet();
       return;
     }
 
     await removeAccount(currentAccount);
     navigate(RoutePath.Wallet);
+  };
+
+  const removeButtonClick = async (): Promise<void> => {
+    if (isRemovingRef.current) {
+      return;
+    }
+    isRemovingRef.current = true;
+    try {
+      await remove();
+    }
+    finally {
+      isRemovingRef.current = false;
+    }
   };
 
   return (
@@ -62,12 +93,14 @@ export const RemoveAccount = (): JSX.Element => {
       <Text type='body1Reg' color={theme.neutral.a} textAlign='center'>
         {content}
       </Text>
+      {isResetFailed && <ErrorText text={errorText} />}
       <CancelAndConfirmButton
-        cancelButtonProps={{ onClick: goBack }}
+        cancelButtonProps={{ onClick: cancel, props: { disabled: isResetting } }}
         confirmButtonProps={{
           onClick: removeButtonClick,
           text: 'Remove',
           hierarchy: 'danger',
+          props: { disabled: isResetting },
         }}
       />
     </Wrapper>

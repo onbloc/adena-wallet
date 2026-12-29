@@ -9,6 +9,7 @@ import { Button, Spinner, Text } from '@components/atoms';
 import { useClosePopupBesideSidePanel } from '@hooks/use-close-popup-beside-side-panel';
 import { useInitWallet } from '@hooks/use-init-wallet';
 import useLink from '@hooks/use-link';
+import { useResetHold } from '@hooks/use-reset-status';
 import { useSidePanelApprovalHost } from '@hooks/use-side-panel-approval-host';
 import { useSidePanelSync } from '@hooks/use-side-panel-sync';
 import { useWallet } from '@hooks/use-wallet';
@@ -58,9 +59,12 @@ const RunApp = (): ReactElement => {
   );
   const { openRegister } = useLink();
 
+  // A reset removes the wallet before it finishes; its screen stays until it has.
+  const isResetHeld = useResetHold();
+
   // Guards the register-tab side effect so it runs exactly once.
   const hasOpenedRegisterRef = useRef(false);
-  const shouldOpenRegister = isLoadingExistWallet === false && existWallet === false;
+  const shouldOpenRegister = !isResetHeld && isLoadingExistWallet === false && existWallet === false;
 
   useEffect(() => {
     if (shouldOpenRegister && !hasOpenedRegisterRef.current) {
@@ -85,7 +89,7 @@ const RunApp = (): ReactElement => {
     );
   }
 
-  if (isLoadingLockedWallet || !existWallet) {
+  if (!isResetHeld && (isLoadingLockedWallet || !existWallet)) {
     return (
       <StyledBootLoading>
         <Spinner size={48} />

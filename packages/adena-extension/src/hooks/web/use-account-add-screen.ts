@@ -178,7 +178,7 @@ const useAccountAddScreen = (): UseAccountAddScreenReturn => {
       await changeCurrentAccount(selected);
       return true;
     }
-    catch (error) {
+    catch {
       return false;
     }
   };

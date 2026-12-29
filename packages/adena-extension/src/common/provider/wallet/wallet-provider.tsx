@@ -1,3 +1,4 @@
+import { pruneAiConsentsBeforeSave } from '@common/ai/prune-ai-consents';
 import {
   makeWalletExistsQueryKey,
   makeWalletLockedQueryKey,
@@ -194,9 +195,11 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
     try {
       const wallet = await walletService.loadWallet().catch(() => walletService.loadWalletOrLock());
       if (!wallet) {
-        syncWalletLockQueries(true, true);
+        // A reset may have removed the wallet while the second try waited for it.
+        const isStillStored = await walletService.existsWallet();
+        syncWalletLockQueries(isStillStored, true);
         setWallet(null);
-        setWalletStatus('LOGIN');
+        setWalletStatus(isStillStored ? 'LOGIN' : 'CREATE');
         return true;
       }
       const currentAccountId = await accountService.getCurrentAccountId();
@@ -213,9 +216,14 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
     return true;
   }
 
-  async function updateWallet(wallet: Wallet): Promise<boolean> {
-    setWallet(wallet);
-    await walletService.updateWallet(wallet);
+  async function updateWallet(next: Wallet): Promise<boolean> {
+    // Before anything is added, so no added account gets a consent that was left behind.
+    if (wallet) {
+      const prefix = chainRegistry.getChain('gno')?.bech32Prefix ?? 'g';
+      await pruneAiConsentsBeforeSave(wallet.accounts, next.accounts, prefix);
+    }
+    setWallet(next);
+    await walletService.updateWallet(next);
     return true;
   }
 

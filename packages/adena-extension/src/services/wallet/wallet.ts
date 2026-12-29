@@ -1,15 +1,18 @@
 import { dropScheduleSecrets, reencryptSchedules } from '@common/ai/ai-schedule-store';
 import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
-import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
+import { QUESTIONNAIRE_EXPIRATION_MIN, WALLET_RESET_LOCK } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
 import { withPasswordLock, withSessionLock } from '@common/utils/password-lock';
+import { runAllSteps } from '@common/utils/run-all-steps';
+import { runExclusive } from '@common/utils/web-lock';
 import {
   AgentPolicyKey,
   clearAgentStorage,
   reencryptAgentStorage,
 } from '@inject/agent-host/agent-host-settings';
 import { CommandMessage } from '@inject/message/command-message';
+import { clearMigrationCopies } from '@migrates/storage-migrator';
 import { WalletRepository } from '@repositories/wallet';
 import { reencryptAddressBook } from '@repositories/wallet/wallet-address';
 import {
@@ -91,6 +94,23 @@ export class WalletService {
       .catch(() => false);
   };
 
+  /** What is stored of a wallet; setup saves a vault and a salt. Rejects when unreadable. */
+  public getStoredWalletParts = async (): Promise<{ vault: boolean; salt: string | null }> => {
+    // Decides whether to remove it, and another page may have saved.
+    this.walletRepository.reload();
+    const vault = await this.walletRepository.getSerializedWallet().then(
+      () => true,
+      (error) => {
+        if (error instanceof WalletError) {
+          return false;
+        }
+        throw error;
+      },
+    );
+    const salt = await this.walletRepository.getKdfSalt();
+    return { vault, salt: salt?.join(',') ?? null };
+  };
+
   /**
    * This function creates a wallet instance.
    *
@@ -107,7 +127,7 @@ export class WalletService {
     password: string;
   }): Promise<AdenaWallet> => {
     const wallet = await this.createWalletByMnemonic(mnemonic);
-    await this.saveWallet(wallet, password);
+    await this.saveNewWallet(wallet, password);
     return wallet;
   };
 
@@ -235,6 +255,22 @@ export class WalletService {
     await this.walletRepository.updateWalletPassword(password);
     await this.walletRepository.updateSerializedWallet(serializedWallet);
   };
+
+  /** Saves a wallet where there was none, after any reset running on another page. */
+  public saveNewWallet = (wallet: Wallet, password: string): Promise<void> =>
+    runExclusive(WALLET_RESET_LOCK, async () => {
+      // Reads afresh, and rejects before anything changes when the storage cannot be read.
+      const { vault } = await this.getStoredWalletParts();
+      if (vault) {
+        await this.saveWallet(wallet, password);
+        return;
+      }
+      // Never the salt a removed wallet left behind: a reset tells wallets apart by it.
+      const salt = await generateKdfSalt();
+      const serializedWallet = await wallet.serialize(password, salt);
+      await this.walletRepository.updateWalletPassword(password);
+      await this.walletRepository.createSerializedWallet(serializedWallet, salt);
+    });
 
   public updateWallet = async (wallet: Wallet): Promise<void> => {
     await withPasswordLock(async () => {
@@ -589,11 +625,15 @@ export class WalletService {
 
   public clear = async (): Promise<boolean> => {
     this.currentWalletResolver = null;
-    await this.walletRepository.deleteSerializedWallet();
-    await this.walletRepository.deleteWalletPassword();
-    await this.walletRepository.deleteKdfSalt();
-    await clearAgentStorage();
-    await clearAiStorage();
+    await runAllSteps([
+      () => this.walletRepository.deleteSerializedWallet(),
+      () => this.walletRepository.deleteWalletPassword(),
+      () => this.walletRepository.deleteKdfSalt(),
+      // After the wallet: a migration still writing its backup has finished by then.
+      clearMigrationCopies,
+      clearAgentStorage,
+      clearAiStorage,
+    ]);
     return true;
   };
 }

@@ -2,6 +2,7 @@ import type { ChatThread } from '@adena-wallet/ai-sdk';
 import { ActivityResultLine, activityResultLines, latestActivities, threadResultLine } from '@common/ai/activity-result-line';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { groupThreadsByDay } from '@common/ai/group-threads';
+import { deleteThread } from '@common/ai/thread-results';
 import { AiAccount } from '@common/provider/ai/ai-context';
 import { AiAccountRoute } from '@components/pages/ai/ai-account-route';
 import { AiActivityTab } from '@components/pages/ai/ai-activity-tab';
@@ -99,7 +100,7 @@ const AiHistoryView = ({ account }: { account: AiAccount }): ReactElement => {
     setDeleting(true);
     setDeleteError(null);
     try {
-      await ai.threads.delete(identity, id);
+      await deleteThread({ ai, identity, key }, id);
       session.remove(id);
       setConfirming(null);
       await queryClient.invalidateQueries({ queryKey: ['ai', key] });

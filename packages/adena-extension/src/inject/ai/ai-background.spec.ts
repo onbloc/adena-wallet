@@ -1,6 +1,12 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity, deviceActivitySource } from '@common/ai/ai-activity';
-import { AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_SEND_PORT, AI_TRANSACTION_SUBMIT } from '@common/ai/ai-transaction-messages';
+import {
+  AI_ACTIVITY_REFRESH,
+  AI_ACTIVITY_REPORTED,
+  AI_ACTIVITY_UNLINK,
+  AI_SEND_PORT,
+  AI_TRANSACTION_SUBMIT,
+} from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 
@@ -13,6 +19,7 @@ const core = {
   getInMemoryKey: async (): Promise<null> => null,
   isLockedBy: async (): Promise<boolean> => false,
   getCurrentAccount: async (): Promise<unknown> => core.account,
+  getAccounts: async (): Promise<unknown[]> => [core.account],
   getCurrentNetwork: async () => ({ chainId: 'onyx-1', rpcUrl: 'https://rpc', addressPrefix: 'g' }),
   getAgentPolicyKey: async () => ({ password: 'pw', salt: new Uint8Array(16) }),
 };
@@ -40,6 +47,18 @@ vi.mock('@common/ai/ai-schedule-store', async importOriginal => ({
   sealSecret: async (secret: unknown): Promise<unknown> => secret,
 }));
 vi.mock('./lookup-transaction', () => ({ lookupTransaction: lookup }));
+const workers = vi.hoisted(() => ({ schedules: [] as { withdraw: () => void }[] }));
+vi.mock('./ai-schedules', async (importOriginal) => {
+  const { AiSchedules } = await importOriginal<typeof import('./ai-schedules')>();
+  return {
+    AiSchedules: class extends AiSchedules {
+      constructor(...args: ConstructorParameters<typeof AiSchedules>) {
+        super(...args);
+        workers.schedules.push(this);
+      }
+    },
+  };
+});
 
 const request: TransactionRequest = {
   proposalId: 'p1',
@@ -123,7 +142,10 @@ describe('AI transactions in the background', () => {
     Object.assign(chrome, { windows: { getAll: async () => popups } });
   });
 
-  afterEach(removeFakeChrome);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    removeFakeChrome();
+  });
 
   it('records a send from its request to its block', async () => {
     const { request: start, submit, takeApprovalSlot } = await startWorker();
@@ -149,6 +171,20 @@ describe('AI transactions in the background', () => {
     expect(await activity()).not.toHaveProperty('reported');
     await send(reported);
     expect(await activity()).toMatchObject({ reported: 'rejected' });
+  });
+
+  it('takes the link to a deleted chat only from a page of Adena', async () => {
+    const { request: start, send } = await startWorker();
+    (await start({ ...open, threadId: 't1' })).post({ type: 'answer', outcome: 'failure', notSent: true });
+    await stateBecomes('rejected');
+    const unlink = { type: AI_ACTIVITY_UNLINK, chainId: 'onyx-1', owner: OWNER, threadId: 't1' };
+    await send(unlink, webPage);
+    expect(await activity()).toMatchObject({ threadId: 't1' });
+    vi.spyOn(chrome.storage.local, 'set').mockRejectedValueOnce(new Error('quota'));
+    expect(await send(unlink)).toEqual({ unlinked: false });
+    expect(await activity()).toMatchObject({ threadId: 't1' });
+    expect(await send(unlink)).toEqual({ unlinked: true });
+    expect(await activity()).not.toHaveProperty('threadId');
   });
 
   it.each([
@@ -190,17 +226,113 @@ describe('AI transactions in the background', () => {
     const stop = { type: 'ADENA_AI_SCHEDULE_STOP', id: reply.schedule.id };
     expect(await send(stop, webPage)).toBeUndefined();
     expect(await send(stop)).toEqual({ stopped: true });
+    const unsent = { type: 'ADENA_AI_SCHEDULE_UNSENT', id: reply.schedule.id, hash: 'a'.repeat(64) };
+    expect(await send(unsent, webPage)).toBeUndefined();
+    expect(await send(unsent)).toEqual({ released: false });
 
     areas.local.set('ADENA_AI_CONSENTS', []);
     expect(await send(prepare)).toEqual({ ok: false, reason: 'disabled' });
   });
 
   it('ends the schedules as soon as the AI is turned off', async () => {
-    const schedule = { id: 's1', owner: OWNER, state: 'active', trigger: { kind: 'interval' }, action: { kind: 'messages', messages: [{ type: '/bank.MsgSend', value: { to_address: OWNER, amount: '1ugnot' } }] } };
+    const schedule = { id: 's1', accountId: 'a1', owner: OWNER, state: 'active', trigger: { kind: 'interval' }, action: { kind: 'messages', messages: [{ type: '/bank.MsgSend', value: { to_address: OWNER, amount: '1ugnot' } }] } };
     areas.local.set('ADENA_AI_SCHEDULES', [schedule]);
     await startWorker();
     await chrome.storage.local.set({ ADENA_AI_CONSENTS: [] });
     await vi.waitFor(() => expect(areas.local.get('ADENA_AI_SCHEDULES')).toMatchObject([{ state: 'failed', reason: 'disabled' }]));
+  });
+
+  describe('with the data consent of Firefox', () => {
+    const DATA = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+    const schedule = { id: 's1', owner: OWNER, state: 'active', trigger: { kind: 'interval' }, action: { kind: 'messages', messages: [{ type: '/bank.MsgSend', value: { to_address: OWNER, amount: '1ugnot' } }] } };
+    const TOKEN = 'ADENA_AI_TOKEN:t';
+
+    const stubFirefox = (getAll: () => Promise<{ data_collection?: string[] }>) => {
+      const onRemoved = createEvent();
+      vi.stubGlobal('browser', { permissions: { getAll, onRemoved } });
+      return onRemoved;
+    };
+    const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20));
+    const expectTurnedOff = (): Promise<void> => vi.waitFor(() => {
+      expect(areas.local.get('ADENA_LABS_AI_ENABLED')).toBe(false);
+      expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([]);
+      expect(areas.session.has(TOKEN)).toBe(false);
+      expect(areas.local.get('ADENA_AI_SCHEDULES')).toMatchObject([{ state: 'failed', reason: 'disabled' }]);
+    });
+    const expectKept = async (): Promise<void> => {
+      await settle();
+      expect(areas.local.get('ADENA_LABS_AI_ENABLED')).toBe(true);
+      expect(areas.session.has(TOKEN)).toBe(true);
+    };
+
+    beforeEach(() => {
+      areas.local.set('ADENA_AI_SCHEDULES', [schedule]);
+      areas.session.set(TOKEN, { accessToken: 'token', expiresAt: Date.now() + 600_000 });
+    });
+
+    it('turns the AI off when it is taken back while no page is open', async () => {
+      let granted = DATA;
+      const onRemoved = stubFirefox(async () => ({ data_collection: granted }));
+      await startWorker();
+      await expectKept();
+      granted = [];
+      onRemoved.emit({ data_collection: ['locationInfo'] });
+      await expectTurnedOff();
+    });
+
+    it('voids a schedule check under way as soon as a permission is removed', async () => {
+      // Every data permission stays, so no settings change does this instead.
+      const onRemoved = stubFirefox(async () => ({ data_collection: DATA }));
+      await startWorker();
+      await settle();
+      const withdraw = vi.spyOn(workers.schedules[workers.schedules.length - 1], 'withdraw');
+      onRemoved.emit({ data_collection: ['locationInfo'] });
+      expect(withdraw).toHaveBeenCalledOnce();
+    });
+
+    it('ends a schedule of a locked wallet also where no consent is left to turn off', async () => {
+      // As after removing the account: only the consent of the browser tells that it is off.
+      areas.local.set('ADENA_AI_CONSENTS', []);
+      stubFirefox(async () => ({ data_collection: [] }));
+      const locked = vi.spyOn(core, 'getAgentPolicyKey').mockResolvedValue(null as never);
+      const { send } = await startWorker();
+      await send({ type: 'ADENA_AI_SCHEDULE_TICK' });
+      await vi.waitFor(() =>
+        expect(areas.local.get('ADENA_AI_SCHEDULES')).toMatchObject([{ state: 'failed', reason: 'disabled' }]));
+      locked.mockRestore();
+    });
+
+    it('turns the AI off when it starts after it was taken back', async () => {
+      stubFirefox(async () => ({ data_collection: [] }));
+      await startWorker();
+      await expectTurnedOff();
+    });
+
+    it('leaves a new Firefox alone, which has not asked yet', async () => {
+      areas.local.set('ADENA_AI_CONSENTS', []);
+      areas.local.set('ADENA_AI_SCHEDULES', []);
+      stubFirefox(async () => ({ data_collection: [] }));
+      await startWorker();
+      await expectKept();
+    });
+
+    it('keeps the AI where the browser has no such permission', async () => {
+      stubFirefox(async () => ({}));
+      await startWorker();
+      await expectKept();
+    });
+
+    it('neither sends nor turns anything off while it cannot be read', async () => {
+      stubFirefox(async () => {
+        throw new Error('no');
+      });
+      const { request: start, send } = await startWorker();
+      const { reply } = await start();
+      expect(reply).toEqual({ ok: false, reason: 'failed' });
+      await send({ type: 'ADENA_AI_SCHEDULE_TICK' });
+      await expectKept();
+      expect(areas.local.get('ADENA_AI_SCHEDULES')).toMatchObject([{ state: 'active' }]);
+    });
   });
 
   it('leaves the ports of others alone', async () => {

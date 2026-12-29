@@ -11,6 +11,8 @@ import {
 
 import { AiLastChatStore } from './ai-last-chat';
 import { secretInMessage } from './secret-text';
+import { unlinkGoneThread } from './thread-results';
+import { threadSyncStore } from './thread-sync-store';
 
 export type ChatStatus = 'idle' | 'loading' | 'answering' | 'reconnecting';
 
@@ -716,8 +718,23 @@ export class ChatSession {
   private storeRun = (threadId: string, runId: string | null): void =>
     this.store(lastChats => lastChats.setRun(this.key, threadId, runId));
 
-  private forget = (threadId: string): void =>
-    this.store(lastChats => lastChats.forget(this.key, threadId));
+  /** For a chat that is gone: nothing of it is waited for or kept, and its records are unlinked. */
+  private forget = (threadId: string): void => {
+    for (const replies of [this.expected, this.ready]) {
+      for (const [proposalId, reply] of replies) {
+        if (reply.threadId === threadId) replies.delete(proposalId);
+      }
+    }
+    this.store(async (lastChats) => {
+      // Marked first, so that the sync tries an unlink again that fails or is cut short.
+      await threadSyncStore.markGone(this.key, threadId)
+        .then(() => threadSyncStore.clearDeletingAll(this.key, threadId))
+        .catch(console.warn);
+      await unlinkGoneThread({ identity: this.options.identity, key: this.key }, threadId).catch(console.warn);
+      await lastChats.forget(this.key, threadId);
+    });
+    this.syncAwaited();
+  };
 
   /** Drops a deleted chat. */
   public remove = (threadId: string): void => {

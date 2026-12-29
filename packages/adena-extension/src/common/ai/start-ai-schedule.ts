@@ -27,14 +27,17 @@ import {
   AI_SCHEDULE_PREPARE,
   AI_SCHEDULE_STOP,
   AI_SCHEDULE_TICK,
+  AI_SCHEDULE_UNSENT,
   AiScheduleMessage,
   AiSchedulePrepareReply,
   AiScheduleRefusal,
 } from './ai-schedule-messages';
 import { readSchedules } from './ai-schedule-store';
+import { isAiAllowed } from './ai-settings';
 import { AiTransactionError } from './ai-transaction-messages';
+import { BROADCAST_TIMEOUT_MS, TimeoutError, withTimeout } from './request-ai-transaction';
 import { limitDeposit } from './schedule-run';
-import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage } from './schedule-swap';
+import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage, tokenPath } from './schedule-swap';
 import { AiSigningWallet, AiTransactionFee, signAiTransaction } from './sign-ai-transaction';
 
 export interface AiScheduleWallet extends AiSigningWallet {
@@ -64,7 +67,9 @@ export interface AiScheduleQuote {
 
 export class AiScheduleError extends Error {
   constructor(
-    public readonly reason: AiScheduleRefusal | 'fee' | 'balance' | 'token_balance' | 'swap_quote' | 'swap_rate' | 'refused',
+    public readonly reason:
+      | AiScheduleRefusal | 'fee' | 'balance' | 'balance_reserved' | 'token_balance' | 'token_reserved'
+      | 'swap_quote' | 'swap_rate' | 'refused',
     public readonly limit?: AiScheduleLimit,
     /** The chain said no, unlike a lost connection. */
     public readonly byChain = false,
@@ -84,10 +89,12 @@ const DEPOSIT_MARGIN = 1.5;
 /** 500 bytes, as a later run may store a little more than the first. */
 const MIN_DEPOSIT = 50_000;
 const APPROVAL_MS = 10 * 60_000;
+/** For what the background or the storage of the browser answers. */
+const REPLY_TIMEOUT_MS = 10_000;
 const MAX_CLEANUPS = 5;
 const DENOM = GNOT_TOKEN.denom;
 
-const post = (message: AiScheduleMessage): Promise<unknown> => chrome.runtime.sendMessage(message);
+const post = async (message: AiScheduleMessage): Promise<unknown> => chrome.runtime.sendMessage(message);
 
 const simulate = async (
   { wallet, currentAccount, transactionService, transactionGasService, gnoProvider, signer }: AiScheduleWallet,
@@ -133,6 +140,41 @@ const reservedOf = (schedules: AiSchedule[], token: string): bigint =>
     return sum + (action.amount === 'all' ? BigInt(tokenCap ?? 0) : BigInt(action.amount) * BigInt(maxRuns - completed));
   }, BigInt(0));
 
+/** Runs that may still get on chain: the intervals left, and one on its way even after a stop. */
+const runsLeft = (schedule: AiSchedule): number => {
+  const { maxRuns, completed, checks, nextSlot, pending } = schedule;
+  const sent = pending ? 1 : 0;
+  return isRunning(schedule) ? Math.min(maxRuns - completed, checks - nextSlot + sent) : sent;
+};
+
+/** What others may still take from a token balance, by swaps and transfers. Not for the allowance. */
+const reservedBalance = (schedules: AiSchedule[], realm: string): bigint =>
+  schedules.reduce((sum, schedule) => {
+    const { action, tokenCap } = schedule;
+    const runs = BigInt(runsLeft(schedule));
+    if (runs === BigInt(0)) return sum;
+    if (action.kind === 'messages') return sum + (sentTokens(action)?.get(realm) ?? BigInt(0)) * runs;
+    if (tokenPath(action.inputToken) !== realm) return sum;
+    return sum + (action.amount === 'all' ? BigInt(tokenCap ?? 0) : BigInt(action.amount) * runs);
+  }, BigInt(0));
+
+const reservedUgnot = (schedules: AiSchedule[]): bigint =>
+  schedules.reduce((sum, schedule) => sum + totalUgnot({ ...schedule, maxRuns: runsLeft(schedule) }), BigInt(0));
+
+/**
+ * What the transactions that create other schedules may still take. While the account has not moved
+ * past its sequence, one can still get into a block, also after a stop. Ask before the balance.
+ */
+const reservedCreations = async (gnoProvider: GnoProvider, schedules: AiSchedule[], owner: string): Promise<bigint> => {
+  const unseen = schedules.filter(({ createCost, startAt }) => createCost && !startAt);
+  if (unseen.length === 0) return BigInt(0);
+  // A failed read says 0, which keeps them all.
+  const sequence = await gnoProvider.getAccountSequence(owner);
+  return unseen
+    .filter(({ createSequence = 0 }) => sequence <= createSequence)
+    .reduce((sum, { createCost = 0 }) => sum + BigInt(createCost), BigInt(0));
+};
+
 const tokensOf = (schedules: AiSchedule[]): string[] =>
   [...new Set(schedules.flatMap(({ action }) => (action.kind === 'swap' ? [action.inputToken] : [])))];
 
@@ -160,6 +202,29 @@ interface RunPlan {
   swap?: AiScheduleQuote['swap'];
 }
 
+/**
+ * Only one run is simulated, so the tokens for all of them are checked here. A swap of `all`
+ * needs the whole balance, so it is refused while anything is reserved.
+ */
+const checkTokens = async (
+  gnoProvider: GnoProvider,
+  action: ScheduleDraft['action'],
+  maxRuns: number,
+  { chainId, owner }: Pick<AiSchedule, 'chainId' | 'owner'>,
+): Promise<void> => {
+  // Read before the balances, so that a run made in between is counted twice rather than not at all.
+  const own = await readOwn({ chainId, owner });
+  const needs: [string, bigint | 'all'][] = action.kind === 'swap'
+    ? [[tokenPath(action.inputToken), action.amount === 'all' ? 'all' : BigInt(action.amount) * BigInt(maxRuns)]]
+    : [...sentTokens(action) ?? []].map(([realm, amount]) => [realm, amount * BigInt(maxRuns)]);
+  for (const [realm, need] of needs) {
+    const balance = await readTokenBalance(gnoProvider, realm, owner);
+    const wanted = need === 'all' ? balance : need;
+    if (balance === BigInt(0) || balance < wanted) throw new AiScheduleError('token_balance');
+    if (balance < wanted + reservedBalance(own, realm)) throw new AiScheduleError('token_reserved');
+  }
+};
+
 const planSwap = async (
   gnoProvider: GnoProvider,
   action: SwapAction,
@@ -170,7 +235,6 @@ const planSwap = async (
   const balance = await readBalance(gnoProvider, action.inputToken, owner);
   const amount = action.amount === 'all' ? balance : BigInt(action.amount);
   const cap = action.amount === 'all' ? balance : amount * BigInt(maxRuns);
-  if (balance === BigInt(0) || balance < cap) throw new AiScheduleError('token_balance');
   const output = await quoteSwap(gnoProvider, action, amount).catch(() => null);
   if (output === null) throw new AiScheduleError('swap_quote');
   // No run would be made at such a rate, so the approval would be paid for nothing.
@@ -181,21 +245,6 @@ const planSwap = async (
     tokenCap: cap.toString(),
     swap: { amount: amount.toString(), output: output.toString() },
   };
-};
-
-/** Only one run is simulated, so the tokens for the later ones are checked here. */
-const planMessages = async (
-  gnoProvider: GnoProvider,
-  action: Extract<ScheduleDraft['action'], { kind: 'messages' }>,
-  maxRuns: number,
-  owner: string,
-): Promise<RunPlan> => {
-  for (const [realm, amount] of sentTokens(action) ?? []) {
-    if (await readTokenBalance(gnoProvider, realm, owner) < amount * BigInt(maxRuns)) {
-      throw new AiScheduleError('token_balance');
-    }
-  }
-  return { messages: action.messages };
 };
 
 const limitsOf = async (
@@ -233,9 +282,10 @@ export const quoteSchedule = async (
 ): Promise<AiScheduleQuote> => {
   const { gnoProvider } = signing;
   const { action, maxRuns } = draft;
-  const plan = action.kind === 'swap'
+  await checkTokens(gnoProvider, action, maxRuns, { chainId, owner });
+  const plan: RunPlan = action.kind === 'swap'
     ? await planSwap(gnoProvider, action, maxRuns, chainId, owner)
-    : await planMessages(gnoProvider, action, maxRuns, owner);
+    : { messages: action.messages };
   const limits = await limitsOf(signing, chainId, draft, plan);
   const limit = brokenLimit(draft, limits);
   if (limit) throw new AiScheduleError('limit', limit);
@@ -245,6 +295,8 @@ export const quoteSchedule = async (
   try {
     // Another window may have changed the account since the card was drawn.
     if (schedule.owner !== owner || schedule.chainId !== chainId) throw new AiScheduleError('refused');
+    // One may have been approved before this was prepared, which the approval cannot tell.
+    await checkTokens(gnoProvider, action, maxRuns, schedule);
     const own = await readOwn(schedule);
     const leftovers = await findLeftovers(gnoProvider, own);
     const token = action.kind === 'swap' ? action.inputToken : undefined;
@@ -268,14 +320,15 @@ export const quoteSchedule = async (
       removed: over.length,
       allowances: [...new Set([...tokensOf(over), ...(token ? [token] : [])])],
     }));
+    const creations = await reservedCreations(gnoProvider, own, owner);
     const [{ messages, removed, allowances, gasUsed, gasPrice, storageDeposit }, balance] = await Promise.all([
       simulateWithCleanup(signing, chainId, plans),
       gnoProvider.getBalance(owner, DENOM),
     ]);
     const fee = { ...feeOf(gasUsed * GAS_MARGIN, gasPrice), rpcUrl: schedule.rpcUrl };
-    if (BigInt(balance) < totalUgnot(schedule) + BigInt(fee.gasFee) + BigInt(storageDeposit)) {
-      throw new AiScheduleError('balance');
-    }
+    const need = totalUgnot(schedule) + BigInt(fee.gasFee) + BigInt(storageDeposit);
+    if (BigInt(balance) < need) throw new AiScheduleError('balance');
+    if (BigInt(balance) < need + reservedUgnot(own) + creations) throw new AiScheduleError('balance_reserved');
     return { schedule, messages, fee, storageDeposit, removed, allowances, quotedAt: schedule.createdAt, swap: plan.swap };
   }
   catch (error) {
@@ -291,34 +344,62 @@ export const discardSchedule = async ({ id, sessionAddress }: AiSchedule): Promi
 /** Signs the one approval. Throws only when nothing was sent. */
 export const approveSchedule = async (
   signing: AiScheduleWallet,
-  { schedule, messages, fee, allowances }: AiScheduleQuote,
+  { schedule, messages, fee, storageDeposit, allowances }: AiScheduleQuote,
   signal: AbortSignal,
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
+  /** Stops it when it was cancelled too late. A card passes its own, to show that it is under way. */
+  stop: (schedule: AiSchedule) => Promise<unknown> = stopSchedule,
 ): Promise<void> => {
   const { id, sessionAddress, chainId } = schedule;
   const request = { chainId, messages, expiresAt: schedule.createdAt + APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
     if (signal.aborted) throw new AiTransactionError('cancelled');
-    const reply = await post({ type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances });
+    const createCost = fee.gasFee + storageDeposit;
+    // For an approval the background may have saved, but that is not going to be broadcast.
+    const tellUnsent = (): Promise<unknown> =>
+      withTimeout(post({ type: AI_SCHEDULE_UNSENT, id, hash: signed.hash }), REPLY_TIMEOUT_MS).catch(console.warn);
+    const reply = await post({
+      type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances, createCost, createSequence: signed.sequence,
+    }).catch(async (error) => {
+      await tellUnsent();
+      throw error;
+    });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
+    // The consent can be taken back while the yes is on its way. Nothing is awaited after this read.
+    const allowed = await withTimeout(isAiAllowed(schedule.owner), REPLY_TIMEOUT_MS).catch(() => false);
     if (signal.aborted) {
-      await stopSchedule(schedule);
+      await tellUnsent();
+      await stop(schedule);
       throw new AiTransactionError('cancelled');
+    }
+    if (!allowed) {
+      await tellUnsent();
+      throw new AiScheduleError('refused');
     }
     onSending?.();
     // It may still get into a block after an error, so the background looks for the session.
-    await signed.broadcast().catch(console.warn);
-    await post({ type: AI_SCHEDULE_TICK }).catch(() => undefined);
+    await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS).catch(console.warn);
+    await withTimeout(post({ type: AI_SCHEDULE_TICK }), REPLY_TIMEOUT_MS).catch(() => undefined);
   }
   finally {
     await signed.release?.();
   }
 };
 
-export const stopSchedule = async ({ id }: AiSchedule): Promise<void> => {
-  await post({ type: AI_SCHEDULE_STOP, id });
+/** False when it may still run. Without a yes from the background, the stored state decides. */
+export const stopSchedule = async ({ id }: AiSchedule): Promise<boolean> => {
+  const reply = await withTimeout(post({ type: AI_SCHEDULE_STOP, id }), REPLY_TIMEOUT_MS).catch(console.warn);
+  if ((reply as { stopped?: unknown } | undefined)?.stopped === true) return true;
+  try {
+    const current = (await withTimeout(readSchedules(), REPLY_TIMEOUT_MS)).find(item => item.id === id);
+    return !current || !isRunning(current);
+  }
+  catch (error) {
+    console.warn(error);
+    return false;
+  }
 };
 
 export const quoteRevoke = async (signing: AiScheduleWallet, schedule: AiSchedule): Promise<AiScheduleQuote> => {
@@ -345,6 +426,8 @@ export const revokeSession = async (
   signing: AiScheduleWallet,
   { schedule, messages, fee, allowances, quotedAt }: AiScheduleQuote,
   signal: AbortSignal,
+  /** Called once nothing can refuse it any more, right before it is sent. */
+  onSending?: () => void,
 ): Promise<void> => {
   const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
@@ -352,7 +435,11 @@ export const revokeSession = async (
     // Read after signing: a swap approved from here on uses the same or a later account sequence.
     if (isAllowanceStale(await readSchedules(), schedule, allowances, quotedAt)) throw new AiScheduleError('refused');
     if (signal.aborted) throw new AiTransactionError('cancelled');
-    await signed.broadcast();
+    onSending?.();
+    await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS).catch((error) => {
+      // It may still get into a block, and the card asks the chain again.
+      if (!(error instanceof TimeoutError)) throw error;
+    });
   }
   finally {
     await signed.release?.();
