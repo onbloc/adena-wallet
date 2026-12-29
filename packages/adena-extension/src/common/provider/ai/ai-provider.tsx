@@ -32,6 +32,7 @@ import {
 import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '@common/ai/ai-token-store';
 import { AiTransactionError } from '@common/ai/ai-transaction-messages';
 import { ChatSession } from '@common/ai/chat-session';
+import { withDataConsent } from '@common/ai/consent-fetch';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { requestAiTransaction } from '@common/ai/request-ai-transaction';
 import { loadSavedAddresses, SavedAddress, withRecipient } from '@common/ai/saved-addresses';
@@ -212,13 +213,10 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     return proof;
   }, [signLoginContent]);
 
-  const gatedFetch = useCallback<FetchLike>(async (input, init) => {
-    // Read for each request: a permission just removed may not have turned the AI off yet.
-    if ((await hasDataConsent()) === false) {
-      throw new AiServiceError('signed_out', 'The AI is not allowed to send data');
-    }
-    return fetch ? fetch(input, init) : globalThis.fetch(input, init);
-  }, [fetch]);
+  const consentFetch = useMemo(
+    () => withDataConsent(fetch ?? ((input, init): Promise<Response> => globalThis.fetch(input, init))),
+    [fetch],
+  );
 
   // What the user approved, for the handler that runs once the request passed its checks.
   const approvalsRef = useRef(new Map<string, AiApproval>());
@@ -263,10 +261,10 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
           signLogin,
           handlers: { requestTransaction },
           cards: ANSWER_CARD_KINDS,
-          fetch: gatedFetch,
+          fetch: consentFetch,
         })
       : null,
-    [labsEnabled, serviceUrl, signLogin, requestTransaction, gatedFetch],
+    [labsEnabled, serviceUrl, signLogin, requestTransaction, consentFetch],
   );
 
   useEffect(() => {
