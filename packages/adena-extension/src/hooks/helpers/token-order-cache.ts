@@ -217,7 +217,6 @@ export async function clearTokenOrderCache(): Promise<void> {
     () => undefined,
   );
 
-  await remove.catch((error) => {
-    console.warn('[token-order] failed to clear orders', error);
-  });
+  // Thrown on: the reset must not be reported as done with account ids left.
+  await remove;
 }

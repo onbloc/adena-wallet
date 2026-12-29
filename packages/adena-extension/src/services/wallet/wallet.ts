@@ -3,12 +3,14 @@ import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
+import { runAllSteps } from '@common/utils/run-all-steps';
 import {
   AgentPolicyKey,
   clearAgentStorage,
   reencryptAgentStorage,
 } from '@inject/agent-host/agent-host-settings';
 import { CommandMessage } from '@inject/message/command-message';
+import { clearMigrationCopies } from '@migrates/storage-migrator';
 import { WalletRepository } from '@repositories/wallet';
 import {
   AdenaWallet,
@@ -419,11 +421,15 @@ export class WalletService {
 
   public clear = async (): Promise<boolean> => {
     this.currentWalletResolver = null;
-    await this.walletRepository.deleteSerializedWallet();
-    await this.walletRepository.deleteWalletPassword();
-    await this.walletRepository.deleteKdfSalt();
-    await clearAgentStorage();
-    await clearAiStorage();
+    await runAllSteps([
+      () => this.walletRepository.deleteSerializedWallet(),
+      () => this.walletRepository.deleteWalletPassword(),
+      () => this.walletRepository.deleteKdfSalt(),
+      // After the wallet: a migration still writing its backup has finished by then.
+      clearMigrationCopies,
+      clearAgentStorage,
+      clearAiStorage,
+    ]);
     return true;
   };
 }

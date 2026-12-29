@@ -11,7 +11,7 @@ import mixins from '@styles/mixins';
 import { RoutePath } from '@types';
 import { useAtom } from 'jotai';
 import type { JSX } from 'react';
-import React from 'react';
+import React, { useRef } from 'react';
 import styled, { useTheme } from 'styled-components';
 
 const content
@@ -25,9 +25,11 @@ export const RemoveAccount = (): JSX.Element => {
   const { availRemoveAccount, removeAccount } = useRemoveAccount();
   const { clear } = useClear();
   const [, setState] = useAtom(WalletState.state);
+  const resetFailedRef = useRef(false);
 
   const removeButtonClick = async (): Promise<void> => {
-    if (!currentAccount) {
+    // A failed reset has already dropped the current account.
+    if (!currentAccount && !resetFailedRef.current) {
       return;
     }
     // `availRemoveAccount` reads `wallet.accounts`, so a null wallet (still
@@ -44,12 +46,19 @@ export const RemoveAccount = (): JSX.Element => {
     // reset instead. This is the exit path for a revoked session account that
     // was imported on its own.
     if (!(await availRemoveAccount())) {
-      await clear();
-      navigate(RoutePath.Home);
+      // Only a reset that removed everything moves on.
+      await clear()
+        .then(() => navigate(RoutePath.Home))
+        .catch((error) => {
+          resetFailedRef.current = true;
+          console.error(error);
+        });
       return;
     }
 
-    await removeAccount(currentAccount);
+    if (currentAccount) {
+      await removeAccount(currentAccount);
+    }
     navigate(RoutePath.Wallet);
   };
 

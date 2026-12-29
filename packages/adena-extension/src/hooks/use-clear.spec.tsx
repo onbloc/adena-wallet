@@ -1,0 +1,235 @@
+import { openAiTab } from '@common/ai/ai-tab';
+import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
+import { ChromeLocalStorage } from '@common/storage/chrome-local-storage';
+import { ChromeSessionStorage } from '@common/storage/chrome-session-storage';
+import { StorageManager } from '@common/storage/storage-manager';
+import { ChainRepository } from '@repositories/common/chain';
+import { TokenRepository } from '@repositories/common/token';
+import { SessionRepository } from '@repositories/session';
+import {
+  WalletAccountRepository,
+  WalletAddressRepository,
+  WalletEstablishAtomOneRepository,
+  WalletEstablishRepository,
+  WalletRepository,
+} from '@repositories/wallet';
+import { ChainService } from '@services/resource/chain';
+import { TokenService } from '@services/resource/token';
+import { WalletService } from '@services/wallet/wallet';
+import { WalletAccountService } from '@services/wallet/wallet-account';
+import { WalletAddressBookService } from '@services/wallet/wallet-address-book';
+import { WalletEstablishService } from '@services/wallet/wallet-establish';
+import { WalletEstablishAtomOneService } from '@services/wallet/wallet-establish-atomone';
+import { WalletState } from '@states';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import React from 'react';
+
+import { useClear } from './use-clear';
+
+const mocks = vi.hoisted(() => ({ context: {} as Record<string, unknown> }));
+
+vi.mock('./use-context', () => ({ useAdenaContext: (): unknown => mocks.context }));
+// The password is encrypted by the background worker, which is not here.
+vi.mock('@common/utils/crypto-utils', () => ({
+  clearInMemoryKey: async (): Promise<void> => undefined,
+  encryptPassword: async (password: string): Promise<object> => ({ encryptedKey: 'key', encryptedPassword: password }),
+  decryptPassword: async (_iv: string, password: string): Promise<string> => password,
+}));
+
+const PASSWORD = 'Test-password-1!';
+const BACKUPS = ['ADENA_DATA_1700000000000', 'ADENA_DATA_1750000000000'];
+const SIMILAR = ['ADENA_DATA_BACKUP', 'ADENA_DATA_1700000000000_x', 'X_ADENA_DATA_1700000000000', 'ADENA_DATA_', 'ADENA_DATA_2'];
+const DRAFT = 'ADENA_AI_TAB_HANDOFF:draft';
+
+const profile = {
+  NETWORKS: [{ id: 'custom' }],
+  ATOMONE_NETWORKS: [{ id: 'atomone' }],
+  SERIALIZED: 'vault',
+  ENCRYPTED_STORED_PASSWORD: 'old-password',
+  KDF_SALT: 'c2FsdHNhbHRzYWx0c2FsdA==',
+  CURRENT_ACCOUNT_ID: 'account',
+  ACCOUNT_NAMES: { account: 'Savings' },
+  ESTABLISH_SITES: { account: [{ hostname: 'a.example' }] },
+  ESTABLISH_ATOMONE_SITES: { account: [{ hostname: 'b.example' }] },
+  ADDRESS_BOOK: 'contacts',
+  ACCOUNT_TOKEN_METAINFOS: { account: [{ tokenId: 'token' }] },
+  ACCOUNT_GRC721_COLLECTIONS: { account: { chain: [{ packagePath: 'nft' }] } },
+  ACCOUNT_GRC721_PINNED_PACKAGES: { account: { chain: ['nft'] } },
+  SESSIONS: { address: { name: 'session' } },
+};
+
+describe('wallet reset', () => {
+  let areas: ReturnType<typeof installFakeChrome>;
+  let windows: { id: number; type: string }[];
+  const removeWindow = vi.fn(async (_id: number) => undefined);
+  const jotai = createStore();
+
+  const blob = (): Record<string, unknown> => JSON.parse(areas.local.get('ADENA_DATA') as string).data;
+
+  const renderClear = (): (() => Promise<boolean>) => {
+    const wrapper = ({ children }: { children: React.ReactNode }): React.ReactElement => (
+      <Provider store={jotai}>
+        <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+      </Provider>
+    );
+    return renderHook(() => useClear(), { wrapper }).result.current.clear;
+  };
+
+  const seed = (version = 30): void => {
+    areas.local.set('ADENA_DATA', JSON.stringify({ version, data: profile }));
+    [...BACKUPS, ...SIMILAR].forEach(key => areas.local.set(key, 'copy'));
+    areas.local.set('ADENA_SIDE_PANEL_MODE', true);
+    areas.local.set('ACCOUNT_NAMES', '{"account":"Savings"}');
+    areas.local.set('ACCOUNT_TOKEN_METAINFOS', '{"account":[]}');
+    areas.local.set('ADENA_AI_ACTIVITY', [{ id: 'activity' }]);
+    areas.local.set('TOKEN_ORDER:account:chain:none', { order: [] });
+    areas.local.set('GRC721_SYNC', {});
+    areas.local.set('AGENT_HOST_CONNECTION_TOKENS', {});
+    areas.session.set('ENCRYPTED_KEY', 'key');
+    areas.session.set('ENCRYPTED_PASSWORD', PASSWORD);
+    areas.session.set('ADENA_AI_TOKEN:account', { accessToken: 'token', expiresAt: 1 });
+    areas.session.set(DRAFT, { text: 'a draft', at: Date.now() });
+    areas.session.set('OTHER', 'kept');
+  };
+
+  // One for the file: the token order cache keeps the storage it saw first.
+  beforeAll(() => {
+    areas = installFakeChrome();
+  });
+
+  afterAll(removeFakeChrome);
+
+  beforeEach(() => {
+    areas.local.clear();
+    areas.session.clear();
+    windows = [{ id: 1, type: 'normal' }, { id: 2, type: 'popup' }, { id: 3, type: 'popup' }];
+    removeWindow.mockClear();
+    Object.assign(chrome, {
+      windows: {
+        getAll: async () => windows,
+        getCurrent: async () => windows[0],
+        remove: removeWindow,
+      },
+      tabs: { create: vi.fn(async () => ({})) },
+    });
+    vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const local = new StorageManager(new ChromeLocalStorage());
+    const session = new StorageManager(new ChromeSessionStorage());
+    const chainRegistry = {} as never;
+    const walletRepository = new WalletRepository(local, session);
+    mocks.context = {
+      walletService: new WalletService(walletRepository),
+      accountService: new WalletAccountService(new WalletAccountRepository(local), null),
+      addressBookService: new WalletAddressBookService(walletRepository, new WalletAddressRepository(local)),
+      chainService: new ChainService(new ChainRepository(local, {} as never)),
+      establishService: new WalletEstablishService(new WalletEstablishRepository(local), chainRegistry),
+      establishAtomOneService: new WalletEstablishAtomOneService(new WalletEstablishAtomOneRepository(local), chainRegistry),
+      sessionRepository: new SessionRepository(local),
+      tokenService: new TokenService(new TokenRepository(local, {} as never, null, null)),
+    };
+    jotai.set(WalletState.currentAccount, { id: 'account' } as never);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const expectNoWalletData = (): void => {
+    const data = blob();
+    for (const key of Object.keys(profile)) {
+      expect([key, ['', undefined, '{}'].includes(data[key] as string) || JSON.stringify(data[key]) === '{}'])
+        .toEqual([key, true]);
+    }
+  };
+
+  it('leaves only what does not belong to the wallet', async () => {
+    seed();
+
+    await renderClear()();
+
+    expectNoWalletData();
+    expect([...areas.local.keys()].sort()).toEqual(['ADENA_DATA', 'ADENA_SIDE_PANEL_MODE', ...SIMILAR].sort());
+    expect([...areas.session.keys()]).toEqual(['OTHER']);
+  });
+
+  it('also resets a profile that was never migrated', async () => {
+    seed(17);
+
+    await renderClear()();
+
+    expectNoWalletData();
+    BACKUPS.forEach(key => expect(areas.local.has(key)).toBe(false));
+  });
+
+  it.each(['ADENA_AI_ACTIVITY', BACKUPS[0], 'AGENT_HOST_CONNECTION_TOKENS'])(
+    'removes the rest and fails when %s cannot be removed',
+    async (stuck) => {
+      seed();
+      const remove = chrome.storage.local.remove.bind(chrome.storage.local);
+      vi.spyOn(chrome.storage.local, 'remove').mockImplementation((async (keys: string | string[]) => {
+        if ([keys].flat().includes(stuck)) throw new Error('stuck');
+        await remove(keys);
+      }) as never);
+
+      await expect(renderClear()()).rejects.toThrow('stuck');
+
+      expectNoWalletData();
+      expect(areas.session.has(DRAFT)).toBe(false);
+      expect(areas.session.has('ADENA_AI_TOKEN:account')).toBe(false);
+      expect(areas.local.has('TOKEN_ORDER:account:chain:none')).toBe(false);
+    },
+  );
+
+  it('removes what another page wrote while it ran', async () => {
+    seed();
+    const { chainService } = mocks.context as { chainService: ChainService };
+    const clearChains = chainService.clear;
+    chainService.clear = async (): Promise<void> => {
+      const written = { ...blob(), SERIALIZED: 'late', ACCOUNT_TOKEN_METAINFOS: { account: [] } };
+      await chrome.storage.local.set({ ADENA_DATA: JSON.stringify({ version: 30, data: written }) });
+      await clearChains();
+    };
+
+    await renderClear()();
+
+    expectNoWalletData();
+  });
+
+  it('goes on when a window cannot be closed, and keeps its own window open', async () => {
+    seed();
+    windows = [{ id: 2, type: 'popup' }, { id: 3, type: 'popup' }, { id: 4, type: 'popup' }];
+    removeWindow.mockRejectedValueOnce(new Error('No window with id: 3'));
+
+    await renderClear()();
+
+    expect(removeWindow.mock.calls).toEqual([[3], [4]]);
+    expectNoWalletData();
+  });
+
+  // The app reads the account to seed its token list, which would write it back.
+  it('drops the current account before anything is removed', async () => {
+    seed();
+    const { walletService } = mocks.context as { walletService: WalletService };
+    const clearWallet = walletService.clear;
+    let held: unknown = 'not read';
+    walletService.clear = async (): Promise<boolean> => {
+      held = jotai.get(WalletState.currentAccount);
+      return clearWallet();
+    };
+
+    await renderClear()();
+
+    expect(held).toBeNull();
+  });
+
+  it('writes no draft once the password is gone', async () => {
+    await openAiTab({ accountKey: 'account', path: '/wallet', text: 'late' });
+
+    expect([...areas.session.keys()]).toEqual([]);
+  });
+});

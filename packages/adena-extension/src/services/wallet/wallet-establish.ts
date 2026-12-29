@@ -1,3 +1,4 @@
+import { runAllSteps } from '@common/utils/run-all-steps';
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
 import { dropConnectionGrants } from '@inject/agent-host/agent-host-settings';
 import { EstablishSite, WalletEstablishRepository } from '@repositories/wallet';
@@ -112,8 +113,10 @@ export class WalletEstablishService {
   };
 
   public clear = async (): Promise<boolean> => {
-    await this.walletEstablishRepository.deleteEstablishedSites();
-    await dropConnectionGrants();
+    await runAllSteps([
+      () => this.walletEstablishRepository.deleteEstablishedSites(),
+      () => dropConnectionGrants(),
+    ]);
     return true;
   };
 

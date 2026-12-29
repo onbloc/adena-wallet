@@ -21,7 +21,10 @@ export const ResetWallet = (): JSX.Element => {
   const { clear } = useClear();
 
   const resetButtonClick = (): void => {
-    clear().then(() => navigate(RoutePath.Home));
+    // Only a reset that removed everything moves on.
+    clear()
+      .then(() => navigate(RoutePath.Home))
+      .catch(console.error);
   };
 
   return (

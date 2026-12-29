@@ -1,3 +1,4 @@
+import { runAllSteps } from '@common/utils/run-all-steps';
 import { BalanceState, CommonState, NetworkState, WalletState } from '@states';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSetAtom } from 'jotai';
@@ -18,6 +19,7 @@ export const useClear = (): UseClearReturn => {
     addressBookService,
     chainService,
     establishService,
+    establishAtomOneService,
     sessionRepository,
     tokenService,
   } = useAdenaContext();
@@ -45,17 +47,28 @@ export const useClear = (): UseClearReturn => {
     // Awaited: the other windows run their own JavaScript contexts, and a
     // token order write started in one of them would otherwise be free to
     // land after the caches below are cleared.
-    await closeAllExtensionWindows();
-    await walletService.clear();
-    await accountService.clear();
-    await addressBookService.clear();
-    await chainService.clear();
-    await establishService.clear();
-    await sessionRepository.clear();
-    await tokenService.clear();
-    // Keyed by account id, so the ids outlive the wallet unless dropped here.
-    await clearTokenOrderCache();
-    queryClient.clear();
+    await closeAllExtensionWindows().catch(console.warn);
+    try {
+      await runAllSteps([
+        () => walletService.clear(),
+        () => accountService.clear(),
+        () => accountService.deleteAccountNames(),
+        () => addressBookService.clear(),
+        () => chainService.clear(),
+        () => establishService.clear(),
+        () => establishAtomOneService.clear(),
+        () => sessionRepository.clear(),
+        () => tokenService.clear(),
+        // Keyed by account id, so the ids outlive the wallet unless dropped here.
+        clearTokenOrderCache,
+        // Again: a page still open may have finished a write it had started.
+        () => walletService.clear(),
+        () => tokenService.clear(),
+      ]);
+    }
+    finally {
+      queryClient.clear();
+    }
     return true;
   };
 

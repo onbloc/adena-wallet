@@ -1,6 +1,7 @@
 import { WalletError } from '@common/errors';
 import { StorageManager } from '@common/storage/storage-manager';
 import { clearInMemoryKey, decryptPassword, encryptPassword } from '@common/utils/crypto-utils';
+import { runAllSteps } from '@common/utils/run-all-steps';
 
 type LocalValueType
   = | 'SERIALIZED'
@@ -8,7 +9,8 @@ type LocalValueType
     | 'WALLET_CREATION_GUIDE_CONFIRM_DATE'
     | 'ADD_ACCOUNT_GUIDE_CONFIRM_DATE'
     | 'KDF_SALT'
-    | 'AUTO_LOCK_TIMEOUT_MINUTES';
+    | 'AUTO_LOCK_TIMEOUT_MINUTES'
+    | 'ENCRYPTED_STORED_PASSWORD';
 
 export const DEFAULT_AUTO_LOCK_TIMEOUT_MINUTES = 5;
 export const MAX_AUTO_LOCK_TIMEOUT_MINUTES = 1440;
@@ -40,8 +42,12 @@ export class WalletRepository {
   };
 
   public deleteSerializedWallet = async (): Promise<boolean> => {
-    await this.localStorage.remove('SERIALIZED');
-    await this.localStorage.remove('QUESTIONNAIRE_EXPIRED_DATE');
+    await runAllSteps([
+      () => this.localStorage.remove('SERIALIZED'),
+      // Written by earlier versions; a profile that was never migrated still has it.
+      () => this.localStorage.remove('ENCRYPTED_STORED_PASSWORD'),
+      () => this.localStorage.remove('QUESTIONNAIRE_EXPIRED_DATE'),
+    ]);
 
     return true;
   };
@@ -117,8 +123,10 @@ export class WalletRepository {
   public deleteWalletPassword = async (): Promise<boolean> => {
     await clearInMemoryKey();
 
-    await this.sessionStorage.remove('ENCRYPTED_KEY');
-    await this.sessionStorage.remove('ENCRYPTED_PASSWORD');
+    await runAllSteps([
+      () => this.sessionStorage.remove('ENCRYPTED_KEY'),
+      () => this.sessionStorage.remove('ENCRYPTED_PASSWORD'),
+    ]);
 
     return true;
   };

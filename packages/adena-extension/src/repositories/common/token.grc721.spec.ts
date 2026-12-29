@@ -331,6 +331,22 @@ describe('indexer sync cursor', () => {
     expect(resumeHeightOf(post, 1)).toBeNull();
   });
 
+  it('fails when the cursors cannot be removed', async () => {
+    const { storage } = makeSyncCache();
+    storage.remove = async (): Promise<void> => {
+      throw new Error('stuck');
+    };
+    const repository = new TokenRepository(
+      {} as unknown as StorageManager,
+      {} as never,
+      null,
+      null,
+      storage as never,
+    );
+
+    await expect(repository.deleteGRC721SyncCache()).rejects.toThrow('stuck');
+  });
+
   it('drops every cursor when the cache is cleared', async () => {
     const { repository, post, syncCacheValues } = makeRepository(
       [announced()],
