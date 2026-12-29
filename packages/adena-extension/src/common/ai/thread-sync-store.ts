@@ -30,23 +30,33 @@ export const threadSyncStore = {
   clearActed: async (key: string, threadId: string): Promise<void> => {
     await chrome.storage.local.remove(nameOf(ACTED_PREFIX, key, threadId));
   },
-  /** A chat the service was asked to delete, with the time of it. */
-  markDeleting: async (key: string, threadId: string): Promise<void> => {
-    await chrome.storage.local.set({ [nameOf(DELETING_PREFIX, key, threadId)]: Date.now() });
+  /**
+   * A chat the service was asked to delete, with the time of it. One note for each try, so
+   * whoever settles one cannot drop another's. Returns its name.
+   */
+  markDeleting: async (key: string, threadId: string): Promise<string> => {
+    const note = `${nameOf(DELETING_PREFIX, key, threadId)}:${crypto.randomUUID()}`;
+    await chrome.storage.local.set({ [note]: Date.now() });
+    return note;
   },
-  getDeleting: async (key: string, threadId: string): Promise<unknown> => {
-    const name = nameOf(DELETING_PREFIX, key, threadId);
-    return (await chrome.storage.local.get(name))[name];
-  },
-  listDeleting: async (key: string): Promise<[threadId: string, since: number][]> => {
+  listDeleting: async (key: string): Promise<{ threadId: string; since: number; note: string }[]> => {
     const prefix = nameOf(DELETING_PREFIX, key, '');
-    const names = await keysStarting(prefix);
-    if (names.length === 0) return [];
-    const values = await chrome.storage.local.get(names);
-    return names.map(name => [name.slice(prefix.length), Number(values[name]) || 0]);
+    const notes = await keysStarting(prefix);
+    if (notes.length === 0) return [];
+    const values = await chrome.storage.local.get(notes);
+    return notes.map(note => ({
+      threadId: note.slice(prefix.length, note.lastIndexOf(':')),
+      since: Number(values[note]) || 0,
+      note,
+    }));
   },
-  clearDeleting: async (key: string, threadId: string): Promise<void> => {
-    await chrome.storage.local.remove(nameOf(DELETING_PREFIX, key, threadId));
+  clearDeleting: async (...notes: string[]): Promise<void> => {
+    await chrome.storage.local.remove(notes);
+  },
+  /** For a chat that is gone, where no try is left to settle. */
+  clearDeletingAll: async (key: string, threadId: string): Promise<void> => {
+    const notes = await keysStarting(nameOf(DELETING_PREFIX, key, `${threadId}:`));
+    if (notes.length > 0) await chrome.storage.local.remove(notes);
   },
   /** A chat that is gone, whose records are still to be unlinked. */
   markGone: async (key: string, threadId: string): Promise<void> => {

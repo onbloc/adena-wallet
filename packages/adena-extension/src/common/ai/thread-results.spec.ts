@@ -24,6 +24,10 @@ const record = (proposalId: string, state: AiActivityState, updatedAt = Date.now
   ...patch,
 });
 
+/** A deletion note, one for each try. */
+const noteOf = (threadId: string): string =>
+  expect.stringMatching(new RegExp(`^ADENA_AI_DELETING:k:${threadId}:[^:]+$`));
+
 describe('results kept on threads', () => {
   let areas: ReturnType<typeof installFakeChrome>;
   let kept: TransactionOutcome[];
@@ -161,7 +165,7 @@ describe('results kept on threads', () => {
     });
 
     it.each<[string, number, boolean, string[]]>([
-      ['for now, as the deletion may still be on its way', 0, false, ['ADENA_AI_DELETING:k:t9']],
+      ['for now, as the deletion may still be on its way', 0, false, [noteOf('t9')]],
       ['no longer once it did not happen', HOUR, true, []],
     ])('keeps the link of a chat the service still has, and looks again %s', async (_name, ago, complete, left) => {
       const sendMessage = unlinked();
@@ -178,13 +182,13 @@ describe('results kept on threads', () => {
       get.mockRejectedValueOnce(new AiServiceError('network', 'offline'));
       expect(await run()).toBe(false);
       expect(sendMessage).not.toHaveBeenCalled();
-      expect(stored()).toEqual(['ADENA_AI_DELETING:k:t9']);
+      expect(stored()).toEqual([noteOf('t9')]);
       vi.restoreAllMocks();
     });
   });
 
   describe('deleting a chat', () => {
-    const marker = 'ADENA_AI_DELETING:k:t9';
+    const marker = noteOf('t9');
     const refusal = (status: number): AiServiceError =>
       new AiServiceError(status === 404 ? 'not_found' : status >= 500 ? 'unavailable' : 'forbidden', 'no', { status });
     const lost: [string, Error][] = [
@@ -269,6 +273,24 @@ describe('results kept on threads', () => {
       await run();
       expect(stored()).toEqual([marker]);
     });
+  });
+
+  it('keeps the note of a try made as the sync drops an older one', async () => {
+    vi.useFakeTimers({ now: Date.now() - HOUR, toFake: ['Date'] });
+    await threadSyncStore.markDeleting('k', 't9');
+    vi.useRealTimers();
+    const [older] = stored();
+    const remove = chrome.storage.local.remove.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, 'remove').mockImplementationOnce(async (names) => {
+      await threadSyncStore.markDeleting('k', 't9');
+      await remove(names);
+    });
+
+    await run();
+
+    expect(stored()).toEqual([noteOf('t9')]);
+    expect(stored()).not.toContain(older);
+    vi.restoreAllMocks();
   });
 
   it('keeps nothing of them after a wallet reset', async () => {

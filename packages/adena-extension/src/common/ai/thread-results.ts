@@ -37,17 +37,16 @@ export const deleteThread = async (
   { ai, identity, key }: Pick<AiAccount, 'ai' | 'identity' | 'key'>,
   threadId: string,
 ): Promise<void> => {
-  // Left by an earlier try whose outcome is not known.
-  const unconfirmed = await threadSyncStore.getDeleting(key, threadId) !== undefined;
   // Not asked without the note: a lost answer would leave nothing to finish it from.
-  await threadSyncStore.markDeleting(key, threadId);
+  const note = await threadSyncStore.markDeleting(key, threadId);
   try {
     await ai.threads.delete(identity, threadId);
   }
   catch (error) {
     // Only a refusal shows that nothing was deleted. Otherwise the sync asks what happened.
     const refused = error instanceof AiServiceError && error.status !== undefined && error.status < 500;
-    if (refused && !unconfirmed) await threadSyncStore.clearDeleting(key, threadId).catch(console.warn);
+    // It says nothing of an earlier try, whose note stays.
+    if (refused) await threadSyncStore.clearDeleting(note).catch(console.warn);
     throw error;
   }
 };
@@ -58,21 +57,23 @@ const settleDeletions = async (
   signal: AbortSignal,
 ): Promise<boolean> => {
   let complete = true;
-  for (const [threadId, since] of await threadSyncStore.listDeleting(key)) {
+  const deletions = new Map<string, { since: number; note: string }[]>();
+  for (const { threadId, ...tried } of await threadSyncStore.listDeleting(key)) {
+    deletions.set(threadId, [...(deletions.get(threadId) ?? []), tried]);
+  }
+  for (const [threadId, tries] of deletions) {
+    // What the service answers is at least this old.
+    const readAt = Date.now();
     try {
       await ai.threads.get(identity, threadId, signal);
-      // Asked again since the read began, it may be on its way once more.
-      if (Date.now() - since < DELETE_WAIT_MS || await threadSyncStore.getDeleting(key, threadId) !== since) {
-        complete = false;
-      }
-      else {
-        await threadSyncStore.clearDeleting(key, threadId);
-      }
+      const over = tries.filter(({ since }) => readAt - since >= DELETE_WAIT_MS);
+      if (over.length < tries.length) complete = false;
+      if (over.length > 0) await threadSyncStore.clearDeleting(...over.map(({ note }) => note));
     }
     catch (error) {
       if (error instanceof AiServiceError && error.kind === 'not_found') {
         await threadSyncStore.markGone(key, threadId);
-        await threadSyncStore.clearDeleting(key, threadId);
+        await threadSyncStore.clearDeleting(...tries.map(({ note }) => note));
       }
       else {
         if (!signal.aborted) console.warn(error);
