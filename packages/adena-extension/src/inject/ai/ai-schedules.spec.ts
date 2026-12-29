@@ -53,6 +53,7 @@ describe('AiSchedules', () => {
     sign: vi.fn(),
     broadcast: vi.fn(),
     lookup: vi.fn(async (_: AiSchedule, hash: string) => onChain.get(hash) ?? 'not_found' as const),
+    accountSequence: vi.fn(),
   };
 
   const send = (amount: string, to = TO): ScheduleDraft['action'] => ({
@@ -129,6 +130,8 @@ describe('AiSchedules', () => {
   };
 
   beforeEach(() => {
+    // Of the account that signs what creates a session.
+    chain.accountSequence.mockReset().mockResolvedValue(7);
     areas = installFakeChrome();
     now = START;
     locked = false;
@@ -753,6 +756,31 @@ describe('AiSchedules', () => {
       ['one approved within the approval window', { createCost: 0, approvedAt: START - 10 * MINUTE + 1 }],
     ])('keeps %s', async (_, last) => {
       expect(await keeps(last)).toBe(true);
+    });
+
+    const open = { state: 'stopped', createCost: 5000, createSequence: 7, createHash: CREATE_HASH } as const;
+
+    it('drops one whose creation was confirmed to fail', async () => {
+      onChain.set(CREATE_HASH, 'failed');
+      expect(await keeps({ ...open, state: 'failed', reason: 'not_created' })).toBe(false);
+    });
+
+    it('drops one whose signed sequence the account has used', async () => {
+      chain.accountSequence.mockResolvedValue(8);
+      expect(await keeps(open)).toBe(false);
+    });
+
+    it('keeps one whose creation cannot be read', async () => {
+      chain.accountSequence.mockRejectedValue(new Error('No node'));
+      chain.lookup.mockRejectedValueOnce(new Error('No node'));
+      expect(await keeps(open)).toBe(true);
+    });
+
+    it('asks no node while no record is about to be dropped', async () => {
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [{ ...open, id: 'last', owner: OWNER, chainId: 'onyx-1' }]);
+      await prepare(worker());
+      expect(chain.accountSequence).not.toHaveBeenCalled();
+      expect(chain.lookup).not.toHaveBeenCalled();
     });
 
     it.each<[string, Partial<AiSchedule>]>([

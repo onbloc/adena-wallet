@@ -393,19 +393,34 @@ describe('AiScheduleCard', () => {
         schedule: schedule({ state: 'preparing', approveBy }), messages: [], fee: { gasWanted: 1, gasFee: 3000 }, storageDeposit: 0, removed: 0,
       });
     };
-    const review = async (): Promise<void> => {
-      showCard();
+    const review = async (change?: Partial<ScheduleCard>): Promise<void> => {
+      showCard(change);
       fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
     };
 
     it('shows it as expired and drops what was quoted', async () => {
-      quoteUntil(Date.now() + 1_100);
-      await review();
+      const expiresAt = Date.now() + 1_100;
+      quoteUntil(expiresAt);
+      await review({ expiresAt });
       const approve = await screen.findByRole('button', { name: 'Approve' });
       expect(await screen.findByText(/out of date/, {}, { timeout: 4_000 })).toBeInTheDocument();
       expect(approve).not.toBeInTheDocument();
       expect(mocks.discard).toHaveBeenCalledOnce();
       expect(mocks.approve).not.toHaveBeenCalled();
+    });
+
+    it('says that only the review expired while the proposal is still valid', async () => {
+      quoteUntil(Date.now() + 1_100);
+      await review();
+      await screen.findByRole('button', { name: 'Approve' });
+      expect(await screen.findByText(/review expired/, {}, { timeout: 4_000 })).toBeInTheDocument();
+      expect(screen.queryByText(/out of date/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(mocks.discard).toHaveBeenCalledOnce();
+
+      quoteUntil(Date.now() + 600_000);
+      fireEvent.click(screen.getByRole('button', { name: 'Review and sign' }));
+      expect(screen.queryByText(/review expired/)).toBeNull();
     });
 
     it('keeps the review of one that is being sent', async () => {

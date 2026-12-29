@@ -33,6 +33,8 @@ export interface ScheduleChain {
   createKey(): Promise<{ privateKey: string; publicKey: string; address: string }>;
   /** How many transactions of the session got on chain, or null without the session. */
   sequence(schedule: AiSchedule): Promise<number | null>;
+  /** Of the account itself, which signs what creates a session. A failed read is 0 or a rejection. */
+  accountSequence(schedule: AiSchedule): Promise<number>;
   check(terms: AiScheduleTerms, now: number): Promise<TriggerCheck>;
   /**
    * Builds, signs and simulates one run with exactly this sequence. Throws a ScheduleRunError
@@ -77,12 +79,17 @@ const HASH = /^[0-9a-f]{64}$/i;
 
 type Change = Partial<AiSchedule>;
 
+/** The transaction that creates it may still be taken, as far as this record tells. */
+const hasOpenCreation = ({ createCost, startAt }: AiSchedule): boolean => Boolean(createCost && !startAt);
+
 /** Whether an ended one still counts, so that it is not dropped as an old record. */
-const isStillNeeded = ({ pending, createCost, startAt, approvedAt = 0 }: AiSchedule, now: number): boolean =>
+const isStillNeeded = (schedule: AiSchedule, now: number, settled: Set<string>): boolean => {
+  const { id, pending, approvedAt = 0 } = schedule;
   // Its result is still looked for, or the transaction that creates it may still be taken.
-  Boolean(pending || (createCost && !startAt))
-  // `approve` refuses what was prepared before this was approved.
-  || now - approvedAt < APPROVAL_SECONDS * 1000;
+  return Boolean(pending || (hasOpenCreation(schedule) && !settled.has(id)))
+    // `approve` refuses what was prepared before this was approved.
+    || now - approvedAt < APPROVAL_SECONDS * 1000;
+};
 
 /** The only writer of schedules apart from a password change, and the only signer for them. */
 export class AiSchedules {
@@ -112,6 +119,8 @@ export class AiSchedules {
     ) {
       return { ok: false, reason: 'limit' };
     }
+    // Read before the write, which must not wait for a node.
+    const settled = await this.settledCreations();
     const now = this.now();
     if (now >= draft.expiresAt) return { ok: false, reason: 'expired' };
 
@@ -159,11 +168,32 @@ export class AiSchedules {
       const sealed = await sealSecret({ id, privateKey, terms }, vaultKey);
       return {
         schedules: [schedule, ...schedules.filter(item => item !== previous)]
-          .filter((item, index) => index < MAX_RECORDS || !isOver(item) || isStillNeeded(item, now)),
+          .filter((item, index) => index < MAX_RECORDS || !isOver(item) || isStillNeeded(item, now, settled)),
         secrets: { ...secrets, [id]: sealed },
       };
     });
     return refusal ? { ok: false, reason: refusal } : { ok: true, schedule };
+  };
+
+  /**
+   * Ended ones whose creation failed, or can no longer get on chain as the account has used its
+   * sequence. Asked only when records are about to be dropped.
+   */
+  private settledCreations = async (): Promise<Set<string>> => {
+    const { chain } = this.options;
+    const schedules = await readSchedules();
+    if (schedules.length < MAX_RECORDS) return new Set();
+    const sequences = new Map<string, Promise<number>>();
+    const settled = await Promise.all(schedules.filter(item => isOver(item) && hasOpenCreation(item)).map(async (item) => {
+      const { id, owner, rpcUrl, createHash = '', createSequence = 0 } = item;
+      const account = `${owner} ${rpcUrl}`;
+      const sequence = sequences.get(account) ?? chain.accountSequence(item).catch(() => 0);
+      sequences.set(account, sequence);
+      const isSettled = await sequence > createSequence
+        || await chain.lookup(item, createHash).catch(() => 'not_found') === 'failed';
+      return isSettled ? [id] : [];
+    }));
+    return new Set(settled.flat());
   };
 
   /**

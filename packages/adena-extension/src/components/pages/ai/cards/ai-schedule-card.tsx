@@ -258,8 +258,8 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
 }): ReactElement => {
   const checkRecipients = useRecipientCheck(useAiActivities(identity));
   const [checked, setChecked] = useState(false);
-  const { open, quote, sending, error, start, cancel } = approval;
-  // Once quoted, the deadline that the background and the signing go by.
+  const { open, quote, sending, error, start, expire } = approval;
+  // Once quoted, the review ends at the deadline that the background and the signing go by.
   const deadline = quote?.schedule.approveBy ?? card.expiresAt;
   const now = useNow(deadline);
   // What is signed once quoted.
@@ -267,12 +267,12 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
   const chainId = quote?.schedule.chainId ?? identity.chainId;
   const { trigger, action } = terms;
 
-  const expired = now >= deadline && !sending;
+  const expired = now >= card.expiresAt && !sending;
   const limit = brokenLimit(terms);
   // A review that expired cannot be approved, so what was quoted for it is dropped.
-  const isStale = expired && open;
+  const isStale = open && !sending && now >= deadline;
   useEffect(() => {
-    if (isStale) cancel();
+    if (isStale) expire('The review expired. Nothing was started. Review it again to sign.');
   }, [isStale]);
   if (expired || limit) {
     return (
@@ -420,8 +420,8 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
   const unconfirmed = dataUpdatedAt <= unreadSince;
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
-    approve: async (signing, quote, signal, onSending) => {
-      await revokeSession(signing, quote, signal, onSending);
+    approve: async (signing, quote, signal, onSending, leaving) => {
+      await revokeSession(signing, quote, signal, onSending, leaving);
       const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
       if (!read || read.isError) setUnreadSince(Date.now());
     },

@@ -18,7 +18,7 @@ const NOT_STOPPED = /could not confirm that this schedule stopped/;
 const NOT_REMOVED = /could not confirm that the permission was removed/;
 
 const mocks = vi.hoisted(() => ({
-  quote: vi.fn(), quoteRevoke: vi.fn(), sign: vi.fn(), broadcast: vi.fn(), hasSession: vi.fn(),
+  quote: vi.fn(), quoteRevoke: vi.fn(), sign: vi.fn(), broadcast: vi.fn(), hasSession: vi.fn(), readAccount: vi.fn(),
 }));
 // The stop, the approval and the removal are the real ones.
 vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
@@ -42,7 +42,12 @@ vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({
     transactionService: {},
     transactionGasService: {},
-    accountService: { getCurrentAccountId: async (): Promise<string> => 'a1' },
+    accountService: {
+      getCurrentAccountId: async (): Promise<string> => {
+        await mocks.readAccount();
+        return 'a1';
+      },
+    },
     chainService: { getCurrentNetwork: async (): Promise<unknown> => ({ chainId: 'onyx-1', rpcUrl: '' }) },
   }),
   useWalletContext: (): unknown => ({ wallet: {}, gnoProvider: {} }),
@@ -115,6 +120,7 @@ describe('stopping a schedule', () => {
   };
 
   beforeEach(() => {
+    mocks.readAccount.mockReset();
     areas = installFakeChrome();
     posted = [];
     stop = stopped;
@@ -360,6 +366,14 @@ describe('stopping a schedule', () => {
     describe('when the view is left while the device signs', () => {
       /** Presses Approve, leaves and then signs. Returns what the node was told on asking. */
       const leave = async (start: () => Promise<void>, aiTurnedOff: boolean): Promise<unknown[]> => {
+        const { answers, sign } = await signing(start);
+        if (aiTurnedOff) areas.local.set('ADENA_AI_CONSENTS', []);
+        cleanup();
+        await sign();
+        return answers;
+      };
+      /** Presses Approve and waits for the device. */
+      const signing = async (start: () => Promise<void>): Promise<{ answers: unknown[]; sign: () => Promise<void> }> => {
         const signed = deferred<unknown>();
         const answers: unknown[] = [];
         mocks.sign.mockReset().mockReturnValue(signed.promise);
@@ -369,11 +383,27 @@ describe('stopping a schedule', () => {
         });
         await start();
         await waitFor(() => expect(mocks.sign).toHaveBeenCalledOnce());
-        if (aiTurnedOff) areas.local.set('ADENA_AI_CONSENTS', []);
-        cleanup();
-        await act(async () => signed.resolve({ hash: 'h', broadcast: mocks.broadcast }));
+        const sign = async (): Promise<void> => {
+          await act(async () => signed.resolve({ hash: 'h', broadcast: mocks.broadcast }));
+          await settle();
+        };
+        return { answers, sign };
+      };
+      const settle = async (): Promise<void> => {
         await act(() => new Promise(resolve => setTimeout(resolve, 50)));
-        return answers;
+      };
+      /** Holds back the settings read that leaving makes. */
+      const holdSettings = (): (() => Promise<void>) => {
+        const held = deferred<unknown>();
+        const get = chrome.storage.local.get.bind(chrome.storage.local);
+        vi.spyOn(chrome.storage.local, 'get').mockImplementationOnce((async (keys: string[]) => {
+          await held.promise;
+          return get(keys);
+        }) as unknown as typeof chrome.storage.local.get);
+        return async () => {
+          await act(async () => held.resolve(undefined));
+          await settle();
+        };
       };
       const removal = async (): Promise<void> => {
         const over = schedule({ state: 'stopped' });
@@ -394,6 +424,33 @@ describe('stopping a schedule', () => {
 
       it('removes nothing when it was only left', async () => {
         expect(await leave(removal, false)).not.toContain(true);
+      });
+
+      it.each([true, false])('asks the node nothing until it is known why it was left, with the AI turned off: %s', async (aiTurnedOff) => {
+        const { answers, sign } = await signing(removal);
+        if (aiTurnedOff) areas.local.set('ADENA_AI_CONSENTS', []);
+        const read = holdSettings();
+        cleanup();
+        await sign();
+        expect(answers).toEqual([]);
+        await read();
+        expect(answers).toEqual([aiTurnedOff]);
+      });
+
+      it.each([true, false])('also when it is left while the wallet is read, with the AI turned off: %s', async (aiTurnedOff) => {
+        const wallet = deferred<unknown>();
+        mocks.readAccount.mockImplementationOnce(() => wallet.promise);
+        const { answers, sign } = await signing(removal);
+        await sign();
+        expect(answers).toEqual([]);
+        if (aiTurnedOff) areas.local.set('ADENA_AI_CONSENTS', []);
+        const read = holdSettings();
+        cleanup();
+        await act(async () => wallet.resolve(undefined));
+        await settle();
+        expect(answers).toEqual([]);
+        await read();
+        expect(answers).toEqual([aiTurnedOff]);
       });
 
       it.each([true, false])('creates nothing, with the AI turned off: %s', async (aiTurnedOff) => {

@@ -390,16 +390,30 @@ const isStillSelected = async (
   return selectedId === accountId && network.chainId === chainId && network.rpcUrl === rpcUrl && isWalletUnlocked();
 };
 
+/** The decision on a view that was left, or null while it was not. It aborts before it settles. */
+export type Leaving = () => Promise<unknown> | null;
+
+/** Nothing passes while it is not known whether leaving the view cancels it. */
+const holdsOnceDecided = async (holds: () => Promise<boolean>, leaving: Leaving): Promise<boolean> => {
+  const decision = leaving();
+  if (decision && !(await withTimeout(decision.then(() => true), LAST_CHECK_TIMEOUT_MS).catch(() => false))) return false;
+  if (!(await holds())) return false;
+  // Left during that read: once that is decided, it reads again.
+  return leaving() === decision || holdsOnceDecided(holds, leaving);
+};
+
 /** For every request of one broadcast. A cancel counts only until the first one is let through. */
 const sendGate = (
   holds: () => Promise<boolean>,
-  { signal, expiresAt, onSending }: { signal: AbortSignal; expiresAt: number; onSending?: () => void },
+  { signal, expiresAt, onSending, leaving = () => null }: {
+    signal: AbortSignal; expiresAt: number; onSending?: () => void; leaving?: Leaving;
+  },
 ): { sent: boolean; held: boolean; maySend: () => Promise<boolean> } => {
   const gate = {
     sent: false,
     held: false,
     maySend: async (): Promise<boolean> => {
-      if (!(await holds()) || Date.now() >= expiresAt || (!gate.sent && signal.aborted)) {
+      if (!(await holdsOnceDecided(holds, leaving)) || Date.now() >= expiresAt || (!gate.sent && signal.aborted)) {
         gate.held = true;
         return false;
       }
@@ -506,6 +520,7 @@ export const revokeSession = async (
   signal: AbortSignal,
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
+  leaving?: Leaving,
 ): Promise<void> => {
   const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + REMOVAL_APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
@@ -517,7 +532,7 @@ export const revokeSession = async (
     const selected = { accountId: signing.currentAccount?.id, chainId: schedule.chainId, rpcUrl: signing.rpcUrl };
     const gate = sendGate(
       () => stillHolds([() => isStillSelected(signing, selected)]),
-      { signal, expiresAt: request.expiresAt, onSending },
+      { signal, expiresAt: request.expiresAt, onSending, leaving },
     );
     await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).catch((error) => {
       if (gate.held && !gate.sent) return;

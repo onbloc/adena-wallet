@@ -1,5 +1,5 @@
 import { scheduleErrorText } from '@common/ai/ai-schedule-text';
-import type { AiScheduleQuote, AiScheduleWallet } from '@common/ai/start-ai-schedule';
+import type { AiScheduleQuote, AiScheduleWallet, Leaving } from '@common/ai/start-ai-schedule';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { NetworkState } from '@states';
@@ -10,7 +10,7 @@ export interface ScheduleApprovalSteps {
   quote: (signing: AiScheduleWallet) => Promise<AiScheduleQuote>;
   /** Calls `onSending` once it is being sent. */
   approve: (
-    signing: AiScheduleWallet, quote: AiScheduleQuote, signal: AbortSignal, onSending: () => void,
+    signing: AiScheduleWallet, quote: AiScheduleQuote, signal: AbortSignal, onSending: () => void, leaving: Leaving,
   ) => Promise<void>;
   /** The quote was not used. */
   discard?: (quote: AiScheduleQuote) => Promise<void>;
@@ -29,6 +29,8 @@ export interface ScheduleApproval {
   start: () => void;
   approve: () => void;
   cancel: () => void;
+  /** Closes a review whose time is up and says why. */
+  expire: (message: string) => void;
 }
 
 /** One transaction that is worked out, shown and then signed for the user's click. */
@@ -46,6 +48,7 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
   const controllerRef = useRef<AbortController | null>(null);
   const quoteRef = useRef<AiScheduleQuote | null>(null);
   const isApprovingRef = useRef(false);
+  const leavingRef = useRef<Promise<void> | null>(null);
 
   const signingWallet = (): AiScheduleWallet | null => gnoProvider && transactionGasService && currentAddress
     ? {
@@ -81,7 +84,9 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
       close();
       return;
     }
-    goesOnWithoutView().catch(() => false).then(goesOn => goesOn || controller?.abort());
+    leavingRef.current = goesOnWithoutView().catch(() => false).then((goesOn) => {
+      if (!goesOn) controller?.abort();
+    });
   };
   const leaveRef = useRef(leave);
   useEffect(() => {
@@ -130,9 +135,10 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
     isApprovingRef.current = true;
     setSending(true);
     try {
-      await steps.approve(signing, taken, controller.signal, () => {
+      const noteSent = (): void => {
         if (controllerRef.current === controller) setSent(true);
-      });
+      };
+      await steps.approve(signing, taken, controller.signal, noteSent, () => leavingRef.current);
       if (controllerRef.current === controller) reset(null);
     }
     catch (reason) {
@@ -156,6 +162,10 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
     cancel: () => {
       close();
       reset(null);
+    },
+    expire: (message) => {
+      close();
+      reset(message);
     },
   };
 };

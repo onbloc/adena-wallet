@@ -587,6 +587,21 @@ describe('starting a schedule', () => {
       expect(requests).toBe(0);
     });
 
+    const revokeDataConsent = (): void => {
+      vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: [] }) } });
+    };
+
+    it('creates nothing when Firefox took a consent back, also while the setting still says yes', async () => {
+      const made = await quote();
+      const reached = vi.fn(async () => ({}));
+      mocks.broadcast.mockImplementation(sentThen(reached));
+      revokeDataConsent();
+      await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toMatchObject({ reason: 'refused' });
+      expect(reached).not.toHaveBeenCalled();
+      expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([OWNER]);
+      vi.unstubAllGlobals();
+    });
+
     it('reads again when Firefox takes a consent back during the reads', async () => {
       type Removed = (removed: { data_collection: string[] }) => void;
       const listeners = new Set<Removed>();
