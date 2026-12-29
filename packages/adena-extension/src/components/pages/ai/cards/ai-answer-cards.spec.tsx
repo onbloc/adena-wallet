@@ -113,6 +113,28 @@ describe('a chosen recipient', () => {
   });
 });
 
+describe('a reply the chat refused', () => {
+  it('can be sent again from the same form', () => {
+    const onAsk = vi.fn(() => false);
+    show(
+      <AiInputRequestCard
+        {...cardContext}
+        onAsk={onAsk}
+        card={{
+          kind: 'input_request',
+          question: 'How much?',
+          request: 'Send GNOT',
+          fields: [{ type: 'amount', label: 'Amount', unit: 'GNOT', options: [] }],
+        }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onAsk).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('recipients that arrive late', () => {
   it('go below the rows already drawn, which stay under the pointer', () => {
     const onAsk = vi.fn();
