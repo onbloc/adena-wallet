@@ -727,7 +727,9 @@ export class ChatSession {
     }
     this.store(async (lastChats) => {
       // Marked first, so that the sync tries an unlink again that fails or is cut short.
-      await threadSyncStore.markGone(this.key, threadId).catch(console.warn);
+      await threadSyncStore.markGone(this.key, threadId)
+        .then(() => threadSyncStore.clearDeleting(this.key, threadId))
+        .catch(console.warn);
       await unlinkGoneThread({ identity: this.options.identity, key: this.key }, threadId).catch(console.warn);
       await lastChats.forget(this.key, threadId);
     });

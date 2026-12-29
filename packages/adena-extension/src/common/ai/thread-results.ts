@@ -29,6 +29,51 @@ const missingOutcome = (
     : { state, at, proposalId };
 };
 
+// A request to delete can reach the service this long after it was made.
+const DELETE_WAIT_MS = 60_000;
+
+/** Deletes a chat. Noted first, so that the sync finishes it for a page closed before the answer. */
+export const deleteThread = async (
+  { ai, identity, key }: Pick<AiAccount, 'ai' | 'identity' | 'key'>,
+  threadId: string,
+): Promise<void> => {
+  await threadSyncStore.markDeleting(key, threadId).catch(console.warn);
+  try {
+    await ai.threads.delete(identity, threadId);
+  }
+  catch (error) {
+    // The user is told that it failed, so the chat keeps its link.
+    await threadSyncStore.clearDeleting(key, threadId).catch(console.warn);
+    throw error;
+  }
+};
+
+/** For deletions no page saw the end of: only the service not having the chat confirms one. */
+const settleDeletions = async (
+  { ai, identity, key }: Pick<AiAccount, 'ai' | 'identity' | 'key'>,
+  signal: AbortSignal,
+): Promise<boolean> => {
+  let complete = true;
+  for (const [threadId, since] of await threadSyncStore.listDeleting(key)) {
+    try {
+      await ai.threads.get(identity, threadId, signal);
+      if (Date.now() - since < DELETE_WAIT_MS) complete = false;
+      else await threadSyncStore.clearDeleting(key, threadId);
+    }
+    catch (error) {
+      if (error instanceof AiServiceError && error.kind === 'not_found') {
+        await threadSyncStore.markGone(key, threadId);
+        await threadSyncStore.clearDeleting(key, threadId);
+      }
+      else {
+        if (!signal.aborted) console.warn(error);
+        complete = false;
+      }
+    }
+  }
+  return complete;
+};
+
 /** Has the background unlink the records of a chat that is gone. The chat stays marked until it did. */
 export const unlinkGoneThread = async (
   { identity: { chainId, owner }, key }: Pick<AiAccount, 'identity' | 'key'>,
@@ -50,7 +95,7 @@ export const syncThreadResults = async (
   { ai, identity, key }: Pick<AiAccount, 'ai' | 'identity' | 'key'>,
   signal: AbortSignal,
 ): Promise<boolean> => {
-  let complete = true;
+  let complete = await settleDeletions({ ai, identity, key }, signal);
   // First, so that no record of such a chat is read below.
   for (const threadId of await threadSyncStore.listGone(key)) {
     if (!(await unlinkGoneThread({ identity, key }, threadId))) complete = false;

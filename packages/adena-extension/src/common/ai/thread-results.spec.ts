@@ -142,10 +142,52 @@ describe('results kept on threads', () => {
     expect(stored()).toEqual([]);
   });
 
+  describe('a deletion the page did not see the end of', () => {
+    const unlink = { type: 'ADENA_AI_ACTIVITY_UNLINK', chainId: 'onyx-1', owner: 'g1owner', threadId: 't9' };
+    const started = async (ago = 0): Promise<void> => {
+      vi.useFakeTimers({ now: Date.now() - ago, toFake: ['Date'] });
+      await threadSyncStore.markDeleting('k', 't9');
+      vi.useRealTimers();
+    };
+    const unlinked = () => vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation(async () => ({ unlinked: true }));
+
+    it('unlinks the chat the service no longer has, also one already in step', async () => {
+      const sendMessage = unlinked();
+      await started();
+      get.mockRejectedValueOnce(new AiServiceError('not_found', 'gone'));
+      expect(await run()).toBe(true);
+      expect(sendMessage.mock.calls).toEqual([[unlink]]);
+      expect(stored()).toEqual([]);
+    });
+
+    it.each<[string, number, boolean, string[]]>([
+      ['for now, as the deletion may still be on its way', 0, false, ['ADENA_AI_DELETING:k:t9']],
+      ['no longer once it did not happen', HOUR, true, []],
+    ])('keeps the link of a chat the service still has, and looks again %s', async (_name, ago, complete, left) => {
+      const sendMessage = unlinked();
+      await started(ago);
+      expect(await run()).toBe(complete);
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(stored()).toEqual(left);
+    });
+
+    it('keeps the link while the service cannot tell', async () => {
+      const sendMessage = unlinked();
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await started(HOUR);
+      get.mockRejectedValueOnce(new AiServiceError('network', 'offline'));
+      expect(await run()).toBe(false);
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(stored()).toEqual(['ADENA_AI_DELETING:k:t9']);
+      vi.restoreAllMocks();
+    });
+  });
+
   it('keeps nothing of them after a wallet reset', async () => {
     await sync(record('p1', 'confirmed'));
     await markThreadActed('k', 't2');
     await threadSyncStore.markGone('k', 't3');
+    await threadSyncStore.markDeleting('k', 't4');
     await clearAiStorage();
     expect(stored()).toEqual([]);
   });

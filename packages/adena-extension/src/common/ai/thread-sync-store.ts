@@ -2,6 +2,7 @@
 const SYNCED_PREFIX = 'ADENA_AI_SYNCED:';
 const ACTED_PREFIX = 'ADENA_AI_ACTED:';
 const GONE_PREFIX = 'ADENA_AI_GONE:';
+const DELETING_PREFIX = 'ADENA_AI_DELETING:';
 
 const nameOf = (prefix: string, key: string, threadId: string): string => `${prefix}${key}:${threadId}`;
 
@@ -29,6 +30,20 @@ export const threadSyncStore = {
   clearActed: async (key: string, threadId: string): Promise<void> => {
     await chrome.storage.local.remove(nameOf(ACTED_PREFIX, key, threadId));
   },
+  /** A chat the service was asked to delete, with the time of it. */
+  markDeleting: async (key: string, threadId: string): Promise<void> => {
+    await chrome.storage.local.set({ [nameOf(DELETING_PREFIX, key, threadId)]: Date.now() });
+  },
+  listDeleting: async (key: string): Promise<[threadId: string, since: number][]> => {
+    const prefix = nameOf(DELETING_PREFIX, key, '');
+    const names = await keysStarting(prefix);
+    if (names.length === 0) return [];
+    const values = await chrome.storage.local.get(names);
+    return names.map(name => [name.slice(prefix.length), Number(values[name]) || 0]);
+  },
+  clearDeleting: async (key: string, threadId: string): Promise<void> => {
+    await chrome.storage.local.remove(nameOf(DELETING_PREFIX, key, threadId));
+  },
   /** A chat that is gone, whose records are still to be unlinked. */
   markGone: async (key: string, threadId: string): Promise<void> => {
     await chrome.storage.local.set({ [nameOf(GONE_PREFIX, key, threadId)]: true });
@@ -54,7 +69,7 @@ export const threadSyncStore = {
     await chrome.storage.local.remove([nameOf(SYNCED_PREFIX, key, threadId), nameOf(ACTED_PREFIX, key, threadId)]);
   },
   clear: async (): Promise<void> => {
-    const names = await keysStarting(SYNCED_PREFIX, ACTED_PREFIX, GONE_PREFIX);
+    const names = await keysStarting(SYNCED_PREFIX, ACTED_PREFIX, GONE_PREFIX, DELETING_PREFIX);
     if (names.length > 0) await chrome.storage.local.remove(names);
   },
 };

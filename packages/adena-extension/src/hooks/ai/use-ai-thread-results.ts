@@ -11,7 +11,8 @@ const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
 
 /**
  * Writes what came of a chat on its thread and unlinks the records of chats that are gone,
- * when AI mode opens and when a record, an approval or a chat changes. Beside signing and sending, never in their way. Never on an approval screen.
+ * also of a deletion a closed page left open, when AI mode opens and when a record, an
+ * approval or a chat changes. Beside signing and sending, never in their way. Never on an approval screen.
  */
 export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean): void => {
   const enabled = !isApprovalPathname(useLocation().pathname) && signedIn;

@@ -1637,7 +1637,13 @@ describe('AI mode', () => {
     enable();
     const now = new Date().toISOString();
     replies['POST /threads/search'] = json([{ thread_id: 't1', created_at: now, updated_at: now, status: 'idle', metadata: {} }]);
-    replies['DELETE /threads/t1'] = () => new Response(null, { status });
+    const deleting = (): string[] => [...areas.local.keys()].filter(key => key.startsWith('ADENA_AI_DELETING:'));
+    let keptBeforeAsking: string[] = [];
+    replies['DELETE /threads/t1'] = () => {
+      // Kept before the service is asked, as the popup can close before it answers.
+      keptBeforeAsking = deleting();
+      return new Response(null, { status });
+    };
     const sendMessage = vi.spyOn(chrome.runtime, 'sendMessage');
 
     renderApp(RoutePath.AiHistory);
@@ -1651,6 +1657,8 @@ describe('AI mode', () => {
       .filter(([message]) => (message as { type?: string }).type === 'ADENA_AI_ACTIVITY_UNLINK').length;
     // The sync tries again beside the chat, so it can be asked more than once.
     await waitFor(() => expect(Math.min(sent(), 1)).toBe(unlinks));
+    expect(keptBeforeAsking).toHaveLength(1);
+    await waitFor(() => expect(deleting()).toEqual([]));
   });
 
   it('leaves AI mode for the full history of the wallet and keeps the consent', async () => {
