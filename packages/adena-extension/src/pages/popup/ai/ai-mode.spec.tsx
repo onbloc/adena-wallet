@@ -1548,6 +1548,49 @@ describe('AI mode', () => {
     vi.unstubAllGlobals();
   });
 
+  it('aborts a sign-in under way as soon as Firefox removes a permission', async () => {
+    enable();
+    let removed = false;
+    let withdraw = (): void => undefined;
+    vi.stubGlobal('browser', {
+      permissions: {
+        // No answer after the removal, so only the event itself can stop the sign-in.
+        getAll: () => removed
+          ? new Promise(() => undefined)
+          : Promise.resolve({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] }),
+        onRemoved: { addListener: (listener: () => void) => (withdraw = listener), removeListener: vi.fn() },
+      },
+    });
+    let signal: AbortSignal | null | undefined;
+    replies['POST /auth/verify'] = (init) => {
+      signal = init.signal;
+      return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    };
+    renderApp();
+    await waitFor(() => expect(signal).toBeDefined());
+    expect(signal?.aborted).toBe(false);
+    removed = true;
+    await act(async () => withdraw());
+    expect(signal?.aborted).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it('does not blame the Ledger when its sign-in is not sent for the consent', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+    vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: granted }) } });
+    mocks.signWithLedger.mockImplementation(async () => {
+      granted = [];
+      return { signed: {}, signature: { pubKey: {}, signature: 's' } };
+    });
+    renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByText('Sign in with Ledger'));
+    expect(await screen.findByText('You were signed out. Please try again.')).toBeInTheDocument();
+    expect(count('POST /auth/verify')).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
   it('asks Firefox for its permission inside the click and stays off without it', async () => {
     enable([]);
     let granted: string[] = [];

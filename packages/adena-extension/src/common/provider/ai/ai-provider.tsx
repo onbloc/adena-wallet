@@ -1,5 +1,6 @@
 import {
   AdenaAi,
+  AiServiceError,
   ANSWER_CARD_KINDS,
   createAdenaAi,
   FetchLike,
@@ -117,6 +118,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     };
   }, []);
 
+  const aiRef = useRef<AdenaAi | null>(null);
+
   // Consent withdrawn in Firefox's add-on settings turns the beta off.
   const checkDataConsent = useCallback(async (): Promise<void> => {
     const granted = await hasDataConsent().catch(() => undefined);
@@ -134,7 +137,11 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       checkDataConsent().catch(console.warn);
     };
     check();
-    const unwatch = watchDataConsentRemoved(check);
+    const unwatch = watchDataConsentRemoved(() => {
+      // Before the permissions are read again, so that no sign-in under way goes on.
+      aiRef.current?.signOut().catch(console.warn);
+      check();
+    });
     return (): void => {
       unwatch();
       setDataAllowed(null);
@@ -199,7 +206,9 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const signLogin = useCallback<SignLogin>(async (content, identity) => {
     const proof = await signLoginContent(content, identity);
     // The proof leaves as soon as this returns, and signing can take long.
-    if (!(await isAiAllowed(identity.owner))) throw new Error('The AI is not allowed to sign in');
+    if (!(await isAiAllowed(identity.owner).catch(() => false))) {
+      throw new AiServiceError('signed_out', 'The AI is not allowed to sign in');
+    }
     return proof;
   }, [signLoginContent]);
 
@@ -253,6 +262,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   );
 
   useEffect(() => {
+    aiRef.current = ai;
     if (!ai) return;
     const unwatch = watchWalletLock((isLocked) => {
       if (!isLocked) return;
