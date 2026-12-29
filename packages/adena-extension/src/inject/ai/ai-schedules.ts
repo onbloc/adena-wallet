@@ -93,11 +93,19 @@ const hasOpenCreation = ({ createCost, startAt }: AiSchedule): boolean => Boolea
 /** A removal of its session may still be taken, and the card shows that only from this record. */
 const hasOpenRemoval = ({ openRemovals }: AiSchedule): boolean => Boolean(openRemovals?.length);
 
+/** Settled ones, with the removals that were checked. Another window may add one after the check. */
+type Settled = Map<string, Set<string>>;
+
+const isSettled = ({ id, openRemovals = [] }: AiSchedule, settled: Settled): boolean => {
+  const checked = settled.get(id);
+  return Boolean(checked && openRemovals.every(removal => checked.has(removal.id)));
+};
+
 /** Whether an ended one still counts, so that it is not dropped as an old record. */
-const isStillNeeded = (schedule: AiSchedule, now: number, settled: Set<string>): boolean => {
-  const { id, pending, approvedAt = 0 } = schedule;
+const isStillNeeded = (schedule: AiSchedule, now: number, settled: Settled): boolean => {
+  const { pending, approvedAt = 0 } = schedule;
   // Its result is still looked for, or a transaction that creates or removes its session may still be taken.
-  return Boolean(pending || ((hasOpenCreation(schedule) || hasOpenRemoval(schedule)) && !settled.has(id)))
+  return Boolean(pending || ((hasOpenCreation(schedule) || hasOpenRemoval(schedule)) && !isSettled(schedule, settled)))
     // `approve` refuses what was prepared before this was approved.
     || now - approvedAt < APPROVAL_SECONDS * 1000;
 };
@@ -191,10 +199,10 @@ export class AiSchedules {
    * sequence, and whose open removals are past or have no session left. Asked only when records
    * are about to be dropped. A read that fails settles nothing.
    */
-  private settledCreations = async (): Promise<Set<string>> => {
+  private settledCreations = async (): Promise<Settled> => {
     const { chain } = this.options;
     const schedules = await readSchedules();
-    if (schedules.length < MAX_RECORDS) return new Set();
+    if (schedules.length < MAX_RECORDS) return new Map();
     const sequences = new Map<string, Promise<number>>();
     const open = schedules.filter(item => isOver(item) && (hasOpenCreation(item) || hasOpenRemoval(item)));
     const settled = await Promise.all(open.map(async (item) => {
@@ -208,9 +216,9 @@ export class AiSchedules {
         || await sequence > Math.max(...openRemovals.map(removal => removal.sequence))
         // No session left: nothing is left to remove.
         || await chain.sequence(item).then(session => session === null, () => false);
-      return isCreationSettled && isRemovalSettled ? [id] : [];
+      return isCreationSettled && isRemovalSettled ? [[id, new Set(openRemovals.map(removal => removal.id))] as const] : [];
     }));
-    return new Set(settled.flat());
+    return new Map(settled.flat());
   };
 
   /**

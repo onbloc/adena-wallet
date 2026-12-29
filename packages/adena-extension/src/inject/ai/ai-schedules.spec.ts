@@ -841,6 +841,17 @@ describe('AiSchedules', () => {
         expect(await keeps(removing)).toBe(false);
       });
 
+      it('keeps it when another window adds a removal while the chain is read', async () => {
+        chain.accountSequence.mockImplementation(async () => {
+          const records = areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[];
+          areas.local.set(AI_SCHEDULE_STORAGE_KEY, records.map(item => (item.id === 'last'
+            ? { ...item, openRemovals: [...(item.openRemovals ?? []), { id: 'b', sequence: 8 }] }
+            : item)));
+          return 8;
+        });
+        expect(await keeps(removing)).toBe(true);
+      });
+
       it('drops it once its session is gone', async () => {
         sessions.delete('leftover');
         expect(await keeps(removing)).toBe(false);
