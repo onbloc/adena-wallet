@@ -20,7 +20,13 @@ import {
 } from '@common/ai/ai-config';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { aiLastChatStore } from '@common/ai/ai-last-chat';
-import { assertLoginContent, DeviceLoginRequiredError, findSigningAccount, mayLogin } from '@common/ai/ai-login';
+import {
+  assertLoginContent,
+  DeviceLoginRequiredError,
+  findSigningAccount,
+  mayLogin,
+  readSelection,
+} from '@common/ai/ai-login';
 import {
   addAiConsent,
   AiSettings,
@@ -99,7 +105,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
 }) => {
   const queryClient = useQueryClient();
   const showToast = useSetAtom(CommonState.toastMessage);
-  const { accountService, addressBookService, chainService, transactionService } = useAdenaContext();
+  const { accountService, addressBookService, chainService, transactionService, walletService } = useAdenaContext();
   const { wallet } = useWalletContext();
   const { currentAccount, currentAddress, currentFundingAddress } = useCurrentAccount();
   const { currentNetwork } = useNetwork();
@@ -178,7 +184,14 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
 
   // Read when a login is signed, which can be long after the client was made.
   const signer = {
-    wallet, currentAccount, accountService, addressBookService, chainService, transactionService, rpcUrl: currentNetwork.rpcUrl,
+    wallet,
+    walletService,
+    currentAccount,
+    accountService,
+    addressBookService,
+    chainService,
+    transactionService,
+    rpcUrl: currentNetwork.rpcUrl,
   };
   const signerRef = useRef(signer);
   useEffect(() => {
@@ -200,26 +213,43 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
   }, []);
 
+  /** Waits for the device, also while an abandoned prompt holds it, but not for long. */
+  const openLoginDevice = useCallback(async (signal: AbortSignal) => {
+    let over = false;
+    const open = async (): ReturnType<typeof AdenaLedgerConnector.openConnected> => {
+      while (!over) {
+        // Read first: the other one can finish closing while this one fails to open.
+        const wasTaken = closingDevicesRef.current > 0;
+        try {
+          const transport = await AdenaLedgerConnector.openConnected();
+          if (transport || !wasTaken) return transport;
+        }
+        catch (error) {
+          if (!wasTaken) throw error;
+        }
+        await new Promise(resolve => setTimeout(resolve, DEVICE_RETRY_MS));
+      }
+      return null;
+    };
+    const opening = open();
+    try {
+      return await unlessAborted(withTimeout(opening, DEVICE_WAIT_MS), signal);
+    }
+    catch (error) {
+      over = true;
+      // One that opens after all is not for this sign-in any more.
+      opening.then(transport => transport?.close()).catch(() => undefined);
+      throw error;
+    }
+  }, []);
+
   const signOnDevice = useCallback(async (
     content: LoginContent,
     identity: WalletIdentity,
     account: LedgerAccount,
     signal: AbortSignal,
   ): Promise<LoginProof> => {
-    const deadline = Date.now() + DEVICE_WAIT_MS;
-    let transport;
-    for (;;) {
-      // Read first: the other one can finish closing while this one fails to open.
-      const wasTaken = closingDevicesRef.current > 0;
-      try {
-        transport = await AdenaLedgerConnector.openConnected();
-        break;
-      }
-      catch (error) {
-        if (!wasTaken || Date.now() >= deadline) throw error;
-        await unlessAborted(new Promise(resolve => setTimeout(resolve, DEVICE_RETRY_MS)), signal);
-      }
-    }
+    const transport = await openLoginDevice(signal);
     if (!transport) throw new DeviceLoginRequiredError();
     const opened = transport;
     let closing: Promise<void> | undefined;
@@ -231,18 +261,18 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     };
     signal.addEventListener('abort', abandon, { once: true });
     try {
-      await assertMayLogin(identity, account.id, signal);
       return await signerRef.current.transactionService.signArbitraryDocWithLedger(
         AdenaLedgerConnector.fromTransport(opened),
         account,
         content,
+        () => assertMayLogin(identity, account.id, signal),
       );
     }
     finally {
       signal.removeEventListener('abort', abandon);
       await close();
     }
-  }, [assertMayLogin]);
+  }, [assertMayLogin, openLoginDevice]);
 
   const signLogin = useCallback<SignLogin>(async (content, identity, signal) => {
     assertLoginContent(content, identity, extensionOrigin());
@@ -295,11 +325,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       if (!approval) throw new AiTransactionError('cancelled');
       const { fee, signal, accountId } = approval;
       const isStillSelected = async (): Promise<boolean> => {
-        const { accountService, chainService } = signerRef.current;
-        const [selectedId, network] = await Promise.all([
-          accountService.getCurrentAccountId(),
-          chainService.getCurrentNetwork(),
-        ]);
+        const { accountId: selectedId, network } = await readSelection(signerRef.current);
         return selectedId === accountId
           && network.chainId === request.chainId
           && network.rpcUrl === fee.rpcUrl

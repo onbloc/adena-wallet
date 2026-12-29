@@ -40,6 +40,7 @@ vi.mock('@hooks/use-context', () => ({
   }),
   useAdenaContext: (): unknown => ({
     addressBookService: { getAddressBook: async () => mocks.addressBook },
+    walletService: { reload: (): void => undefined },
     accountService: { getAccountNames: async () => ({}), getCurrentAccountId: async () => mocks.stored.accountId ?? (mocks.account as { id: string }).id },
     chainService: {
       getCurrentNetwork: async () => ({ chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl }),
@@ -1766,6 +1767,46 @@ describe('AI mode', () => {
     await act(() => new Promise(resolve => setTimeout(resolve, 50)));
     expect(count('POST /auth/verify')).toBe(0);
     expect([...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'))).toEqual([]);
+  });
+
+  it('asks the Ledger for no signature once another account is selected while its key is read', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    const requestSignature = vi.fn();
+    mocks.signWithLedger.mockImplementation(async (_connector, _account, _content, beforeSign) => {
+      // The public key is read first; another window switches meanwhile.
+      mocks.stored.accountId = 'other';
+      await beforeSign?.();
+      requestSignature();
+      return PROOF;
+    });
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
+    await waitFor(() => expect(mocks.signWithLedger).toHaveBeenCalled());
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(requestSignature).not.toHaveBeenCalled();
+    expect(count('POST /auth/verify')).toBe(0);
+  });
+
+  it('stops waiting for a Ledger that never opens and closes it if it does', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    let open = (_transport: object): void => undefined;
+    mocks.openLedger.mockImplementation(() => new Promise(resolve => (open = resolve)));
+    const close = vi.fn(async () => undefined);
+    renderApp();
+    const button = await screen.findByRole('button', { name: 'Sign in with Ledger' });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(button);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+
+    expect(await screen.findByText('The sign-in was not confirmed on your Ledger.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with Ledger' })).toBeEnabled();
+    await act(async () => open({ close }));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mocks.signWithLedger).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   /** A device that stays taken until the prompt on it is answered, as a real transport does. */

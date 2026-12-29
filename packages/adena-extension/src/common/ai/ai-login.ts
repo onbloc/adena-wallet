@@ -45,9 +45,24 @@ export const findSigningAccount = async (
 
 /** What the wallet has selected, as stored for every window. */
 export interface SelectedWallet {
+  walletService: { reload: () => void };
   accountService: { getCurrentAccountId: () => Promise<string> };
-  chainService: { getCurrentNetwork: () => Promise<{ chainId: string }> };
+  chainService: { getCurrentNetwork: () => Promise<{ chainId: string; rpcUrl: string }> };
 }
+
+export const readSelection = async ({
+  walletService,
+  accountService,
+  chainService,
+}: SelectedWallet): Promise<{ accountId: string; network: { chainId: string; rpcUrl: string } }> => {
+  // This window's copy lags another window's write until its change event arrives.
+  walletService.reload();
+  const [accountId, network] = await Promise.all([
+    accountService.getCurrentAccountId(),
+    chainService.getCurrentNetwork(),
+  ]);
+  return { accountId, network };
+};
 
 /**
  * Whether a login may be signed or sent now. AI settings are read first and the
@@ -56,12 +71,9 @@ export interface SelectedWallet {
 export const mayLogin = async (
   identity: WalletIdentity,
   accountId: string,
-  { accountService, chainService }: SelectedWallet,
+  wallet: SelectedWallet,
 ): Promise<boolean> => {
   if (!(await isAiAllowed(identity.owner))) return false;
-  const [selectedId, network] = await Promise.all([
-    accountService.getCurrentAccountId(),
-    chainService.getCurrentNetwork(),
-  ]);
-  return selectedId === accountId && network.chainId === identity.chainId && isWalletUnlocked();
+  const selected = await readSelection(wallet);
+  return selected.accountId === accountId && selected.network.chainId === identity.chainId && isWalletUnlocked();
 };

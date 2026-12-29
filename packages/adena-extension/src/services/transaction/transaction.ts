@@ -482,9 +482,12 @@ export class TransactionService {
     ledgerConnector: AdenaLedgerConnector,
     account: LedgerAccount,
     content: ArbitraryMessageContent,
+    /** Runs right before the signature is asked of the device; throwing asks for none. */
+    beforeSign?: () => Promise<void>,
   ): Promise<SignArbitraryData> => {
     const keyring = await LedgerKeyring.fromLedger(ledgerConnector);
     await keyring.assertPublicKey(account.publicKey, account.derivationPath);
+    await beforeSign?.();
 
     const { doc, signature } = await signArbitraryMessage({
       ...content,
