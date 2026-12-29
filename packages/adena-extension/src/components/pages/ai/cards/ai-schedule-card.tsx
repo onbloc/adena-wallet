@@ -78,9 +78,14 @@ const KnownSchedule = ({ card, account, schedule }: {
   account: AiAccount;
   schedule: AiSchedule | undefined;
 }): ReactElement => {
+  // The card the open review was started from, which is what its quote is made of.
+  const [reviewed, setReviewed] = useState(card);
   // Kept above both views: the record changes while the approval is still sent.
   const approval = useScheduleApproval({
-    quote: signing => quoteSchedule(signing, card, account.identity),
+    quote: (signing) => {
+      setReviewed(card);
+      return quoteSchedule(signing, card, account.identity);
+    },
     approve: async (signing, quote, signal) => {
       const { threadId } = account.session.getSnapshot();
       // Noted as it is sent: a refused approval did nothing, and this window can close after it.
@@ -90,7 +95,7 @@ const KnownSchedule = ({ card, account, schedule }: {
   });
   return schedule && schedule.state !== 'preparing' && !approval.sending
     ? <StartedSchedule schedule={schedule} />
-    : <ScheduleDraft card={card} account={account} approval={approval} />;
+    : <ScheduleDraft card={approval.open ? reviewed : card} account={account} approval={approval} />;
 };
 
 const Warning = ({ children }: { children: string }): ReactElement => (
@@ -241,10 +246,13 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
   const now = useNow(card.expiresAt);
   const [checked, setChecked] = useState(false);
   const { open, quote, error, start } = approval;
-  const { trigger, action } = card;
+  // What is signed once quoted. Only the expiry is the draft's own.
+  const terms = quote?.schedule ?? card;
+  const chainId = quote?.schedule.chainId ?? identity.chainId;
+  const { trigger, action } = terms;
 
   const expired = now >= card.expiresAt && !open;
-  const limit = brokenLimit(card);
+  const limit = brokenLimit(terms);
   if (expired || limit) {
     return (
       <AiSection aria-label='Proposed schedule'>
@@ -253,7 +261,7 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
           title={expired ? 'This schedule is out of date.' : 'Adena cannot run this schedule.'}
           text={expired || !limit ? 'Nothing was started. Ask the AI for a new one.' : LIMIT_TEXT[limit]}
         />
-        <Terms terms={card} chainId={identity.chainId} />
+        <Terms terms={terms} chainId={chainId} />
       </AiSection>
     );
   }
@@ -277,7 +285,7 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
       {newRecipients.some(({ lookAlike }) => lookAlike) && (
         <Warning>It starts and ends like an address you have sent to, but it is a different one.</Warning>
       )}
-      <Terms terms={card} chainId={identity.chainId} recipients={recipients} />
+      <Terms terms={terms} chainId={chainId} recipients={recipients} />
       {quote && (
         <AiFacts aria-label='Limits'>
           {action.kind === 'swap' && <SwapQuote action={action} quote={quote} />}
