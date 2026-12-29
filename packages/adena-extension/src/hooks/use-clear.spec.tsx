@@ -330,6 +330,34 @@ describe('wallet reset', () => {
     expect(blob().SERIALIZED).toBe('new-vault');
   });
 
+  it('asks again when it could not tell which wallet the failed reset was removing', async () => {
+    seed();
+    const clear = renderClear();
+    const service = walletService();
+    const clearWallet = service.clear;
+    const { getKdfSalt } = repository;
+    // Storage that cannot be read as the reset starts, nor written while it runs.
+    repository.getKdfSalt = async (): Promise<Uint8Array | null> => {
+      throw new Error('unreadable');
+    };
+    service.clear = async (): Promise<boolean> => {
+      throw new Error('stuck');
+    };
+    await expect(clear()).rejects.toThrow('stuck');
+    repository.getKdfSalt = getKdfSalt;
+    service.clear = clearWallet;
+
+    await expect(clear()).resolves.toBe(false);
+
+    expect(blob().SERIALIZED).toBe('vault');
+    expect(jotai.get(WalletState.resetStatus)).toBe('NONE');
+    expect(mocks.initWallet).toHaveBeenCalled();
+
+    // Confirmed again, for the wallet that is on screen now.
+    await expect(clear()).resolves.toBe(true);
+    expectNoWalletData();
+  });
+
   it('removes a vault an open page wrote back after a failed reset', async () => {
     seed();
     const clear = renderClear();

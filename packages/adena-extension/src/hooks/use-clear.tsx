@@ -81,9 +81,9 @@ export const useClear = (): UseClearReturn => {
 
   // Setup stores a vault with a salt of its own. A late write from an open page restores
   // the removed vault without one, or with the one it had.
-  const hasNewWallet = async (): Promise<boolean> => {
+  const hasOtherWallet = async (): Promise<boolean> => {
     const { vault, salt } = await walletService.getStoredWalletParts();
-    return vault && salt !== null && salt !== store.get(WalletState.resetWalletSalt);
+    return vault && salt !== null && salt !== store.get(WalletState.resetTarget)?.salt;
   };
 
   const clear = async (): Promise<boolean> => {
@@ -94,16 +94,16 @@ export const useClear = (): UseClearReturn => {
       if (!isRetry) {
         // A wallet that cannot be read can still be reset.
         const parts = await walletService.getStoredWalletParts().catch(() => null);
-        store.set(WalletState.resetWalletSalt, parts?.salt ?? null);
+        store.set(WalletState.resetTarget, parts && { salt: parts.salt });
       }
-      // A wallet set up since the failed reset is not the one to reset.
-      // Nothing is removed while that cannot be read.
-      else if (await hasNewWallet()) {
+      // A retry leaves any other wallet alone. Nothing is removed while that cannot be read.
+      else if (await hasOtherWallet()) {
         // The failed reset had cleared this page; a failed reload must not keep its screen.
         await initWallet().catch(console.warn);
         await initNetworkMetainfos().catch(console.warn);
         store.set(WalletState.resetStatus, 'NONE');
-        return true;
+        // With the target unknown it may be that wallet still, so the screen asks again.
+        return store.get(WalletState.resetTarget) !== null;
       }
       return removeAll();
     }).catch((error) => {

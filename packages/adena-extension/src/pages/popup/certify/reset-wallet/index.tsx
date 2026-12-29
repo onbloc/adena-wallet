@@ -23,9 +23,9 @@ export const ResetWallet = (): JSX.Element => {
   const { isResetting, isResetFailed, cancel } = useResetScreen();
 
   const resetButtonClick = (): void => {
-    // Only a reset that removed everything moves on.
+    // A reset that failed, or has to be confirmed again, stays here.
     clear()
-      .then(() => navigate(RoutePath.Home))
+      .then(isDone => isDone && navigate(RoutePath.Home))
       .catch(console.error);
   };
 

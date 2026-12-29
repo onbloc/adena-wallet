@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   wallet: null as { accounts: never[]; hasHDWallet: () => boolean } | null,
   queryClient: undefined as unknown,
   walletClear: vi.fn(),
+  storedParts: vi.fn(),
   lastStep: vi.fn(),
   availRemoveAccount: vi.fn(),
   openRegister: vi.fn(),
@@ -47,7 +48,7 @@ vi.mock('@hooks/use-context', () => {
       id: 'wallet',
       clear: (): unknown => mocks.walletClear(),
       existsWallet: async (): Promise<boolean> => mocks.exists,
-      getStoredWalletParts: async (): Promise<object> => ({ vault: mocks.exists, salt: mocks.exists ? 'salt' : null }),
+      getStoredWalletParts: (): unknown => mocks.storedParts(),
       isLocked: async (): Promise<boolean> => mocks.locked,
     },
     accountService: { clear: step, deleteAccountNames: step },
@@ -58,7 +59,11 @@ vi.mock('@hooks/use-context', () => {
     sessionRepository: { clear: step },
     tokenService: { clear: (): unknown => mocks.lastStep() },
   };
-  return { useAdenaContext: (): unknown => services, useWalletContext: (): unknown => ({ wallet: mocks.wallet }) };
+  const reload = async (): Promise<boolean> => true;
+  return {
+    useAdenaContext: (): unknown => services,
+    useWalletContext: (): unknown => ({ wallet: mocks.wallet, initWallet: reload, initNetworkMetainfos: reload }),
+  };
 });
 
 // The gate under test is in RunApp; the router only needs the reset screens and somewhere to leave to.
@@ -165,6 +170,7 @@ describe('the reset screen when the reset fails', () => {
       mocks.account = null;
       mocks.wallet = null;
     });
+    mocks.storedParts.mockReset().mockImplementation(async () => ({ vault: mocks.exists, salt: mocks.exists ? 'salt' : null }));
     mocks.lastStep.mockReset().mockResolvedValue(true);
     mocks.availRemoveAccount.mockReset().mockResolvedValue(false);
     mocks.openRegister.mockClear();
@@ -219,6 +225,26 @@ describe('the reset screen when the reset fails', () => {
       // Not left on the reset screen, which would come back with the next wallet.
       expect(window.location.hash).not.toContain(RoutePath.ResetWallet);
     });
+  });
+
+  it.each([
+    ['ResetWallet', RoutePath.ResetWallet, 'Reset'],
+    ['RemoveAccount', RoutePath.RemoveAccount, 'Remove'],
+  ])('stays on %s to be confirmed again when the wallet could not be told apart', async (_name, route, label) => {
+    mocks.storedParts.mockRejectedValueOnce(new Error('unreadable'));
+    mocks.walletClear.mockRejectedValue(new Error('stuck'));
+    await open(route);
+    click(label);
+    await screen.findByText(ERROR_TEXT);
+    await settle();
+
+    click(label);
+    await waitFor(() => expect(screen.queryByText(ERROR_TEXT)).toBeNull());
+    await settle();
+
+    expect(path()).toBe(route);
+    expect(button(label).disabled).toBe(false);
+    expect(mocks.walletClear).toHaveBeenCalledTimes(2);
   });
 
   it('stays, with both buttons disabled, while the reset runs', async () => {
