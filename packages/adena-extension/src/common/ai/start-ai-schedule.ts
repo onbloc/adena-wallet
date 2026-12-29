@@ -86,6 +86,8 @@ const DEPOSIT_MARGIN = 1.5;
 /** 500 bytes, as a later run may store a little more than the first. */
 const MIN_DEPOSIT = 50_000;
 const APPROVAL_MS = 10 * 60_000;
+/** A sent transaction is in a block long before this, or is not going to be. */
+const CREATION_MS = 60_000;
 const MAX_CLEANUPS = 5;
 const DENOM = GNOT_TOKEN.denom;
 
@@ -153,11 +155,15 @@ const reservedBalance = (schedules: AiSchedule[], realm: string): bigint =>
     return sum + (action.amount === 'all' ? BigInt(tokenCap ?? 0) : BigInt(action.amount) * runs);
   }, BigInt(0));
 
-/** Also what creates a schedule, until its session is seen and the balance shows it. */
+/** The transaction that creates it, while the balance may not show it yet. A stop does not recall it. */
+const isCreating = ({ state, startAt, approvedAt = 0 }: AiSchedule): boolean =>
+  state === 'starting' || (!startAt && Date.now() - approvedAt < CREATION_MS);
+
+/** Also what creates a schedule. */
 const reservedUgnot = (schedules: AiSchedule[]): bigint =>
   schedules.reduce((sum, schedule) => sum
     + totalUgnot({ ...schedule, maxRuns: runsLeft(schedule) })
-    + BigInt(schedule.state === 'starting' ? schedule.createCost ?? 0 : 0), BigInt(0));
+    + BigInt(isCreating(schedule) ? schedule.createCost ?? 0 : 0), BigInt(0));
 
 const tokensOf = (schedules: AiSchedule[]): string[] =>
   [...new Set(schedules.flatMap(({ action }) => (action.kind === 'swap' ? [action.inputToken] : [])))];

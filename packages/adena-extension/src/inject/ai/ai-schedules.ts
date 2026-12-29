@@ -181,9 +181,9 @@ export class AiSchedules {
         && selection.rpcUrl === schedule.rpcUrl
         && !isAllowanceStale(all, schedule, tokens, schedule.createdAt)
         // Its balance checks, made after `createdAt`, may have missed what was approved since.
-        // One that ended counts too once a run of it was sent.
+        // Also when that one ended: the transaction that creates it was sent and costs GNOT.
         && !all.some(item => item.owner === schedule.owner && item.chainId === schedule.chainId
-          && (item.approvedAt ?? 0) >= schedule.createdAt && (isRunning(item) || item.pending || item.lastHash))
+          && (item.approvedAt ?? 0) >= schedule.createdAt)
         ? { state: 'starting', createHash: hash, createCost, approvedAt: this.now() }
         : null;
     });

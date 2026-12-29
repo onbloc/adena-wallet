@@ -326,25 +326,43 @@ describe('AiSchedules', () => {
       expect(await approve(schedules, one)).toBe(false);
     });
 
-    it.each<[string, Partial<AiSchedule>]>([
-      ['done after its runs', { state: 'done', completed: 1, lastHash: 'h1' }],
-      ['failed on a run', { state: 'failed', reason: 'run_failed', lastHash: 'h1' }],
-    ])('refuses one for a schedule %s', async (_, change) => {
+    it.each<[string, (schedules: AiSchedules, two: AiSchedule) => Promise<unknown>, Partial<AiSchedule>]>([
+      ['got its session and was stopped before a run', async (schedules, two) => {
+        check = { met: false };
+        sessions.set(two.sessionAddress, 0);
+        await schedules.tick();
+        await schedules.stop(two.id);
+      }, { state: 'stopped', startAt: START + 1, completed: 0 }],
+      ['was stopped while its creation was on the way', (schedules, two) => schedules.stop(two.id), { state: 'stopped' }],
+      ['was not created, which cost its fee', async (schedules) => {
+        onChain.set(CREATE_HASH, 'failed');
+        await schedules.tick();
+      }, { state: 'failed', reason: 'not_created' }],
+    ])('refuses one for a schedule that %s', async (_, happen, ended) => {
       const schedules = worker();
-      const [one, two] = [await prepare(schedules), await prepare(schedules, { id: 'd2' })];
+      const one = await prepare(schedules);
+      const two = await prepare(schedules, { ...watch, id: 'd2', action: send('1000000ugnot') });
+      now += 1;
+      expect(await approve(schedules, two)).toBe(true);
+      await happen(schedules, two);
+      expect((await readSchedules()).find(({ id }) => id === two.id)).toMatchObject(ended);
+      expect(chain.broadcast).not.toHaveBeenCalled();
+      expect(await approve(schedules, one)).toBe(false);
+    });
+
+    it('does not refuse for one that was never sent', async () => {
+      const schedules = worker();
+      const one = await prepare(schedules);
+      await prepare(schedules, { id: 'd2' });
+      const dropped = await prepare(schedules, { id: 'd3' });
+      await schedules.discard(dropped.id, dropped.sessionAddress);
       now += 1;
       expect(await approve(schedules, one)).toBe(true);
-      const stored = areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[];
-      areas.local.set(AI_SCHEDULE_STORAGE_KEY, stored.map(item => (item.id === one.id ? { ...item, ...change } : item)));
-      expect(await approve(schedules, two)).toBe(false);
     });
 
     it.each<[string, (two: AiSchedule) => Partial<AiSchedule>]>([
       ['approved before', two => ({ approvedAt: two.createdAt - 1 })],
-      ['approved before that has run', two => ({ approvedAt: two.createdAt - 1, state: 'done', lastHash: 'h1' })],
-      ['done since without a run', () => ({ state: 'done' })],
-      ['stopped since without a run', () => ({ state: 'stopped' })],
-      ['failed since without a run', () => ({ state: 'failed' })],
+      ['approved before that has ended', two => ({ approvedAt: two.createdAt - 1, state: 'done', lastHash: 'h1' })],
       ['of another account', () => ({ owner: TO })],
       ['of another chain', () => ({ chainId: 'other-1' })],
     ])('does not refuse for one %s', async (_, change) => {

@@ -489,6 +489,23 @@ describe('starting a schedule', () => {
       await expect(quote()).resolves.toBeDefined();
     });
 
+    it('keeps that GNOT for a minute when it was stopped before its session was seen', async () => {
+      const made = await quote();
+      const need = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit));
+      const stopped = { state: 'stopped', createCost: 5000, approvedAt: Date.now() } as const;
+      store(stored(draft, stopped));
+      balance = need + 5000 - 1;
+      await expect(quote()).rejects.toMatchObject({ reason: 'balance_reserved' });
+      balance += 1;
+      await expect(quote()).resolves.toBeDefined();
+      // Seen on chain, or long enough ago to be there.
+      balance = need;
+      for (const change of [{ startAt: Date.now() }, { approvedAt: Date.now() - 60_000 }]) {
+        store(stored(draft, { ...stopped, ...change }));
+        await expect(quote()).resolves.toBeDefined();
+      }
+    });
+
     it('does not take wugnot for GNOT', async () => {
       const made = await quote();
       balance = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit)) + 5000;
