@@ -283,7 +283,7 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
         text={isNew ? 'Check every character.' : 'You approve it once. Adena then runs it by itself.'}
       />
       {newRecipients.some(({ lookAlike }) => lookAlike) && (
-        <Warning>It starts and ends like an address you have sent to, but it is a different one.</Warning>
+        <Warning>It starts and ends like an address from a previous transaction, but it is a different one.</Warning>
       )}
       <Terms terms={terms} chainId={chainId} recipients={recipients} />
       {quote && (

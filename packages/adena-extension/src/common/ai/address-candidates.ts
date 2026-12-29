@@ -8,9 +8,11 @@ export interface AddressCandidate {
   sent: RecentRecipient | null;
 }
 
-const fold = (name: string): string => name.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+// A Persian non-joiner is often left out. A joiner stays: with or without it are different emoji.
+const fold = (name: string): string =>
+  name.normalize('NFKC').toLowerCase().replace(/\u200c/g, '').replace(/\s+/g, ' ').trim();
 
-/** Whether this device has an entry of exactly this name, apart from case. */
+/** Whether this device has an entry of exactly this name, apart from case and non-joiners. */
 export const hasSavedName = (saved: readonly SavedAddress[], name: string): boolean =>
   saved.some(entry => fold(entry.name) === fold(name));
 

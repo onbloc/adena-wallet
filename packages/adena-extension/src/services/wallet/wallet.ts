@@ -1,8 +1,9 @@
-import { reencryptSchedules } from '@common/ai/ai-schedule-store';
+import { dropScheduleSecrets, reencryptSchedules } from '@common/ai/ai-schedule-store';
 import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
+import { withPasswordLock, withSessionLock } from '@common/utils/password-lock';
 import {
   AgentPolicyKey,
   clearAgentStorage,
@@ -10,6 +11,7 @@ import {
 } from '@inject/agent-host/agent-host-settings';
 import { CommandMessage } from '@inject/message/command-message';
 import { WalletRepository } from '@repositories/wallet';
+import { reencryptAddressBook } from '@repositories/wallet/wallet-address';
 import {
   AdenaWallet,
   generateKdfSalt,
@@ -202,14 +204,16 @@ export class WalletService {
   };
 
   public updateWallet = async (wallet: Wallet): Promise<void> => {
-    const password = await this.walletRepository.getWalletPassword();
-    const salt = await this.walletRepository.getKdfSalt();
-    if (!salt) {
-      throw new WalletError('FAILED_TO_LOAD');
-    }
-    const serializedWallet = await wallet.serialize(password, salt);
+    await withPasswordLock(async () => {
+      const password = await this.walletRepository.getWalletPassword();
+      const salt = await this.walletRepository.getKdfSalt();
+      if (!salt) {
+        throw new WalletError('FAILED_TO_LOAD');
+      }
+      const serializedWallet = await wallet.serialize(password, salt);
 
-    await this.walletRepository.updateSerializedWallet(serializedWallet);
+      await this.walletRepository.updateSerializedWallet(serializedWallet);
+    });
   };
 
   /**
@@ -313,7 +317,7 @@ export class WalletService {
     this.currentWalletResolver = null;
 
     try {
-      await this.walletRepository.deleteWalletPassword();
+      await withSessionLock(() => this.walletRepository.deleteWalletPassword());
     }
     catch (e) {
       throw new WalletError('FAILED_TO_LOAD');
@@ -337,26 +341,99 @@ export class WalletService {
     return this.walletRepository.updateWalletPassword(password);
   };
 
+  /**
+   * Re-encrypts everything the password protects. True means the wallet is stored
+   * under the new password; false means the previous one is still the valid one.
+   */
   public changePassword = async (password: string): Promise<boolean> => {
+    return withPasswordLock(() => this.replacePassword(password)).catch((e) => {
+      console.error(e);
+      return false;
+    });
+  };
+
+  /**
+   * For a wallet that did not load. A password change cut short can leave a session
+   * password that no longer opens the wallet, so it is locked for a new unlock.
+   *
+   * @returns the wallet when it opens now, after any change still running
+   */
+  public loadWalletOrLock = async (): Promise<AdenaWallet | null> => {
+    return withPasswordLock(() => {
+      this.walletRepository.reload();
+      return this.loadWallet().catch(async (e) => {
+        console.error(e);
+        await this.lockWallet();
+        return null;
+      });
+    });
+  };
+
+  // Writing the wallet is the commit point: a failure before it keeps the previous
+  // password, and nothing after it may throw or report a failure.
+  private replacePassword = async (password: string): Promise<boolean> => {
+    // The wallet and address book are written back from what is read here.
+    this.walletRepository.reload();
+    const previous = await this.currentAgentPolicyKey();
+    if (!previous) {
+      return false;
+    }
+    const next = { password, salt: previous.salt };
+    const wallet = await this.loadWallet();
+    const serializedWallet = await wallet.serialize(password, next.salt);
+    const addressBook = await reencryptAddressBook(
+      await this.walletRepository.getEncryptedAddressBook(),
+      previous,
+      next,
+    );
+
+    const stored = await withSessionLock(() =>
+      this.storePassword(previous.password, password, serializedWallet, addressBook),
+    );
+    if (stored === 'session-lost') {
+      await this.lockWallet().catch(console.warn);
+    }
+    if (stored !== 'stored') {
+      return false;
+    }
+
+    // Agent data and schedule keys that cannot be sealed again are removed. A page
+    // closed here leaves them unreadable: defaults apply and schedules end as `key_lost`.
+    await reencryptAgentStorage(previous, next).catch(async (e) => {
+      console.warn(e);
+      await clearAgentStorage().catch(console.warn);
+    });
+    await reencryptSchedules(previous, next).catch(async (e) => {
+      console.warn(e);
+      await dropScheduleSecrets().catch(console.warn);
+    });
+    return true;
+  };
+
+  // Runs under the session lock: no lock comes between the check and the writes.
+  private storePassword = async (
+    previous: string,
+    next: string,
+    serializedWallet: string,
+    addressBook: string | null,
+  ): Promise<'stored' | 'unchanged' | 'session-lost'> => {
+    // A lock made since the change began must not be undone by writing the session.
+    if ((await this.walletRepository.getWalletPassword()) !== previous) {
+      return 'unchanged';
+    }
+    // The session goes first, so that whoever sees the new wallet can open it.
     try {
-      const previous = await this.currentAgentPolicyKey();
-      const wallet = await this.loadWallet();
-      await this.saveWallet(wallet, password);
-      // The agent policy and grants are encrypted with the password too.
-      const salt = await this.walletRepository.getKdfSalt();
-      if (salt) {
-        await reencryptAgentStorage(previous, { password, salt });
-        await reencryptSchedules(previous, { password, salt });
+      if (!(await this.walletRepository.updateWalletPassword(next))) {
+        throw new Error('could not store the session password');
       }
-      else {
-        await clearAgentStorage();
-      }
+      await this.walletRepository.updateSerializedWallet(serializedWallet, addressBook);
+      return 'stored';
     }
     catch (e) {
       console.error(e);
-      return false;
+      const isRestored = await this.walletRepository.updateWalletPassword(previous);
+      return isRestored ? 'unchanged' : 'session-lost';
     }
-    return true;
   };
 
   private currentAgentPolicyKey = async (): Promise<AgentPolicyKey | null> => {
