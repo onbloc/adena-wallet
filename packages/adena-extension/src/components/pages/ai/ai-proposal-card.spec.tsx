@@ -340,7 +340,7 @@ describe('the open proposal card', () => {
     ])('takes an estimate of a router swap only in %s', (_, token, shown) => {
       const estimatedOutput = { token, amount: '999000000', decimals: 6 };
       render(card({ request: requestOf(routerSwap()), recipients: [], display: { estimatedOutput } }));
-      expect(screen.queryByText('You get (estimate)') !== null).toBe(shown);
+      expect(screen.queryByText(/999,000,000/) !== null).toBe(shown);
     });
 
     it('keeps the warning of an approval beside a call that the service calls a payment', () => {
@@ -604,7 +604,7 @@ describe('the open proposal card', () => {
         return claim.role && index === 5 ? { name: 'shares', role: null, token: null } : arg;
       });
       show([wrap, approve('9223372036854775807'), exactIn()], { calls: [calls[0], wrappedToken, { app: 'GnoSwap', args }] });
-      expect(screen.queryByText('You receive')).toBeNull();
+      expect(screen.getByText('You receive').nextElementSibling?.firstChild?.textContent).toBe('at least 47 GNS');
       expect(screen.queryByText('shares')).toBeNull();
       expect(screen.getByText('Arg 6').parentElement).toHaveTextContent('47000000');
       expect(others().getByRole('note')).toBeInTheDocument();
@@ -668,17 +668,49 @@ describe('the open proposal card', () => {
       expect(row?.querySelector('small')?.textContent).toBe(`est. 48.25 GNS · ${GNS}`);
     });
 
+    const received = (): { first?: string | null; under?: string | null } => {
+      const row = screen.getByText('You receive').nextElementSibling;
+      return { first: row?.firstChild?.textContent, under: row?.querySelector('small')?.textContent };
+    };
+
+    it.each([
+      ['no call', [null, null, null]],
+      ['a wrong role', [null, wrappedToken, { ...swapCall, args: swapCall.args.map(arg => ({ ...arg, role: null })) }]],
+    ])('leads with the signed minimum also when the service gives %s for the swap', (_, described) => {
+      show([wrap, approve(), exactIn()], { calls: described });
+      expect(received()).toEqual({ first: 'at least 47 GNS', under: 'est. 48.25 GNS' });
+      expect(screen.queryByText('You get (estimate)')).toBeNull();
+      expect(screen.getByText('Arg 6').parentElement).toHaveTextContent('47000000');
+    });
+
+    it('shows a signed minimum of zero as large as any other', () => {
+      const message = exactIn();
+      if (message.type === '/vm.m_call') message.value.args?.splice(5, 1, '0');
+      show([wrap, approve(), message], { calls: undefined });
+      expect(received()).toEqual({ first: 'at least 0 GNS', under: 'est. 48.25 GNS' });
+    });
+
+    it('scales neither the minimum nor the estimate of a token the wallet does not know', () => {
+      show([wrap, approve(), exactIn()], { calls: undefined }, { tokens: () => null });
+      expect(received()).toEqual({ first: 'at least 47,000,000 base units', under: `est. 48,250,000 base units · ${GNS}` });
+    });
+
     it.each([
       ['0', true],
       ['79228162514264337593543950336', false],
-    ])('says there is a minimum only when a single-hop swap for a fixed output with price limit %s has one', (limit, signed) => {
+    ])('takes a minimum of a single-hop swap for a fixed output with price limit %s only when it is one', (limit, signed) => {
       const message = callOf('ExactOutSingleSwapRoute', [
         `${WUGNOT}.wugnot`, GNS, '47000000', 'route', '100000000', limit, '1799999999', '',
       ], '', '', ROUTER);
       show([wrap, approve(), message], { calls: undefined });
+      if (signed) {
+        expect(received()).toEqual({ first: 'at least 47 GNS', under: 'est. 48.25 GNS' });
+        expect(screen.queryByText('You get (estimate)')).toBeNull();
+        return;
+      }
       expect(screen.queryByText('You receive')).toBeNull();
       expect(screen.getByText('You get (estimate)').parentElement).toHaveTextContent('48.25 GNS');
-      expect(screen.getByText(/The amount can change\./).textContent?.includes('minimum')).toBe(signed);
+      expect(screen.getByText(/The amount can change/).textContent).toBe('The amount can change.');
     });
 
     it('takes no word for the arguments of a single-hop swap either', () => {
@@ -691,7 +723,7 @@ describe('the open proposal card', () => {
       cleanup();
       const swapped = right.map((arg, index) => (index === 6 ? min : index === 4 ? named('shares') : arg));
       show([wrap, approve(), message], { calls: [calls[0], wrappedToken, { app: 'GnoSwap', args: swapped }] });
-      expect(screen.queryByText('You receive')).toBeNull();
+      expect(screen.getByText('You receive').parentElement).toHaveTextContent('at least 0 GNS');
       expect(screen.getByText('Arg 5').parentElement).toHaveTextContent('0');
     });
 

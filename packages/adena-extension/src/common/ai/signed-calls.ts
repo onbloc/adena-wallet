@@ -67,9 +67,18 @@ const routerAmounts = ({ pkg_path, func }: SignedCall): RouterAmounts | null =>
 const stopsAtPriceLimit = ({ func, args }: SignedCall): boolean =>
   (func === 'ExactInSingleSwapRoute' || func === 'ExactOutSingleSwapRoute') && !/^0+$/.test(args?.[5] ?? '');
 
-/** False when a swap may give less than any amount it signs: a fixed output it can stop short of. */
-export const hasSignedMinimum = (call: SignedCall): boolean =>
-  call.func !== 'ExactOutSingleSwapRoute' || !stopsAtPriceLimit(call);
+/**
+ * The least a router swap gives and the token of it, as signed; the wallet reads both itself.
+ * Null when it signs none, also for a fixed output it may stop short of.
+ */
+export const signedMinimum = (call: SignedCall): { raw: string; path: string } | null => {
+  if (call.func === 'ExactOutSingleSwapRoute' && stopsAtPriceLimit(call)) return null;
+  const [position, amount] = Object.entries(routerAmounts(call) ?? {})
+    .find(([, known]) => known?.role === 'receive_min') ?? [];
+  const raw = call.args?.[Number(position)] ?? '';
+  const path = amount && call.args?.[amount.token];
+  return path && isAmount(raw) ? { raw, path } : null;
+};
 
 /** Whether a call is a router swap that gives `token`, as it is signed. */
 export const isSwapOutput = (call: SignedCall, token: string): boolean => {

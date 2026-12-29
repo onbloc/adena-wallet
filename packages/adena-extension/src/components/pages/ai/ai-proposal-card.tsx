@@ -11,7 +11,6 @@ import {
   compareApproval,
   describedCall,
   grantsSpending,
-  hasSignedMinimum,
   isAddressText,
   isAmount,
   isSwapOutput,
@@ -20,6 +19,7 @@ import {
   mainCallIndex,
   SignedCall,
   SignedCallDisplay,
+  signedMinimum,
   transferRecipient,
   withWrappedGnot,
   wrappedUgnot,
@@ -476,8 +476,8 @@ const OpenProposal = ({
         // Says nothing about who the recipient is, so it does not get the badge here.
         <AiNote>{`The AI service simulated it at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
       )}
-      {estimatedOutput && !swap && call && isSwapOutput(call, estimatedOutput.token) && (
-        <EstimatedOutput output={estimatedOutput} tokens={lookup} minimum={hasSignedMinimum(call)} />
+      {estimatedOutput && !swap && call && isSwapOutput(call, estimatedOutput.token) && !signedMinimum(call) && (
+        <EstimatedOutput output={estimatedOutput} tokens={lookup} />
       )}
       {shown?.error && !sending && (
         <AiWarning role='alert'>
@@ -636,6 +636,19 @@ const realmSummary = (func: string, app: string | null, use: RealmUse | undefine
     && `used ${use.count === 1 ? 'once' : `${use.count} times`}${use.complete ? '' : ' recently'}`,
   ].filter(Boolean).join(' · ');
 
+/** The signed minimum leads; the service's estimate only stands under it. */
+const ReceiveRow = ({ minimum, estimated, path }: {
+  minimum: string;
+  estimated: string | null;
+  path: string | null;
+}): ReactElement => (
+  <AiValueRow
+    name='You receive'
+    value={`at least ${minimum}`}
+    sub={[estimated && `est. ${estimated}`, path].filter(Boolean).join(' · ')}
+  />
+);
+
 /** The values are the signed ones; the service only names them. */
 const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, full, recipients }: {
   call: SignedCall;
@@ -703,14 +716,24 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
           if (isAddressText(raw) && raw !== owner) return <AiLongRow key={index} name={label} value={raw} />;
           return full ? <Argument key={index} name={label} value={raw} row={AiValueRow} /> : null;
         })}
-        {/* The signed minimum leads; the service's estimate only stands under it. */}
-        <AiValueRow
-          name='You receive'
-          value={`at least ${minimum.text}`}
-          sub={[estimated && `est. ${estimated.text}`, minimumPath].filter(Boolean).join(' · ')}
-        />
+        <ReceiveRow minimum={minimum.text} estimated={estimated?.text ?? null} path={minimumPath} />
         {full && maxDeposit}
       </>
+    );
+  }
+  // The service left the swap undescribed: its estimate still goes under the signed minimum,
+  // both scaled only by the wallet's own metadata.
+  const least = estimatedOutput && isSwapOutput(call, estimatedOutput.token) ? signedMinimum(call) : null;
+  let receive: ReactElement | null = null;
+  if (estimatedOutput && least) {
+    const token = { path: least.path, decimals: tokens(least.path)?.decimals ?? 0 };
+    const minimum = formatTokenAmount(least.raw, token, tokens);
+    receive = (
+      <ReceiveRow
+        minimum={minimum.text}
+        estimated={formatTokenAmount(estimatedOutput.amount, token, tokens).text}
+        path={pathOf(least.path, minimum.known)}
+      />
     );
   }
   return (
@@ -726,6 +749,7 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
         return <Argument key={index} name={label} value={raw} row={AiValueRow} />;
       })}
       {call.send && <AiValueRow name='Send' value={formatCoins(call.send)} />}
+      {receive}
       {maxDeposit}
     </>
   );
@@ -836,11 +860,10 @@ const AllArguments = ({ request }: { request: TransactionRequest }): ReactElemen
   </Details>
 );
 
-const EstimatedOutput = ({ output: { token, amount, decimals }, tokens, minimum }: {
+/** Only for a swap that signs no minimum, so nothing here reads as one. */
+const EstimatedOutput = ({ output: { token, amount, decimals }, tokens }: {
   output: NonNullable<ProposalDisplay['estimatedOutput']>;
   tokens: TokenLookup;
-  /** The signed transaction has one. */
-  minimum: boolean;
 }): ReactElement => {
   const { text, known } = formatTokenAmount(amount, { path: token, decimals }, tokens);
   // Nothing here is signed, so without its own metadata the wallet scales it as the service says.
@@ -851,7 +874,7 @@ const EstimatedOutput = ({ output: { token, amount, decimals }, tokens, minimum 
         <AiFactRow name='You get (estimate)' value={value} />
         {token !== GNOT_TOKEN.denom && <AiLongRow name='Token' value={token} />}
       </AiFacts>
-      <AiNote>{`The amount can change.${minimum ? ' The minimum is in the transaction above.' : ''}`}</AiNote>
+      <AiNote>The amount can change.</AiNote>
     </>
   );
 };
