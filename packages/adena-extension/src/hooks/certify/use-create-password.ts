@@ -170,7 +170,6 @@ export const useCreatePassword = (): UseCreatePasswordReturn => {
         password: pwd,
       });
       await accountService.changeCurrentAccount(wallet.currentAccount);
-      await walletService.changePassword(pwd);
       clearPassword();
     }
     catch (error) {

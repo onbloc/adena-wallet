@@ -5,6 +5,7 @@ import { runAllSteps } from '@common/utils/run-all-steps';
 
 type LocalValueType
   = | 'SERIALIZED'
+    | 'ADDRESS_BOOK'
     | 'QUESTIONNAIRE_EXPIRED_DATE'
     | 'WALLET_CREATION_GUIDE_CONFIRM_DATE'
     | 'ADD_ACCOUNT_GUIDE_CONFIRM_DATE'
@@ -35,10 +36,28 @@ export class WalletRepository {
     return serializedWallet;
   };
 
-  public updateSerializedWallet = async (serializedWallet: string): Promise<boolean> => {
-    await this.localStorage.set('SERIALIZED', serializedWallet);
+  /** For a read that decides what is written next: another window may have saved. */
+  public reload = (): void => {
+    this.localStorage.invalidate();
+  };
+
+  /** The address book is written here only to change both in one write. */
+  public updateSerializedWallet = async (
+    serializedWallet: string,
+    addressBook?: string | null,
+  ): Promise<boolean> => {
+    if (addressBook) {
+      await this.localStorage.setMany({ SERIALIZED: serializedWallet, ADDRESS_BOOK: addressBook });
+    }
+    else {
+      await this.localStorage.set('SERIALIZED', serializedWallet);
+    }
 
     return true;
+  };
+
+  public getEncryptedAddressBook = async (): Promise<string> => {
+    return this.localStorage.get('ADDRESS_BOOK');
   };
 
   public deleteSerializedWallet = async (): Promise<boolean> => {
