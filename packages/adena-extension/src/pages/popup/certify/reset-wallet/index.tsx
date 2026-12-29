@@ -1,8 +1,8 @@
 import removeIcon from '@assets/icon-remove-blur.svg';
-import { leftoverPermissionText } from '@common/ai/leftover-permissions';
+import { leftoverPermissionText, unreadLeftoverText } from '@common/ai/leftover-permissions';
 import { ErrorText, Text } from '@components/atoms';
 import { CancelAndConfirmButton } from '@components/molecules';
-import { useLeftoverSchedules } from '@hooks/ai/use-leftover-schedules';
+import { useLeftoverSchedules, useWarningBeforeRead } from '@hooks/ai/use-leftover-schedules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useClear } from '@hooks/use-clear';
 import { useResetScreen } from '@hooks/use-reset-status';
@@ -29,9 +29,18 @@ export const ResetWallet = (): JSX.Element => {
     setHasFailed(true);
   }
   const isForgotPassword = params?.from === 'forgot-password';
-  const notice = leftoverPermissionText(useLeftoverSchedules(), isForgotPassword || hasFailed ? 'none' : 'reset');
+  const advice = isForgotPassword || hasFailed ? 'none' : 'reset';
+  const leftovers = useLeftoverSchedules();
+  const { text: notice, holdsBack } = useWarningBeforeRead(
+    leftovers && leftoverPermissionText(leftovers, advice),
+    unreadLeftoverText(advice),
+    isResetFailed,
+  );
 
-  const resetButtonClick = (): void => {
+  const resetButtonClick = (event: React.MouseEvent): void => {
+    if (holdsBack(event.detail)) {
+      return;
+    }
     // A reset that did not remove the wallet stays here.
     clear()
       .then(isDone => isDone && navigate(RoutePath.Home))

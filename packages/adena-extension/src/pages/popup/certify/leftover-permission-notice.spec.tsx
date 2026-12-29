@@ -70,6 +70,10 @@ const FORGOTTEN = 'After a reset their schedule cards cannot remove them.';
 const REMOVE_FIRST = 'After a reset their schedule cards cannot remove them, so remove them there first if you can.';
 const RESET_NOTICE = `${PERMISSIONS} ${REMOVE_FIRST}`;
 const ACCOUNT_NOTICE = 'Permissions of this account’s AI schedules may still be on chain. Adena can remove them only while it has this account, so remove them on their schedule cards first if you can.';
+const ALLOWANCE = 'their permissions, and what GnoSwap may spend of your tokens, may still be on chain.';
+const UNREAD_NOTICE = `If you used AI schedules, ${ALLOWANCE} ${REMOVE_FIRST}`;
+const UNREAD_FORGOTTEN_NOTICE = `If you used AI schedules, ${ALLOWANCE} ${FORGOTTEN}`;
+const UNREAD_ACCOUNT_NOTICE = `If this account used AI schedules, ${ALLOWANCE} Adena can remove them only while it has this account, so remove them on their schedule cards first if you can.`;
 
 describe('leftover schedule permissions on the screens that forget them', () => {
   let areas: ReturnType<typeof installFakeChrome>;
@@ -105,11 +109,29 @@ describe('leftover schedule permissions on the screens that forget them', () => 
 
   const notice = (): string | null => screen.queryByRole('note')?.textContent ?? null;
 
-  const click = async (name: string): Promise<void> => {
+  /** `detail` is the click's place in a quick series: 2 for the second click of a double click. */
+  const click = async (name: string, detail = 1): Promise<void> => {
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name }));
+      fireEvent.click(screen.getByRole('button', { name }), { detail });
     });
     await settle();
+  };
+
+  /** Holds the storage answers back until told. */
+  const deferRead = (): { finish: () => Promise<void>; fail: () => Promise<void> } => {
+    const read = chrome.storage.local.get as (keys: unknown) => Promise<Record<string, unknown>>;
+    let answer: () => void = () => undefined;
+    let refuse: (error: Error) => void = () => undefined;
+    const answered = new Promise<void>((resolve, reject) => {
+      answer = resolve;
+      refuse = reject;
+    });
+    vi.spyOn(chrome.storage.local, 'get').mockImplementation(((keys: unknown) => answered.then(() => read(keys))) as never);
+    const then = async (settleRead: () => void): Promise<void> => {
+      await act(async () => settleRead());
+      await settle();
+    };
+    return { finish: () => then(answer), fail: () => then(() => refuse(new Error('unreadable'))) };
   };
 
   /** Like `useClear`: the records are gone already when another step fails. */
@@ -185,17 +207,90 @@ describe('leftover schedule permissions on the screens that forget them', () => 
       expect(notice()).toBe(RESET_NOTICE);
     });
 
-    it.each([
-      ['a read that fails', (): Promise<never> => Promise.reject(new Error('unreadable'))],
-      ['a read that never ends', (): Promise<never> => new Promise<never>(() => undefined)],
-    ])('says nothing and resets after %s', async (_case, get) => {
+    const button = Screen === ResetWallet ? 'Reset' : 'Remove';
+
+    it('says nothing and resets at once after a read that fails', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      vi.spyOn(chrome.storage.local, 'get').mockImplementation(get);
+      vi.spyOn(chrome.storage.local, 'get').mockImplementation(() => Promise.reject(new Error('unreadable')));
       await open(Screen);
       expect(notice()).toBeNull();
 
-      await click(Screen === ResetWallet ? 'Reset' : 'Remove');
+      await click(button);
       expect(mocks.clear).toHaveBeenCalledTimes(1);
+    });
+
+    describe('while the records are being read', () => {
+      it('says nothing before a click', async () => {
+        deferRead();
+        await open(Screen);
+        expect(notice()).toBeNull();
+      });
+
+      it('holds back one click to say what may be left', async () => {
+        deferRead();
+        await open(Screen);
+
+        await click(button);
+        expect(notice()).toBe(UNREAD_NOTICE);
+        expect(mocks.clear).not.toHaveBeenCalled();
+        expect(jotai.get(WalletState.state)).not.toBe('LOADING');
+        expect((screen.getByRole('button', { name: button }) as HTMLButtonElement).disabled).toBe(false);
+
+        // The read may never end.
+        await click(button);
+        expect(mocks.clear).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['leftovers', [schedule()], RESET_NOTICE],
+        ['nothing left', [], null],
+      ])('shows the result of a read that ends with %s after that click', async (_case, records, result) => {
+        seed(...records);
+        const read = deferRead();
+        await open(Screen);
+        await click(button);
+
+        await read.finish();
+        expect(notice()).toBe(result);
+        expect(mocks.clear).not.toHaveBeenCalled();
+
+        await click(button);
+        expect(mocks.clear).toHaveBeenCalledTimes(1);
+      });
+
+      it('takes the text away when that read fails', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const read = deferRead();
+        await open(Screen);
+        await click(button);
+
+        await read.fail();
+        expect(notice()).toBeNull();
+        await click(button);
+        expect(mocks.clear).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not take the second click of a double click as read', async () => {
+        deferRead();
+        await open(Screen);
+
+        await click(button, 1);
+        await click(button, 2);
+        await click(button, 3);
+        expect(mocks.clear).not.toHaveBeenCalled();
+
+        await click(button, 1);
+        expect(mocks.clear).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not hold back the retry of a failed reset', async () => {
+        deferRead();
+        jotai.set(WalletState.resetStatus, 'FAILED');
+        await open(Screen);
+
+        await click(button);
+        expect(mocks.clear).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('says nothing for records it cannot make sense of', async () => {
@@ -208,7 +303,6 @@ describe('leftover schedule permissions on the screens that forget them', () => 
     it('keeps saying it through a failed reset and a retry, without the advice', async () => {
       seed(schedule({ action: swap }));
       await open(Screen);
-      const button = Screen === ResetWallet ? 'Reset' : 'Remove';
 
       mocks.clear.mockImplementationOnce(failingClear);
       await click(button);
@@ -238,6 +332,18 @@ describe('leftover schedule permissions on the screens that forget them', () => 
     expect(notice()).toBe(`${PERMISSIONS} ${FORGOTTEN}`);
   });
 
+  it('gives no advice to a locked wallet while the records are being read', async () => {
+    mocks.params = { from: 'forgot-password' };
+    mocks.wallet = null;
+    mocks.currentAccount = null;
+    deferRead();
+    await open(ResetWallet);
+
+    await click('Reset');
+    expect(notice()).toBe(UNREAD_FORGOTTEN_NOTICE);
+    expect(mocks.clear).not.toHaveBeenCalled();
+  });
+
   describe('Remove Account of one of several accounts', () => {
     const own = account('1', 'g1owner');
     const other = account('2', 'g1other');
@@ -245,6 +351,73 @@ describe('leftover schedule permissions on the screens that forget them', () => 
     beforeEach(() => {
       mocks.wallet = { accounts: [own, other] };
       mocks.currentAccount = own;
+    });
+
+    /** An account whose address takes until told. */
+    const slow = (): { finish: () => Promise<void> } => {
+      let answer: (address: string) => void = () => undefined;
+      const address = new Promise<string>((resolve) => {
+        answer = resolve;
+      });
+      const pending = { ...own, getAddress: (): Promise<string> => address };
+      mocks.wallet = { accounts: [pending, other] };
+      mocks.currentAccount = pending;
+      return {
+        finish: async (): Promise<void> => {
+          await act(async () => answer('g1owner'));
+          await settle();
+        },
+      };
+    };
+
+    it('holds back one click while the records are being read', async () => {
+      deferRead();
+      await open(RemoveAccount);
+
+      await click('Remove');
+      expect(notice()).toBe(UNREAD_ACCOUNT_NOTICE);
+      expect(mocks.removeAccount).not.toHaveBeenCalled();
+      expect(jotai.get(WalletState.state)).not.toBe('LOADING');
+
+      await click('Remove');
+      expect(mocks.removeAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds back one click while the address is being looked up', async () => {
+      seed(schedule());
+      const lookup = slow();
+      await open(RemoveAccount);
+
+      await click('Remove');
+      expect(notice()).toBe(UNREAD_ACCOUNT_NOTICE);
+      expect(mocks.removeAccount).not.toHaveBeenCalled();
+
+      await lookup.finish();
+      expect(notice()).toBe(ACCOUNT_NOTICE);
+      await click('Remove');
+      expect(mocks.removeAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not wait for the address when no schedule can have left anything', async () => {
+      slow();
+      await open(RemoveAccount);
+
+      await click('Remove');
+      expect(notice()).toBeNull();
+      expect(mocks.removeAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not hold back a click after an address lookup that fails', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      seed(schedule());
+      const broken = { ...own, getAddress: (): Promise<string> => Promise.reject(new Error('no address')) };
+      mocks.wallet = { accounts: [broken, other] };
+      mocks.currentAccount = broken;
+      await open(RemoveAccount);
+
+      await click('Remove');
+      expect(notice()).toBeNull();
+      expect(mocks.removeAccount).toHaveBeenCalledTimes(1);
     });
 
     it('tells about the schedules of that account only', async () => {
