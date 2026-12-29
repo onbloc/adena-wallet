@@ -36,6 +36,7 @@ import { readSchedules } from './ai-schedule-store';
 import { isAiAllowed } from './ai-settings';
 import { isWalletUnlocked } from './ai-token-store';
 import { AiTransactionError } from './ai-transaction-messages';
+import { watchDataConsentRemoved } from './firefox-data-consent';
 import { BROADCAST_TIMEOUT_MS, TimeoutError, withTimeout } from './request-ai-transaction';
 import { limitDeposit } from './schedule-run';
 import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage, tokenPath } from './schedule-swap';
@@ -350,16 +351,17 @@ export const discardSchedule = async ({ id, sessionAddress }: AiSchedule): Promi
 };
 
 /**
- * Whether every read still says yes. A change of storage meanwhile reads them all again.
+ * Whether every read still says yes. A change of storage or of the Firefox consent meanwhile reads them all again.
  * The one that matters most goes last, as nothing is awaited after it.
  */
 const stillHolds = async (reads: (() => Promise<boolean>)[]): Promise<boolean> => {
   const deadline = Date.now() + LAST_CHECK_TIMEOUT_MS;
-  let changed = false;
+  let changed: boolean;
   const onChanged = (): void => {
     changed = true;
   };
   chrome.storage.onChanged.addListener(onChanged);
+  const unwatchConsent = watchDataConsentRemoved(onChanged);
   try {
     for (let attempt = 0; attempt < MAX_LAST_READS; attempt += 1) {
       changed = false;
@@ -372,6 +374,7 @@ const stillHolds = async (reads: (() => Promise<boolean>)[]): Promise<boolean> =
   }
   finally {
     chrome.storage.onChanged.removeListener(onChanged);
+    unwatchConsent();
   }
 };
 

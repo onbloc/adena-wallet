@@ -357,6 +357,50 @@ describe('stopping a schedule', () => {
       return async () => act(async () => sent.resolve({}));
     };
 
+    describe('when the view is left while the device signs', () => {
+      /** Presses Approve, leaves and then signs. Returns what the node was told on asking. */
+      const leave = async (start: () => Promise<void>, aiTurnedOff: boolean): Promise<unknown[]> => {
+        const signed = deferred<unknown>();
+        const answers: unknown[] = [];
+        mocks.sign.mockReset().mockReturnValue(signed.promise);
+        mocks.broadcast.mockReset().mockImplementation(async (maySend: () => Promise<boolean>) => {
+          answers.push(await maySend());
+          return {};
+        });
+        await start();
+        await waitFor(() => expect(mocks.sign).toHaveBeenCalledOnce());
+        if (aiTurnedOff) areas.local.set('ADENA_AI_CONSENTS', []);
+        cleanup();
+        await act(async () => signed.resolve({ hash: 'h', broadcast: mocks.broadcast }));
+        await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+        return answers;
+      };
+      const removal = async (): Promise<void> => {
+        const over = schedule({ state: 'stopped' });
+        mocks.hasSession.mockResolvedValue(true);
+        areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
+        mocks.quoteRevoke.mockResolvedValue({
+          schedule: over, messages: [], fee, storageDeposit: 0, removed: 1, allowances: [], quotedAt: Date.now(),
+        });
+        show(element);
+        fireEvent.click(await screen.findByRole('button', { name: 'Remove permission' }));
+        await screen.findByText('0.003 GNOT');
+        fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+      };
+
+      it('still removes a permission when the AI was turned off', async () => {
+        expect(await leave(removal, true)).toEqual([true]);
+      });
+
+      it('removes nothing when it was only left', async () => {
+        expect(await leave(removal, false)).not.toContain(true);
+      });
+
+      it.each([true, false])('creates nothing, with the AI turned off: %s', async (aiTurnedOff) => {
+        expect(await leave(() => approve(Promise.resolve({ accepted: true })), aiTurnedOff)).toEqual([]);
+      });
+    });
+
     it('cannot be cancelled either while a permission is removed', async () => {
       const finish = await remove();
       expect(cancelButton()).toBeDisabled();

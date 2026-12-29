@@ -13,6 +13,7 @@ import {
   REMOVAL_UNCONFIRMED_TEXT,
   routeText,
 } from '@common/ai/ai-schedule-text';
+import { isAiAllowed } from '@common/ai/ai-settings';
 import type { RecipientCheck } from '@common/ai/recipient-check';
 import { withTimeout } from '@common/ai/request-ai-transaction';
 import { PRICED_CHAIN_ID } from '@common/ai/schedule-price';
@@ -424,6 +425,8 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
       const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
       if (!read || read.isError) setUnreadSince(Date.now());
     },
+    // Turning the AI off takes this card away, and must not keep the permission on chain.
+    goesOnWithoutView: async () => !(await isAiAllowed(schedule.owner)),
   });
   if (!present) return null;
   return (

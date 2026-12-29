@@ -14,6 +14,8 @@ export interface ScheduleApprovalSteps {
   ) => Promise<void>;
   /** The quote was not used. */
   discard?: (quote: AiScheduleQuote) => Promise<void>;
+  /** Asked when the view goes away while it is approved. A yes lets the approval go on. */
+  goesOnWithoutView?: () => Promise<boolean>;
 }
 
 export interface ScheduleApproval {
@@ -43,6 +45,7 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
   // Belongs to the open review. An aborted one must not change the state any more.
   const controllerRef = useRef<AbortController | null>(null);
   const quoteRef = useRef<AiScheduleQuote | null>(null);
+  const isApprovingRef = useRef(false);
 
   const signingWallet = (): AiScheduleWallet | null => gnoProvider && transactionGasService && currentAddress
     ? {
@@ -71,15 +74,25 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
     const unused = takeQuote();
     if (unused) steps.discard?.(unused).catch(console.warn);
   };
-  const closeRef = useRef(close);
+  const leave = (): void => {
+    const controller = controllerRef.current;
+    const { goesOnWithoutView } = steps;
+    if (!goesOnWithoutView || !isApprovingRef.current) {
+      close();
+      return;
+    }
+    goesOnWithoutView().catch(() => false).then(goesOn => goesOn || controller?.abort());
+  };
+  const leaveRef = useRef(leave);
   useEffect(() => {
-    closeRef.current = close;
+    leaveRef.current = leave;
   });
   // Leaving the chat stops it, unless its broadcast has started.
-  useEffect(() => () => closeRef.current(), []);
+  useEffect(() => () => leaveRef.current(), []);
 
   const reset = (message: string | null): void => {
     controllerRef.current = null;
+    isApprovingRef.current = false;
     setOpen(false);
     setSending(false);
     setSent(false);
@@ -114,6 +127,7 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
     if (!controller || !signing) return;
     const taken = takeQuote();
     if (!taken) return;
+    isApprovingRef.current = true;
     setSending(true);
     try {
       await steps.approve(signing, taken, controller.signal, () => {

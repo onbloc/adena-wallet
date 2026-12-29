@@ -587,6 +587,29 @@ describe('starting a schedule', () => {
       expect(requests).toBe(0);
     });
 
+    it('reads again when Firefox takes a consent back during the reads', async () => {
+      const listeners = new Set<() => void>();
+      vi.stubGlobal('browser', {
+        permissions: {
+          getAll: async () => ({}),
+          onRemoved: {
+            addListener: (listener: () => void) => listeners.add(listener),
+            removeListener: (listener: () => void) => listeners.delete(listener),
+          },
+        },
+      });
+      const made = await quote();
+      let reads = 0;
+      readingNetwork = () => {
+        reads += 1;
+        if (reads === 1) listeners.forEach(listener => listener());
+      };
+      await approveSchedule(signing, made, new AbortController().signal);
+      expect(reads).toBe(2);
+      expect(listeners.size).toBe(0);
+      vi.unstubAllGlobals();
+    });
+
     /** Made on another node, by an account that was added again since. */
     const removal = async (): Promise<() => Promise<unknown>> => {
       const over = { ...schedule, ...draft, state: 'done', rpcUrl: 'https://old', accountId: 'gone' } as AiSchedule;
