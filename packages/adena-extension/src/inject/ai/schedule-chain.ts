@@ -46,6 +46,8 @@ export const createScheduleChain = (walletService: WalletService): ScheduleChain
 
   sequence: schedule => readSequence(providerOf(schedule), schedule.owner, schedule.sessionAddress),
 
+  accountSequence: schedule => withTimeout(providerOf(schedule).getAccountSequence(schedule.owner)),
+
   check: ({ trigger }, now) => checkTrigger(trigger, now),
 
   sign: async (schedule, { privateKey, terms }, { sequence, now, isUnlocked, maySimulate }) => {

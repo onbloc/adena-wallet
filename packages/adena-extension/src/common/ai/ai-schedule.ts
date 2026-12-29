@@ -97,6 +97,11 @@ export interface AiSchedule extends AiScheduleTerms {
   createCost?: number;
   /** The account sequence that transaction was signed with. */
   createSequence?: number;
+  /**
+   * Removals of its session that no node confirmed, one for each attempt, also from other windows.
+   * One may be taken until the account passes its sequence.
+   */
+  openRemovals?: { id: string; sequence: number }[];
   /** When it left `preparing`. */
   approvedAt?: number;
   /** How often the start or the key was looked for. */
@@ -104,6 +109,8 @@ export interface AiSchedule extends AiScheduleTerms {
   lastHash?: string;
   createdAt: number;
   updatedAt: number;
+  /** From then on it cannot be approved. Records of an earlier version have none. */
+  approveBy?: number;
 }
 
 export const aiScheduleId = ({ chainId, owner }: Pick<AiScheduleTerms, 'chainId' | 'owner'>, draftId: string): string =>
@@ -113,6 +120,9 @@ export const isRunning = ({ state }: Pick<AiSchedule, 'state'>): boolean => stat
 
 export const isOver = ({ state }: Pick<AiSchedule, 'state'>): boolean =>
   state === 'done' || state === 'stopped' || state === 'failed';
+
+/** Without a deadline it is over. */
+export const isApprovalOver = ({ approveBy = 0 }: Pick<AiSchedule, 'approveBy'>, now: number): boolean => now >= approveBy;
 
 const coinsOf = (action: ScheduleAction): string[] =>
   action.kind === 'messages'

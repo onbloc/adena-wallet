@@ -1,4 +1,5 @@
-import { Any, ResponseDeliverTx, stringToBase64, Tx, uint8ArrayToBase64 } from '@gnolang/tm2-js-client';
+import { Any, ResponseDeliverTx, stringToBase64, TM2Error, Tx, uint8ArrayToBase64 } from '@gnolang/tm2-js-client';
+import { HttpClient } from '@gnolang/tm2-rpc';
 import axios from 'axios';
 import type { Mock } from 'vitest';
 
@@ -34,6 +35,59 @@ describe('GnoProvider', () => {
       const result = await provider.sendTransactionSync('encoded-tx');
 
       expect(result.hash).toBe(hexHash);
+    });
+  });
+
+  describe('sendTransactionCommit', () => {
+    const execute = (): Mock => vi.spyOn(HttpClient.prototype, 'execute')
+      .mockRejectedValue(new TypeError('Failed to fetch')) as unknown as Mock;
+    const provider = (): GnoProvider => new GnoProvider('https://rpc.example', 'test-13', 'https://fallback.example');
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('asks before every request, so also before the one to the fallback', async () => {
+      const requests = execute();
+      const maySend = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+
+      await expect(provider().sendTransactionCommit('dHg=', maySend)).rejects.toThrow('may not be sent');
+
+      expect(maySend).toHaveBeenCalledTimes(2);
+      expect(requests).toHaveBeenCalledOnce();
+    });
+
+    it('tells a verdict on the transaction from another error of the node', async () => {
+      const send = (): Promise<unknown> => provider().sendTransactionCommit('dHg=', async () => true).catch(error => error);
+      const response = (check: object): object => ({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          check_tx: { ResponseBase: check, GasWanted: '1', GasUsed: '1' },
+          deliver_tx: { ResponseBase: { Error: null, Data: null, Events: null, Log: '', Info: '' }, GasWanted: '0', GasUsed: '0' },
+          hash: 'dHg=',
+          height: '1',
+        },
+      });
+      const requests = vi.spyOn(HttpClient.prototype, 'execute') as unknown as Mock;
+
+      requests.mockResolvedValueOnce(response({
+        Error: { '@type': '/std.InvalidSequenceError' }, Data: null, Events: null, Log: 'sequence', Info: '',
+      }));
+      expect(await send()).toBeInstanceOf(TM2Error);
+
+      requests.mockRejectedValueOnce(new Error(JSON.stringify({ code: -32603, message: 'Internal error', data: 'Tx already exists in cache' })));
+      const other = await send();
+      expect(other).toBeInstanceOf(Error);
+      expect(other).not.toBeInstanceOf(TM2Error);
+    });
+
+    it('goes on to the fallback while it may', async () => {
+      const requests = execute();
+
+      await expect(provider().sendTransactionCommit('dHg=', async () => true)).rejects.toThrow('Failed to fetch');
+
+      expect(requests).toHaveBeenCalledTimes(2);
     });
   });
 
