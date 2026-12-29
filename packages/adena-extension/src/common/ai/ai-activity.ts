@@ -59,9 +59,19 @@ export const toActivityItems = (messages: readonly TransactionMessage[]): AiActi
   });
 
 export const AI_ACTIVITY_STORAGE_KEY = 'ADENA_AI_ACTIVITY';
+/** Chats that are gone, by `aiChatId`. No record is linked to one of them again. */
+export const AI_UNLINKED_CHATS_STORAGE_KEY = 'ADENA_AI_UNLINKED_CHATS';
 
 export const aiActivityId = ({ chainId, owner }: AiActivityOwner, proposalId: string): string =>
   [chainId, owner, proposalId].join('|');
+
+export const aiChatId = ({ chainId, owner }: AiActivityOwner, threadId: string): string =>
+  [chainId, owner, threadId].join('|');
+
+export const readUnlinkedChats = async (): Promise<string[]> => {
+  const value = (await chrome.storage.local.get(AI_UNLINKED_CHATS_STORAGE_KEY))[AI_UNLINKED_CHATS_STORAGE_KEY];
+  return Array.isArray(value) ? value as string[] : [];
+};
 
 export const readAiActivities = async <Activity extends AiActivity>(): Promise<Activity[]> => {
   const value = (await chrome.storage.local.get(AI_ACTIVITY_STORAGE_KEY))[AI_ACTIVITY_STORAGE_KEY];
@@ -83,4 +93,5 @@ export const deviceActivitySource: AiActivitySource = {
   },
 };
 
-export const clearAiActivities = (): Promise<void> => chrome.storage.local.remove(AI_ACTIVITY_STORAGE_KEY);
+export const clearAiActivities = (): Promise<void> =>
+  chrome.storage.local.remove([AI_ACTIVITY_STORAGE_KEY, AI_UNLINKED_CHATS_STORAGE_KEY]);

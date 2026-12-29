@@ -93,13 +93,14 @@ const useWalletCreateScreen = (): UseWalletCreateReturn => {
         const clone = wallet.clone();
         clone.addAccount(account);
         clone.addKeyring(keyring);
+        await updateWallet(clone);
+        // Switching after the save keeps the current account off an unsaved one.
         const storedAccount = clone.accounts.find(
           storedAccount => storedAccount.id === account.id,
         );
         if (storedAccount) {
           await changeCurrentAccount(storedAccount);
         }
-        await updateWallet(clone);
         navigate(RoutePath.WebAccountAddedComplete);
       }
       else {

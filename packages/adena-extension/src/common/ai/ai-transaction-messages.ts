@@ -8,6 +8,7 @@ export const AI_TRANSACTION_SUBMIT = 'ADENA_AI_TRANSACTION_SUBMIT';
 export const AI_ACTIVITY_REFRESH = 'ADENA_AI_ACTIVITY_REFRESH';
 export const AI_ACTIVITY_REPORTED = 'ADENA_AI_ACTIVITY_REPORTED';
 export const AI_ACTIVITY_CLEAR = 'ADENA_AI_ACTIVITY_CLEAR';
+export const AI_ACTIVITY_UNLINK = 'ADENA_AI_ACTIVITY_UNLINK';
 
 /** One port per send, open as long as the page that signs is there. */
 export const AI_SEND_PORT = 'ADENA_AI_SEND';
@@ -51,6 +52,14 @@ export interface AiActivityReportedMessage {
   state: AiActivityState;
 }
 
+/** The chat is gone: its records stay, without the link to it. */
+export interface AiActivityUnlinkMessage {
+  type: typeof AI_ACTIVITY_UNLINK;
+  chainId: string;
+  owner: string;
+  threadId: string;
+}
+
 export interface AiActivityClearMessage {
   type: typeof AI_ACTIVITY_CLEAR;
 }
@@ -59,6 +68,7 @@ export type AiBackgroundMessage
   = AiTransactionSubmitMessage
     | AiActivityRefreshMessage
     | AiActivityReportedMessage
+    | AiActivityUnlinkMessage
     | AiActivityClearMessage;
 
 export type AiTransactionRefusal

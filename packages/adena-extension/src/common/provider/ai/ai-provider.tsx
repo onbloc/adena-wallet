@@ -25,6 +25,7 @@ import {
   DEFAULT_AI_SETTINGS,
   getAiSettings,
   isAiAllowed,
+  isAiEnabled,
   setAiLabsEnabled,
   setAiMode,
   watchAiSettings,
@@ -387,8 +388,9 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
     catch (error) {
       account.session.dropResult(request.proposalId);
-      // Turning the AI off leaves the chat, so the card cannot say this.
-      if (!(await isAiAllowed(request.owner).catch(() => true))) showToast('Nothing was sent. AI mode was turned off.');
+      // Turning the AI off leaves the chat, so the card cannot say this. A removed account only takes its consent.
+      const isOff = await isAiEnabled().then(isOn => !isOn, () => false);
+      if (isOff) showToast('Nothing was sent. AI mode was turned off.');
       throw error;
     }
     finally {
