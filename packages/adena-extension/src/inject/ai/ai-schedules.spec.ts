@@ -657,6 +657,27 @@ describe('AiSchedules', () => {
     expect(await read()).toMatchObject({ createCost: 5000, createSequence: 7 });
   });
 
+  it('drops the creation cost of the approval that was never sent, also of a stopped one', async () => {
+    const schedules = worker();
+    const { id, sessionAddress } = await prepare(schedules);
+    expect(await schedules.releaseUnsent(id, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], 5000, 7)).toBe(true);
+    expect(await schedules.releaseUnsent(id, 'f'.repeat(64))).toBe(false);
+    await schedules.stop(id);
+    expect(await read()).toMatchObject({ state: 'stopped', createCost: 5000 });
+    expect(await schedules.releaseUnsent(id, CREATE_HASH)).toBe(true);
+    expect(await read()).toMatchObject({ state: 'stopped', createCost: 0 });
+  });
+
+  it('stops a schedule whose creation was never sent, and deletes its key', async () => {
+    const schedules = worker();
+    const { id, sessionAddress } = await prepare(schedules);
+    await schedules.approve(id, sessionAddress, CREATE_HASH, [], 5000, 7);
+    await schedules.releaseUnsent(id, CREATE_HASH);
+    expect(await read()).toMatchObject({ state: 'stopped', createCost: 0 });
+    expect(secrets()).toEqual([]);
+  });
+
   it('does not approve once another node is selected', async () => {
     const schedules = worker();
     const { id, sessionAddress } = await prepare(schedules);

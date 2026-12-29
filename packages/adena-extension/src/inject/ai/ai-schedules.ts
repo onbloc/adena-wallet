@@ -195,6 +195,12 @@ export class AiSchedules {
   public stop = (id: string): Promise<boolean> =>
     this.withdrawn(() => this.change(id, schedule => (isOver(schedule) ? null : { state: 'stopped' })));
 
+  /** For an approved transaction that was never broadcast: it creates nothing and costs nothing. */
+  public releaseUnsent = (id: string, hash: string): Promise<boolean> =>
+    this.change(id, schedule => (schedule.createHash === hash
+      ? { createCost: 0, ...(isOver(schedule) ? {} : { state: 'stopped' }) }
+      : null));
+
   /** The approval was closed before anything was broadcast. */
   public discard = async (id: string, sessionAddress: string): Promise<void> => {
     await updateSchedules(({ schedules, secrets }) => {

@@ -318,6 +318,8 @@ describe('starting a schedule', () => {
     accepted = false;
     await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toMatchObject({ reason: 'refused' });
     expect(mocks.broadcast).not.toHaveBeenCalled();
+    // Nothing was saved, and the same transaction may be another approval's.
+    expect(types()).not.toContain('UNSENT');
     expect(mocks.release).toHaveBeenCalledOnce();
 
     accepted = true;
@@ -344,7 +346,23 @@ describe('starting a schedule', () => {
       return send(message);
     }) as unknown as typeof chrome.runtime.sendMessage;
     await expect(approveSchedule(signing, made, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
-    expect(types().slice(-2)).toEqual(['APPROVE', 'STOP']);
+    expect(types().slice(-3)).toEqual(['APPROVE', 'UNSENT', 'STOP']);
+    expect(posted[posted.length - 2]).toMatchObject({ id: 's1', hash: 'h' });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each(['APPROVE', 'STOP'])('tells that nothing was sent when the %s gets no answer', async (lost) => {
+    const made = await quote();
+    const controller = new AbortController();
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) => {
+      const reply = await send(message);
+      if (message.type.endsWith('APPROVE') && lost === 'STOP') controller.abort();
+      if (message.type.endsWith(lost)) throw new Error('port closed');
+      return reply;
+    }) as unknown as typeof chrome.runtime.sendMessage;
+    await expect(approveSchedule(signing, made, controller.signal)).rejects.toThrow('port closed');
+    expect(posted).toContainEqual({ type: 'ADENA_AI_SCHEDULE_UNSENT', id: 's1', hash: 'h' });
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
@@ -352,6 +370,7 @@ describe('starting a schedule', () => {
     mocks.broadcast.mockRejectedValue(new Error('timeout'));
     await approveSchedule(signing, await quote(), new AbortController().signal);
     expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
+    expect(types()).not.toContain('UNSENT');
   });
 
   describe('beside other schedules', () => {

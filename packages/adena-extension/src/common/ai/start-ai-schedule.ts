@@ -27,6 +27,7 @@ import {
   AI_SCHEDULE_PREPARE,
   AI_SCHEDULE_STOP,
   AI_SCHEDULE_TICK,
+  AI_SCHEDULE_UNSENT,
   AiScheduleMessage,
   AiSchedulePrepareReply,
   AiScheduleRefusal,
@@ -350,11 +351,17 @@ export const approveSchedule = async (
   try {
     if (signal.aborted) throw new AiTransactionError('cancelled');
     const createCost = fee.gasFee + storageDeposit;
+    // For an approval the background may have saved, but that is not going to be broadcast.
+    const tellUnsent = (): Promise<unknown> => post({ type: AI_SCHEDULE_UNSENT, id, hash: signed.hash }).catch(console.warn);
     const reply = await post({
       type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances, createCost, createSequence: signed.sequence,
+    }).catch(async (error) => {
+      await tellUnsent();
+      throw error;
     });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
     if (signal.aborted) {
+      await tellUnsent();
       await stopSchedule(schedule);
       throw new AiTransactionError('cancelled');
     }
