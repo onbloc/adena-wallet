@@ -60,7 +60,9 @@ export const AiTurn = ({
       case 'card': {
         const next = messages[index + 1];
         const answer = holdsAnswer(message.card) && next?.kind === 'assistant' ? textOf(next) : undefined;
-        return <React.Fragment key={message.id}>{renderCard(message.card, answer)}</React.Fragment>;
+        // Only a schedule card signs, so other terms start it anew. Forms keep what was typed.
+        const key = message.card.kind === 'schedule' ? `${message.id}:${JSON.stringify(message.card)}` : message.id;
+        return <React.Fragment key={key}>{renderCard(message.card, answer)}</React.Fragment>;
       }
     }
   });
