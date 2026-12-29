@@ -180,6 +180,23 @@ describe('requestAiTransaction', () => {
     expect(broadcast).not.toHaveBeenCalled();
   });
 
+  it('stops watching and reading once the last check timed out', async () => {
+    const removeListener = vi.spyOn(chrome.storage.onChanged, 'removeListener');
+    let answer = (_selected: boolean): void => undefined;
+    isStillSelected.mockImplementation(async () => {
+      await chrome.storage.local.set({ OTHER: 1 });
+      return new Promise<boolean>(resolve => (answer = resolve));
+    });
+    const result = expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await result;
+    expect(removeListener).toHaveBeenCalledOnce();
+    // A late answer to an overlapped read starts no other one.
+    answer(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isStillSelected).toHaveBeenCalledOnce();
+  });
+
   it('sends nothing when it was cancelled while the wallet was read', async () => {
     const controller = new AbortController();
     isStillSelected.mockImplementation(async () => {

@@ -79,24 +79,29 @@ const signUnlessAborted = async (
 };
 
 /**
- * A yes only from reads that no storage change overlapped, so none of them is older than the others.
- * The lock, the selection and the AI settings are all in storage.
+ * A yes only from reads during which no storage change was reported; the lock, the selection and
+ * the AI settings are all in storage. Fails, and stops watching and reading, after the timeout.
  */
 const readUnchanged = async (read: () => Promise<boolean>): Promise<boolean> => {
   let changed: boolean;
+  let over = false;
   const onChanged = (): void => {
     changed = true;
   };
-  chrome.storage.onChanged.addListener(onChanged);
-  try {
-    for (let attempt = 0; attempt < MAX_LAST_READS; attempt++) {
+  const readUntilQuiet = async (): Promise<boolean> => {
+    for (let attempt = 0; !over && attempt < MAX_LAST_READS; attempt++) {
       changed = false;
       if (!(await read())) return false;
       if (!changed) return true;
     }
     return false;
+  };
+  chrome.storage.onChanged.addListener(onChanged);
+  try {
+    return await withTimeout(readUntilQuiet(), SELECTION_TIMEOUT_MS);
   }
   finally {
+    over = true;
     chrome.storage.onChanged.removeListener(onChanged);
   }
 };
@@ -146,7 +151,7 @@ export const requestAiTransaction = async (
       // Nothing may be awaited after these reads.
       const readBoth = async (): Promise<boolean> =>
         (await Promise.all([isStillSelected(), isAiAllowed(request.owner)])).every(Boolean);
-      const maySend = await withTimeout(readUnchanged(readBoth), SELECTION_TIMEOUT_MS).catch(() => false);
+      const maySend = await readUnchanged(readBoth).catch(() => false);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!maySend) throw new AiTransactionError('refused');
       if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');
