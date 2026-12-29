@@ -17,6 +17,12 @@ export const wallet = atom<Wallet | null>(null);
 
 export const state = atom<StateType>('NONE');
 
+/** A wallet reset in this page. Kept in memory only. */
+export const resetStatus = atom<'NONE' | 'PENDING' | 'FAILED'>('NONE');
+
+/** Whether the reset that failed had already removed the wallet. */
+export const resetRemovedWallet = atom(false);
+
 export const currentAccount = atomWithReset<Account | null>(null);
 
 export const accountNames = atom<{ [key in string]: string }>({});

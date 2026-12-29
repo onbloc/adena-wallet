@@ -1,9 +1,10 @@
 import { reencryptSchedules } from '@common/ai/ai-schedule-store';
 import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
-import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
+import { QUESTIONNAIRE_EXPIRATION_MIN, WALLET_RESET_LOCK } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
 import { runAllSteps } from '@common/utils/run-all-steps';
+import { runExclusive } from '@common/utils/web-lock';
 import {
   AgentPolicyKey,
   clearAgentStorage,
@@ -73,7 +74,7 @@ export class WalletService {
     password: string;
   }): Promise<AdenaWallet> => {
     const wallet = await this.createWalletByMnemonic(mnemonic);
-    await this.saveWallet(wallet, password);
+    await this.saveNewWallet(wallet, password);
     return wallet;
   };
 
@@ -202,6 +203,10 @@ export class WalletService {
     await this.walletRepository.updateWalletPassword(password);
     await this.walletRepository.updateSerializedWallet(serializedWallet);
   };
+
+  /** Saves a wallet where there was none, after any reset running on another page. */
+  public saveNewWallet = (wallet: Wallet, password: string): Promise<void> =>
+    runExclusive(WALLET_RESET_LOCK, () => this.saveWallet(wallet, password));
 
   public updateWallet = async (wallet: Wallet): Promise<void> => {
     const password = await this.walletRepository.getWalletPassword();

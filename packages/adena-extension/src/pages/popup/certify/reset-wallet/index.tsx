@@ -1,8 +1,9 @@
 import removeIcon from '@assets/icon-remove-blur.svg';
-import { Text } from '@components/atoms';
+import { ErrorText, Text } from '@components/atoms';
 import { CancelAndConfirmButton } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useClear } from '@hooks/use-clear';
+import { useResetScreen } from '@hooks/use-reset-status';
 import mixins from '@styles/mixins';
 import { RoutePath } from '@types';
 import type { JSX } from 'react';
@@ -17,8 +18,9 @@ const forgotPasswordContent
 
 export const ResetWallet = (): JSX.Element => {
   const theme = useTheme();
-  const { navigate, goBack, params } = useAppNavigate<RoutePath.ResetWallet>();
+  const { navigate, params } = useAppNavigate<RoutePath.ResetWallet>();
   const { clear } = useClear();
+  const { isResetting, isResetFailed, cancel } = useResetScreen();
 
   const resetButtonClick = (): void => {
     // Only a reset that removed everything moves on.
@@ -36,12 +38,14 @@ export const ResetWallet = (): JSX.Element => {
       <Text type='body1Reg' color={theme.neutral.a} textAlign='center'>
         {params?.from === 'forgot-password' ? forgotPasswordContent : content}
       </Text>
+      {isResetFailed && <ErrorText text='Could not reset the wallet. Please try again.' />}
       <CancelAndConfirmButton
-        cancelButtonProps={{ onClick: goBack }}
+        cancelButtonProps={{ onClick: cancel, props: { disabled: isResetting } }}
         confirmButtonProps={{
           onClick: resetButtonClick,
           text: 'Reset',
           hierarchy: 'danger',
+          props: { disabled: isResetting },
         }}
       />
     </Wrapper>

@@ -186,7 +186,7 @@ export const useCreatePassword = (): UseCreatePasswordReturn => {
     try {
       const wallet = await AdenaWallet.createByWeb3Auth(googleState.privateKey);
       await accountService.changeCurrentAccount(wallet.currentAccount);
-      await walletService.saveWallet(wallet, pwd);
+      await walletService.saveNewWallet(wallet, pwd);
       clearPassword();
     }
     catch (error) {

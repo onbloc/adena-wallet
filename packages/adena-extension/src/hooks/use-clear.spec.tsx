@@ -64,7 +64,7 @@ describe('wallet reset', () => {
   let areas: ReturnType<typeof installFakeChrome>;
   let windows: { id: number; type: string }[];
   const removeWindow = vi.fn(async (_id: number) => undefined);
-  const jotai = createStore();
+  let jotai = createStore();
 
   const blob = (): Record<string, unknown> => JSON.parse(areas.local.get('ADENA_DATA') as string).data;
 
@@ -102,6 +102,7 @@ describe('wallet reset', () => {
   afterAll(removeFakeChrome);
 
   beforeEach(() => {
+    jotai = createStore();
     areas.local.clear();
     areas.session.clear();
     windows = [{ id: 1, type: 'normal' }, { id: 2, type: 'popup' }, { id: 3, type: 'popup' }];
@@ -136,7 +137,77 @@ describe('wallet reset', () => {
   });
 
   afterEach(() => {
+    delete (navigator as unknown as { locks?: unknown }).locks;
     vi.restoreAllMocks();
+  });
+
+  /** Web Locks, shared by every page: one holder of a name at a time. */
+  const installFakeLocks = (): void => {
+    const queues = new Map<string, Promise<unknown>>();
+    const request = (name: string, task: () => Promise<unknown>): Promise<unknown> => {
+      const result = (queues.get(name) ?? Promise.resolve()).then(task);
+      queues.set(name, result.catch(() => undefined));
+      return result;
+    };
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+  };
+
+  const newWallet = { serialize: async (): Promise<string> => 'new-vault' } as never;
+  const walletService = (): WalletService => mocks.context.walletService as WalletService;
+
+  it('keeps a wallet another page sets up while it runs', async () => {
+    seed();
+    installFakeLocks();
+    const { tokenService } = mocks.context as { tokenService: TokenService };
+    const clearTokens = tokenService.clear;
+    let saved: Promise<void> | undefined;
+    // The vault is gone by now, so another page can offer setup.
+    tokenService.clear = async (): Promise<boolean> => {
+      await clearTokens();
+      saved ??= walletService().saveNewWallet(newWallet, 'New-password-1!');
+      // Lets a save that does not wait land before the second pass.
+      await Promise.race([saved, new Promise(resolve => setTimeout(resolve, 100))]);
+      return true;
+    };
+
+    await renderClear()();
+    await saved;
+
+    expect(blob().SERIALIZED).toBe('new-vault');
+    expect(areas.session.get('ENCRYPTED_PASSWORD')).toBe('New-password-1!');
+  });
+
+  it('does not reset a wallet set up after a failed reset removed the last one', async () => {
+    seed();
+    const clear = renderClear();
+    const { tokenService } = mocks.context as { tokenService: TokenService };
+    const clearTokens = tokenService.clear;
+    tokenService.clear = async (): Promise<boolean> => {
+      throw new Error('stuck');
+    };
+    await expect(clear()).rejects.toThrow('stuck');
+    tokenService.clear = clearTokens;
+    await walletService().saveNewWallet(newWallet, 'New-password-1!');
+
+    await expect(clear()).resolves.toBe(true);
+
+    expect(blob().SERIALIZED).toBe('new-vault');
+  });
+
+  it('resets again when the failed reset left the wallet', async () => {
+    seed();
+    const clear = renderClear();
+    const service = walletService();
+    const clearWallet = service.clear;
+    service.clear = async (): Promise<boolean> => {
+      throw new Error('stuck');
+    };
+    await expect(clear()).rejects.toThrow('stuck');
+    service.clear = clearWallet;
+
+    await clear();
+
+    expectNoWalletData();
   });
 
   const expectNoWalletData = (): void => {

@@ -1,7 +1,9 @@
+import { WALLET_RESET_LOCK } from '@common/constants/storage.constant';
 import { runAllSteps } from '@common/utils/run-all-steps';
+import { runExclusive } from '@common/utils/web-lock';
 import { BalanceState, CommonState, NetworkState, WalletState } from '@states';
 import { useQueryClient } from '@tanstack/react-query';
-import { useSetAtom } from 'jotai';
+import { useSetAtom, useStore } from 'jotai';
 import { useResetAtom } from 'jotai/utils';
 
 import { clearTokenOrderCache } from './helpers/token-order-cache';
@@ -26,6 +28,7 @@ export const useClear = (): UseClearReturn => {
   const queryClient = useQueryClient();
   const clearCurrentAccount = useResetAtom(WalletState.currentAccount);
   const setWalletState = useSetAtom(WalletState.state);
+  const store = useStore();
   const clearTransactionHistory = useResetAtom(WalletState.transactionHistory);
   const clearHistoryPosition = useResetAtom(CommonState.historyPosition);
   const clearCurrentNetwork = useResetAtom(NetworkState.currentNetwork);
@@ -35,7 +38,7 @@ export const useClear = (): UseClearReturn => {
 
   const { closeAllExtensionWindows } = useExtensionWindowManager();
 
-  const clear = async (): Promise<boolean> => {
+  const removeAll = async (): Promise<boolean> => {
     setWalletState('CREATE');
     clearTransactionHistory();
     clearHistoryPosition();
@@ -61,14 +64,36 @@ export const useClear = (): UseClearReturn => {
       // Keyed by account id, so the ids outlive the wallet unless dropped here.
       clearTokenOrderCache,
     ];
+    let succeeded = false;
     try {
       // Twice: a page still open may have finished a write it had started.
       await runAllSteps([...steps, ...steps]);
+      succeeded = true;
+    }
+    catch (error) {
+      store.set(WalletState.resetRemovedWallet, !(await walletService.existsWallet()));
+      throw error;
     }
     finally {
       queryClient.clear();
+      store.set(WalletState.resetStatus, succeeded ? 'NONE' : 'FAILED');
     }
     return true;
+  };
+
+  const clear = async (): Promise<boolean> => {
+    const retryWithoutWallet = store.get(WalletState.resetStatus) === 'FAILED'
+      && store.get(WalletState.resetRemovedWallet);
+    store.set(WalletState.resetStatus, 'PENDING');
+    // Held across both passes, so a wallet set up on another page is saved after them.
+    return runExclusive(WALLET_RESET_LOCK, async () => {
+      // A wallet set up since the failed reset removed the last one is not the one to reset.
+      if (retryWithoutWallet && (await walletService.existsWallet())) {
+        store.set(WalletState.resetStatus, 'NONE');
+        return true;
+      }
+      return removeAll();
+    });
   };
 
   return { clear };

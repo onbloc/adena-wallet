@@ -1,11 +1,12 @@
 import removeIcon from '@assets/icon-remove-blur.svg';
-import { Text } from '@components/atoms';
+import { ErrorText, Text } from '@components/atoms';
 import { CancelAndConfirmButton } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useClear } from '@hooks/use-clear';
 import { useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useRemoveAccount } from '@hooks/use-remove-account';
+import { useResetScreen } from '@hooks/use-reset-status';
 import { WalletState } from '@states';
 import mixins from '@styles/mixins';
 import { RoutePath } from '@types';
@@ -19,26 +20,25 @@ const content
 
 export const RemoveAccount = (): JSX.Element => {
   const theme = useTheme();
-  const { navigate, goBack } = useAppNavigate();
+  const { navigate } = useAppNavigate();
   const { currentAccount } = useCurrentAccount();
   const { wallet } = useWalletContext();
   const { availRemoveAccount, removeAccount } = useRemoveAccount();
   const { clear } = useClear();
   const [, setState] = useAtom(WalletState.state);
-  const resetFailedRef = useRef(false);
+  const { isResetting, isResetFailed, cancel } = useResetScreen();
+  // The checks before a reset are awaited, so a second click must not start over.
+  const isRemovingRef = useRef(false);
 
   // Only a reset that removed everything moves on.
   const resetWallet = (): Promise<void> =>
     clear()
       .then(() => navigate(RoutePath.Home))
-      .catch((error) => {
-        resetFailedRef.current = true;
-        console.error(error);
-      });
+      .catch(console.error);
 
-  const removeButtonClick = async (): Promise<void> => {
+  const remove = async (): Promise<void> => {
     // A failed reset drops what the checks below read, so it is only run again.
-    if (resetFailedRef.current) {
+    if (isResetFailed) {
       await resetWallet();
       return;
     }
@@ -67,6 +67,19 @@ export const RemoveAccount = (): JSX.Element => {
     navigate(RoutePath.Wallet);
   };
 
+  const removeButtonClick = async (): Promise<void> => {
+    if (isRemovingRef.current) {
+      return;
+    }
+    isRemovingRef.current = true;
+    try {
+      await remove();
+    }
+    finally {
+      isRemovingRef.current = false;
+    }
+  };
+
   return (
     <Wrapper>
       <img src={removeIcon} alt='Remove Account image' />
@@ -76,12 +89,14 @@ export const RemoveAccount = (): JSX.Element => {
       <Text type='body1Reg' color={theme.neutral.a} textAlign='center'>
         {content}
       </Text>
+      {isResetFailed && <ErrorText text='Could not reset the wallet. Please try again.' />}
       <CancelAndConfirmButton
-        cancelButtonProps={{ onClick: goBack }}
+        cancelButtonProps={{ onClick: cancel, props: { disabled: isResetting } }}
         confirmButtonProps={{
           onClick: removeButtonClick,
           text: 'Remove',
           hierarchy: 'danger',
+          props: { disabled: isResetting },
         }}
       />
     </Wrapper>
