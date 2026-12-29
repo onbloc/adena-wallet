@@ -46,21 +46,15 @@ export const findSigningAccount = async (
 /** What the wallet has selected, as stored for every window. */
 export interface SelectedWallet {
   walletService: { reload: () => void };
-  accountService: { getCurrentAccountId: () => Promise<string> };
-  chainService: { getCurrentNetwork: () => Promise<{ chainId: string; rpcUrl: string }> };
+  chainService: { getSelection: () => Promise<{ accountId: string; network: { chainId: string; rpcUrl: string } }> };
 }
 
-export const readSelection = async ({
-  walletService,
-  accountService,
-  chainService,
-}: SelectedWallet): Promise<{ accountId: string; network: { chainId: string; rpcUrl: string } }> => {
+type Selection = Awaited<ReturnType<SelectedWallet['chainService']['getSelection']>>;
+
+export const readSelection = ({ walletService, chainService }: SelectedWallet): Promise<Selection> => {
   // This window's copy lags another window's write until its change event arrives.
   walletService.reload();
-  // The network first: it loads the network list, and the account is read right after.
-  const network = await chainService.getCurrentNetwork();
-  const accountId = await accountService.getCurrentAccountId();
-  return { accountId, network };
+  return chainService.getSelection();
 };
 
 /**

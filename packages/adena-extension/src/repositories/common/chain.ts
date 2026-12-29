@@ -13,6 +13,7 @@ type LocalValueType
     | 'ATOMONE_NETWORKS'
     | 'CURRENT_CHAIN_ID'
     | 'CURRENT_NETWORK_ID'
+    | 'CURRENT_ACCOUNT_ID'
     | 'CURRENT_ATOMONE_NETWORK_ID'
     | 'NETWORK_MODE';
 
@@ -156,6 +157,16 @@ export class ChainRepository {
       return '';
     }
     return value;
+  };
+
+  /** The selected account and network ids, from one read. */
+  public getSelectedIds = async (): Promise<{ accountId: string; networkId: string }> => {
+    const values = await this.localStorage.getMany(['CURRENT_ACCOUNT_ID', 'CURRENT_NETWORK_ID']);
+    const networkId = values.CURRENT_NETWORK_ID;
+    return {
+      accountId: values.CURRENT_ACCOUNT_ID,
+      networkId: networkId === 'undefined' || networkId === 'null' ? '' : networkId,
+    };
   };
 
   public updateCurrentNetworkId = async (networkId: string): Promise<boolean> => {

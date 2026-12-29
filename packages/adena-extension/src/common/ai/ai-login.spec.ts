@@ -2,12 +2,10 @@ import { ChromeLocalStorage } from '@common/storage/chrome-local-storage';
 import { StorageManager } from '@common/storage/storage-manager';
 import { ChainRepository } from '@repositories/common';
 import { WalletRepository } from '@repositories/wallet';
-import { WalletAccountRepository } from '@repositories/wallet/wallet-account';
 import { ChainService } from '@services/resource';
 import { WalletService } from '@services/wallet';
-import { WalletAccountService } from '@services/wallet/wallet-account';
 
-import { mayLogin, SelectedWallet } from './ai-login';
+import { mayLogin, readSelection, SelectedWallet } from './ai-login';
 import { addAiConsent } from './ai-settings';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
 
@@ -24,7 +22,7 @@ describe('AI sign-in check', () => {
   afterEach(removeFakeChrome);
 
   /** The services of one window, which holds a copy of what it wrote. */
-  const openWindow = async (whileCatalogLoads?: () => void): Promise<SelectedWallet> => {
+  const openWindow = async (whileCatalogLoads?: () => void): Promise<SelectedWallet & { chainService: ChainService }> => {
     const storage = new StorageManager(new ChromeLocalStorage());
     await storage.setByObject('NETWORKS', [
       { id: 'onyx', chainId: 'onyx-1', default: false },
@@ -40,7 +38,6 @@ describe('AI sign-in check', () => {
     };
     return {
       walletService: new WalletService(new WalletRepository(storage, storage)),
-      accountService: new WalletAccountService(new WalletAccountRepository(storage), null as never),
       chainService: new ChainService(new ChainRepository(storage, network as never)),
     };
   };
@@ -74,5 +71,19 @@ describe('AI sign-in check', () => {
     });
     switched = true;
     await expect(mayLogin(identity, 'a', window)).resolves.toBe(false);
+  });
+
+  it('reads the account and the network from one stored copy', async () => {
+    await addAiConsent('g1a');
+    const window = await openWindow();
+    let reads = 0;
+    const get = chrome.storage.local.get.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, 'get').mockImplementation((async (keys: string) => {
+      if (keys === 'ADENA_DATA') reads++;
+      return get(keys);
+    }) as never);
+    await readSelection(window);
+    // One for the network list, one for both selected ids.
+    expect(reads).toBe(2);
   });
 });

@@ -44,6 +44,10 @@ vi.mock('@hooks/use-context', () => ({
     accountService: { getAccountNames: async () => ({}), getCurrentAccountId: async () => mocks.stored.accountId ?? (mocks.account as { id: string }).id },
     chainService: {
       getCurrentNetwork: async () => ({ chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl }),
+      getSelection: async () => ({
+        accountId: mocks.stored.accountId ?? (mocks.account as { id: string }).id,
+        network: { chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl },
+      }),
     },
     transactionService: {
       signArbitraryDoc: mocks.sign,

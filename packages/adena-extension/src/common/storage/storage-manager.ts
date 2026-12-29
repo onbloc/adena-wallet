@@ -22,6 +22,18 @@ export class StorageManager<T extends string = string> {
     await this.storage.set(valueType, `${value}`);
   };
 
+  /** Several values from one read; each missing one is ''. */
+  getMany = async (valueTypes: readonly T[]): Promise<Record<T, string>> => {
+    if (!this.storage.getMany) {
+      throw new Error('This storage cannot read several values at once');
+    }
+    const values = await this.storage.getMany(valueTypes);
+    return Object.fromEntries(valueTypes.map((key) => {
+      const value = values[key];
+      return [key, value === undefined || value === null ? '' : `${value}`];
+    })) as Record<T, string>;
+  };
+
   /** The next read sees what other documents have stored. */
   invalidate = (): void => {
     this.storage.invalidate?.();
