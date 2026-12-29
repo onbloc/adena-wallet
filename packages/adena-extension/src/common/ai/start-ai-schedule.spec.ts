@@ -3,7 +3,14 @@ import { SimulationRefusedError } from '@common/provider/gno/gno-provider';
 
 import { AiSchedule, totalUgnot } from './ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from './ai-schedule-store';
-import { AiScheduleWallet, approveSchedule, quoteRevoke, quoteSchedule, revokeSession } from './start-ai-schedule';
+import {
+  AiScheduleWallet,
+  approveSchedule,
+  quoteRevoke,
+  quoteSchedule,
+  revokeSession,
+  stopSchedule,
+} from './start-ai-schedule';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
 
 const mocks = vi.hoisted(() => ({ sign: vi.fn(), broadcast: vi.fn(), release: vi.fn() }));
@@ -351,20 +358,97 @@ describe('starting a schedule', () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
-  it.each(['APPROVE', 'STOP'])('tells that nothing was sent when the %s gets no answer', async (lost) => {
+  it('tells that nothing was sent when the APPROVE gets no answer', async () => {
+    const made = await quote();
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) => {
+      const reply = await send(message);
+      if (message.type.endsWith('APPROVE')) throw new Error('port closed');
+      return reply;
+    }) as unknown as typeof chrome.runtime.sendMessage;
+    await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toThrow('port closed');
+    expect(posted).toContainEqual({ type: 'ADENA_AI_SCHEDULE_UNSENT', id: 's1', hash: 'h' });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['the background says no', async () => ({ stopped: false })],
+    ['there is no answer', async () => undefined],
+    ['the message is rejected', () => Promise.reject(new Error('closed'))],
+    ['sending throws', () => {
+      throw new Error('Extension context invalidated.');
+    }],
+  ])('takes the stored state for the truth about a stop when %s', async (_, answer) => {
+    chrome.runtime.sendMessage = answer as unknown as typeof chrome.runtime.sendMessage;
+    const stored = async (...states: AiSchedule['state'][]): Promise<boolean> => {
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, states.map(state => ({ ...schedule, state })));
+      return stopSchedule(schedule);
+    };
+    for (const state of ['done', 'stopped', 'failed'] as const) expect(await stored(state)).toBe(true);
+    expect(await stored()).toBe(true);
+    for (const state of ['starting', 'active'] as const) expect(await stored(state)).toBe(false);
+    chrome.storage.local.get = (() => Promise.reject(new Error('no storage'))) as typeof chrome.storage.local.get;
+    expect(await stopSchedule(schedule)).toBe(false);
+  });
+
+  it('sends nothing and waits for the stop when it was cancelled too late', async () => {
     const made = await quote();
     const controller = new AbortController();
     const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
     chrome.runtime.sendMessage = (async (message: { type: string }) => {
-      const reply = await send(message);
-      if (message.type.endsWith('APPROVE') && lost === 'STOP') controller.abort();
-      if (message.type.endsWith(lost)) throw new Error('port closed');
-      return reply;
+      if (message.type.endsWith('APPROVE')) controller.abort();
+      return send(message);
     }) as unknown as typeof chrome.runtime.sendMessage;
-    await expect(approveSchedule(signing, made, controller.signal)).rejects.toThrow('port closed');
-    expect(posted).toContainEqual({ type: 'ADENA_AI_SCHEDULE_UNSENT', id: 's1', hash: 'h' });
+    const onSending = vi.fn();
+    const stop = vi.fn(async () => undefined);
+    await expect(approveSchedule(signing, made, controller.signal, onSending, stop))
+      .rejects.toMatchObject({ reason: 'cancelled' });
+    expect(stop).toHaveBeenCalledWith(made.schedule);
+    expect(onSending).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledOnce();
   });
+
+  it('leaves a broadcast that never answers to the background', async () => {
+    const made = await quote();
+    mocks.broadcast.mockReturnValue(new Promise(() => undefined));
+    vi.useFakeTimers();
+    const approved = approveSchedule(signing, made, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    await approved;
+    expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
+  }, 1_000);
+
+  /** Settles the call with nothing but the time limits to end its waits. */
+  const afterAMinute = async (task: () => Promise<unknown>): Promise<unknown> => {
+    vi.useFakeTimers();
+    const settled = task();
+    settled.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    return settled;
+  };
+
+  it('does not wait for good for the background to look for a sent one', async () => {
+    const made = await quote();
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) =>
+      message.type.endsWith('TICK') ? new Promise(() => undefined) : send(message)
+    ) as unknown as typeof chrome.runtime.sendMessage;
+    await afterAMinute(() => approveSchedule(signing, made, new AbortController().signal));
+    expect(mocks.release).toHaveBeenCalledOnce();
+  }, 1_000);
+
+  it('does not wait for good for a removal, and still tells why one was refused', async () => {
+    const over = { ...schedule, ...draft, state: 'done' } as AiSchedule;
+    const made = await quoteRevoke(signing, over);
+    const revoke = (): Promise<unknown> => revokeSession(signing, made, new AbortController().signal);
+    mocks.broadcast.mockReturnValue(new Promise(() => undefined));
+    await afterAMinute(revoke);
+    mocks.broadcast.mockRejectedValue(new Error('insufficient fee'));
+    await expect(revoke()).rejects.toThrow('insufficient fee');
+  }, 1_000);
 
   it('leaves a broadcast without an answer to the background', async () => {
     mocks.broadcast.mockRejectedValue(new Error('timeout'));

@@ -18,7 +18,7 @@ const PING_INTERVAL_MS = 20_000;
 const SUBMIT_TIMEOUT_MS = 10_000;
 const SELECTION_TIMEOUT_MS = 5_000;
 // After this the background looks for the transaction instead.
-const BROADCAST_TIMEOUT_MS = 60_000;
+export const BROADCAST_TIMEOUT_MS = 60_000;
 const MAX_LAST_READS = 3;
 
 export interface SignedAiTransaction {
@@ -41,13 +41,15 @@ export interface AiSendOptions {
   signal: AbortSignal;
 }
 
-const withTimeout = async <T>(task: Promise<T>, milliseconds: number): Promise<T> => {
+export class TimeoutError extends Error {}
+
+export const withTimeout = async <T>(task: Promise<T>, milliseconds: number): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       task,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Timed out')), milliseconds);
+        timer = setTimeout(() => reject(new TimeoutError('Timed out')), milliseconds);
       }),
     ]);
   }
