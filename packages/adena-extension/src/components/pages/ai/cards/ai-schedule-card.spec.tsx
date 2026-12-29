@@ -22,7 +22,10 @@ const WUGNOT = 'gno.land/r/gnoland/wugnot.wugnot';
 const identity = { chainId: 'onyx-1', owner: OWNER, signer: OWNER };
 
 const mocks = vi.hoisted(() => ({
-  gnoProvider: { evaluateFunction: async (): Promise<unknown> => ({ value: '6', rest: '' }) },
+  gnoProvider: {
+    evaluateFunction: async (): Promise<unknown> => ({ value: '6', rest: '' }),
+    getAccountSequence: async (): Promise<number> => 0,
+  },
   quote: vi.fn(),
   approve: vi.fn(),
   discard: vi.fn(),

@@ -703,7 +703,7 @@ describe('starting a schedule', () => {
     it('confirms a removal that the node took', async () => {
       const revoke = await removal();
       answering(accepts);
-      await expect(revoke()).resolves.toBe(true);
+      await expect(revoke()).resolves.toBeNull();
     });
 
     it.each<[string, (() => Promise<unknown>)[]]>([
@@ -713,7 +713,8 @@ describe('starting a schedule', () => {
     ])('leaves a removal unconfirmed when %s', async (_, answers) => {
       const revoke = await removal();
       answering(...answers);
-      await expect(revoke()).resolves.toBe(false);
+      // The sequence it was signed with.
+      await expect(revoke()).resolves.toBe(7);
       expect(requests).toBe(answers.length);
     });
 

@@ -19,7 +19,13 @@ const NOT_STOPPED = /could not confirm that this schedule stopped/;
 const NOT_REMOVED = /could not confirm that the permission was removed/;
 
 const mocks = vi.hoisted(() => ({
-  quote: vi.fn(), quoteRevoke: vi.fn(), sign: vi.fn(), broadcast: vi.fn(), hasSession: vi.fn(), readAccount: vi.fn(),
+  quote: vi.fn(),
+  quoteRevoke: vi.fn(),
+  sign: vi.fn(),
+  broadcast: vi.fn(),
+  hasSession: vi.fn(),
+  readAccount: vi.fn(),
+  accountSequence: vi.fn(),
 }));
 // The stop, the approval and the removal are the real ones.
 vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
@@ -51,7 +57,7 @@ vi.mock('@hooks/use-context', () => ({
     },
     chainService: { getCurrentNetwork: async (): Promise<unknown> => ({ chainId: 'onyx-1', rpcUrl: '' }) },
   }),
-  useWalletContext: (): unknown => ({ wallet: {}, gnoProvider: {} }),
+  useWalletContext: (): unknown => ({ wallet: {}, gnoProvider: { getAccountSequence: mocks.accountSequence } }),
 }));
 vi.mock('@hooks/use-current-account', () => ({
   useCurrentAccount: (): unknown => ({ currentAccount: { id: 'a1', type: 'HD_WALLET' }, currentAddress: OWNER }),
@@ -122,6 +128,7 @@ describe('stopping a schedule', () => {
 
   beforeEach(() => {
     mocks.readAccount.mockReset();
+    mocks.accountSequence.mockReset().mockResolvedValue(7);
     areas = installFakeChrome();
     posted = [];
     stop = stopped;
@@ -353,7 +360,7 @@ describe('stopping a schedule', () => {
       mocks.quoteRevoke.mockResolvedValue({
         schedule: over, messages: [], fee, storageDeposit: 0, removed: 1, allowances: [], quotedAt: Date.now(),
       });
-      mocks.sign.mockReset().mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast });
+      mocks.sign.mockReset().mockResolvedValue({ hash: 'h', sequence: 7, broadcast: mocks.broadcast });
       mocks.broadcast.mockReset().mockImplementation(async (maySend: () => Promise<boolean>) => {
         await maySend();
         return answer ? answer() : sent.promise;
@@ -373,6 +380,42 @@ describe('stopping a schedule', () => {
       expect(await screen.findByText(NOT_REMOVED)).toHaveAttribute('role', 'alert');
       expect(screen.queryByText(/Nothing was sent/)).toBeNull();
       expect(screen.queryByText(/still on chain/)).toBeNull();
+    });
+
+    /** Reads the chain again, as coming back to the window does. */
+    const readAgain = async (): Promise<void> => {
+      const reads = mocks.hasSession.mock.calls.length;
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 60_000);
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(mocks.hasSession.mock.calls.length).toBeGreaterThan(reads));
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+    };
+    const loseTheAnswer = async (): Promise<void> => {
+      await remove(() => Promise.reject(new Error('Failed to fetch')));
+      await screen.findByText(NOT_REMOVED);
+    };
+
+    it.each([
+      ['the account has not passed its sequence', 7],
+      ['the sequence cannot be read', 0],
+    ])('keeps a removal without an answer unconfirmed on later reads while %s', async (_, sequence) => {
+      await loseTheAnswer();
+      mocks.accountSequence.mockResolvedValue(sequence);
+      await readAgain();
+      expect(screen.getByText(NOT_REMOVED)).toBeInTheDocument();
+      expect(screen.queryByText(/still on chain/)).toBeNull();
+    });
+
+    it('settles it once the account has passed its sequence and the permission is still there', async () => {
+      await loseTheAnswer();
+      mocks.accountSequence.mockResolvedValue(8);
+      await readAgain();
+      expect(await screen.findByText(/still on chain/)).toBeInTheDocument();
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
     });
 
     it('drops the removal when its answer is lost but the permission is gone', async () => {

@@ -517,8 +517,9 @@ export const quoteRevoke = async (signing: AiScheduleWallet, schedule: AiSchedul
 };
 
 /**
- * Takes the permission off the chain. The key is gone since the schedule ended. False when it was
- * sent without the node confirming it, so that only the chain can tell. Throws otherwise.
+ * Takes the permission off the chain. The key is gone since the schedule ended. Null once the node
+ * confirmed it. Sent without that, it gives the account sequence it was signed with: until the
+ * account passes it, the removal may still be taken. Throws otherwise.
  */
 export const revokeSession = async (
   signing: AiScheduleWallet,
@@ -527,7 +528,7 @@ export const revokeSession = async (
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
   leaving?: Leaving,
-): Promise<boolean> => {
+): Promise<number | null> => {
   const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + REMOVAL_APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
@@ -554,7 +555,7 @@ export const revokeSession = async (
       confirmed = false;
     });
     if (!gate.sent) throw signal.aborted ? new AiTransactionError('cancelled') : new AiScheduleError('refused');
-    return confirmed;
+    return confirmed ? null : signed.sequence;
   }
   finally {
     await signed.release?.();

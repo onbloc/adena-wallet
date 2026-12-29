@@ -409,27 +409,36 @@ const StartedSchedule = ({ schedule, stopper: { stopping, failed, stop } }: {
 /** The key is gone already; this frees the place its session takes on the account. */
 const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElement | null => {
   const { gnoProvider } = useWalletContext();
-  const { data: present, dataUpdatedAt, refetch } = useQuery({
+  const { data, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['ai', 'schedule-session', schedule.id],
-    queryFn: () => gnoProvider ? hasSession(gnoProvider, schedule) : false,
+    queryFn: async () => {
+      if (!gnoProvider) return { present: false, sequence: 0 };
+      // The sequence first: a removal that lands between the reads must not look like a failed one.
+      const sequence = await gnoProvider.getAccountSequence(schedule.owner);
+      return { present: await hasSession(gnoProvider, schedule), sequence };
+    },
     enabled: !!gnoProvider,
     staleTime: 0,
   });
-  // When a removal was left unsettled. Only a newer read settles what happened.
-  const [unsettledSince, setUnsettledSince] = useState(0);
-  const unconfirmed = dataUpdatedAt <= unsettledSince;
+  // When the read after a removal failed. Only a newer read settles what happened.
+  const [unreadSince, setUnreadSince] = useState(0);
+  // Of a removal that no node confirmed. Finding the permission settles it only past this sequence.
+  const [openSequence, setOpenSequence] = useState<number | null>(null);
+  const unconfirmed = dataUpdatedAt <= unreadSince
+    || (openSequence !== null && (data?.sequence ?? 0) <= openSequence);
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
     approve: async (signing, quote, signal, onSending, leaving) => {
-      const confirmed = await revokeSession(signing, quote, signal, onSending, leaving);
+      const sequence = await revokeSession(signing, quote, signal, onSending, leaving);
+      // Before the read, so that the permission it finds is not told as still on chain.
+      setOpenSequence(sequence);
       const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
-      // Unconfirmed, it may still be taken, so finding the permission settles nothing.
-      if (!read || read.isError || (!confirmed && read.data)) setUnsettledSince(Date.now());
+      if (!read || read.isError) setUnreadSince(Date.now());
     },
     // Turning the AI off takes this card away, and must not keep the permission on chain.
     goesOnWithoutView: async () => !(await isAiAllowed(schedule.owner)),
   });
-  if (!present) return null;
+  if (!data?.present) return null;
   return (
     <>
       {!unconfirmed && (
