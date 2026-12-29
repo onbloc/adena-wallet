@@ -26,7 +26,7 @@ export const RemoveAccount = (): JSX.Element => {
   const { availRemoveAccount, removeAccount } = useRemoveAccount();
   const { clear } = useClear();
   const [, setState] = useAtom(WalletState.state);
-  const { isResetting, isResetFailed, cancel } = useResetScreen();
+  const { isResetting, isResetFailed, errorText, cancel } = useResetScreen();
   // The checks before a reset are awaited, so a second click must not start over.
   const isRemovingRef = useRef(false);
 
@@ -93,7 +93,7 @@ export const RemoveAccount = (): JSX.Element => {
       <Text type='body1Reg' color={theme.neutral.a} textAlign='center'>
         {content}
       </Text>
-      {isResetFailed && <ErrorText text='Could not reset the wallet. Please try again.' />}
+      {isResetFailed && <ErrorText text={errorText} />}
       <CancelAndConfirmButton
         cancelButtonProps={{ onClick: cancel, props: { disabled: isResetting } }}
         confirmButtonProps={{

@@ -10,6 +10,7 @@ import { ThemeProvider } from 'styled-components';
 import App from './popup';
 
 const ERROR_TEXT = 'Could not reset the wallet. Please try again.';
+const RESTART_TEXT = 'Could not reset the wallet. Cancel and try again.';
 const SETUP_TEXT = /Set up your wallet in the Adena tab/;
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   queryClient: undefined as unknown,
   walletClear: vi.fn(),
   storedParts: vi.fn(),
+  initWallet: vi.fn(),
   lastStep: vi.fn(),
   availRemoveAccount: vi.fn(),
   openRegister: vi.fn(),
@@ -59,10 +61,10 @@ vi.mock('@hooks/use-context', () => {
     sessionRepository: { clear: step },
     tokenService: { clear: (): unknown => mocks.lastStep() },
   };
-  const reload = async (): Promise<boolean> => true;
+  const initNetworkMetainfos = async (): Promise<boolean> => true;
   return {
     useAdenaContext: (): unknown => services,
-    useWalletContext: (): unknown => ({ wallet: mocks.wallet, initWallet: reload, initNetworkMetainfos: reload }),
+    useWalletContext: (): unknown => ({ wallet: mocks.wallet, initWallet: mocks.initWallet, initNetworkMetainfos }),
   };
 });
 
@@ -84,6 +86,7 @@ vi.mock('@router/popup/index', async () => {
         >
           Forgot password
         </button>
+        <button onClick={(): void => { navigate(RoutePath.RemoveAccount); }}>Remove this account</button>
         <Routes>
           <Route path={RoutePath.ResetWallet} element={<ResetWallet />} />
           <Route path={RoutePath.RemoveAccount} element={<RemoveAccount />} />
@@ -171,6 +174,14 @@ describe('the reset screen when the reset fails', () => {
       mocks.wallet = null;
     });
     mocks.storedParts.mockReset().mockImplementation(async () => ({ vault: mocks.exists, salt: mocks.exists ? 'salt' : null }));
+    // Reads the wallet again into the page, which a reset clears.
+    mocks.initWallet.mockReset().mockImplementation(async () => {
+      if (mocks.exists) {
+        mocks.account = { id: 'account' };
+        mocks.wallet = { accounts: [], hasHDWallet: (): boolean => false };
+      }
+      return true;
+    });
     mocks.lastStep.mockReset().mockResolvedValue(true);
     mocks.availRemoveAccount.mockReset().mockResolvedValue(false);
     mocks.openRegister.mockClear();
@@ -232,34 +243,61 @@ describe('the reset screen when the reset fails', () => {
     ['popup', false],
   ])('for a wallet it could not tell apart, in the %s', (_surface, sidePanel) => {
     it.each([
-      ['ResetWallet', RoutePath.ResetWallet, 'Reset'],
-      ['RemoveAccount', RoutePath.RemoveAccount, 'Remove'],
-    ])('keeps %s and removes nothing on a retry', async (_name, route, label) => {
+      ['ResetWallet', RoutePath.ResetWallet, 'Reset', 'Forgot password'],
+      ['RemoveAccount', RoutePath.RemoveAccount, 'Remove', 'Remove this account'],
+    ])('keeps %s until Cancel, then resets when started over', async (_name, route, label, enter) => {
       mocks.sidePanel = sidePanel;
       mocks.storedParts.mockRejectedValueOnce(new Error('unreadable'));
-      // The session password is gone, the vault is not.
+      // Nothing is removed, and the page has already dropped the account.
+      const removeWallet = mocks.walletClear.getMockImplementation() as () => Promise<void>;
       mocks.walletClear.mockImplementation(async () => {
-        mocks.locked = true;
+        mocks.account = null;
+        mocks.wallet = null;
         throw new Error('stuck');
       });
-      await open(route);
+      await open(RoutePath.Setting);
+      click(enter);
       click(label);
-      await screen.findByText(ERROR_TEXT);
+      await screen.findByText(RESTART_TEXT);
       await settle();
 
-      click(label);
-      await settle();
       click(label);
       await settle();
 
       expect(path()).toBe(route);
-      expect(screen.getByText(ERROR_TEXT)).toBeTruthy();
+      expect(screen.getByText(RESTART_TEXT)).toBeTruthy();
+      expect(screen.queryByText(ERROR_TEXT)).toBeNull();
       expect(button(label).disabled).toBe(false);
       expect(mocks.walletClear).toHaveBeenCalledTimes(2);
 
       click('Cancel');
-      await waitFor(() => expect(path()).toBe(RoutePath.Login));
+      await waitFor(() => expect(path()).not.toBe(route));
+      await settle();
+
+      mocks.walletClear.mockImplementation(removeWallet);
+      click(enter);
+      expect(screen.queryByText(RESTART_TEXT)).toBeNull();
+      click(label);
+      await expectSetup(sidePanel);
+      expect(mocks.walletClear).toHaveBeenCalledTimes(4);
     });
+  });
+
+  it('goes to the lock screen on Cancel when the password is gone from a wallet it could not tell apart', async () => {
+    mocks.storedParts.mockRejectedValueOnce(new Error('unreadable'));
+    mocks.walletClear.mockImplementation(async () => {
+      mocks.locked = true;
+      throw new Error('stuck');
+    });
+    await open(RoutePath.ResetWallet);
+    click('Reset');
+    await screen.findByText(RESTART_TEXT);
+    await settle();
+    expect(path()).toBe(RoutePath.ResetWallet);
+
+    click('Cancel');
+
+    await waitFor(() => expect(path()).toBe(RoutePath.Login));
   });
 
   it('stays, with both buttons disabled, while the reset runs', async () => {

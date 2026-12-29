@@ -40,6 +40,13 @@ export const useClear = (): UseClearReturn => {
 
   const { closeAllExtensionWindows } = useExtensionWindowManager();
 
+  // Setup stores a vault with a salt of its own. A late write from an open page restores
+  // the removed vault without one, or with the one it had.
+  const hasOtherWallet = async (): Promise<boolean> => {
+    const { vault, salt } = await walletService.getStoredWalletParts();
+    return vault && salt !== null && salt !== store.get(WalletState.resetTarget)?.salt;
+  };
+
   const removeAll = async (): Promise<boolean> => {
     setWalletState('CREATE');
     clearTransactionHistory();
@@ -72,6 +79,13 @@ export const useClear = (): UseClearReturn => {
       await withPasswordLock(() => runAllSteps([...steps, ...steps]));
       succeeded = true;
     }
+    catch (error) {
+      // With the target unknown a retry leaves a stored wallet alone, so say what does work.
+      const isWalletKept = store.get(WalletState.resetTarget) === null
+        && (await hasOtherWallet().catch(() => false));
+      store.set(WalletState.resetMustRestart, isWalletKept);
+      throw error;
+    }
     finally {
       queryClient.clear();
       store.set(WalletState.resetStatus, succeeded ? 'NONE' : 'FAILED');
@@ -79,16 +93,10 @@ export const useClear = (): UseClearReturn => {
     return true;
   };
 
-  // Setup stores a vault with a salt of its own. A late write from an open page restores
-  // the removed vault without one, or with the one it had.
-  const hasOtherWallet = async (): Promise<boolean> => {
-    const { vault, salt } = await walletService.getStoredWalletParts();
-    return vault && salt !== null && salt !== store.get(WalletState.resetTarget)?.salt;
-  };
-
   const clear = async (): Promise<boolean> => {
     const isRetry = store.get(WalletState.resetStatus) === 'FAILED';
     store.set(WalletState.resetStatus, 'PENDING');
+    store.set(WalletState.resetMustRestart, false);
     // Held across both passes, so a wallet set up on another page is saved after them.
     return runExclusive(WALLET_RESET_LOCK, async () => {
       if (!isRetry) {
@@ -101,6 +109,7 @@ export const useClear = (): UseClearReturn => {
         // With the target unknown it may be that wallet still. The screen stays failed and
         // no retry removes it; only a reset started over does.
         if (store.get(WalletState.resetTarget) === null) {
+          store.set(WalletState.resetMustRestart, true);
           store.set(WalletState.resetStatus, 'FAILED');
           return false;
         }

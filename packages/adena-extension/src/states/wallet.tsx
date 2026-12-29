@@ -26,6 +26,9 @@ export const resetStatus = atom<'NONE' | 'PENDING' | 'FAILED'>('NONE');
  */
 export const resetTarget = atom<{ salt: string | null } | null>(null);
 
+/** Whether only a reset started over can remove the wallet the failed one left. */
+export const resetMustRestart = atom(false);
+
 export const currentAccount = atomWithReset<Account | null>(null);
 
 export const accountNames = atom<{ [key in string]: string }>({});

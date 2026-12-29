@@ -20,7 +20,7 @@ export const ResetWallet = (): JSX.Element => {
   const theme = useTheme();
   const { navigate, params } = useAppNavigate<RoutePath.ResetWallet>();
   const { clear } = useClear();
-  const { isResetting, isResetFailed, cancel } = useResetScreen();
+  const { isResetting, isResetFailed, errorText, cancel } = useResetScreen();
 
   const resetButtonClick = (): void => {
     // A reset that did not remove the wallet stays here.
@@ -38,7 +38,7 @@ export const ResetWallet = (): JSX.Element => {
       <Text type='body1Reg' color={theme.neutral.a} textAlign='center'>
         {params?.from === 'forgot-password' ? forgotPasswordContent : content}
       </Text>
-      {isResetFailed && <ErrorText text='Could not reset the wallet. Please try again.' />}
+      {isResetFailed && <ErrorText text={errorText} />}
       <CancelAndConfirmButton
         cancelButtonProps={{ onClick: cancel, props: { disabled: isResetting } }}
         confirmButtonProps={{
