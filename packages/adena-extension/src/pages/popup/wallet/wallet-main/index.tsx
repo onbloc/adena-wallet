@@ -21,9 +21,9 @@ import mixins from '@styles/mixins';
 import { revokedDimStyle } from '@styles/session-revoked';
 import { RoutePath } from '@types';
 import { isAirgapAccount, isMultisigAccount, isSessionAccount } from 'adena-module';
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
 const ROW_COUNT_CACHE_KEY = 'walletMain.tokenRowCount';
 // The vesting panel needs the chain's clock, not the device's. It is polled
@@ -77,6 +77,43 @@ const Wrapper = styled.main<{ $dimmed: boolean }>`
     display: none;
   }
 
+  /* Not about the current account, so a revoked session does not dim it. */
+  .notice-slot {
+    margin-bottom: 12px;
+    text-align: left;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .notice-slot:empty {
+    display: none;
+  }
+
+  /* A see-through bar would show the undimmed notice under it, so only its content is dimmed. */
+  ${({ $dimmed, theme }): ReturnType<typeof css> | false =>
+    $dimmed
+    && css`
+      /* The bar still takes the click, which would else reach a Stop button hidden under it. */
+      .offline-banner-slot,
+      .network-label-wrapper {
+        pointer-events: auto;
+
+        > * {
+          pointer-events: none;
+        }
+      }
+
+      .offline-banner-slot:has(~ .notice-slot:not(:empty)),
+      .network-label-wrapper:has(~ .notice-slot:not(:empty)) {
+        opacity: 1;
+        background-color: ${theme.neutral._8};
+
+        > * {
+          opacity: 0.5;
+        }
+      }
+    `}
+
   .network-label-wrapper {
     position: fixed;
     height: auto;
@@ -108,7 +145,12 @@ const Wrapper = styled.main<{ $dimmed: boolean }>`
   }
 `;
 
-export const WalletMain = (): JSX.Element => {
+interface WalletMainProps {
+  /** Shown between the network label and the balance. Takes no space while empty. */
+  notice?: ReactNode;
+}
+
+export const WalletMain = ({ notice }: WalletMainProps): JSX.Element => {
   useHomeLifecycle();
   const { navigate } = useAppNavigate();
   const { currentNetwork } = useNetwork();
@@ -280,6 +322,7 @@ export const WalletMain = (): JSX.Element => {
           onClick={(): void => navigate(RoutePath.ChangeNetwork)}
         />
       </div>
+      <div className='notice-slot'>{notice}</div>
       <div className='token-balance-wrapper'>
         {portfolioValue && headline.mode === 'usd'
           ? (
