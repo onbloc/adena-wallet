@@ -103,7 +103,7 @@ export const transactionErrorText = (error: unknown): string => {
     case 'cancelled':
       return 'Nothing was sent.';
     case 'refused':
-      return 'Nothing was sent. The proposal expired, or the account, network or lock state changed.';
+      return 'Nothing was sent. The proposal expired, or the account, network, lock state or AI setting changed.';
     case 'device_rejected':
       return 'Nothing was sent. You rejected it on your Ledger.';
     case 'device_mismatch':
