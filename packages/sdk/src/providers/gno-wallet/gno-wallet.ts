@@ -42,7 +42,6 @@ import {
   SwitchNetworkOptions,
   SwitchNetworkResponse,
 } from '../../core/types/methods';
-import { GetSocialUserProfileResponse } from '../../core/types/methods/get-social-user-profile.types';
 import {
   getArbitraryChainIdError,
   getArbitraryDataError,
@@ -490,9 +489,5 @@ export class GnoWalletProvider implements TM2WalletProvider {
     return this.networks.some(
       network => network.chainId === chainId || normalizeRpcUrl(network.rpcUrl) === normalizedRpcUrl,
     );
-  }
-
-  async getSocialUserProfile(): Promise<GetSocialUserProfileResponse> {
-    throw new Error('Social user profile is not supported in GnoWalletProvider. Use GnoSocialWalletProvider instead.');
   }
 }
