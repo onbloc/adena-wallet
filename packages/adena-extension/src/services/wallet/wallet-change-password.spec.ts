@@ -59,6 +59,34 @@ const SECRETS = 'ADENA_AI_SCHEDULE_SECRETS';
 
 type Which = 'old' | 'new' | 'none';
 
+/**
+ * Web Locks shared by every service of a test: one holder per name, in request order.
+ * Not every Node has them, and without them the services do not wait for each other.
+ */
+const installLocks = (): { waiting: (name: string) => number } => {
+  const tails = new Map<string, Promise<unknown>>();
+  const pending = new Map<string, number>();
+  const count = (name: string, by: number): void => {
+    pending.set(name, (pending.get(name) ?? 0) + by);
+  };
+  Object.defineProperty(globalThis.navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: (name: string, task: () => Promise<unknown>) => {
+        count(name, 1);
+        const run = (tails.get(name) ?? Promise.resolve()).then(() => {
+          count(name, -1);
+          return task();
+        });
+        tails.set(name, run.catch(() => undefined));
+        return run;
+      },
+    },
+  });
+  return { waiting: name => pending.get(name) ?? 0 };
+};
+
+let locks: ReturnType<typeof installLocks>;
 let local: Map<string, unknown>;
 let session: Map<string, unknown>;
 let salt: Uint8Array;
@@ -137,6 +165,7 @@ const snapshotBefore = (area: 'local' | 'session', key: string): (() => void) =>
 
 beforeEach(async () => {
   ({ local, session } = installFakeChrome());
+  locks = installLocks();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -162,6 +191,7 @@ beforeEach(async () => {
 afterEach(() => {
   sealing.fail = false;
   vi.restoreAllMocks();
+  delete (globalThis.navigator as unknown as { locks?: unknown }).locks;
   removeFakeChrome();
 });
 
@@ -318,6 +348,7 @@ describe('WalletService.changePassword', () => {
     const wallet = await other.service.loadWallet();
     const set = chrome.storage.session.set.bind(chrome.storage.session);
     let writes: Promise<unknown> | null = null;
+    let waiting = 0;
     vi.spyOn(chrome.storage.session, 'set').mockImplementation(async (values: object) => {
       if (SESSION_KEY in values && !writes) {
         // Started while the previous password is still the session one.
@@ -326,6 +357,7 @@ describe('WalletService.changePassword', () => {
           otherBook.addAddressBookItem({ name: 'later', address: 'g1later' }),
         ]);
         await new Promise(resolve => setTimeout(resolve, 50));
+        waiting = locks.waiting('adena-password-change');
       }
       await set(values as Record<string, unknown>);
     });
@@ -333,6 +365,8 @@ describe('WalletService.changePassword', () => {
     await expect(changing.changePassword(NEW)).resolves.toBe(true);
     await writes;
 
+    // Both writes stood behind the change that was still running.
+    expect(waiting).toBe(2);
     expect(await state()).toEqual(CHANGED);
     expect(await addressBookNames(NEW)).toEqual(['friend', 'later']);
   });
