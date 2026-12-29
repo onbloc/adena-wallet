@@ -55,8 +55,9 @@ describe('signAiTransaction', () => {
     // The account moved on after the document was made; what counts is what was signed.
     expect(signed.sequence).toBe(8);
     expect(sendTransactionCommit).not.toHaveBeenCalled();
-    await signed.broadcast();
-    expect(sendTransactionCommit).toHaveBeenCalledExactlyOnceWith('encoded signed');
+    const maySend = async (): Promise<boolean> => true;
+    await signed.broadcast(maySend);
+    expect(sendTransactionCommit).toHaveBeenCalledExactlyOnceWith('encoded signed', maySend);
   });
 
   it('keeps the device until it is released', async () => {
