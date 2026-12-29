@@ -15,16 +15,17 @@ const OWNER = `g1${'q'.repeat(38)}`;
 const TO = `g1${'p'.repeat(38)}`;
 const identity = { chainId: 'onyx-1', owner: OWNER, signer: OWNER };
 const NOT_STOPPED = /could not confirm that this schedule stopped/;
+const NOT_REMOVED = /could not confirm that the permission was removed/;
 
 const mocks = vi.hoisted(() => ({
-  quote: vi.fn(), quoteRevoke: vi.fn(), sign: vi.fn(), broadcast: vi.fn(), present: false,
+  quote: vi.fn(), quoteRevoke: vi.fn(), sign: vi.fn(), broadcast: vi.fn(), hasSession: vi.fn(),
 }));
 // The stop, the approval and the removal are the real ones.
 vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
   ...(await importOriginal<object>()),
   quoteSchedule: mocks.quote,
   quoteRevoke: mocks.quoteRevoke,
-  hasSession: async (): Promise<boolean> => mocks.present,
+  hasSession: mocks.hasSession,
 }));
 vi.mock('@common/ai/sign-ai-transaction', () => ({ signAiTransaction: mocks.sign }));
 vi.mock('@common/ai/thread-results', () => ({ markThreadActed: vi.fn() }));
@@ -112,6 +113,7 @@ describe('stopping a schedule', () => {
     areas = installFakeChrome();
     posted = [];
     stop = stopped;
+    mocks.hasSession.mockReset().mockResolvedValue(false);
     chrome.runtime.sendMessage = (async ({ type }: { type: string }) => {
       posted.push(type);
       return type.endsWith('STOP') ? stop() : undefined;
@@ -124,7 +126,6 @@ describe('stopping a schedule', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     removeFakeChrome();
-    mocks.present = false;
   });
 
   describe.each([
@@ -321,10 +322,11 @@ describe('stopping a schedule', () => {
       expect(stops()).toBe(0);
     });
 
-    it('cannot be cancelled either while a permission is removed', async () => {
+    /** Approves the removal of the permission left by a stopped schedule, up to its broadcast. */
+    const remove = async (): Promise<() => Promise<void>> => {
       const over = schedule({ state: 'stopped' });
       const sent = deferred<unknown>();
-      mocks.present = true;
+      mocks.hasSession.mockResolvedValue(true);
       areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
       mocks.quoteRevoke.mockResolvedValue({
         schedule: over, messages: [], fee, storageDeposit: 0, removed: 1, allowances: [], quotedAt: Date.now(),
@@ -336,8 +338,36 @@ describe('stopping a schedule', () => {
       await screen.findByText('0.003 GNOT');
       fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
       await waitFor(() => expect(mocks.broadcast).toHaveBeenCalledOnce());
+      return async () => act(async () => sent.resolve({}));
+    };
+
+    it('cannot be cancelled either while a permission is removed', async () => {
+      const finish = await remove();
       expect(cancelButton()).toBeDisabled();
-      await act(async () => sent.resolve({}));
+      mocks.hasSession.mockResolvedValue(false);
+      await finish();
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove permission' })).toBeNull());
+      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['does not answer', () => new Promise(() => undefined)],
+      ['fails', () => Promise.reject(new Error('No node'))],
+    ])('closes the review and says that the removal is unconfirmed when the node %s', async (_, answer) => {
+      const finish = await remove();
+      mocks.hasSession.mockImplementation(answer);
+      vi.useFakeTimers();
+      await finish();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Remove permission' })).toBeEnabled();
+      expect(screen.getByText(NOT_REMOVED)).toHaveAttribute('role', 'alert');
+
+      vi.useRealTimers();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove permission' }));
+      expect(await screen.findByRole('button', { name: 'Cancel' })).toBeEnabled();
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
     });
   });
 });

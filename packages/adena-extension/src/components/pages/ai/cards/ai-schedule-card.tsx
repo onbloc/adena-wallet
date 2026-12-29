@@ -10,9 +10,11 @@ import {
   LIMIT_TEXT,
   NOT_STOPPED_TEXT,
   progressText,
+  REMOVAL_UNCONFIRMED_TEXT,
   routeText,
 } from '@common/ai/ai-schedule-text';
 import type { RecipientCheck } from '@common/ai/recipient-check';
+import { withTimeout } from '@common/ai/request-ai-transaction';
 import { PRICED_CHAIN_ID } from '@common/ai/schedule-price';
 import { MAX_RATE_LOSS_PERCENT, readDecimals, SwapAction, tokenSymbol, WRAPPED_GNOT } from '@common/ai/schedule-swap';
 import {
@@ -61,6 +63,9 @@ import {
 } from '../ai-proposal-card';
 import { AiReviewPanel } from '../ai-transaction-review';
 import { AiCardProps } from './card-context';
+
+/** How long the review waits for the node after a removal. */
+const REFRESH_TIMEOUT_MS = 10_000;
 
 const gnot = (amount: string | bigint): string => formatCoins(`${amount}${GNOT_TOKEN.denom}`);
 
@@ -400,11 +405,16 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
     enabled: !!gnoProvider,
     staleTime: 0,
   });
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const approval = useScheduleApproval({
-    quote: signing => quoteRevoke(signing, schedule),
+    quote: (signing) => {
+      setUnconfirmed(false);
+      return quoteRevoke(signing, schedule);
+    },
     approve: async (signing, quote, signal, onSending) => {
       await revokeSession(signing, quote, signal, onSending);
-      await refetch();
+      const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
+      if (!read || read.isError) setUnconfirmed(true);
     },
   });
   if (!present) return null;
@@ -417,6 +427,7 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
         {' still on chain. Adena deleted the key for it, and your next schedule removes it. You can also remove it now for a network fee.'}
       </AiNote>
       {approval.error && <Warning>{approval.error}</Warning>}
+      {unconfirmed && <Warning>{REMOVAL_UNCONFIRMED_TEXT}</Warning>}
       {approval.quote?.keepsAllowance && (
         <Warning>
           The token refuses to change what GnoSwap may still spend, so only the permission is removed. That allowance
