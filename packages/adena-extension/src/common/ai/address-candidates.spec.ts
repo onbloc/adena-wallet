@@ -14,7 +14,12 @@ describe('hasSavedName', () => {
     expect(hasSavedName([entry(saved)], written)).toBe(true);
   });
 
-  it('does not find another name', () => {
-    expect(hasSavedName([entry('Jin')], 'Min')).toBe(false);
+  it.each([
+    ['Jin', 'Min'],
+    // One emoji and two emoji.
+    ['Alex \u{1f469}\u200d\u{1f4bb}', 'Alex \u{1f469}\u{1f4bb}'],
+    ['Alex \u{1f469}\u{1f4bb}', 'Alex \u{1f469}\u200d\u{1f4bb}'],
+  ])('does not take %j for %j', (saved, written) => {
+    expect(hasSavedName([entry(saved)], written)).toBe(false);
   });
 });
