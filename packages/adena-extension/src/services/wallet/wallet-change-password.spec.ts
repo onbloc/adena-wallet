@@ -105,7 +105,8 @@ const storedData = (): Record<string, string> => JSON.parse(local.get(VAULT) as 
 
 const addressBookNames = async (password: string): Promise<string[]> => {
   const book = new WalletAddressRepository(new StorageManager(new ChromeLocalStorage()));
-  return (await book.getAddressBook(password, salt)).map(item => item.name);
+  // A book that does not open with this password has no names for it.
+  return book.getAddressBook(password, salt).then(items => items.map(item => item.name), () => []);
 };
 
 const whichOf = async (opens: (password: string) => Promise<boolean>): Promise<Which> => {

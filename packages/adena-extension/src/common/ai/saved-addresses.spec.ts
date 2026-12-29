@@ -1,4 +1,13 @@
-import { findRecipient, SavedAddress, suggestAddresses, withoutRecipient, withRecipient } from './saved-addresses';
+import type { Account } from 'adena-module';
+
+import {
+  findRecipient,
+  loadSavedAddresses,
+  SavedAddress,
+  suggestAddresses,
+  withoutRecipient,
+  withRecipient,
+} from './saved-addresses';
 
 const address = (letter: string): string => `g1${letter.repeat(38)}`;
 const JIN = address('q');
@@ -107,5 +116,30 @@ describe('suggestAddresses', () => {
   it('offers every entry of a name, but none that cannot be sent to', () => {
     const other = entry('jin', address('z'));
     expect(suggestAddresses('jin한테 1 GNOT', [jin, other, entry('jin', 'atone1', { sendable: false })]).likely).toEqual([jin, other]);
+  });
+});
+
+describe('loadSavedAddresses', () => {
+  const MINE = address('m');
+  const sources = (getAddressBook: () => Promise<{ name: string; address: string }[]>): Parameters<typeof loadSavedAddresses>[0] => ({
+    addressBookService: { getAddressBook },
+    accountService: { getAccountNames: async () => ({ a1: 'Savings' }) },
+    accounts: [{ id: 'a1', name: 'Account 1', type: 'HD_WALLET', getAddress: async () => MINE } as unknown as Account],
+    own: [],
+  });
+
+  it('lists the address book and the accounts', async () => {
+    const { entries, complete } = await loadSavedAddresses(sources(async () => [{ name: 'jin', address: JIN }]));
+    expect(complete).toBe(true);
+    expect(entries.map(({ name, source }) => [name, source])).toEqual([['jin', 'address_book'], ['Savings', 'account']]);
+  });
+
+  it('keeps the accounts, and says the list is not complete, when the address book cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { entries, complete } = await loadSavedAddresses(sources(async () => {
+      throw new Error('The stored address book cannot be read (key)');
+    }));
+    expect(complete).toBe(false);
+    expect(entries.map(({ name, address: to }) => [name, to])).toEqual([['Savings', MINE]]);
   });
 });

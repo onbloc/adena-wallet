@@ -18,19 +18,28 @@ export interface SavedAddressSources {
   own: readonly string[];
 }
 
+/** `complete` is false when the address book could not be read and only accounts are listed. */
+export interface SavedAddressList {
+  entries: SavedAddress[];
+  complete: boolean;
+}
+
 const GNO_PREFIX = 'g';
 const isGnoAddress = (address: string): boolean => address.startsWith('g1') && addressValidationCheck(address);
 
 export const loadSavedAddresses = async (
   { addressBookService, accountService, accounts, own }: SavedAddressSources,
-): Promise<SavedAddress[]> => {
+): Promise<SavedAddressList> => {
   const [book, names, addresses] = await Promise.all([
-    addressBookService.getAddressBook(),
+    addressBookService.getAddressBook().catch((error) => {
+      console.warn(error);
+      return null;
+    }),
     accountService.getAccountNames(),
     Promise.all(accounts.map(account => account.getAddress(GNO_PREFIX))),
   ]);
-  return [
-    ...book.map(({ name, address }): SavedAddress => ({
+  const entries = [
+    ...(book ?? []).map(({ name, address }): SavedAddress => ({
       name, address, source: 'address_book', sendable: isGnoAddress(address) && !own.includes(address),
     })),
     ...accounts.map((account, index): SavedAddress => ({
@@ -40,6 +49,7 @@ export const loadSavedAddresses = async (
       sendable: !isSessionAccount(account) && isGnoAddress(addresses[index]) && !own.includes(addresses[index]),
     })),
   ];
+  return { entries, complete: book !== null };
 };
 
 const MAX_NAME_LENGTH = 60;

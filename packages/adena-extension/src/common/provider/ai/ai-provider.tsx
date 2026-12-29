@@ -33,7 +33,7 @@ import { AiTransactionError } from '@common/ai/ai-transaction-messages';
 import { ChatSession } from '@common/ai/chat-session';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { requestAiTransaction } from '@common/ai/request-ai-transaction';
-import { loadSavedAddresses, SavedAddress, withRecipient } from '@common/ai/saved-addresses';
+import { loadSavedAddresses, SavedAddressList, withRecipient } from '@common/ai/saved-addresses';
 import { signAiTransaction } from '@common/ai/sign-ai-transaction';
 import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
 import { useAiThreadResults } from '@hooks/ai/use-ai-thread-results';
@@ -280,7 +280,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     };
     const key = identityKey(identity);
     // Read at each use: another window can change a name or its address.
-    const loadSaved = async (): Promise<SavedAddress[]> => {
+    const loadSaved = async (): Promise<SavedAddressList> => {
       const { wallet, accountService, addressBookService } = signerRef.current;
       return loadSavedAddresses({
         accountService, addressBookService, accounts: wallet?.accounts ?? [], own: [identity.owner, identity.signer],
@@ -296,7 +296,11 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       // AI mode is in English, and the answers follow the language of the question.
       locale: 'en',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
-      addRecipient: async text => withRecipient(text, await loadSaved()),
+      // A name is matched only against every saved one, or another of that name could be missed.
+      addRecipient: async (text: string): Promise<string> => {
+        const { entries, complete } = await loadSaved();
+        return complete ? withRecipient(text, entries) : text;
+      },
     });
     return { key, identity, ai, session, loadSavedAddresses: loadSaved };
   }, [ai, usable, currentAccount?.id, chainId, currentAddress, currentFundingAddress, locked, queryClient]);

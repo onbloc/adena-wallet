@@ -59,9 +59,15 @@ export const useAddressBookInput = (chainGroup = 'gno'): UseAddressBookInputHook
     }[]
   >([]);
 
+  // Without the book, own accounts and a typed address still work.
   const updateAddressBook = async (): Promise<void> => {
-    const addressBooks = await addressBookService.getAddressBook();
-    setAddressBooks(addressBooks);
+    const addressBooks = await addressBookService.getAddressBook().catch((error) => {
+      console.warn(error);
+      return null;
+    });
+    if (addressBooks) {
+      setAddressBooks(addressBooks);
+    }
   };
 
   const clearError = useCallback(() => {

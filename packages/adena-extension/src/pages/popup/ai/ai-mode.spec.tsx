@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   createWithLedger: vi.fn(),
   broadcast: vi.fn(),
   addressBook: [] as { name: string; address: string }[],
+  addressBookError: null as Error | null,
 }));
 
 vi.mock('@hooks/use-current-account', () => ({
@@ -39,7 +40,12 @@ vi.mock('@hooks/use-context', () => ({
     gnoProvider: { getBalance: async (): Promise<number> => mocks.balance },
   }),
   useAdenaContext: (): unknown => ({
-    addressBookService: { getAddressBook: async () => mocks.addressBook },
+    addressBookService: {
+      getAddressBook: async (): Promise<{ name: string; address: string }[]> => {
+        if (mocks.addressBookError) throw mocks.addressBookError;
+        return mocks.addressBook;
+      },
+    },
     accountService: { getAccountNames: async () => ({}), getCurrentAccountId: async () => mocks.stored.accountId ?? (mocks.account as { id: string }).id },
     chainService: {
       getCurrentNetwork: async () => ({ chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl }),
@@ -247,6 +253,7 @@ describe('AI mode', () => {
     mocks.rpcUrl = 'https://rpc';
     mocks.stored = {};
     mocks.addressBook = [];
+    mocks.addressBookError = null;
     mocks.portfolio.gnot = null;
     mocks.portfolio.tokenPrices = {};
     mocks.sign.mockReset().mockResolvedValue({ signed: {}, signature: { pubKey: {}, signature: 's' } });
@@ -604,6 +611,14 @@ describe('AI mode', () => {
       mocks.addressBook = [];
       fireEvent.keyDown(input, { key: 'Enter' });
       await waitFor(() => expect(sent.bodies[1]).toBe(REQUEST));
+    });
+
+    it('goes without an address while the address book cannot be read', async () => {
+      mocks.addressBookError = new Error('The stored address book cannot be read (key)');
+      const sent = chat();
+      await ask(REQUEST);
+      await waitFor(() => expect(sent.bodies).toEqual([REQUEST]));
+      expect(await screen.findByRole('heading', { name: REQUEST })).toBeInTheDocument();
     });
 
     it('typed with its address is kept as it is, also after a failure', async () => {
@@ -1188,6 +1203,15 @@ describe('AI mode', () => {
           expect(await screen.findByText('Sent 2 times recently · last on Dec 18')).toBeInTheDocument();
           expect(screen.queryByText(/No one named/)).toBeNull();
           expect(screen.getAllByText(/^g1/).map(node => node.textContent)).toEqual([JIN, PAID]);
+        });
+
+        it('says nothing of the name while the address book cannot be read', async () => {
+          mocks.history.mockResolvedValue({ page: { hasNext: false, cursor: null }, transactions: paid });
+          mocks.addressBookError = new Error('The stored address book cannot be read (key)');
+          await openForm([field], 'Send 50 GNOT');
+          expect(await screen.findByText('Sent 2 times · last on Dec 18')).toBeInTheDocument();
+          expect(screen.queryByText(/No one named/)).toBeNull();
+          expect(screen.getAllByText(/^g1/).map(node => node.textContent)).toEqual([PAID]);
         });
 
         it.each([
