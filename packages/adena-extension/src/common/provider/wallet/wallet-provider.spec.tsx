@@ -48,6 +48,7 @@ const makeAdenaContext = (
 });
 
 let initWallet: () => Promise<boolean>;
+let walletStatus: string;
 let clearWallet: () => Promise<void>;
 let lockedWallet: boolean | undefined;
 let wallet: unknown;
@@ -56,6 +57,7 @@ let currentAccount: unknown;
 const Probe = (): JSX.Element => {
   const context = useWalletContext();
   initWallet = context.initWallet;
+  walletStatus = context.walletStatus;
   clearWallet = context.clearWallet;
   wallet = context.wallet;
   currentAccount = useAtomValue(WalletState.currentAccount);
@@ -175,5 +177,64 @@ describe('WalletProvider lock-state cache', () => {
 
     expect(wallet).toBeNull();
     expect(currentAccount).toBeNull();
+  });
+
+  const renderWith = (walletService: Record<string, unknown>, accountId: string | null = null): void => {
+    (useAdenaContext as Mock).mockReturnValue(makeAdenaContext(walletService, accountId));
+    const Wrapper = makeWrapper(queryClient);
+    render(
+      <Wrapper>
+        <Probe />
+      </Wrapper>,
+    );
+  };
+
+  const unlockedService = (overrides: Record<string, unknown>): Record<string, unknown> => ({
+    existsWallet: vi.fn().mockResolvedValue(true),
+    isLocked: vi.fn().mockResolvedValue(false),
+    loadWallet: vi.fn().mockRejectedValue(new Error('FAILED_TO_LOAD')),
+    ...overrides,
+  });
+
+  it('goes to login when the session password no longer opens the wallet', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderWith(unlockedService({ loadWalletOrLock: vi.fn().mockResolvedValue(null) }));
+
+    await waitFor(() => expect(walletStatus).toBe('LOGIN'));
+    await waitFor(() => expect(lockedWallet).toBe(true));
+    expect(wallet).toBeNull();
+  });
+
+  it('uses the wallet that opens on the second try', async () => {
+    const loaded = { accounts: [], currentAccountId: null, hasHDWallet: () => false };
+    renderWith(unlockedService({ loadWalletOrLock: vi.fn().mockResolvedValue(loaded) }));
+
+    await waitFor(() => expect(wallet).toBe(loaded));
+    expect(lockedWallet).toBe(false);
+  });
+
+  it('does not lock over an error after the wallet was loaded', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const loadWalletOrLock = vi.fn();
+    const loaded = {
+      accounts: [{ id: 'account-1' }],
+      currentAccountId: null,
+      hasHDWallet: () => false,
+    };
+    const context = makeAdenaContext(unlockedService({
+      loadWallet: vi.fn().mockResolvedValue(loaded),
+      loadWalletOrLock,
+    }));
+    (context.accountService as Record<string, unknown>).changeCurrentAccount = vi.fn().mockRejectedValue(new Error('no'));
+    (useAdenaContext as Mock).mockReturnValue(context);
+    const Wrapper = makeWrapper(queryClient);
+    render(
+      <Wrapper>
+        <Probe />
+      </Wrapper>,
+    );
+
+    await waitFor(() => expect(walletStatus).toBe('FAIL'));
+    expect(loadWalletOrLock).not.toHaveBeenCalled();
   });
 });
