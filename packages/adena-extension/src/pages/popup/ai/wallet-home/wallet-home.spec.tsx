@@ -3,7 +3,7 @@ const mocks = vi.hoisted(() => ({
   revoked: false,
   schedules: [] as unknown[],
   readSchedules: vi.fn(),
-  stopSchedule: vi.fn(async (): Promise<void> => undefined),
+  stopSchedule: vi.fn(async (): Promise<boolean> => true),
 }));
 
 vi.mock('@hooks/ai/use-ai', () => ({
