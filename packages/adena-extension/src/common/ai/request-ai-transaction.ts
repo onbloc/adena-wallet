@@ -19,6 +19,7 @@ const SUBMIT_TIMEOUT_MS = 10_000;
 const SELECTION_TIMEOUT_MS = 5_000;
 // After this the background looks for the transaction instead.
 const BROADCAST_TIMEOUT_MS = 60_000;
+const MAX_LAST_READS = 3;
 
 export interface SignedAiTransaction {
   hash: string;
@@ -77,6 +78,29 @@ const signUnlessAborted = async (
   }
 };
 
+/**
+ * A yes only from reads that no storage change overlapped, so none of them is older than the others.
+ * The lock, the selection and the AI settings are all in storage.
+ */
+const readUnchanged = async (read: () => Promise<boolean>): Promise<boolean> => {
+  let changed: boolean;
+  const onChanged = (): void => {
+    changed = true;
+  };
+  chrome.storage.onChanged.addListener(onChanged);
+  try {
+    for (let attempt = 0; attempt < MAX_LAST_READS; attempt++) {
+      changed = false;
+      if (!(await read())) return false;
+      if (!changed) return true;
+    }
+    return false;
+  }
+  finally {
+    chrome.storage.onChanged.removeListener(onChanged);
+  }
+};
+
 /** The background's last check. Only its yes allows the broadcast. */
 const submit = async (requestKey: string, hash: string): Promise<boolean> => {
   const message: AiTransactionSubmitMessage = { type: AI_TRANSACTION_SUBMIT, requestKey, hash };
@@ -120,10 +144,9 @@ export const requestAiTransaction = async (
       if (!accepted) throw new AiTransactionError('refused');
       // The wallet or the AI settings can change while the yes is on its way.
       // Nothing may be awaited after these reads.
-      const maySend = await withTimeout(
-        Promise.all([isStillSelected(), isAiAllowed(request.owner)]).then(checks => checks.every(Boolean)),
-        SELECTION_TIMEOUT_MS,
-      ).catch(() => false);
+      const readBoth = async (): Promise<boolean> =>
+        (await Promise.all([isStillSelected(), isAiAllowed(request.owner)])).every(Boolean);
+      const maySend = await withTimeout(readUnchanged(readBoth), SELECTION_TIMEOUT_MS).catch(() => false);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!maySend) throw new AiTransactionError('refused');
       if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');

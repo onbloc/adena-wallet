@@ -121,6 +121,65 @@ describe('requestAiTransaction', () => {
     expect(broadcast).toHaveBeenCalledOnce();
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['the AI is turned off', { ADENA_LABS_AI_ENABLED: false }],
+    ['the consent of the owner is removed', { ADENA_AI_CONSENTS: ['g1b'] }],
+  ])('sends nothing when %s while the wallet is still read', async (_name, change) => {
+    isStillSelected.mockImplementationOnce(async () => {
+      // The AI settings are read by now.
+      await Promise.resolve();
+      await chrome.storage.local.set(change);
+      return true;
+    });
+    await expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it.each([
+    ['the wallet is locked', () => chrome.storage.session.remove('ENCRYPTED_PASSWORD')],
+    ['another account is selected', () => chrome.storage.local.set({ ADENA_DATA: 'other account' })],
+  ])('sends nothing when %s while the AI settings are still read', async (_name, change) => {
+    await chrome.storage.session.set({ ENCRYPTED_PASSWORD: 'x' });
+    let selected = true;
+    isStillSelected.mockImplementation(async () => selected);
+    const get = chrome.storage.local.get.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, 'get').mockImplementationOnce((async (keys: string[]) => {
+      const values = await get(keys);
+      // The wallet answered yes before this.
+      await new Promise(resolve => setTimeout(resolve, 100));
+      selected = false;
+      await change();
+      return values;
+    }) as never);
+    const result = expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    await vi.advanceTimersByTimeAsync(100);
+    await result;
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it('reads again and sends when something else changes during the last check', async () => {
+    isStillSelected.mockImplementationOnce(async () => {
+      await chrome.storage.local.set({ ADENA_AI_CONSENTS: ['g1a'] });
+      return true;
+    });
+    await send();
+    expect(isStillSelected).toHaveBeenCalledTimes(2);
+    expect(broadcast).toHaveBeenCalledOnce();
+  });
+
+  it('sends nothing when the storage keeps changing during the last check', async () => {
+    let writes = 0;
+    isStillSelected.mockImplementation(async () => {
+      await chrome.storage.local.set({ OTHER: ++writes });
+      return true;
+    });
+    await expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    expect(isStillSelected).toHaveBeenCalledTimes(3);
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
   it('sends nothing when it was cancelled while the wallet was read', async () => {
     const controller = new AbortController();
     isStillSelected.mockImplementation(async () => {
