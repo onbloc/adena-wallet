@@ -86,8 +86,6 @@ const DEPOSIT_MARGIN = 1.5;
 /** 500 bytes, as a later run may store a little more than the first. */
 const MIN_DEPOSIT = 50_000;
 const APPROVAL_MS = 10 * 60_000;
-/** A sent transaction is in a block long before this, or is not going to be. */
-const CREATION_MS = 60_000;
 const MAX_CLEANUPS = 5;
 const DENOM = GNOT_TOKEN.denom;
 
@@ -155,15 +153,22 @@ const reservedBalance = (schedules: AiSchedule[], realm: string): bigint =>
     return sum + (action.amount === 'all' ? BigInt(tokenCap ?? 0) : BigInt(action.amount) * runs);
   }, BigInt(0));
 
-/** The transaction that creates it, while the balance may not show it yet. A stop does not recall it. */
-const isCreating = ({ state, startAt, approvedAt = 0 }: AiSchedule): boolean =>
-  state === 'starting' || (!startAt && Date.now() - approvedAt < CREATION_MS);
-
-/** Also what creates a schedule. */
 const reservedUgnot = (schedules: AiSchedule[]): bigint =>
-  schedules.reduce((sum, schedule) => sum
-    + totalUgnot({ ...schedule, maxRuns: runsLeft(schedule) })
-    + BigInt(isCreating(schedule) ? schedule.createCost ?? 0 : 0), BigInt(0));
+  schedules.reduce((sum, schedule) => sum + totalUgnot({ ...schedule, maxRuns: runsLeft(schedule) }), BigInt(0));
+
+/**
+ * What the transactions that create other schedules may still take. While the account has not moved
+ * past its sequence, one can still get into a block, also after a stop. Ask before the balance.
+ */
+const reservedCreations = async (gnoProvider: GnoProvider, schedules: AiSchedule[], owner: string): Promise<bigint> => {
+  const unseen = schedules.filter(({ createCost, startAt }) => createCost && !startAt);
+  if (unseen.length === 0) return BigInt(0);
+  // A failed read says 0, which keeps them all.
+  const sequence = await gnoProvider.getAccountSequence(owner);
+  return unseen
+    .filter(({ createSequence = 0 }) => sequence <= createSequence)
+    .reduce((sum, { createCost = 0 }) => sum + BigInt(createCost), BigInt(0));
+};
 
 const tokensOf = (schedules: AiSchedule[]): string[] =>
   [...new Set(schedules.flatMap(({ action }) => (action.kind === 'swap' ? [action.inputToken] : [])))];
@@ -310,6 +315,7 @@ export const quoteSchedule = async (
       removed: over.length,
       allowances: [...new Set([...tokensOf(over), ...(token ? [token] : [])])],
     }));
+    const creations = await reservedCreations(gnoProvider, own, owner);
     const [{ messages, removed, allowances, gasUsed, gasPrice, storageDeposit }, balance] = await Promise.all([
       simulateWithCleanup(signing, chainId, plans),
       gnoProvider.getBalance(owner, DENOM),
@@ -317,7 +323,7 @@ export const quoteSchedule = async (
     const fee = { ...feeOf(gasUsed * GAS_MARGIN, gasPrice), rpcUrl: schedule.rpcUrl };
     const need = totalUgnot(schedule) + BigInt(fee.gasFee) + BigInt(storageDeposit);
     if (BigInt(balance) < need) throw new AiScheduleError('balance');
-    if (BigInt(balance) < need + reservedUgnot(own)) throw new AiScheduleError('balance_reserved');
+    if (BigInt(balance) < need + reservedUgnot(own) + creations) throw new AiScheduleError('balance_reserved');
     return { schedule, messages, fee, storageDeposit, removed, allowances, quotedAt: schedule.createdAt, swap: plan.swap };
   }
   catch (error) {
@@ -344,7 +350,9 @@ export const approveSchedule = async (
   try {
     if (signal.aborted) throw new AiTransactionError('cancelled');
     const createCost = fee.gasFee + storageDeposit;
-    const reply = await post({ type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances, createCost });
+    const reply = await post({
+      type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances, createCost, createSequence: signed.sequence,
+    });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
     if (signal.aborted) {
       await stopSchedule(schedule);

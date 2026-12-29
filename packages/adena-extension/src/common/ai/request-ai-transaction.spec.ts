@@ -13,7 +13,7 @@ describe('requestAiTransaction', () => {
   const broadcast = vi.fn();
   const isStillSelected = vi.fn();
   const release = vi.fn(async () => undefined);
-  const signed: SignedAiTransaction = { hash: HASH, broadcast, release };
+  const signed: SignedAiTransaction = { hash: HASH, sequence: 0, broadcast, release };
 
   const send = (sign = async (): Promise<SignedAiTransaction> => signed, signal = new AbortController().signal) =>
     requestAiTransaction(request, { signer: 'g1a', rpcUrl: 'https://rpc', sign, isStillSelected, signal });

@@ -68,12 +68,14 @@ describe('starting a schedule', () => {
   let gas: () => number;
   let present: string[];
   let balanceOf: string;
+  let accountSequence: number;
   const signing = {
     transactionService: { createDocument: async (_: unknown, chainId: string, msgs: unknown[]) => ({ chainId, msgs }) },
     transactionGasService: { simulateTx: async () => ({ gas_used: gas() }) },
     gnoProvider: {
       getGasPriceRatio: async () => 0.001,
       getBalance: async () => balance,
+      getAccountSequence: async () => accountSequence,
       evaluateFunction: async (_: string, name: string, args: string[]) =>
         name === 'BalanceOf' ? { value: balanceOf, rest: '' } : { value: args[2], rest: '("2400" string)\n(undefined)' },
       getSession: async (_: string, address: string) => (present.includes(address) ? {} : null),
@@ -91,6 +93,7 @@ describe('starting a schedule', () => {
     gas = (): number => 1_000_000;
     present = [];
     balanceOf = '9000';
+    accountSequence = 7;
     chrome.runtime.sendMessage = (async (message: { type: string }) => {
       posted.push(message);
       if (message.type.endsWith('PREPARE')) {
@@ -99,7 +102,7 @@ describe('starting a schedule', () => {
       }
       return message.type.endsWith('APPROVE') ? { accepted } : undefined;
     }) as typeof chrome.runtime.sendMessage;
-    mocks.sign.mockReset().mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast, release: mocks.release });
+    mocks.sign.mockReset().mockResolvedValue({ hash: 'h', sequence: 7, broadcast: mocks.broadcast, release: mocks.release });
     mocks.broadcast.mockReset().mockResolvedValue({});
     mocks.release.mockReset();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -236,7 +239,7 @@ describe('starting a schedule', () => {
   it('tells the background what the approval itself costs', async () => {
     const made = await quote();
     await approveSchedule(signing, made, new AbortController().signal);
-    expect(posted.find(({ type }) => type.endsWith('APPROVE'))).toMatchObject({ createCost: made.fee.gasFee + made.storageDeposit });
+    expect(posted.find(({ type }) => type.endsWith('APPROVE'))).toMatchObject({ createCost: made.fee.gasFee + made.storageDeposit, createSequence: 7 });
   });
 
   it('does not lower the allowance of a swap approved after a cleanup was worked out', async () => {
@@ -474,36 +477,29 @@ describe('starting a schedule', () => {
       await expect(quote()).resolves.toBeDefined();
     });
 
-    it('keeps the GNOT that creates a schedule until its session is seen', async () => {
-      const made = await quote();
-      const need = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit));
-      // All three runs of the other one, and what its own approval costs.
-      store(stored(draft, { state: 'starting', createCost: 5000 }));
-      balance = need + 3_003_000 + 5000 - 1;
-      await expect(quote()).rejects.toMatchObject({ reason: 'balance_reserved' });
-      balance += 1;
-      await expect(quote()).resolves.toBeDefined();
-      // Once it runs, the balance shows that cost.
-      store(stored(draft, { createCost: 5000 }));
-      balance = need + 3_003_000;
-      await expect(quote()).resolves.toBeDefined();
-    });
-
-    it('keeps that GNOT for a minute when it was stopped before its session was seen', async () => {
-      const made = await quote();
-      const need = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit));
-      const stopped = { state: 'stopped', createCost: 5000, approvedAt: Date.now() } as const;
-      store(stored(draft, stopped));
-      balance = need + 5000 - 1;
-      await expect(quote()).rejects.toMatchObject({ reason: 'balance_reserved' });
-      balance += 1;
-      await expect(quote()).resolves.toBeDefined();
-      // Seen on chain, or long enough ago to be there.
-      balance = need;
-      for (const change of [{ startAt: Date.now() }, { approvedAt: Date.now() - 60_000 }]) {
-        store(stored(draft, { ...stopped, ...change }));
+    it.each<[AiSchedule['state'], number]>([['starting', 3_003_000], ['stopped', 0], ['failed', 0]])(
+      'keeps the GNOT that creates a %s schedule while its place in the account is free',
+      async (state, runs) => {
+        const made = await quote();
+        const need = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit));
+        // Approved long ago, and still not in a block.
+        store(stored(draft, { state, createCost: 5000, createSequence: 7, approvedAt: Date.now() - 86_400_000 }));
+        balance = need + runs + 5000 - 1;
+        await expect(quote()).rejects.toMatchObject({ reason: 'balance_reserved' });
+        balance += 1;
         await expect(quote()).resolves.toBeDefined();
-      }
+        // It is in a block, or another transaction took its place: the balance shows what it cost.
+        accountSequence = 8;
+        balance = need + runs;
+        await expect(quote()).resolves.toBeDefined();
+      },
+    );
+
+    it('keeps nothing for the creation of a schedule whose session was seen', async () => {
+      const made = await quote();
+      store(stored(draft, { state: 'stopped', createCost: 5000, createSequence: 7, startAt: Date.now() }));
+      balance = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit));
+      await expect(quote()).resolves.toBeDefined();
     });
 
     it('does not take wugnot for GNOT', async () => {

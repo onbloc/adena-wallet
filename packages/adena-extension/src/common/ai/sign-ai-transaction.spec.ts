@@ -17,7 +17,7 @@ const request = { chainId: 'onyx-1', expiresAt: NOW + 60_000, messages: ['messag
 describe('signAiTransaction', () => {
   const close = vi.fn(async () => undefined);
   const service = {
-    createDocument: vi.fn(async () => 'document'),
+    createDocument: vi.fn(async () => ({ sequence: '7' })),
     createTransaction: vi.fn(async () => ({ signed: 'signed' })),
     createTransactionWithLedger: vi.fn(),
     createHash: (): string => 'hash',
@@ -52,6 +52,7 @@ describe('signAiTransaction', () => {
     expect(service.createDocument).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ type }), 'onyx-1', request.messages, 'g', FEE.gasWanted, FEE.gasFee,
     );
+    expect(signed.sequence).toBe(7);
     expect(sendTransactionCommit).not.toHaveBeenCalled();
     await signed.broadcast();
     expect(sendTransactionCommit).toHaveBeenCalledExactlyOnceWith('encoded signed');

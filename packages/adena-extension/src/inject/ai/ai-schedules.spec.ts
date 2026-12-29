@@ -646,14 +646,15 @@ describe('AiSchedules', () => {
     expect((await read()).state).toBe('starting');
   });
 
-  it('keeps what the approval costs, and takes no other amount for it', async () => {
+  it('keeps what the approval costs and its sequence, and takes no other numbers for them', async () => {
     const schedules = worker();
     const { id, sessionAddress } = await prepare(schedules);
-    for (const cost of [-1, 1.5, Number.NaN]) {
-      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], cost)).toBe(false);
+    for (const amount of [-1, 1.5, Number.NaN]) {
+      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], amount)).toBe(false);
+      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], 0, amount)).toBe(false);
     }
-    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], 5000)).toBe(true);
-    expect((await read()).createCost).toBe(5000);
+    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], 5000, 7)).toBe(true);
+    expect(await read()).toMatchObject({ createCost: 5000, createSequence: 7 });
   });
 
   it('does not approve once another node is selected', async () => {

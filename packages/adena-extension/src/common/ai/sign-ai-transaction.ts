@@ -73,6 +73,7 @@ const signWithLedger = async (
         const { signed } = await transactionService.createTransactionWithLedger(connector, account, document);
         return {
           hash: transactionService.createHash(signed),
+          sequence: Number(document.sequence),
           broadcast: () => broadcastSigned(transactionService, signed),
           release,
         };
@@ -109,6 +110,7 @@ export const signAiTransaction = async (
   const { signed } = await transactionService.createTransaction(signingWallet, account, document);
   return {
     hash: transactionService.createHash(signed),
+    sequence: Number(document.sequence),
     broadcast: () => broadcastSigned(transactionService, signed),
   };
 };

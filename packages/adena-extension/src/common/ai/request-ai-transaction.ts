@@ -21,6 +21,8 @@ const BROADCAST_TIMEOUT_MS = 60_000;
 
 export interface SignedAiTransaction {
   hash: string;
+  /** Of the signing account. Once it has moved past this, the transaction landed or never will. */
+  sequence: number;
   /** Resolves once a block has it. */
   broadcast: () => Promise<unknown>;
   release?: () => Promise<void>;
