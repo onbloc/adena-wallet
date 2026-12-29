@@ -286,5 +286,19 @@ describe('WalletProvider lock-state cache', () => {
       expect(save).not.toHaveBeenCalled();
       expect(wallet).toBe(before);
     });
+
+    // The session is already on chain when its account is saved.
+    it.each([
+      ['a session account of that address', [{ ...account('3', 'a'), type: 'SESSION' }]],
+      ['an account of another address', [account('3', 'c')]],
+      ['no account', []],
+    ])('does not hold up a save that adds %s', async (_name, added) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await open(account('2', 'b'));
+      vi.spyOn(chrome.storage.local, 'set').mockRejectedValue(new Error('quota'));
+      await act(() => updateWallet(walletOf(account('2', 'b'), ...added)));
+      expect(save).toHaveBeenCalledTimes(1);
+      vi.restoreAllMocks();
+    });
   });
 });
