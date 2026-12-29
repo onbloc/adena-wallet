@@ -3,6 +3,7 @@ import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chr
 import { ChromeLocalStorage } from '@common/storage/chrome-local-storage';
 import { ChromeSessionStorage } from '@common/storage/chrome-session-storage';
 import { StorageManager } from '@common/storage/storage-manager';
+import { withPasswordLock } from '@common/utils/password-lock';
 import { ChainRepository } from '@repositories/common/chain';
 import { TokenRepository } from '@repositories/common/token';
 import { SessionRepository } from '@repositories/session';
@@ -168,6 +169,26 @@ describe('wallet reset', () => {
 
   const newWallet = { serialize: async (): Promise<string> => 'new-vault' } as never;
   const walletService = (): WalletService => mocks.context.walletService as WalletService;
+
+  it('removes what another page was still writing under the password', async () => {
+    seed();
+    installFakeLocks();
+    let finish: () => void = () => undefined;
+    const writing = withPasswordLock(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await new ChromeLocalStorage().set('SERIALIZED', 'late-vault');
+    });
+
+    const reset = renderClear()();
+    // A reset that does not wait is over by then.
+    await Promise.race([reset, new Promise(resolve => setTimeout(resolve, 100))]);
+    finish();
+    await Promise.all([writing, reset]);
+
+    expectNoWalletData();
+  });
 
   it('keeps a wallet another page sets up while it runs', async () => {
     seed();

@@ -1,4 +1,5 @@
 import { WALLET_RESET_LOCK } from '@common/constants/storage.constant';
+import { withPasswordLock } from '@common/utils/password-lock';
 import { runAllSteps } from '@common/utils/run-all-steps';
 import { runExclusive } from '@common/utils/web-lock';
 import { BalanceState, CommonState, NetworkState, WalletState } from '@states';
@@ -67,8 +68,8 @@ export const useClear = (): UseClearReturn => {
     ];
     let succeeded = false;
     try {
-      // Twice: a page still open may have finished a write it had started.
-      await runAllSteps([...steps, ...steps]);
+      // Waits out writes under the password. Twice: other writes may land meanwhile too.
+      await withPasswordLock(() => runAllSteps([...steps, ...steps]));
       succeeded = true;
     }
     catch (error) {
