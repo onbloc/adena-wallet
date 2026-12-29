@@ -10,6 +10,16 @@ const keysStarting = async (...prefixes: string[]): Promise<string[]> =>
   Object.keys(await chrome.storage.local.get(null))
     .filter(name => prefixes.some(prefix => name.startsWith(prefix)));
 
+const watchWritten = (prefixes: string[], listener: () => void): (() => void) => {
+  const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string): void => {
+    const written = Object.entries(changes).some(([name, { newValue }]) =>
+      prefixes.some(prefix => name.startsWith(prefix)) && newValue !== undefined);
+    if (area === 'local' && written) listener();
+  };
+  chrome.storage.onChanged.addListener(onChanged);
+  return () => chrome.storage.onChanged.removeListener(onChanged);
+};
+
 export const threadSyncStore = {
   /** The records of a chat as they were when last written on its thread. */
   getSynced: async (key: string, threadId: string): Promise<unknown> => {
@@ -70,15 +80,9 @@ export const threadSyncStore = {
     await chrome.storage.local.remove(nameOf(GONE_PREFIX, key, threadId));
   },
   /** Calls `listener` when something is newly marked. */
-  watchMarked: (listener: () => void): (() => void) => {
-    const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string): void => {
-      const marked = Object.entries(changes).some(([name, { newValue }]) =>
-        (name.startsWith(ACTED_PREFIX) || name.startsWith(GONE_PREFIX)) && newValue !== undefined);
-      if (area === 'local' && marked) listener();
-    };
-    chrome.storage.onChanged.addListener(onChanged);
-    return () => chrome.storage.onChanged.removeListener(onChanged);
-  },
+  watchMarked: (listener: () => void): (() => void) => watchWritten([ACTED_PREFIX, GONE_PREFIX], listener),
+  /** Calls `listener` when a deletion is noted, whose answer may never come. */
+  watchDeleting: (listener: () => void): (() => void) => watchWritten([DELETING_PREFIX], listener),
   forget: async (key: string, threadId: string): Promise<void> => {
     await chrome.storage.local.remove([nameOf(SYNCED_PREFIX, key, threadId), nameOf(ACTED_PREFIX, key, threadId)]);
   },

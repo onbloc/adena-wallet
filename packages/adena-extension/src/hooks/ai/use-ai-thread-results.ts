@@ -11,8 +11,9 @@ const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
 
 /**
  * Writes what came of a chat on its thread and unlinks the records of chats that are gone,
- * also of a deletion a closed page left open, when AI mode opens and when a record, an
- * approval or a chat changes. Beside signing and sending, never in their way. Never on an approval screen.
+ * also of a deletion whose answer never came, when AI mode opens, when a record, an
+ * approval or a chat changes and shortly after a deletion is asked.
+ * Beside signing and sending, never in their way. Never on an approval screen.
  */
 export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean): void => {
   const enabled = !isApprovalPathname(useLocation().pathname) && signedIn;
@@ -24,6 +25,10 @@ export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean)
     let again = false;
     let retries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (delay: number): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void run(), delay);
+    };
     // One at a time, so an earlier state is never written over a later one.
     const run = async (): Promise<void> => {
       again = true;
@@ -44,7 +49,7 @@ export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean)
         running = false;
       }
       if (complete || controller.signal.aborted || retries >= RETRY_DELAYS_MS.length) return;
-      timer = setTimeout(() => void run(), RETRY_DELAYS_MS[retries++]);
+      schedule(RETRY_DELAYS_MS[retries++]);
     };
     // Something new to write, or the network is back: the retries start over.
     const start = (): void => {
@@ -53,11 +58,17 @@ export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean)
     };
     const unwatch = deviceActivitySource.watch(start);
     const unwatchMarked = threadSyncStore.watchMarked(start);
+    // Not at once: the request is likely on its way, and a refusal of it drops its note.
+    const unwatchDeleting = threadSyncStore.watchDeleting(() => {
+      retries = 0;
+      schedule(RETRY_DELAYS_MS[0]);
+    });
     window.addEventListener('online', start);
     start();
     return (): void => {
       unwatch();
       unwatchMarked();
+      unwatchDeleting();
       window.removeEventListener('online', start);
       clearTimeout(timer);
       controller.abort();
