@@ -34,6 +34,10 @@ export const threadSyncStore = {
   markDeleting: async (key: string, threadId: string): Promise<void> => {
     await chrome.storage.local.set({ [nameOf(DELETING_PREFIX, key, threadId)]: Date.now() });
   },
+  getDeleting: async (key: string, threadId: string): Promise<unknown> => {
+    const name = nameOf(DELETING_PREFIX, key, threadId);
+    return (await chrome.storage.local.get(name))[name];
+  },
   listDeleting: async (key: string): Promise<[threadId: string, since: number][]> => {
     const prefix = nameOf(DELETING_PREFIX, key, '');
     const names = await keysStarting(prefix);

@@ -1631,9 +1631,10 @@ describe('AI mode', () => {
   });
 
   it.each([
-    ['unlinks the records of a chat the service deleted', 204, 1],
-    ['keeps the records of a chat linked when the service could not delete it', 500, 0],
-  ])('%s', async (_name, status, unlinks) => {
+    ['unlinks the records of a chat the service deleted', 204, 1, 0],
+    ['keeps the records of a chat linked when the service refuses to delete it', 403, 0, 0],
+    ['keeps the deletion noted while it is unknown whether it happened', 500, 0, 1],
+  ])('%s', async (_name, status, unlinks, noted) => {
     enable();
     const now = new Date().toISOString();
     replies['POST /threads/search'] = json([{ thread_id: 't1', created_at: now, updated_at: now, status: 'idle', metadata: {} }]);
@@ -1658,7 +1659,7 @@ describe('AI mode', () => {
     // The sync tries again beside the chat, so it can be asked more than once.
     await waitFor(() => expect(Math.min(sent(), 1)).toBe(unlinks));
     expect(keptBeforeAsking).toHaveLength(1);
-    await waitFor(() => expect(deleting()).toEqual([]));
+    await waitFor(() => expect(deleting()).toHaveLength(noted));
   });
 
   it('leaves AI mode for the full history of the wallet and keeps the consent', async () => {

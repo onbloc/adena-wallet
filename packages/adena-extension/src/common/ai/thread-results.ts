@@ -37,13 +37,17 @@ export const deleteThread = async (
   { ai, identity, key }: Pick<AiAccount, 'ai' | 'identity' | 'key'>,
   threadId: string,
 ): Promise<void> => {
-  await threadSyncStore.markDeleting(key, threadId).catch(console.warn);
+  // Left by an earlier try whose outcome is not known.
+  const unconfirmed = await threadSyncStore.getDeleting(key, threadId) !== undefined;
+  // Not asked without the note: a lost answer would leave nothing to finish it from.
+  await threadSyncStore.markDeleting(key, threadId);
   try {
     await ai.threads.delete(identity, threadId);
   }
   catch (error) {
-    // The user is told that it failed, so the chat keeps its link.
-    await threadSyncStore.clearDeleting(key, threadId).catch(console.warn);
+    // Only a refusal shows that nothing was deleted. Otherwise the sync asks what happened.
+    const refused = error instanceof AiServiceError && error.status !== undefined && error.status < 500;
+    if (refused && !unconfirmed) await threadSyncStore.clearDeleting(key, threadId).catch(console.warn);
     throw error;
   }
 };
@@ -57,8 +61,13 @@ const settleDeletions = async (
   for (const [threadId, since] of await threadSyncStore.listDeleting(key)) {
     try {
       await ai.threads.get(identity, threadId, signal);
-      if (Date.now() - since < DELETE_WAIT_MS) complete = false;
-      else await threadSyncStore.clearDeleting(key, threadId);
+      // Asked again since the read began, it may be on its way once more.
+      if (Date.now() - since < DELETE_WAIT_MS || await threadSyncStore.getDeleting(key, threadId) !== since) {
+        complete = false;
+      }
+      else {
+        await threadSyncStore.clearDeleting(key, threadId);
+      }
     }
     catch (error) {
       if (error instanceof AiServiceError && error.kind === 'not_found') {

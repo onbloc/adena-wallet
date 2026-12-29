@@ -4,7 +4,7 @@ import type { AiActivity, AiActivityState } from './ai-activity';
 import { aiLastChatStore } from './ai-last-chat';
 import { clearAiStorage } from './clear-ai-storage';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
-import { markThreadActed, syncThreadResults } from './thread-results';
+import { deleteThread, markThreadActed, syncThreadResults } from './thread-results';
 import { threadSyncStore } from './thread-sync-store';
 
 const identity: WalletIdentity = { chainId: 'onyx-1', owner: 'g1owner', signer: 'g1owner' };
@@ -180,6 +180,94 @@ describe('results kept on threads', () => {
       expect(sendMessage).not.toHaveBeenCalled();
       expect(stored()).toEqual(['ADENA_AI_DELETING:k:t9']);
       vi.restoreAllMocks();
+    });
+  });
+
+  describe('deleting a chat', () => {
+    const marker = 'ADENA_AI_DELETING:k:t9';
+    const refusal = (status: number): AiServiceError =>
+      new AiServiceError(status === 404 ? 'not_found' : status >= 500 ? 'unavailable' : 'forbidden', 'no', { status });
+    const lost: [string, Error][] = [
+      ['the connection dropped', new AiServiceError('network', 'offline')],
+      ['the service failed', refusal(502)],
+      ['its answer cannot be read', new AiServiceError('invalid_response', 'bad')],
+    ];
+    const remove = vi.fn(async () => undefined);
+    const ask = (): Promise<void> => deleteThread(
+      { ai: { threads: { delete: remove } } as unknown as AdenaAi, identity, key: 'k' },
+      't9',
+    );
+    /** As the sync would see it once a request can no longer be on its way. */
+    const later = async (): Promise<void> => {
+      vi.useFakeTimers({ now: Date.now() + HOUR, toFake: ['Date'] });
+      await run();
+      vi.useRealTimers();
+    };
+    let sendMessage: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      remove.mockReset().mockResolvedValue(undefined);
+      sendMessage = vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation(async () => ({ unlinked: true }));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it('does not ask the service when it cannot note it first', async () => {
+      vi.spyOn(chrome.storage.local, 'set').mockRejectedValueOnce(new Error('quota'));
+      await expect(ask()).rejects.toThrow('quota');
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    it.each(lost)('keeps the note when %s, and unlinks once the chat is gone', async (_name, error) => {
+      remove.mockRejectedValueOnce(error);
+      await expect(ask()).rejects.toBe(error);
+      expect(stored()).toEqual([marker]);
+      expect(sendMessage).not.toHaveBeenCalled();
+
+      get.mockRejectedValueOnce(refusal(404));
+      await later();
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(stored()).toEqual([]);
+    });
+
+    it('drops the note without unlinking when the chat turns out to be there', async () => {
+      remove.mockRejectedValueOnce(new AiServiceError('network', 'offline'));
+      await expect(ask()).rejects.toThrow('offline');
+      await later();
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(stored()).toEqual([]);
+    });
+
+    it.each([403, 404, 429])('drops the note at once when the service refuses with %i', async (status) => {
+      remove.mockRejectedValueOnce(refusal(status));
+      await expect(ask()).rejects.toThrow('no');
+      expect(stored()).toEqual([]);
+    });
+
+    it('keeps the note of an unanswered try when the next one finds no chat', async () => {
+      remove.mockRejectedValueOnce(new AiServiceError('network', 'offline')).mockRejectedValueOnce(refusal(404));
+      await expect(ask()).rejects.toThrow('offline');
+      await expect(ask()).rejects.toThrow('no');
+      expect(stored()).toEqual([marker]);
+
+      get.mockRejectedValueOnce(refusal(404));
+      await later();
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the note of a try made while the sync was looking at an older one', async () => {
+      vi.useFakeTimers({ now: Date.now() - HOUR, toFake: ['Date'] });
+      await threadSyncStore.markDeleting('k', 't9');
+      vi.useRealTimers();
+      get.mockImplementationOnce(async () => {
+        await threadSyncStore.markDeleting('k', 't9');
+        return {};
+      });
+      await run();
+      expect(stored()).toEqual([marker]);
     });
   });
 
