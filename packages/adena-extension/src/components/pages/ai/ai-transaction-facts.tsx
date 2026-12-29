@@ -84,15 +84,16 @@ export const AiValueRow = ({ name, value, prefix, tag, sub }: {
 );
 
 /** The contract a call goes to; the path comes from the transaction that is signed. */
-export const AiRealmBlock = ({ path, verified, summary }: {
+export const AiRealmBlock = ({ path, known, summary }: {
   path: string;
-  verified: boolean;
+  /** The wallet knows this realm itself. */
+  known: boolean;
   summary: string;
 }): ReactElement => (
   <RealmBox aria-label='Realm'>
     <header>
       <AiLabel>Realm</AiLabel>
-      {verified && <VerifiedTag>Verified on-chain</VerifiedTag>}
+      {known && <KnownTag>Known to Adena</KnownTag>}
     </header>
     <b>{path}</b>
     <p>{summary}</p>
@@ -145,7 +146,7 @@ const RealmBox = styled.section`
   }
 `;
 
-const VerifiedTag = styled.span`
+const KnownTag = styled.span`
   padding: 0 6px;
   border-radius: 6px;
   font-size: 11px;
