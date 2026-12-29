@@ -122,11 +122,12 @@ const useSetupAirgapScreen = (): UseSetupAirgapScreenReturn => {
     clone.addKeyring(addressKeyring);
     clone.addAccount(account);
     clone.addKeyring(addressKeyring);
+    await updateWallet(clone);
+    // Switching after the save keeps the current account off an unsaved one.
     const storedAccount = clone.accounts.find(storedAccount => storedAccount.id === account.id);
     if (storedAccount) {
       await changeCurrentAccount(storedAccount);
     }
-    await updateWallet(clone);
   }, [address, walletService]);
 
   const _createAddressAccount = useCallback(async () => {
