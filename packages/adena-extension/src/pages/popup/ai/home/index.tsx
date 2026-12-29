@@ -59,10 +59,10 @@ export const AiHome = (): ReactElement => {
 
   // A second click before the chat screen shows must not send again.
   const startedRef = useRef(false);
-  const startChat = (message: string, { showPrice = false, typed = false } = {}): void => {
+  const startChat = (message: string, { showPrice = false, typed = false, confirmed = false } = {}): void => {
     if (!account || !canChat || startedRef.current) return;
     account.session.startNew();
-    if (account.session.send(message, { typed })) {
+    if (account.session.send(message, { typed, confirmed })) {
       startedRef.current = true;
       openChat({ showPrice });
     }
@@ -112,7 +112,7 @@ export const AiHome = (): ReactElement => {
                     value={text}
                     placeholder='Ask or tell Adena what to do'
                     onChange={setText}
-                    onSend={(message): void => startChat(message, { typed: true })}
+                    onSend={(message, confirmed): void => startChat(message, { typed: true, confirmed })}
                     onOpenPage={isAiTab() ? undefined : onOpenPage}
                   />
                   <AiComposerNote limits={limits} />

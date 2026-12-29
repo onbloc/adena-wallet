@@ -743,6 +743,89 @@ describe('AI mode', () => {
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('send my friend five'));
   });
 
+  describe('secrets in the input', () => {
+    const PHRASE = `${'abandon '.repeat(11)}about`;
+    const HASH = 'ab'.repeat(32);
+    const CONFIRM = 'Send as transaction hash';
+    const runs = (): string[] => calls.filter(call => call === 'POST /threads' || call.includes('/runs'));
+    const captured = (): string[] => {
+      const sent: string[] = [];
+      replies['POST /threads/t1/runs/stream'] = (init) => {
+        sent.push((JSON.parse(String(init.body)) as { input: { messages: { content: string }[] } }).input.messages[0].content);
+        return stream(STARTED, FINISHED)(init);
+      };
+      return sent;
+    };
+    const open = async (screenPath: string): Promise<HTMLElement> => {
+      enable();
+      renderApp(screenPath);
+      if (screenPath !== RoutePath.Wallet) await screen.findByText('smart contract');
+      return screen.findByRole('textbox', { name: 'Message Adena AI' });
+    };
+    const type = (input: HTMLElement, value: string): void => {
+      fireEvent.change(input, { target: { value } });
+    };
+    const enter = (input: HTMLElement): void => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    };
+
+    describe.each([['the home', RoutePath.Wallet], ['a chat', '/ai/chat/t1']])('of %s', (_, screenPath) => {
+      it('keeps a seed phrase and says why it is not sent', async () => {
+        const input = await open(screenPath);
+        type(input, PHRASE);
+        enter(input);
+        expect(screen.getByRole('alert')).toHaveTextContent('This is a seed phrase. Never share it, not even with the AI.');
+        expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+        expect(screen.queryByRole('button', { name: CONFIRM })).toBeNull();
+        expect(input).toHaveValue(PHRASE);
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(runs()).toEqual([]);
+        type(input, 'What is Gno?');
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
+
+      it('sends 64 hex characters only after one confirmation', async () => {
+        const input = await open(screenPath);
+        const sent = captured();
+        type(input, HASH);
+        enter(input);
+        enter(input);
+        expect(screen.getByRole('alert')).toHaveTextContent('This looks like a private key.');
+        expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+        expect(input).toHaveValue(HASH);
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(runs()).toEqual([]);
+
+        fireEvent.click(screen.getByRole('button', { name: CONFIRM }));
+        if (screenPath !== RoutePath.Wallet) expect(input).toHaveFocus();
+        await waitFor(() => expect(sent).toEqual([HASH]));
+        await screen.findByText('smart contract');
+        expect(screen.queryByRole('button', { name: CONFIRM })).toBeNull();
+      });
+    });
+
+    it('asks again once the text changes', async () => {
+      const input = await open('/ai/chat/t1');
+      const sent = captured();
+      type(input, HASH);
+      type(input, `what is ${HASH}`);
+      enter(input);
+      expect(screen.getByRole('button', { name: CONFIRM })).toBeEnabled();
+      expect(sent).toEqual([]);
+    });
+
+    it('holds back a seed phrase recalled as the last request', async () => {
+      replies['GET /threads/t1/state'] = json({ values: { messages: [{ ...human, content: PHRASE }, answer] } });
+      const input = await open('/ai/chat/t1');
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      expect(input).toHaveValue(PHRASE);
+      enter(input);
+      expect(screen.getByRole('alert')).toHaveTextContent('This is a seed phrase');
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(runs()).toEqual([]);
+    });
+  });
+
   describe('answer cards', () => {
     const openWith = async (artifact: object): Promise<void> => {
       enable();
@@ -825,6 +908,14 @@ describe('AI mode', () => {
         return sent;
       };
 
+      it('sends a hash the AI offered as a choice, without asking about it', async () => {
+        const hash = 'ab'.repeat(32);
+        const offered = { type: 'choice', label: 'Transaction', unit: null, options: [option('The last one', hash), option('Price')] };
+        const sent = await openForm([offered], null);
+        fireEvent.click(screen.getByText('The last one'));
+        await waitFor(() => expect(sent).toEqual([hash]));
+      });
+
       it('sends the amount with the pending request', async () => {
         const sent = await openForm([amount], `Send GNOT to ${OTHER}`);
         expect(screen.getByText(`Send GNOT to ${OTHER}`)).toBeInTheDocument();
@@ -868,6 +959,23 @@ describe('AI mode', () => {
         replies['POST /threads/t1/runs/stream'] = accept;
         fireEvent.keyDown(composer, { key: 'Enter' });
         await waitFor(() => expect(sent).toEqual([`Send GNOT to ${OTHER}\n\nAmount: 1.2340 GNOT`]));
+      });
+
+      it('says why a saved request with a seed phrase is not sent, and keeps what is typed', async () => {
+        const sent = await openForm([amount], `Restore ${'abandon '.repeat(11)}about`);
+        const composer = screen.getByPlaceholderText('Ask a follow-up');
+        fireEvent.change(composer, { target: { value: 'half a draft' } });
+        fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '5' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+        expect(screen.getByRole('alert')).toHaveTextContent('This request holds a seed phrase, so it was not sent.');
+        expect(composer).toHaveValue('half a draft');
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(sent).toEqual([]);
+
+        fireEvent.keyDown(composer, { key: 'Enter' });
+        await waitFor(() => expect(sent).toEqual(['half a draft']));
+        expect(screen.queryByText(/This request holds a seed phrase/)).toBeNull();
       });
 
       it('never sends a seed phrase', async () => {
@@ -2363,6 +2471,14 @@ describe('AI mode', () => {
         expect(body).not.toContain('CreateOrder');
       });
 
+      it('asks again with a hash in the first question, without asking about it', async () => {
+        const content = `Order for ${'ab'.repeat(32)}`;
+        const send = await open([{ ...human, content }, order()]);
+        fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+        await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+        expect(String((send.mock.calls[0] as [RequestInit])[0].body)).toContain(content);
+      });
+
       it('only fills the input for an order that follow-ups completed', async () => {
         const followUp = { type: 'human', id: 'h2', content: 'Every day, please' };
         const send = await open([human, answer, followUp, order()]);
@@ -2982,6 +3098,22 @@ describe('AI mode', () => {
       expect(String(send.mock.calls[0][0].body)).toContain('What is Gno?');
     });
 
+    it('does not ask again about a hash in a request that was sent before', async () => {
+      const content = `Why did ${'ab'.repeat(32)} fail?`;
+      await openStopped();
+      cleanup();
+      const artifact = { kind: 'verification_stopped', chain_id: 'onyx-1', account: OWNER, reason: 'timeout', transfer: true };
+      const tool = { type: 'tool', status: 'success', id: 'card-1', content: '{}', artifact };
+      replies['GET /threads/t1/state'] = json({ values: { messages: [{ ...human, content }, tool, answer] } });
+      renderApp('/ai/chat/t1');
+      const send = vi.fn(json({}, 429));
+      replies['POST /threads/t1/runs/stream'] = send;
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(String(send.mock.calls[0][0].body)).toContain(content);
+    });
+
     it('only offers the request again after a transaction of the same request', async () => {
       const first = {
         type: 'tool',
@@ -3161,6 +3293,28 @@ describe('AI mode', () => {
       fireEvent.click(screen.getByText(POOL));
       await waitFor(() => expect(picked.bodies).toHaveLength(1));
       expect(textOf(picked.bodies[0])).toBe(message);
+    });
+
+    it('sends a pasted path on its own when the request holds a seed phrase', async () => {
+      await openCard({ ...choose, request: `${'abandon '.repeat(11)}about` });
+      const sent = captured();
+      const composer = screen.getByPlaceholderText('Paste a realm path');
+      fireEvent.change(composer, { target: { value: POOL } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(sent.bodies).toHaveLength(1));
+      expect(textOf(sent.bodies[0])).toBe(POOL);
+    });
+
+    it('says why a choice that would repeat a seed phrase is not sent', async () => {
+      await openCard({ ...choose, request: `${'abandon '.repeat(11)}about` });
+      const sent = captured();
+      const composer = screen.getByPlaceholderText('Paste a realm path');
+      fireEvent.change(composer, { target: { value: 'half a draft' } });
+      fireEvent.click(screen.getByText(POOL));
+      expect(screen.getByRole('alert')).toHaveTextContent('This request holds a seed phrase, so it was not sent.');
+      expect(composer).toHaveValue('half a draft');
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(sent.bodies).toEqual([]);
     });
 
     it('puts the pasted path back when the message is refused', async () => {

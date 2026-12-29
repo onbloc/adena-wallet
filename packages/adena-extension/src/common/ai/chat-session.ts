@@ -10,6 +10,7 @@ import {
 } from '@adena-wallet/ai-sdk';
 
 import { AiLastChatStore } from './ai-last-chat';
+import { secretInMessage } from './secret-text';
 
 export type ChatStatus = 'idle' | 'loading' | 'answering' | 'reconnecting';
 
@@ -62,11 +63,13 @@ const STREAM_NOTIFY_MS = 50;
 const awaitsAnswer = (messages: readonly ChatMessage[]): boolean =>
   [...messages].reverse().find(({ kind }) => kind !== 'card')?.kind === 'user';
 
-interface SendOptions {
+export interface SendOptions {
   typed?: boolean;
   fromCard?: boolean;
-  /** Put back in the input in place of the message, when it is refused. */
+  /** What was typed when it differs from the message; put back in the input when that is refused. */
   offerBack?: string;
+  /** The user confirmed the 64 hex characters in it, or the chat already holds the text. */
+  confirmed?: boolean;
 }
 
 /** A message whose response was lost, with the ids the chat had before it. */
@@ -265,13 +268,19 @@ export class ChatSession {
   };
 
   /**
-   * Returns false when the message was not taken because an answer is still coming.
-   * Saved names are looked up only in what the user typed. A card keeps its own answer,
-   * so one that is refused is not offered in the input.
+   * Returns false when the message was not taken: an answer is still coming, or it
+   * holds a secret. Saved names are looked up only in what the user typed. A card keeps
+   * its own answer, so one that is refused is not offered in the input.
    */
-  public send = (text: string, { typed = false, fromCard = false, offerBack }: SendOptions = {}): boolean => {
+  public send = (
+    text: string,
+    { typed = false, fromCard = false, offerBack, confirmed = false }: SendOptions = {},
+  ): boolean => {
     const trimmed = text.trim();
     if (this.disposed || !trimmed || this.snapshot.status !== 'idle') return false;
+    const written = offerBack ?? (typed ? trimmed : '');
+    // Before anything is shown or sent: a new thread is named after the text.
+    if (secretInMessage(trimmed, confirmed ? '' : written)) return false;
     this.sendMessage(trimmed, typed, fromCard, offerBack).catch(() => undefined);
     return true;
   };
