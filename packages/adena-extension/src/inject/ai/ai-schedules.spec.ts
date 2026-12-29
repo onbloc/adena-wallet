@@ -261,7 +261,58 @@ describe('AiSchedules', () => {
     const swap = await prepare(schedules, watch);
     expect(await schedules.approve(swap.id, swap.sessionAddress, CREATE_HASH, [GNS])).toBe(true);
     expect(await schedules.approve(cleaning.id, cleaning.sessionAddress, CREATE_HASH, [GNS])).toBe(false);
-    expect(await schedules.approve(cleaning.id, cleaning.sessionAddress, CREATE_HASH, [WUGNOT])).toBe(true);
+    // Nor anything else: its balance checks did not count that swap.
+    expect(await schedules.approve(cleaning.id, cleaning.sessionAddress, CREATE_HASH, [WUGNOT])).toBe(false);
+  });
+
+  describe('when another schedule was approved since one was worked out', () => {
+    const transfer = call('Transfer', [TO, '1']);
+    const approve = (schedules: AiSchedules, { id, sessionAddress }: AiSchedule): Promise<boolean> =>
+      schedules.approve(id, sessionAddress, CREATE_HASH, []);
+
+    it.each<[string, Parameters<typeof draft>[0], Parameters<typeof draft>[0]]>([
+      ['a transfer after a transfer', { action: transfer }, { action: transfer }],
+      ['a transfer after a swap', watch, { action: transfer }],
+      ['a swap after a transfer', { action: transfer }, watch],
+    ])('refuses %s, and approves it when quoted again', async (_, first, second) => {
+      const schedules = worker();
+      const one = await prepare(schedules, first);
+      const two = await prepare(schedules, { ...second, id: 'd2' });
+      now += 1;
+      expect(await approve(schedules, one)).toBe(true);
+      expect(await approve(schedules, two)).toBe(false);
+      await schedules.discard(two.id, two.sessionAddress);
+      expect(await readSchedules()).toHaveLength(1);
+      expect(secrets()).toEqual([one.id]);
+
+      now += 1;
+      expect(await approve(schedules, await prepare(schedules, { ...second, id: 'd2' }))).toBe(true);
+    });
+
+    it('refuses one approved in the same millisecond', async () => {
+      const schedules = worker();
+      const [one, two] = [await prepare(schedules), await prepare(schedules, { id: 'd2' })];
+      expect(await approve(schedules, one)).toBe(true);
+      expect(await approve(schedules, two)).toBe(false);
+    });
+
+    it.each<[string, (two: AiSchedule) => Partial<AiSchedule>]>([
+      ['approved before', two => ({ approvedAt: two.createdAt - 1 })],
+      ['done since', () => ({ state: 'done' })],
+      ['stopped since', () => ({ state: 'stopped' })],
+      ['failed since', () => ({ state: 'failed' })],
+      ['of another account', () => ({ owner: TO })],
+      ['of another chain', () => ({ chainId: 'other-1' })],
+    ])('does not refuse for one %s', async (_, change) => {
+      const schedules = worker();
+      const one = await prepare(schedules);
+      const two = await prepare(schedules, { id: 'd2' });
+      now += 1;
+      expect(await approve(schedules, one)).toBe(true);
+      const stored = areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[];
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, stored.map(item => (item.id === one.id ? { ...item, ...change(two) } : item)));
+      expect(await approve(schedules, two)).toBe(true);
+    });
   });
 
   it.each([[2, 0], [0, 1]])('sends the last run only before its window ends (%i s of signing)', async (seconds, sent) => {
@@ -512,7 +563,11 @@ describe('AiSchedules', () => {
     expect(await schedules.prepare(draft(), LIMITS)).toEqual({ ok: false, reason: 'already_started' });
 
     const waiting = await prepare(schedules, { id: 'late' });
-    for (const id of ['d2', 'd3', 'd4']) await start(schedules, { id });
+    for (const id of ['d2', 'd3', 'd4']) {
+      // Each is worked out after the one before it was approved.
+      now += 1;
+      await start(schedules, { id });
+    }
     expect(await schedules.prepare(draft({ id: 'd5' }), LIMITS)).toEqual({ ok: false, reason: 'too_many' });
     expect(await schedules.approve(waiting.id, waiting.sessionAddress, CREATE_HASH, [])).toBe(false);
   });
@@ -895,6 +950,7 @@ describe('AiSchedules', () => {
   it('does not use the key of another schedule', async () => {
     const schedules = worker();
     const first = await start(schedules);
+    now += 1;
     const second = await start(schedules, { id: 'd2' });
     const sealed = areas.local.get(AI_SCHEDULE_SECRETS_STORAGE_KEY) as Record<string, unknown>;
     areas.local.set(AI_SCHEDULE_SECRETS_STORAGE_KEY, { [first.id]: sealed[second.id] });

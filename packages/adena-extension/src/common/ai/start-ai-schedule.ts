@@ -276,7 +276,7 @@ export const quoteSchedule = async (
   try {
     // Another window may have changed the account since the card was drawn.
     if (schedule.owner !== owner || schedule.chainId !== chainId) throw new AiScheduleError('refused');
-    // One may have been approved while this was quoted, which the approval does not notice.
+    // One may have been approved before this was prepared, which the approval cannot tell.
     await checkTokens(gnoProvider, action, maxRuns, schedule);
     const own = await readOwn(schedule);
     const leftovers = await findLeftovers(gnoProvider, own);

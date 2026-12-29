@@ -178,6 +178,9 @@ export class AiSchedules {
         && selection.chainId === schedule.chainId
         && selection.rpcUrl === schedule.rpcUrl
         && !isAllowanceStale(all, schedule, tokens, schedule.createdAt)
+        // Its balance checks, made after `createdAt`, may have missed what was approved since.
+        && !all.some(item => isRunning(item) && item.owner === schedule.owner && item.chainId === schedule.chainId
+          && (item.approvedAt ?? 0) >= schedule.createdAt)
         ? { state: 'starting', createHash: hash, approvedAt: this.now() }
         : null;
     });
