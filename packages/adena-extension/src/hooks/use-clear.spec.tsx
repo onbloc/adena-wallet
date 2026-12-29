@@ -65,6 +65,7 @@ const profile = {
   ESTABLISH_SITES: { account: [{ hostname: 'a.example' }] },
   ESTABLISH_ATOMONE_SITES: { account: [{ hostname: 'b.example' }] },
   ADDRESS_BOOK: 'contacts',
+  UNREADABLE_ADDRESS_BOOKS: '["old contacts"]',
   ACCOUNT_TOKEN_METAINFOS: { account: [{ tokenId: 'token' }] },
   ACCOUNT_GRC721_COLLECTIONS: { account: { chain: [{ packagePath: 'nft' }] } },
   ACCOUNT_GRC721_PINNED_PACKAGES: { account: { chain: ['nft'] } },

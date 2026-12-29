@@ -1,4 +1,4 @@
-import { AddressBookItem } from '@repositories/wallet';
+import { AddressBookItem, AddressBookUnreadableError } from '@repositories/wallet';
 import { WalletState } from '@states';
 import { useAtom } from 'jotai';
 
@@ -64,12 +64,16 @@ export const useAddressBook = (): UseAddressBookReturn => {
       loading: true,
     }));
     const result = callback ? await callback() : true;
-    const addressBookItems = await addressBookService.getAddressBook();
-    setAddressBook({
+    // A book that does not open lists nothing; adding to it starts a new one.
+    const addressBookItems = await addressBookService.getAddressBook().catch((error) => {
+      console.warn(error);
+      return error instanceof AddressBookUnreadableError ? [] : null;
+    });
+    setAddressBook(prev => ({
       init: true,
       loading: false,
-      items: addressBookItems,
-    });
+      items: addressBookItems ?? prev.items,
+    }));
     return result;
   };
 
