@@ -130,6 +130,28 @@ describe('writing results on threads', () => {
       unmount();
     });
 
+    it('looks again for a try noted while an older one was being settled', async () => {
+      areas.local.set('ADENA_AI_DELETING:k:t9:older', 0);
+      let answer: (() => void) | undefined;
+      get.mockImplementation(async (_: unknown, threadId: string) => {
+        if (threadId !== 't9') return {};
+        if (answer) throw gone;
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return {};
+      });
+      const view = renderHook(() => useAiThreadResults(account, true), { wrapper });
+      await wait(0);
+      await act(() => threadSyncStore.markDeleting('k', 't9'));
+      // The older try ends with the chat still there, and the sync with nothing left of its own.
+      await act(async () => answer?.());
+      await wait(10 * 60 * 1000);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(notes()).toEqual([]);
+      view.unmount();
+    });
+
     it('settles a note another window wrote', async () => {
       const unmount = await mount('gone');
       await act(() => threadSyncStore.markDeleting('k', 't9'));
