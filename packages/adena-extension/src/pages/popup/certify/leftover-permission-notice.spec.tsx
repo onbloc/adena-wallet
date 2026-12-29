@@ -297,6 +297,9 @@ describe('leftover schedule permissions on the screens that forget them', () => 
           await fire(() => fireEvent.keyDown(confirm(), { key: 'Enter' }));
           await fire(() => fireEvent.click(confirm(), { detail: 0 }));
           for (let index = 0; index < repeats; index += 1) {
+            // Another key pressed and let go while Enter stays down.
+            await fire(() => fireEvent.keyDown(confirm(), { key: 'Shift' }));
+            await fire(() => fireEvent.keyUp(confirm(), { key: 'Shift' }));
             await fire(() => fireEvent.keyDown(confirm(), { key: 'Enter', repeat: true }));
             await fire(() => fireEvent.click(confirm(), { detail: 0 }));
           }

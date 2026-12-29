@@ -73,11 +73,12 @@ export const useWarningBeforeRead = (
   // A held Enter key makes a click for each repeat; only the first of a press counts.
   const keyClicksRef = useRef<number | null>(null);
   const keyProps = {
-    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>): void => {
-      if (!event.repeat) keyClicksRef.current = 0;
+    // Only Enter clicks on keydown; other keys pressed meanwhile change nothing.
+    onKeyDown: ({ key, repeat }: KeyboardEvent<HTMLButtonElement>): void => {
+      if (key === 'Enter' && !repeat) keyClicksRef.current = 0;
     },
-    onKeyUp: (): void => {
-      keyClicksRef.current = null;
+    onKeyUp: ({ key }: KeyboardEvent<HTMLButtonElement>): void => {
+      if (key === 'Enter') keyClicksRef.current = null;
     },
   };
   const holdsBack = ({ detail }: Pick<MouseEvent, 'detail'>): boolean => {
