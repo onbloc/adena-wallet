@@ -10,8 +10,8 @@ import { useLocation } from 'react-router';
 const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
 
 /**
- * Writes what came of a chat on its thread, when AI mode opens and when a record or an
- * approval changes. Beside signing and sending, never in their way. Never on an approval screen.
+ * Writes what came of a chat on its thread and unlinks the records of chats that are gone,
+ * when AI mode opens and when a record, an approval or a chat changes. Beside signing and sending, never in their way. Never on an approval screen.
  */
 export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean): void => {
   const enabled = !isApprovalPathname(useLocation().pathname) && signedIn;
@@ -51,12 +51,12 @@ export const useAiThreadResults = (account: AiAccount | null, signedIn: boolean)
       void run();
     };
     const unwatch = deviceActivitySource.watch(start);
-    const unwatchActed = threadSyncStore.watchActed(start);
+    const unwatchMarked = threadSyncStore.watchMarked(start);
     window.addEventListener('online', start);
     start();
     return (): void => {
       unwatch();
-      unwatchActed();
+      unwatchMarked();
       window.removeEventListener('online', start);
       clearTimeout(timer);
       controller.abort();

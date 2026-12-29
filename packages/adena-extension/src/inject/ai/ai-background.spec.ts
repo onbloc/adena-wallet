@@ -164,7 +164,10 @@ describe('AI transactions in the background', () => {
     const unlink = { type: AI_ACTIVITY_UNLINK, chainId: 'onyx-1', owner: OWNER, threadId: 't1' };
     await send(unlink, webPage);
     expect(await activity()).toMatchObject({ threadId: 't1' });
-    await send(unlink);
+    vi.spyOn(chrome.storage.local, 'set').mockRejectedValueOnce(new Error('quota'));
+    expect(await send(unlink)).toEqual({ unlinked: false });
+    expect(await activity()).toMatchObject({ threadId: 't1' });
+    expect(await send(unlink)).toEqual({ unlinked: true });
     expect(await activity()).not.toHaveProperty('threadId');
   });
 

@@ -1,3 +1,4 @@
+import { pruneAiConsents } from '@common/ai/prune-ai-consents';
 import {
   makeWalletExistsQueryKey,
   makeWalletLockedQueryKey,
@@ -204,9 +205,12 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
     return true;
   }
 
-  async function updateWallet(wallet: Wallet): Promise<boolean> {
-    setWallet(wallet);
-    await walletService.updateWallet(wallet);
+  async function updateWallet(next: Wallet): Promise<boolean> {
+    // Before anything is added: an address that comes back is asked for consent again, also when
+    // dropping it with its account failed. Throws, so it is not added while that consent is left.
+    if (wallet) await pruneAiConsents(wallet.accounts, chainRegistry.getChain('gno')?.bech32Prefix ?? 'g');
+    setWallet(next);
+    await walletService.updateWallet(next);
     return true;
   }
 

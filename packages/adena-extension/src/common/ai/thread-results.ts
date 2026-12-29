@@ -3,6 +3,7 @@ import type { AiAccount } from '@common/provider/ai/ai-context';
 
 import { activityAction } from './activity-result-line';
 import { AiActivity, deviceActivitySource } from './ai-activity';
+import { AI_ACTIVITY_UNLINK, AiActivityUnlinkMessage } from './ai-transaction-messages';
 import { threadSyncStore } from './thread-sync-store';
 
 /** What the thread lacks of a record of this device, or null. */
@@ -28,6 +29,18 @@ const missingOutcome = (
     : { state, at, proposalId };
 };
 
+/** Has the background unlink the records of a chat that is gone. The chat stays marked until it did. */
+export const unlinkGoneThread = async (
+  { identity: { chainId, owner }, key }: Pick<AiAccount, 'identity' | 'key'>,
+  threadId: string,
+): Promise<boolean> => {
+  const message: AiActivityUnlinkMessage = { type: AI_ACTIVITY_UNLINK, chainId, owner, threadId };
+  const reply: unknown = await chrome.runtime.sendMessage(message).catch(() => undefined);
+  if ((reply as { unlinked?: unknown } | undefined)?.unlinked !== true) return false;
+  await threadSyncStore.clearGone(key, threadId);
+  return true;
+};
+
 /**
  * Adds to the threads what this device holds of them, for its other devices. A thread is
  * read once for each change of its records, however long ago. False when one failed and is
@@ -38,6 +51,10 @@ export const syncThreadResults = async (
   signal: AbortSignal,
 ): Promise<boolean> => {
   let complete = true;
+  // First, so that no record of such a chat is read below.
+  for (const threadId of await threadSyncStore.listGone(key)) {
+    if (!(await unlinkGoneThread({ identity, key }, threadId))) complete = false;
+  }
   const threads = new Map<string, AiActivity[]>();
   for (const activity of await deviceActivitySource.list(identity)) {
     const { threadId, state } = activity;

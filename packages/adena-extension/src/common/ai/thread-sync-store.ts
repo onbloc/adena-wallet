@@ -1,6 +1,7 @@
 // What this device still has to write on threads, kept per account. Holds ids and states only.
 const SYNCED_PREFIX = 'ADENA_AI_SYNCED:';
 const ACTED_PREFIX = 'ADENA_AI_ACTED:';
+const GONE_PREFIX = 'ADENA_AI_GONE:';
 
 const nameOf = (prefix: string, key: string, threadId: string): string => `${prefix}${key}:${threadId}`;
 
@@ -28,10 +29,22 @@ export const threadSyncStore = {
   clearActed: async (key: string, threadId: string): Promise<void> => {
     await chrome.storage.local.remove(nameOf(ACTED_PREFIX, key, threadId));
   },
-  watchActed: (listener: () => void): (() => void) => {
+  /** A chat that is gone, whose records are still to be unlinked. */
+  markGone: async (key: string, threadId: string): Promise<void> => {
+    await chrome.storage.local.set({ [nameOf(GONE_PREFIX, key, threadId)]: true });
+  },
+  listGone: async (key: string): Promise<string[]> => {
+    const prefix = nameOf(GONE_PREFIX, key, '');
+    return (await keysStarting(prefix)).map(name => name.slice(prefix.length));
+  },
+  clearGone: async (key: string, threadId: string): Promise<void> => {
+    await chrome.storage.local.remove(nameOf(GONE_PREFIX, key, threadId));
+  },
+  /** Calls `listener` when something is newly marked. */
+  watchMarked: (listener: () => void): (() => void) => {
     const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string): void => {
-      const marked = Object.entries(changes)
-        .some(([name, { newValue }]) => name.startsWith(ACTED_PREFIX) && newValue !== undefined);
+      const marked = Object.entries(changes).some(([name, { newValue }]) =>
+        (name.startsWith(ACTED_PREFIX) || name.startsWith(GONE_PREFIX)) && newValue !== undefined);
       if (area === 'local' && marked) listener();
     };
     chrome.storage.onChanged.addListener(onChanged);
@@ -41,7 +54,7 @@ export const threadSyncStore = {
     await chrome.storage.local.remove([nameOf(SYNCED_PREFIX, key, threadId), nameOf(ACTED_PREFIX, key, threadId)]);
   },
   clear: async (): Promise<void> => {
-    const names = await keysStarting(SYNCED_PREFIX, ACTED_PREFIX);
+    const names = await keysStarting(SYNCED_PREFIX, ACTED_PREFIX, GONE_PREFIX);
     if (names.length > 0) await chrome.storage.local.remove(names);
   },
 };

@@ -10,8 +10,9 @@ import {
 } from '@adena-wallet/ai-sdk';
 
 import { AiLastChatStore } from './ai-last-chat';
-import { AI_ACTIVITY_UNLINK, AiActivityUnlinkMessage } from './ai-transaction-messages';
 import { secretInMessage } from './secret-text';
+import { unlinkGoneThread } from './thread-results';
+import { threadSyncStore } from './thread-sync-store';
 
 export type ChatStatus = 'idle' | 'loading' | 'answering' | 'reconnecting';
 
@@ -725,10 +726,9 @@ export class ChatSession {
       }
     }
     this.store(async (lastChats) => {
-      const { chainId, owner } = this.options.identity;
-      const message: AiActivityUnlinkMessage = { type: AI_ACTIVITY_UNLINK, chainId, owner, threadId };
-      // Before the rest is dropped, so the sync finds no records of the chat to note again.
-      await chrome.runtime.sendMessage(message).catch(console.warn);
+      // Marked first, so that the sync tries an unlink again that fails or is cut short.
+      await threadSyncStore.markGone(this.key, threadId).catch(console.warn);
+      await unlinkGoneThread({ identity: this.options.identity, key: this.key }, threadId).catch(console.warn);
       await lastChats.forget(this.key, threadId);
     });
     this.syncAwaited();

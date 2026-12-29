@@ -5,6 +5,7 @@ import { aiLastChatStore } from './ai-last-chat';
 import { clearAiStorage } from './clear-ai-storage';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
 import { markThreadActed, syncThreadResults } from './thread-results';
+import { threadSyncStore } from './thread-sync-store';
 
 const identity: WalletIdentity = { chainId: 'onyx-1', owner: 'g1owner', signer: 'g1owner' };
 const HOUR = 60 * 60 * 1000;
@@ -127,9 +128,24 @@ describe('results kept on threads', () => {
     expect(stored()).toEqual([]);
   });
 
+  it('has a chat that is gone unlinked until the background did it', async () => {
+    const sendMessage = vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation(async () => ({ unlinked: false }));
+    await threadSyncStore.markGone('k', 't9');
+    expect(await run()).toBe(false);
+    expect(stored()).toEqual(['ADENA_AI_GONE:k:t9']);
+
+    sendMessage.mockImplementation(async () => ({ unlinked: true }));
+    expect(await run()).toBe(true);
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      { type: 'ADENA_AI_ACTIVITY_UNLINK', chainId: 'onyx-1', owner: 'g1owner', threadId: 't9' },
+    );
+    expect(stored()).toEqual([]);
+  });
+
   it('keeps nothing of them after a wallet reset', async () => {
     await sync(record('p1', 'confirmed'));
     await markThreadActed('k', 't2');
+    await threadSyncStore.markGone('k', 't3');
     await clearAiStorage();
     expect(stored()).toEqual([]);
   });

@@ -951,6 +951,19 @@ describe('ChatSession', () => {
       expect(sendMessage).not.toHaveBeenCalled();
     });
 
+    it.each<[string, unknown, string[]]>([
+      ['until the background unlinked it', { unlinked: false }, [`ADENA_AI_GONE:${key}:t1`]],
+      ['no longer once it did', { unlinked: true }, []],
+    ])('keeps the unlink pending %s', async (_name, reply, pending) => {
+      const { session } = setup();
+      vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation(async () => reply);
+      await aiLastChatStore.setThread(key, 't1');
+      session.remove('t1');
+      await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
+      expect(Object.keys(await chrome.storage.local.get(null)).filter(name => name.startsWith('ADENA_AI_GONE:')))
+        .toEqual(pending);
+    });
+
     it('is forgotten even when the background does not answer', async () => {
       const { session } = setup();
       vi.spyOn(chrome.runtime, 'sendMessage').mockRejectedValue(new Error('no receiver'));

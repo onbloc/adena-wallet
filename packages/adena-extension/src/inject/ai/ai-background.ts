@@ -251,9 +251,14 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
             .then(() => sendResponse(undefined));
           return;
         case AI_ACTIVITY_UNLINK:
-          transactions.unlinkThread(message, message.threadId)
-            .catch(console.warn)
-            .then(() => sendResponse(undefined));
+          // The page asks again until it hears that the link is gone.
+          transactions.unlinkThread(message, message.threadId).then(
+            () => sendResponse({ unlinked: true }),
+            (error) => {
+              console.warn(error);
+              sendResponse({ unlinked: false });
+            },
+          );
           return;
         case AI_ACTIVITY_CLEAR:
           Promise.all([transactions.clear(), schedules.clear()])

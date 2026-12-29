@@ -63,11 +63,14 @@ export const addAiConsent = (address: string): Promise<void> =>
     await chrome.storage.local.set({ [AI_CONSENT_STORAGE_KEY]: [...new Set([...consents, address])] });
   });
 
-export const removeAiConsent = (address: string): Promise<void> =>
+/** Drops the consents of all other addresses. `addresses` is read only when there is a consent. */
+export const keepAiConsents = (addresses: () => Promise<readonly string[]>): Promise<void> =>
   withLock(async () => {
     const stored = (await chrome.storage.local.get(AI_CONSENT_STORAGE_KEY))[AI_CONSENT_STORAGE_KEY];
-    if (!Array.isArray(stored) || !stored.includes(address)) return;
-    await chrome.storage.local.set({ [AI_CONSENT_STORAGE_KEY]: stored.filter(item => item !== address) });
+    if (!Array.isArray(stored) || stored.length === 0) return;
+    const kept = await addresses();
+    const next = stored.filter(item => kept.includes(item));
+    if (next.length < stored.length) await chrome.storage.local.set({ [AI_CONSENT_STORAGE_KEY]: next });
   });
 
 export const setAiMode = async (enabled: boolean): Promise<void> => {

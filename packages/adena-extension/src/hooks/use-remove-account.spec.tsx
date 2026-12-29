@@ -51,6 +51,7 @@ const remove = async (removed: Account, ...remaining: Account[]): Promise<boolea
 };
 
 const consents = async (): Promise<string[]> => (await getAiSettings()).consents;
+const other = account('9', 'b');
 
 describe('the AI consent of a removed account', () => {
   beforeEach(async () => {
@@ -68,18 +69,18 @@ describe('the AI consent of a removed account', () => {
   });
 
   it.each(['PRIVATE_KEY', 'LEDGER'])('stays while a %s account has the same address', async (type) => {
-    await remove(account('1', 'a'), account('2', 'a', type));
+    await remove(account('1', 'a'), account('2', 'a', type), other);
     expect(await consents()).toEqual(['g1a', 'g1b']);
   });
 
   // None of these can use the AI, so they do not hold the agreement.
   it.each(['SESSION', 'AIRGAP', 'MULTISIG'])('goes when only a %s account is left with the address', async (type) => {
-    await remove(account('1', 'a'), account('2', 'a', type));
+    await remove(account('1', 'a'), account('2', 'a', type), other);
     expect(await consents()).toEqual(['g1b']);
   });
 
   it('stays when a session of an account that is kept is removed', async () => {
-    await remove(account('1', 'a', 'SESSION'), account('2', 'a'));
+    await remove(account('1', 'a', 'SESSION'), account('2', 'a'), other);
     expect(await consents()).toEqual(['g1a', 'g1b']);
   });
 
