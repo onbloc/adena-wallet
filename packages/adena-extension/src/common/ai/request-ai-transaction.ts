@@ -78,32 +78,14 @@ const signUnlessAborted = async (
   }
 };
 
-/**
- * A yes only from reads during which no storage change was reported; the lock, the selection and
- * the AI settings are all in storage. Fails, and stops watching and reading, after the timeout.
- */
-const readUnchanged = async (read: () => Promise<boolean>): Promise<boolean> => {
-  let changed: boolean;
-  let over = false;
+/** Notes any storage change from now on: the lock, the selection and the AI settings are all in storage. */
+const watchStorage = (): { changed: boolean; stop: () => void } => {
   const onChanged = (): void => {
-    changed = true;
+    watch.changed = true;
   };
-  const readUntilQuiet = async (): Promise<boolean> => {
-    for (let attempt = 0; !over && attempt < MAX_LAST_READS; attempt++) {
-      changed = false;
-      if (!(await read())) return false;
-      if (!changed) return true;
-    }
-    return false;
-  };
+  const watch = { changed: false, stop: (): void => chrome.storage.onChanged.removeListener(onChanged) };
   chrome.storage.onChanged.addListener(onChanged);
-  try {
-    return await withTimeout(readUntilQuiet(), SELECTION_TIMEOUT_MS);
-  }
-  finally {
-    over = true;
-    chrome.storage.onChanged.removeListener(onChanged);
-  }
+  return watch;
 };
 
 /** The background's last check. Only its yes allows the broadcast. */
@@ -147,11 +129,24 @@ export const requestAiTransaction = async (
       const accepted = await submit(reply.requestKey, signed.hash);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!accepted) throw new AiTransactionError('refused');
-      // The wallet or the AI settings can change while the yes is on its way.
-      // Nothing may be awaited after these reads.
-      const readBoth = async (): Promise<boolean> =>
-        (await Promise.all([isStillSelected(), isAiAllowed(request.owner)])).every(Boolean);
-      const maySend = await readUnchanged(readBoth).catch(() => false);
+      // The wallet or the AI settings can change while the yes is on its way. The wallet is read last and
+      // nothing is awaited after it. A change reported meanwhile reads both again, within one deadline.
+      const deadline = Date.now() + SELECTION_TIMEOUT_MS;
+      const storage = watchStorage();
+      let maySend = false;
+      try {
+        for (let attempt = 0; attempt < MAX_LAST_READS && !maySend; attempt++) {
+          storage.changed = false;
+          const allowed = await withTimeout(isAiAllowed(request.owner), deadline - Date.now()).catch(() => false);
+          if (!allowed) break;
+          const selected = await withTimeout(isStillSelected(), deadline - Date.now()).catch(() => false);
+          if (!selected) break;
+          maySend = !storage.changed;
+        }
+      }
+      finally {
+        storage.stop();
+      }
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!maySend) throw new AiTransactionError('refused');
       if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');

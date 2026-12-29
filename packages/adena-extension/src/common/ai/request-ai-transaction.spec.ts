@@ -14,6 +14,7 @@ describe('requestAiTransaction', () => {
   const broadcast = vi.fn();
   const isStillSelected = vi.fn();
   const release = vi.fn(async () => undefined);
+  let areas: ReturnType<typeof installFakeChrome>;
   const signed: SignedAiTransaction = { hash: HASH, broadcast, release };
 
   const send = (sign = async (): Promise<SignedAiTransaction> => signed, signal = new AbortController().signal) =>
@@ -29,7 +30,7 @@ describe('requestAiTransaction', () => {
     broadcast.mockReset().mockResolvedValue({});
     isStillSelected.mockReset().mockResolvedValue(true);
     sendMessage.mockReset().mockResolvedValue({ accepted: true });
-    installFakeChrome();
+    areas = installFakeChrome();
     await chrome.storage.local.set({ ADENA_AI_CONSENTS: ['g1a', 'g1b'] });
     Object.assign(chrome.runtime, {
       sendMessage,
@@ -126,8 +127,6 @@ describe('requestAiTransaction', () => {
     ['the consent of the owner is removed', { ADENA_AI_CONSENTS: ['g1b'] }],
   ])('sends nothing when %s while the wallet is still read', async (_name, change) => {
     isStillSelected.mockImplementationOnce(async () => {
-      // The AI settings are read by now.
-      await Promise.resolve();
       await chrome.storage.local.set(change);
       return true;
     });
@@ -151,6 +150,28 @@ describe('requestAiTransaction', () => {
       selected = false;
       await change();
       return values;
+    }) as never);
+    const result = expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    await vi.advanceTimersByTimeAsync(100);
+    await result;
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  // The fake storage notifies at once, so these change it behind its back.
+  it.each([
+    ['the wallet is locked', () => areas.session.delete('ENCRYPTED_PASSWORD')],
+    ['another account is selected', () => areas.local.set('ADENA_DATA', 'other account')],
+  ])('sends nothing when %s while the AI settings are slow to read, before any notification', async (_name, change) => {
+    areas.session.set('ENCRYPTED_PASSWORD', 'x');
+    areas.local.set('ADENA_DATA', 'account');
+    isStillSelected.mockImplementation(async () =>
+      areas.session.has('ENCRYPTED_PASSWORD') && areas.local.get('ADENA_DATA') === 'account');
+    const get = chrome.storage.local.get.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, 'get').mockImplementationOnce((async (keys: string[]) => {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      change();
+      return get(keys);
     }) as never);
     const result = expect(send()).rejects.toMatchObject({ reason: 'refused' });
     await vi.advanceTimersByTimeAsync(100);
