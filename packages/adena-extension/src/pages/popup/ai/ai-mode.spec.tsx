@@ -961,6 +961,23 @@ describe('AI mode', () => {
         await waitFor(() => expect(sent).toEqual([`Send GNOT to ${OTHER}\n\nAmount: 1.2340 GNOT`]));
       });
 
+      it('says why a saved request with a seed phrase is not sent, and keeps what is typed', async () => {
+        const sent = await openForm([amount], `Restore ${'abandon '.repeat(11)}about`);
+        const composer = screen.getByPlaceholderText('Ask a follow-up');
+        fireEvent.change(composer, { target: { value: 'half a draft' } });
+        fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '5' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+        expect(screen.getByRole('alert')).toHaveTextContent('This request holds a seed phrase, so it was not sent.');
+        expect(composer).toHaveValue('half a draft');
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        expect(sent).toEqual([]);
+
+        fireEvent.keyDown(composer, { key: 'Enter' });
+        await waitFor(() => expect(sent).toEqual(['half a draft']));
+        expect(screen.queryByText(/This request holds a seed phrase/)).toBeNull();
+      });
+
       it('never sends a seed phrase', async () => {
         const seed = `${'abandon '.repeat(11)}about`;
         const text = { type: 'text', label: 'Recovery phrase', unit: null, options: [] };
@@ -3283,6 +3300,18 @@ describe('AI mode', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Send' }));
       await waitFor(() => expect(sent.bodies).toHaveLength(1));
       expect(textOf(sent.bodies[0])).toBe(POOL);
+    });
+
+    it('says why a choice that would repeat a seed phrase is not sent', async () => {
+      await openCard({ ...choose, request: `${'abandon '.repeat(11)}about` });
+      const sent = captured();
+      const composer = screen.getByPlaceholderText('Paste a realm path');
+      fireEvent.change(composer, { target: { value: 'half a draft' } });
+      fireEvent.click(screen.getByText(POOL));
+      expect(screen.getByRole('alert')).toHaveTextContent('This request holds a seed phrase, so it was not sent.');
+      expect(composer).toHaveValue('half a draft');
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(sent.bodies).toEqual([]);
     });
 
     it('puts the pasted path back when the message is refused', async () => {

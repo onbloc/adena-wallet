@@ -170,6 +170,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   const recalledRef = useRef<string | null>(null);
   // Changing it moves the focus into the input.
   const [edits, setEdits] = useState(0);
+  // A card or a button would repeat a seed phrase of an earlier request.
+  const [seedRefused, setSeedRefused] = useState(false);
   const answering = status === 'answering' || status === 'reconnecting';
   const showPrice = params?.showPrice === true;
   const deposit = params?.deposit;
@@ -192,6 +194,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       : session.send(message, { typed: true, confirmed });
     if (sent) {
       recalledRef.current = null;
+      setSeedRefused(false);
       setText('');
     }
     return sent;
@@ -221,8 +224,12 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     setEdits(count => count + 1);
   };
 
-  const onAsk = (message: string, options?: SendOptions): void => {
-    if (!session.send(message, options)) offer(message);
+  const onAsk = (message: string, options?: SendOptions): boolean => {
+    const sent = session.send(message, options);
+    const repeatsSeed = !sent && holdsSeedPhrase(message);
+    setSeedRefused(repeatsSeed);
+    if (!sent && !repeatsSeed) offer(message);
+    return sent;
   };
 
   // The only place an action runs, and only for the user's click.
@@ -343,7 +350,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       />
     );
   };
-  const onCardAsk = (message: string): void => onAsk(message, { fromCard: true });
+  const onCardAsk = (message: string): boolean => onAsk(message, { fromCard: true });
   /** Below everything that answers the last question, and only once that is complete. */
   const renderNext = (): ReactNode => {
     const proposed = status === 'idle' ? lastProposal(lastTurn) : null;
@@ -388,7 +395,10 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
           {...context}
           // The request as it was typed, so a saved name gets its address again. After a
           // transaction of the same request it could prepare that one twice: the user edits it.
-          onAsk={(message): void => (proposed ? offer(message) : onAsk(message, { typed: true, confirmed: true }))}
+          onAsk={(message): void => {
+            if (proposed) offer(message);
+            else onAsk(message, { typed: true, confirmed: true });
+          }}
           // The card does not say which token it was, so the user picks it.
           onSendInWallet={(): void => navigate(RoutePath.WalletSearch, { state: { type: 'send' } })}
         />
@@ -498,6 +508,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   }, [answering, canStop, session]);
 
   const startOver = (): void => {
+    setSeedRefused(false);
     session.startNew();
     navigatePath(generatePath(RoutePath.AiChat, {}), { replace: true, state: null });
   };
@@ -601,6 +612,12 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
                   },
                 }
               : undefined}
+        />
+      )}
+      {seedRefused && (
+        <AiNotice
+          tone='error'
+          text='This request holds a seed phrase, so it was not sent. Type what you need below, without the phrase.'
         />
       )}
       {renderNext()}
