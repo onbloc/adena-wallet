@@ -338,6 +338,39 @@ describe('leftover schedule permissions on the screens that forget them', () => 
         expect(mocks.clear).not.toHaveBeenCalled();
       });
 
+      it('confirms nothing by an Enter key held down before the button got the focus', async () => {
+        deferRead();
+        await open(Screen);
+        const confirm = (): HTMLElement => screen.getByRole('button', { name: button });
+        const fire = (event: () => void): Promise<void> => act(async () => event());
+
+        // Its first keydown went elsewhere; only the repeats come to the button.
+        for (let index = 0; index < 3; index += 1) {
+          await fire(() => fireEvent.keyDown(confirm(), { key: 'Enter', repeat: true }));
+          await fire(() => fireEvent.click(confirm(), { detail: 0 }));
+        }
+        await fire(() => fireEvent.keyUp(confirm(), { key: 'Enter' }));
+        await settle();
+        expect(mocks.clear).not.toHaveBeenCalled();
+
+        await fire(() => fireEvent.keyDown(confirm(), { key: 'Enter' }));
+        await fire(() => fireEvent.click(confirm(), { detail: 0 }));
+        expect(notice()).toBe(UNREAD_NOTICE);
+        expect(mocks.clear).not.toHaveBeenCalled();
+      });
+
+      it('takes a click without a key as a fresh press once a held Enter key left the button', async () => {
+        deferRead();
+        await open(Screen);
+        const confirm = (): HTMLElement => screen.getByRole('button', { name: button });
+
+        await act(async () => fireEvent.keyDown(confirm(), { key: 'Enter', repeat: true }));
+        await act(async () => fireEvent.blur(confirm()));
+        await click(button, 0);
+        await click(button, 0);
+        expect(mocks.clear).toHaveBeenCalledTimes(1);
+      });
+
       it('takes a click without a key, such as from assistive software, as a fresh press', async () => {
         deferRead();
         await open(Screen);

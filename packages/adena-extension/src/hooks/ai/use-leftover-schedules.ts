@@ -67,22 +67,26 @@ export const useWarningBeforeRead = (
   text: string | null;
   holdsBack: (event: Pick<MouseEvent, 'detail'>) => boolean;
   /** For the confirm button, so that a held key confirms nothing. */
-  keyProps: Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onKeyDown' | 'onKeyUp'>;
+  keyProps: Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onKeyDown' | 'onKeyUp' | 'onBlur'>;
 } => {
   const [isWarned, setIsWarned] = useState(false);
-  // A held Enter key makes a click for each repeat; only the first of a press counts.
-  const keyClicksRef = useRef<number | null>(null);
+  // A held Enter key makes a click for each repeat, also when its first keydown went elsewhere.
+  const isEnterRepeatRef = useRef(false);
   const keyProps = {
     // Only Enter clicks on keydown; other keys pressed meanwhile change nothing.
     onKeyDown: ({ key, repeat }: KeyboardEvent<HTMLButtonElement>): void => {
-      if (key === 'Enter' && !repeat) keyClicksRef.current = 0;
+      if (key === 'Enter') isEnterRepeatRef.current = repeat;
     },
     onKeyUp: ({ key }: KeyboardEvent<HTMLButtonElement>): void => {
-      if (key === 'Enter') keyClicksRef.current = null;
+      if (key === 'Enter') isEnterRepeatRef.current = false;
+    },
+    // Its keyup may go elsewhere.
+    onBlur: (): void => {
+      isEnterRepeatRef.current = false;
     },
   };
   const holdsBack = ({ detail }: Pick<MouseEvent, 'detail'>): boolean => {
-    if (detail === 0 && keyClicksRef.current !== null && ++keyClicksRef.current > 1) return true;
+    if (detail === 0 && isEnterRepeatRef.current) return true;
     if (isRetry) return false;
     // The rest of a double click comes before the text can have been read.
     if (isWarned) return detail > 1;
