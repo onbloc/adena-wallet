@@ -3,6 +3,7 @@ import { Account } from 'adena-module';
 
 import { aiUnsupportedReason } from './ai-config';
 import { getAiSettings, keepAiConsents } from './ai-settings';
+import { clearAiTokensWithoutConsent } from './ai-token-store';
 
 /** The addresses that an account which can use the AI has. */
 export const aiAddresses = (accounts: readonly Account[], addressPrefix: string): Promise<string[]> =>
@@ -10,9 +11,14 @@ export const aiAddresses = (accounts: readonly Account[], addressPrefix: string)
     .filter(account => aiUnsupportedReason(account) === null)
     .map(account => getWalletFundingAddress(account, addressPrefix)));
 
-/** Consent is per address, so it lasts only while an account that can use the AI has that address. */
-export const pruneAiConsents = (accounts: readonly Account[], addressPrefix: string): Promise<void> =>
-  keepAiConsents(() => aiAddresses(accounts, addressPrefix));
+/**
+ * Consent is per address, so it lasts only while an account that can use the AI has that
+ * address. A sign-in goes with it.
+ */
+export const pruneAiConsents = async (accounts: readonly Account[], addressPrefix: string): Promise<void> => {
+  await keepAiConsents(() => aiAddresses(accounts, addressPrefix));
+  await clearAiTokensWithoutConsent();
+};
 
 /**
  * The same before a save, so an address that comes back is asked again, also when dropping its
