@@ -358,6 +358,23 @@ describe('wallet reset', () => {
     expectNoWalletData();
   });
 
+  it('changes nothing of a stored wallet when setup cannot read whether there is one', async () => {
+    seed();
+    repository.getSerializedWallet = async (): Promise<string> => {
+      throw new Error('unreadable');
+    };
+    // A setup that stops before its wallet is stored.
+    const aborted = {
+      serialize: async (): Promise<string> => {
+        throw new Error('aborted');
+      },
+    } as never;
+
+    await expect(walletService().saveNewWallet(aborted, 'New-password-1!')).rejects.toThrow('unreadable');
+
+    expect([blob().SERIALIZED, blob().KDF_SALT]).toEqual([profile.SERIALIZED, profile.KDF_SALT]);
+  });
+
   it('removes a vault an open page wrote back after a failed reset', async () => {
     seed();
     const clear = renderClear();

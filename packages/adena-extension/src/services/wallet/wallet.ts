@@ -226,13 +226,17 @@ export class WalletService {
   /** Saves a wallet where there was none, after any reset running on another page. */
   public saveNewWallet = (wallet: Wallet, password: string): Promise<void> =>
     runExclusive(WALLET_RESET_LOCK, async () => {
-      // A reset may have removed the salt this page still holds.
-      this.walletRepository.reload();
-      // A new wallet never takes over the salt of a removed one; a reset tells them apart by it.
-      if (!(await this.existsWallet())) {
-        await this.walletRepository.deleteKdfSalt();
+      // Reads afresh, and rejects before anything changes when the storage cannot be read.
+      const { vault } = await this.getStoredWalletParts();
+      if (vault) {
+        await this.saveWallet(wallet, password);
+        return;
       }
-      await this.saveWallet(wallet, password);
+      // Never the salt a removed wallet left behind: a reset tells wallets apart by it.
+      const salt = await generateKdfSalt();
+      const serializedWallet = await wallet.serialize(password, salt);
+      await this.walletRepository.updateWalletPassword(password);
+      await this.walletRepository.createSerializedWallet(serializedWallet, salt);
     });
 
   public updateWallet = async (wallet: Wallet): Promise<void> => {

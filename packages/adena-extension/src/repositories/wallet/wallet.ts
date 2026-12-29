@@ -56,6 +56,14 @@ export class WalletRepository {
     return true;
   };
 
+  /** A new vault and its salt in one write. */
+  public createSerializedWallet = async (serializedWallet: string, salt: Uint8Array): Promise<void> => {
+    await this.localStorage.setMany({
+      SERIALIZED: serializedWallet,
+      KDF_SALT: Buffer.from(salt).toString('base64'),
+    });
+  };
+
   public getEncryptedAddressBook = async (): Promise<string> => {
     return this.localStorage.get('ADDRESS_BOOK');
   };
