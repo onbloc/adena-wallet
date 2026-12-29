@@ -405,4 +405,59 @@ describe('AiTransactions', () => {
     expect(await transactions.request(requestOf(), OWNER, RPC, threadId)).toMatchObject({ ok: true });
     expect(await record()).not.toHaveProperty('threadId');
   });
+
+  describe('when a chat is deleted', () => {
+    const chat = { chainId: 'onyx-1', owner: OWNER };
+
+    it('keeps its records without the link, and leaves other chats linked', async () => {
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC, 't1');
+      await transactions.request(requestOf({ proposalId: 'p2' }), OWNER, RPC, 't2');
+      const before = await record();
+      now += 1;
+
+      await transactions.unlinkThread({ ...chat, owner: OTHER }, 't1');
+      await transactions.unlinkThread({ ...chat, chainId: 'gnoland-1' }, 't1');
+      expect(await record()).toEqual(before);
+
+      await transactions.unlinkThread(chat, 't1');
+      const { threadId: _, ...rest } = before as NonNullable<typeof before>;
+      expect(await record()).toStrictEqual(rest);
+      expect(await record('p2')).toMatchObject({ threadId: 't2' });
+    });
+
+    it('keeps a request that was still being checked from linking its record', async () => {
+      const { transactions } = startWorker();
+      const requested = transactions.request(requestOf(), OWNER, RPC, 't1');
+      await transactions.unlinkThread(chat, 't1');
+      expect(await requested).toMatchObject({ status: 'started' });
+      expect(await record()).toMatchObject({ state: 'reviewing' });
+      expect(await record()).not.toHaveProperty('threadId');
+    });
+
+    it('does not link a record to it either after a restart, until the wallet is reset', async () => {
+      await startWorker().transactions.unlinkThread(chat, 't1');
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC, 't1');
+      await transactions.request(requestOf({ proposalId: 'p2' }), OWNER, RPC, 't2');
+      expect(await record()).not.toHaveProperty('threadId');
+      expect(await record('p2')).toMatchObject({ threadId: 't2' });
+
+      await clearAiStorage();
+      expect(await chrome.storage.local.get(null)).toEqual({});
+    });
+
+    it('goes on following a sent transaction and never sends it again', async () => {
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC, 't1');
+      await transactions.markSubmitted('key-1', HASH);
+      await transactions.unlinkThread(chat, 't1');
+      expect(await transactions.request(requestOf(), OWNER, RPC, 't3')).toEqual({ ok: true, status: 'already_started' });
+
+      lookup.mockResolvedValue('confirmed');
+      void transactions.answer('key-1', { outcome: 'failure' });
+      await stateBecomes('confirmed');
+      expect(await record()).not.toHaveProperty('threadId');
+    });
+  });
 });

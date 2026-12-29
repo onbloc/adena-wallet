@@ -10,12 +10,19 @@ import {
   AiScheduleMessage,
 } from '@common/ai/ai-schedule-messages';
 import { scheduleNotice } from '@common/ai/ai-schedule-text';
-import { getAiSettings, isAiAllowed, setAiLabsEnabled, watchAiSettings } from '@common/ai/ai-settings';
+import {
+  getAiSettings,
+  isAiAllowed,
+  isAiEnabled,
+  setAiLabsEnabled,
+  watchAiSettings,
+} from '@common/ai/ai-settings';
 import { clearAiTokens } from '@common/ai/ai-token-store';
 import {
   AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
   AI_ACTIVITY_REPORTED,
+  AI_ACTIVITY_UNLINK,
   AI_SEND_PORT,
   AI_TRANSACTION_SUBMIT,
   AiBackgroundMessage,
@@ -44,7 +51,7 @@ const KEY_PREFIX = 'adena-ai-';
 
 const AI_MESSAGE_TYPES: readonly unknown[]
   = [
-    AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_CLEAR,
+    AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_UNLINK, AI_ACTIVITY_CLEAR,
     AI_SCHEDULE_PREPARE, AI_SCHEDULE_APPROVE, AI_SCHEDULE_DISCARD, AI_SCHEDULE_STOP, AI_SCHEDULE_TICK,
     AI_SCHEDULE_UNSENT,
   ];
@@ -147,6 +154,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
       return accounts?.some(({ id }) => id === accountId) ?? false;
     },
     isAllowed,
+    isEnabled: async () => Boolean(serviceUrl) && isAiEnabled(),
     chain: createScheduleChain(new InjectCore(memory).walletService),
     notify: notifySchedule,
   });
@@ -275,6 +283,16 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
           transactions.markReported(message.id, message.state)
             .catch(console.warn)
             .then(() => sendResponse(undefined));
+          return;
+        case AI_ACTIVITY_UNLINK:
+          // The page asks again until it hears that the link is gone.
+          transactions.unlinkThread(message, message.threadId).then(
+            () => sendResponse({ unlinked: true }),
+            (error) => {
+              console.warn(error);
+              sendResponse({ unlinked: false });
+            },
+          );
           return;
         case AI_ACTIVITY_CLEAR:
           runAllSteps([() => transactions.clear(), () => schedules.clear()]).then(

@@ -15,6 +15,17 @@ export interface AiSettings {
 export const DEFAULT_AI_SETTINGS: AiSettings = { labsEnabled: false, aiMode: false, consents: [] };
 
 const KEYS = [AI_LABS_STORAGE_KEY, AI_MODE_STORAGE_KEY, AI_CONSENT_STORAGE_KEY];
+const LOCK = 'adena-ai-consents';
+
+let queue: Promise<unknown> = Promise.resolve();
+
+/** One writer of the consents at a time, across every window. */
+const withLock = <T>(task: () => Promise<T>): Promise<T> => {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  const run = queue.then(() => (locks ? locks.request(LOCK, task) : task())) as Promise<T>;
+  queue = run.catch(() => undefined);
+  return run;
+};
 
 export const getAiSettings = async (): Promise<AiSettings> => {
   const values = await chrome.storage.local.get(KEYS);
@@ -41,23 +52,37 @@ export const isAiAllowed = async (owner: unknown): Promise<boolean> => {
   return (await hasDataConsent()) !== false;
 };
 
+/** Whether the AI features are on, for any account. An unreadable data consent is not a withdrawn one. */
+export const isAiEnabled = async (): Promise<boolean> =>
+  (await getAiSettings()).labsEnabled && (await hasDataConsent().catch(() => null)) !== false;
+
 /** Either way starts over: in the wallet, and asking for consent again. */
-export const setAiLabsEnabled = async (enabled: boolean): Promise<void> => {
-  await chrome.storage.local.set({
+export const setAiLabsEnabled = (enabled: boolean): Promise<void> =>
+  withLock(() => chrome.storage.local.set({
     [AI_LABS_STORAGE_KEY]: enabled,
     [AI_MODE_STORAGE_KEY]: false,
     [AI_CONSENT_STORAGE_KEY]: [],
-  });
-};
+  }));
 
 /** Back to a new install, for a wallet reset. */
-export const clearAiSettings = (): Promise<void> => chrome.storage.local.remove(KEYS);
+export const clearAiSettings = (): Promise<void> => withLock(() => chrome.storage.local.remove(KEYS));
 
-export const addAiConsent = async (address: string): Promise<void> => {
-  const { labsEnabled, consents } = await getAiSettings();
-  if (!labsEnabled) return;
-  await chrome.storage.local.set({ [AI_CONSENT_STORAGE_KEY]: [...new Set([...consents, address])] });
-};
+export const addAiConsent = (address: string): Promise<void> =>
+  withLock(async () => {
+    const { labsEnabled, consents } = await getAiSettings();
+    if (!labsEnabled) return;
+    await chrome.storage.local.set({ [AI_CONSENT_STORAGE_KEY]: [...new Set([...consents, address])] });
+  });
+
+/** Drops the consents of all other addresses. `addresses` is read only when there is a consent. */
+export const keepAiConsents = (addresses: () => Promise<readonly string[]>): Promise<void> =>
+  withLock(async () => {
+    const stored = (await chrome.storage.local.get(AI_CONSENT_STORAGE_KEY))[AI_CONSENT_STORAGE_KEY];
+    if (!Array.isArray(stored) || stored.length === 0) return;
+    const kept = await addresses();
+    const next = stored.filter(item => kept.includes(item));
+    if (next.length < stored.length) await chrome.storage.local.set({ [AI_CONSENT_STORAGE_KEY]: next });
+  });
 
 export const setAiMode = async (enabled: boolean): Promise<void> => {
   await chrome.storage.local.set({ [AI_MODE_STORAGE_KEY]: enabled });

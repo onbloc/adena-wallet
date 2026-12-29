@@ -119,7 +119,7 @@ vi.mock('adena-module', async importOriginal => ({
 }));
 
 import { aiActivityId } from '@common/ai/ai-activity';
-import { setAiLabsEnabled } from '@common/ai/ai-settings';
+import { keepAiConsents, setAiLabsEnabled } from '@common/ai/ai-settings';
 import type { AiSendPortMessage, AiTransactionReply } from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
@@ -1911,6 +1911,38 @@ describe('AI mode', () => {
     expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
   });
 
+  it.each([
+    ['unlinks the records of a chat the service deleted', 204, 1, 0],
+    ['keeps the records of a chat linked when the service refuses to delete it', 403, 0, 0],
+    ['keeps the deletion noted while it is unknown whether it happened', 500, 0, 1],
+  ])('%s', async (_name, status, unlinks, noted) => {
+    enable();
+    const now = new Date().toISOString();
+    replies['POST /threads/search'] = json([{ thread_id: 't1', created_at: now, updated_at: now, status: 'idle', metadata: {} }]);
+    const deleting = (): string[] => [...areas.local.keys()].filter(key => key.startsWith('ADENA_AI_DELETING:'));
+    let keptBeforeAsking: string[] = [];
+    replies['DELETE /threads/t1'] = () => {
+      // Kept before the service is asked, as the popup can close before it answers.
+      keptBeforeAsking = deleting();
+      return new Response(null, { status });
+    };
+    const sendMessage = vi.spyOn(chrome.runtime, 'sendMessage');
+
+    renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete chat' }));
+    fireEvent.click(screen.getByText('Delete'));
+    await waitFor(() => expect(count('DELETE /threads/t1')).toBeGreaterThan(0));
+    // Over once the row asks no more, or lets the user answer again.
+    await waitFor(() => expect(screen.queryByText('Delete')?.hasAttribute('disabled') ?? false).toBe(false));
+
+    const sent = (): number => sendMessage.mock.calls
+      .filter(([message]) => (message as { type?: string }).type === 'ADENA_AI_ACTIVITY_UNLINK').length;
+    // The sync tries again beside the chat, so it can be asked more than once.
+    await waitFor(() => expect(Math.min(sent(), 1)).toBe(unlinks));
+    expect(keptBeforeAsking).toHaveLength(1);
+    await waitFor(() => expect(deleting()).toHaveLength(noted));
+  });
+
   it('leaves AI mode for the full history of the wallet and keeps the consent', async () => {
     enable();
     replies['POST /threads/search'] = json([]);
@@ -2107,6 +2139,38 @@ describe('AI mode', () => {
       expect(await screen.findByText('Nothing was sent. AI mode was turned off.')).toBeInTheDocument();
       await waitFor(() => expect(path).toBe('/wallet'));
       expect(mocks.steps).toEqual(['sign', 'answer failure not sent']);
+    });
+
+    // The settings are turned off only once the page has handled the removal.
+    it('says the AI is off when Firefox data consent is taken back before the broadcast', async () => {
+      await openChat();
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: [] }) } });
+        return { accepted: false };
+      });
+      fireEvent.click(reviewButton());
+      await approve();
+      expect(await screen.findByText('Nothing was sent. AI mode was turned off.')).toBeInTheDocument();
+      vi.unstubAllGlobals();
+    });
+
+    it.each([
+      ['the background refuses', false],
+      ['the background already said yes', true],
+    ])('does not say the AI was turned off when the account is removed before the broadcast and %s', async (_name, yes) => {
+      await openChat();
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        // What a removal in another window does to the AI settings.
+        await keepAiConsents(async () => [OTHER]);
+        return { accepted: yes };
+      });
+      fireEvent.click(reviewButton());
+      await approve();
+      await waitFor(() => expect(mocks.steps).toEqual(['sign', 'answer failure not sent']));
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText(/AI mode was turned off/)).toBeNull();
     });
 
     it('does not say the AI was turned off when the user cancels', async () => {

@@ -6,11 +6,15 @@ import {
 } from '@adena-wallet/ai-sdk';
 import {
   AI_ACTIVITY_STORAGE_KEY,
+  AI_UNLINKED_CHATS_STORAGE_KEY,
   AiActivity,
   aiActivityId,
+  AiActivityOwner,
   AiActivityState,
+  aiChatId,
   clearAiActivities,
   readAiActivities,
+  readUnlinkedChats,
   toActivityItems,
 } from '@common/ai/ai-activity';
 import { AiTransactionError, AiTransactionRefusal, AiTransactionReply, TransactionAnswer } from '@common/ai/ai-transaction-messages';
@@ -56,6 +60,7 @@ const MAX_RECORDS = 100;
 // The service can renew an expired proposal this long.
 const RENEWAL_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
 const THREAD_ID = /^[\w-]{1,64}$/;
+const MAX_UNLINKED_CHATS = 100;
 
 const isUnsettled = ({ state }: AiActivity): boolean => state === 'reviewing' || state === 'submitted';
 
@@ -107,10 +112,13 @@ export class AiTransactions {
     this.active.add(requestKey);
     let claimed = false;
     try {
-      claimed = await this.update((records) => {
+      claimed = await this.update(async (records) => {
         const previous = records.find(record => record.id === id);
         if (previous && previous.state !== 'rejected') return null;
         const now = this.now();
+        // Read in the same turn as the write: the chat can have been deleted while this was checked.
+        const isLinked = typeof threadId === 'string' && THREAD_ID.test(threadId)
+          && !(await readUnlinkedChats()).includes(aiChatId(context, threadId));
         const record: TransactionRecord = {
           id,
           proposalId: request.proposalId,
@@ -125,7 +133,7 @@ export class AiTransactions {
           rpcUrl: context.rpcUrl,
           fallbackRpcUrl: context.fallbackRpcUrl,
           requestKey,
-          ...(typeof threadId === 'string' && THREAD_ID.test(threadId) ? { threadId } : {}),
+          ...(isLinked ? { threadId: threadId as string } : {}),
         };
         return [record, ...records.filter(item => item !== previous)];
       });
@@ -207,6 +215,23 @@ export class AiTransactions {
         : null);
   };
 
+  public unlinkThread = (owner: AiActivityOwner, threadId: string): Promise<void> =>
+    this.enqueue(async () => {
+      const chat = aiChatId(owner, threadId);
+      const others = (await readUnlinkedChats()).filter(item => item !== chat);
+      // Kept, so that a request of the chat that is checked only now links nothing to it.
+      await chrome.storage.local.set({ [AI_UNLINKED_CHATS_STORAGE_KEY]: [chat, ...others].slice(0, MAX_UNLINKED_CHATS) });
+      const records = await readAiActivities<TransactionRecord>();
+      const isLinked = (record: TransactionRecord): boolean =>
+        record.threadId === threadId && aiChatId(record, threadId) === chat;
+      if (!records.some(isLinked)) return;
+      await this.write(records.map((record) => {
+        if (!isLinked(record)) return record;
+        const { threadId: _, ...rest } = record;
+        return rest;
+      }));
+    });
+
   /** Queued, so a write in progress cannot bring the records back. */
   public clear = (): Promise<void> => this.enqueue(clearAiActivities);
 
@@ -280,10 +305,10 @@ export class AiTransactions {
 
   /** Returns false when `next` left the records as they are. */
   private update = (
-    next: (records: TransactionRecord[]) => TransactionRecord[] | null,
+    next: (records: TransactionRecord[]) => TransactionRecord[] | null | Promise<TransactionRecord[] | null>,
   ): Promise<boolean> =>
     this.enqueue(async () => {
-      const updated = next(await readAiActivities<TransactionRecord>());
+      const updated = await next(await readAiActivities<TransactionRecord>());
       if (updated) await this.write(updated);
       return updated !== null;
     });

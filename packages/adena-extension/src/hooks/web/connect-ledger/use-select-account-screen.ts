@@ -224,10 +224,11 @@ const useSelectAccountScreen = (): useSelectAccountScreenReturn => {
         cloneWallet.addAccount(account);
         currentAccount = account;
       });
+      await updateWallet(cloneWallet);
+      // Switching after the save keeps the current account off an unsaved one.
       if (currentAccount) {
         await accountService.changeCurrentAccount(currentAccount);
       }
-      await updateWallet(cloneWallet);
       navigate(RoutePath.WebAccountAddedComplete);
     }
     else {
