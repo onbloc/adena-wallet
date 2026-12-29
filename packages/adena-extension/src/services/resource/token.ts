@@ -1,5 +1,6 @@
 import { parseTokenIdentifier } from '@common/utils/grc20-token-path';
 import { parseReamPathItemsByPath } from '@common/utils/parse-utils';
+import { runAllSteps } from '@common/utils/run-all-steps';
 import { isGRC20TokenModel, isNativeTokenModel } from '@common/validation/validation-token';
 import { AppInfoResponse } from '@repositories/common/response';
 import {
@@ -497,8 +498,11 @@ export class TokenService {
    * @returns
    */
   public clear = async (): Promise<boolean> => {
-    await this.tokenRepository.deleteAllTokenMetainfo();
-    await this.tokenRepository.deleteGRC721SyncCache();
+    await runAllSteps([
+      () => this.tokenRepository.deleteAllTokenMetainfo(),
+      () => this.tokenRepository.deleteAllGRC721AccountData(),
+      () => this.tokenRepository.deleteGRC721SyncCache(),
+    ]);
     return true;
   };
 

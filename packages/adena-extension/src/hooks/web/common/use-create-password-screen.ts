@@ -144,7 +144,7 @@ export const useCreatePasswordScreen = (): UseCreatePasswordScreenReturn => {
     }
     consumedRef.current = true;
     try {
-      await walletService.saveWallet(wallet, password);
+      await walletService.saveNewWallet(wallet, password);
       await accountService.changeCurrentAccount(wallet.currentAccount);
       if (postSave) {
         // Session-import bootstrap: SESSIONS entry is paired with the new

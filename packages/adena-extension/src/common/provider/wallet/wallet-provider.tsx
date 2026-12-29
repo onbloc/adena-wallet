@@ -186,9 +186,11 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
     try {
       const wallet = await walletService.loadWallet().catch(() => walletService.loadWalletOrLock());
       if (!wallet) {
-        syncWalletLockQueries(true, true);
+        // A reset may have removed the wallet while the second try waited for it.
+        const isStillStored = await walletService.existsWallet();
+        syncWalletLockQueries(isStillStored, true);
         setWallet(null);
-        setWalletStatus('LOGIN');
+        setWalletStatus(isStillStored ? 'LOGIN' : 'CREATE');
         return true;
       }
       const currentAccountId = await accountService.getCurrentAccountId();

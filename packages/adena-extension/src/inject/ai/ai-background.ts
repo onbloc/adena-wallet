@@ -28,6 +28,7 @@ import {
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { getWalletFundingAddress } from '@common/utils/account-address';
 import { isSessionMasterAccount, isSessionSupportedNetwork } from '@common/utils/account-session';
+import { runAllSteps } from '@common/utils/run-all-steps';
 import { takeApprovalSlot } from '@inject/message/approval-slot';
 import { InjectCore } from '@inject/message/methods/core';
 import { createNotification } from '@inject/message/methods/notification';
@@ -264,9 +265,10 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
           );
           return;
         case AI_ACTIVITY_CLEAR:
-          Promise.all([transactions.clear(), schedules.clear()])
-            .catch(console.warn)
-            .then(() => sendResponse(undefined));
+          runAllSteps([() => transactions.clear(), () => schedules.clear()]).then(
+            () => sendResponse({ cleared: true }),
+            () => sendResponse({ cleared: false }),
+          );
           return;
         case AI_SCHEDULE_PREPARE:
           schedules.prepare(message.draft, message.limits)

@@ -1,4 +1,6 @@
+import { WalletState } from '@states';
 import { RoutePath } from '@types';
+import { useAtomValue } from 'jotai';
 import { useEffect } from 'react';
 import { useMatch } from 'react-router';
 
@@ -14,6 +16,7 @@ export const useInitWallet = (): void => {
   const { state } = useLoadAccounts();
   const { initAddressBook } = useAddressBook();
   const { lockedWallet } = useWallet();
+  const resetStatus = useAtomValue(WalletState.resetStatus);
 
   useEffect(() => {
     switch (state) {
@@ -30,8 +33,12 @@ export const useInitWallet = (): void => {
   }, [state]);
 
   useEffect(() => {
+    // A reset drops the session password first; its screen stays until it is done or left.
+    if (resetStatus !== 'NONE') {
+      return;
+    }
     if (!isApproveLoginPage && lockedWallet === true) {
       navigate(RoutePath.Login);
     }
-  }, [lockedWallet]);
+  }, [lockedWallet, resetStatus]);
 };
