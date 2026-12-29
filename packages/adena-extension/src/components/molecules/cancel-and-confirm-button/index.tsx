@@ -4,7 +4,7 @@ import React, { ReactElement } from 'react';
 import styled from 'styled-components';
 
 interface DefaultButtonProps {
-  onClick: () => void;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   props?: React.ComponentPropsWithoutRef<'button'>;
 }
 
