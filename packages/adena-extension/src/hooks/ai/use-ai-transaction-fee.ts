@@ -23,6 +23,8 @@ export interface AiTransactionFeeState {
   storageDeposit: number;
   storageRefund: number;
   error: string | null;
+  /** The latest simulation passed; the fee may be an earlier one's. */
+  simulationPassed: boolean;
   /** Reads the balance and simulates again, without keeping the earlier result. */
   refresh: () => void;
 }
@@ -98,6 +100,7 @@ export const useAiTransactionFee = (
     storageDeposit: currentStorageDeposits?.storageDeposit ?? 0,
     storageRefund: currentStorageDeposits?.unlockDeposit ?? 0,
     error,
+    simulationPassed: networkFee.simulationPassed,
     refresh: () => {
       // The gas estimate keeps an earlier success over a later failure, so it is dropped first.
       queryClient

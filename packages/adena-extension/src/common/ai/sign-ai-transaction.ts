@@ -70,9 +70,10 @@ const signWithLedger = async (
       try {
         assertDeviceCanGoOn(request, signal);
         const connector = AdenaLedgerConnector.fromTransport(transport);
-        const { signed } = await transactionService.createTransactionWithLedger(connector, account, document);
+        const { signed, sequence } = await transactionService.createTransactionWithLedger(connector, account, document);
         return {
           hash: transactionService.createHash(signed),
+          sequence: Number(sequence),
           broadcast: () => broadcastSigned(transactionService, signed),
           release,
         };
@@ -106,9 +107,10 @@ export const signAiTransaction = async (
   if (!wallet) throw new AiTransactionError('wallet_locked');
   const signingWallet = wallet.clone();
   signingWallet.currentAccountId = account.id;
-  const { signed } = await transactionService.createTransaction(signingWallet, account, document);
+  const { signed, sequence } = await transactionService.createTransaction(signingWallet, account, document);
   return {
     hash: transactionService.createHash(signed),
+    sequence: Number(sequence),
     broadcast: () => broadcastSigned(transactionService, signed),
   };
 };

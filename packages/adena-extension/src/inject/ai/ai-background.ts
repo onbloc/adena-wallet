@@ -6,6 +6,7 @@ import {
   AI_SCHEDULE_PREPARE,
   AI_SCHEDULE_STOP,
   AI_SCHEDULE_TICK,
+  AI_SCHEDULE_UNSENT,
   AiScheduleMessage,
 } from '@common/ai/ai-schedule-messages';
 import { scheduleNotice } from '@common/ai/ai-schedule-text';
@@ -43,6 +44,7 @@ const AI_MESSAGE_TYPES: readonly unknown[]
   = [
     AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_UNLINK, AI_ACTIVITY_CLEAR,
     AI_SCHEDULE_PREPARE, AI_SCHEDULE_APPROVE, AI_SCHEDULE_DISCARD, AI_SCHEDULE_STOP, AI_SCHEDULE_TICK,
+    AI_SCHEDULE_UNSENT,
   ];
 
 export const isAiBackgroundMessage = (message: unknown): message is AiBackgroundMessage | AiScheduleMessage =>
@@ -275,7 +277,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
             .then(sendResponse);
           return;
         case AI_SCHEDULE_APPROVE:
-          schedules.approve(message.id, message.sessionAddress, message.hash, message.allowances)
+          schedules.approve(message.id, message.sessionAddress, message.hash, message.allowances, message.createCost, message.createSequence)
             .catch(() => false)
             .then(accepted => sendResponse({ accepted }));
           return;
@@ -288,6 +290,11 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
           schedules.stop(message.id)
             .catch(() => false)
             .then(stopped => sendResponse({ stopped }));
+          return;
+        case AI_SCHEDULE_UNSENT:
+          schedules.releaseUnsent(message.id, message.hash)
+            .catch(() => false)
+            .then(released => sendResponse({ released }));
           return;
         case AI_SCHEDULE_TICK:
           tick();
