@@ -81,7 +81,7 @@ const KnownSchedule = ({ card, account, schedule }: {
 }): ReactElement => {
   // The card the open review was started from, which is what its quote is made of.
   const [reviewed, setReviewed] = useState(card);
-  // Also above both views, as a late cancel reports here once the draft is gone.
+  // Also above both views, as a late cancel stops it while the draft gives way to the schedule.
   const stopper = useStopSchedule();
   // Kept above both views: the record changes while the approval is still sent.
   const approval = useScheduleApproval({
@@ -89,10 +89,14 @@ const KnownSchedule = ({ card, account, schedule }: {
       setReviewed(card);
       return quoteSchedule(signing, card, account.identity);
     },
-    approve: async (signing, quote, signal) => {
+    approve: async (signing, quote, signal, onSending) => {
       const { threadId } = account.session.getSnapshot();
-      // Noted as it is sent: a refused approval did nothing, and this window can close after it.
-      await approveSchedule(signing, quote, signal, () => void markThreadActed(account.key, threadId), stopper.fail);
+      const noteSent = (): void => {
+        onSending();
+        // Noted as it is sent: a refused approval did nothing, and this window can close after it.
+        void markThreadActed(account.key, threadId);
+      };
+      await approveSchedule(signing, quote, signal, noteSent, stopper.stop);
     },
     discard: ({ schedule: unused }) => discardSchedule(unused),
   });
@@ -222,7 +226,7 @@ const Permission = ({ action }: { action: Draft['action'] }): ReactElement | nul
   );
 };
 
-const Review = ({ approval: { quote, sending, approve, cancel } }: { approval: ScheduleApproval }): ReactElement => {
+const Review = ({ approval: { quote, sending, sent, approve, cancel } }: { approval: ScheduleApproval }): ReactElement => {
   const { currentAccount } = useCurrentAccount();
   return (
     <AiReviewPanel
@@ -232,6 +236,7 @@ const Review = ({ approval: { quote, sending, approve, cancel } }: { approval: S
       storageRefund={0}
       error={null}
       sending={sending}
+      sent={sent}
       usesDevice={currentAccount !== null && isLedgerAccount(currentAccount)}
       onApprove={approve}
       onCancel={cancel}
@@ -367,7 +372,7 @@ const StartedSchedule = ({ schedule, stopper: { stopping, failed, stop } }: {
       {failed && !over && <Warning>{NOT_STOPPED_TEXT}</Warning>}
       <AiButtonRow>
         {!over && (
-          <AiButton $fill $height={38} disabled={stopping} onClick={(): void => stop(schedule)}>
+          <AiButton $fill $height={38} disabled={stopping} onClick={(): void => void stop(schedule)}>
             {stopping ? 'Stopping...' : 'Stop'}
           </AiButton>
         )}
@@ -397,8 +402,8 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
   });
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
-    approve: async (signing, quote, signal) => {
-      await revokeSession(signing, quote, signal);
+    approve: async (signing, quote, signal, onSending) => {
+      await revokeSession(signing, quote, signal, onSending);
       await refetch();
     },
   });

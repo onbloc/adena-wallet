@@ -16,12 +16,15 @@ const TO = `g1${'p'.repeat(38)}`;
 const identity = { chainId: 'onyx-1', owner: OWNER, signer: OWNER };
 const NOT_STOPPED = /could not confirm that this schedule stopped/;
 
-const mocks = vi.hoisted(() => ({ quote: vi.fn(), sign: vi.fn(), broadcast: vi.fn() }));
-// The stop and the approval are the real ones.
+const mocks = vi.hoisted(() => ({
+  quote: vi.fn(), quoteRevoke: vi.fn(), sign: vi.fn(), broadcast: vi.fn(), present: false,
+}));
+// The stop, the approval and the removal are the real ones.
 vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
   ...(await importOriginal<object>()),
   quoteSchedule: mocks.quote,
-  hasSession: async (): Promise<boolean> => false,
+  quoteRevoke: mocks.quoteRevoke,
+  hasSession: async (): Promise<boolean> => mocks.present,
 }));
 vi.mock('@common/ai/sign-ai-transaction', () => ({ signAiTransaction: mocks.sign }));
 vi.mock('@common/ai/thread-results', () => ({ markThreadActed: vi.fn() }));
@@ -121,6 +124,7 @@ describe('stopping a schedule', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     removeFakeChrome();
+    mocks.present = false;
   });
 
   describe.each([
@@ -187,42 +191,54 @@ describe('stopping a schedule', () => {
     });
   });
 
+  /** A promise the test answers itself. */
+  const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+    let resolve: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  };
+  const fee = { gasWanted: 1, gasFee: 3000 };
+
+  /** Shows the draft, reviews it and presses Approve. The background answers with `approved`. */
+  const approve = async (approved: Promise<unknown>): Promise<void> => {
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, []);
+    mocks.quote.mockResolvedValue({
+      schedule: schedule({ state: 'preparing', createdAt: Date.now() }),
+      messages: [],
+      fee,
+      storageDeposit: 0,
+      removed: 0,
+      allowances: [],
+    });
+    chrome.runtime.sendMessage = (async ({ type }: { type: string }) => {
+      posted.push(type);
+      if (type.endsWith('STOP')) return stop();
+      return type.endsWith('APPROVE') ? approved : undefined;
+    }) as typeof chrome.runtime.sendMessage;
+    show(element);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+    await screen.findByText('60.12 GNOT');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  };
+
   describe('when the approval is cancelled as the background accepts it', () => {
     /** Cancels once the record is `starting` and before the answer to the approval is there. */
-    const cancelLate = async (): Promise<void> => {
-      let accept: () => void = () => undefined;
-      areas.local.set(AI_SCHEDULE_STORAGE_KEY, []);
-      mocks.quote.mockResolvedValue({
-        schedule: schedule({ state: 'preparing', createdAt: Date.now() }),
-        messages: [],
-        fee: { gasWanted: 1, gasFee: 3000 },
-        storageDeposit: 0,
-        removed: 0,
-        allowances: [],
-      });
-      mocks.sign.mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast });
-      chrome.runtime.sendMessage = (async ({ type }: { type: string }) => {
-        posted.push(type);
-        if (type.endsWith('STOP')) return stop();
-        if (!type.endsWith('APPROVE')) return undefined;
-        await new Promise<void>((resolve) => {
-          accept = resolve;
-        });
-        return { accepted: true };
-      }) as typeof chrome.runtime.sendMessage;
-      show(element);
-      fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
-      await screen.findByText('60.12 GNOT');
-      fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    const cancel = async (): Promise<() => Promise<void>> => {
+      const approved = deferred<unknown>();
+      await approve(approved.promise);
       await waitFor(() => expect(posted.some(type => type.endsWith('APPROVE'))).toBe(true));
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-      await act(async () => {
-        await store(schedule({ state: 'starting' }));
-        accept();
-      });
+      await act(async () => store(schedule({ state: 'starting' })));
+      return async () => act(async () => approved.resolve({ accepted: true }));
     };
+    const cancelLate = async (): Promise<void> => (await cancel())();
 
-    beforeEach(() => mocks.broadcast.mockReset());
+    beforeEach(() => {
+      mocks.broadcast.mockReset();
+      mocks.sign.mockReset().mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast });
+    });
 
     it('says nothing when it is stopped', async () => {
       await cancelLate();
@@ -241,6 +257,74 @@ describe('stopping a schedule', () => {
       await press();
       expect(await screen.findByText('Stopped')).toBeInTheDocument();
       expect(screen.queryByText(NOT_STOPPED)).toBeNull();
+    });
+
+    it('keeps Stop busy while the automatic stop is under way', async () => {
+      const answer = deferred<unknown>();
+      stop = () => answer.promise;
+      await cancelLate();
+      expect(button()).toBeDisabled();
+      expect(button()).toHaveTextContent('Stopping...');
+      await press();
+      expect(stops()).toBe(1);
+      await act(async () => answer.resolve(await stopped()));
+      expect(await screen.findByText('Stopped')).toBeInTheDocument();
+    });
+
+    it('does not send a second stop after one pressed before the answer', async () => {
+      const answer = deferred<unknown>();
+      stop = () => answer.promise;
+      const accept = await cancel();
+      await press();
+      await accept();
+      expect(stops()).toBe(1);
+      expect(button()).toBeDisabled();
+      await act(async () => answer.resolve({ stopped: false }));
+      expect(await screen.findByText(NOT_STOPPED)).toBeInTheDocument();
+      expect(button()).toBeEnabled();
+    });
+  });
+
+  describe('once it is being sent', () => {
+    const cancelButton = (): HTMLElement => screen.getByRole('button', { name: 'Cancel' });
+
+    it('can be cancelled while it is signed, and not after', async () => {
+      const signed = deferred<unknown>();
+      const sent = deferred<unknown>();
+      mocks.sign.mockReset().mockReturnValue(signed.promise);
+      mocks.broadcast.mockReset().mockReturnValue(sent.promise);
+      await approve(Promise.resolve({ accepted: true }));
+      expect(cancelButton()).toBeEnabled();
+
+      await act(async () => signed.resolve({ hash: 'h', broadcast: mocks.broadcast }));
+      await waitFor(() => expect(mocks.broadcast).toHaveBeenCalledOnce());
+      expect(cancelButton()).toBeDisabled();
+
+      await act(async () => {
+        await store(schedule({ state: 'starting' }));
+        sent.resolve({});
+      });
+      expect(await screen.findByRole('button', { name: 'Stop' })).toBeEnabled();
+      expect(stops()).toBe(0);
+    });
+
+    it('cannot be cancelled either while a permission is removed', async () => {
+      const over = schedule({ state: 'stopped' });
+      const sent = deferred<unknown>();
+      mocks.present = true;
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
+      mocks.quoteRevoke.mockResolvedValue({
+        schedule: over, messages: [], fee, storageDeposit: 0, removed: 1, allowances: [], quotedAt: Date.now(),
+      });
+      mocks.sign.mockReset().mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast });
+      mocks.broadcast.mockReset().mockReturnValue(sent.promise);
+      show(element);
+      fireEvent.click(await screen.findByRole('button', { name: 'Remove permission' }));
+      await screen.findByText('0.003 GNOT');
+      fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(mocks.broadcast).toHaveBeenCalledOnce());
+      expect(cancelButton()).toBeDisabled();
+      await act(async () => sent.resolve({}));
     });
   });
 });

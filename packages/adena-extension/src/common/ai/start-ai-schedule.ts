@@ -33,7 +33,7 @@ import {
 } from './ai-schedule-messages';
 import { readSchedules } from './ai-schedule-store';
 import { AiTransactionError } from './ai-transaction-messages';
-import { withTimeout } from './request-ai-transaction';
+import { BROADCAST_TIMEOUT_MS, withTimeout } from './request-ai-transaction';
 import { limitDeposit } from './schedule-run';
 import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage } from './schedule-swap';
 import { AiSigningWallet, AiTransactionFee, signAiTransaction } from './sign-ai-transaction';
@@ -297,8 +297,8 @@ export const approveSchedule = async (
   signal: AbortSignal,
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
-  /** Called when it was cancelled too late and could not be stopped either. */
-  onStillRunning?: () => void,
+  /** Stops it when it was cancelled too late. A card passes its own, to show that it is under way. */
+  stop: (schedule: AiSchedule) => Promise<unknown> = stopSchedule,
 ): Promise<void> => {
   const { id, sessionAddress, chainId } = schedule;
   const request = { chainId, messages, expiresAt: schedule.createdAt + APPROVAL_MS };
@@ -308,12 +308,12 @@ export const approveSchedule = async (
     const reply = await post({ type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
     if (signal.aborted) {
-      if (!(await stopSchedule(schedule))) onStillRunning?.();
+      await stop(schedule);
       throw new AiTransactionError('cancelled');
     }
     onSending?.();
     // It may still get into a block after an error, so the background looks for the session.
-    await signed.broadcast().catch(console.warn);
+    await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS).catch(console.warn);
     await post({ type: AI_SCHEDULE_TICK }).catch(() => undefined);
   }
   finally {
@@ -359,6 +359,8 @@ export const revokeSession = async (
   signing: AiScheduleWallet,
   { schedule, messages, fee, allowances, quotedAt }: AiScheduleQuote,
   signal: AbortSignal,
+  /** Called once nothing can refuse it any more, right before it is sent. */
+  onSending?: () => void,
 ): Promise<void> => {
   const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
@@ -366,6 +368,7 @@ export const revokeSession = async (
     // Read after signing: a swap approved from here on uses the same or a later account sequence.
     if (isAllowanceStale(await readSchedules(), schedule, allowances, quotedAt)) throw new AiScheduleError('refused');
     if (signal.aborted) throw new AiTransactionError('cancelled');
+    onSending?.();
     await signed.broadcast();
   }
   finally {

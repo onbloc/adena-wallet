@@ -362,28 +362,34 @@ describe('starting a schedule', () => {
     expect(await stopSchedule(schedule)).toBe(false);
   });
 
-  it.each<[AiSchedule['state'], number]>([
-    ['starting', 1],
-    ['stopped', 0],
-  ])('sends nothing when the late stop fails and the record is %s', async (state, calls) => {
+  it('sends nothing and waits for the stop when it was cancelled too late', async () => {
     const made = await quote();
-    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [{ ...made.schedule, state }]);
     const controller = new AbortController();
     const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
     chrome.runtime.sendMessage = (async (message: { type: string }) => {
       if (message.type.endsWith('APPROVE')) controller.abort();
-      if (message.type.endsWith('STOP')) return { stopped: false };
       return send(message);
     }) as unknown as typeof chrome.runtime.sendMessage;
     const onSending = vi.fn();
-    const onStillRunning = vi.fn();
-    await expect(approveSchedule(signing, made, controller.signal, onSending, onStillRunning))
+    const stop = vi.fn(async () => undefined);
+    await expect(approveSchedule(signing, made, controller.signal, onSending, stop))
       .rejects.toMatchObject({ reason: 'cancelled' });
-    expect(onStillRunning).toHaveBeenCalledTimes(calls);
+    expect(stop).toHaveBeenCalledWith(made.schedule);
     expect(onSending).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(mocks.release).toHaveBeenCalledOnce();
   });
+
+  it('leaves a broadcast that never answers to the background', async () => {
+    const made = await quote();
+    mocks.broadcast.mockReturnValue(new Promise(() => undefined));
+    vi.useFakeTimers();
+    const approved = approveSchedule(signing, made, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    await approved;
+    expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
+  }, 1_000);
 
   it('leaves a broadcast without an answer to the background', async () => {
     mocks.broadcast.mockRejectedValue(new Error('timeout'));

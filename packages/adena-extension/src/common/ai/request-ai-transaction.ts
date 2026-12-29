@@ -17,7 +17,7 @@ const PING_INTERVAL_MS = 20_000;
 const SUBMIT_TIMEOUT_MS = 10_000;
 const SELECTION_TIMEOUT_MS = 5_000;
 // After this the background looks for the transaction instead.
-const BROADCAST_TIMEOUT_MS = 60_000;
+export const BROADCAST_TIMEOUT_MS = 60_000;
 
 export interface SignedAiTransaction {
   hash: string;

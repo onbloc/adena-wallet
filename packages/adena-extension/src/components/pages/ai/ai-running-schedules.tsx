@@ -35,7 +35,7 @@ const Row = ({ schedule }: { schedule: AiSchedule }): ReactElement => {
           <small>{`${when} · ${state === 'starting' ? 'Starting...' : progressText(schedule)}`}</small>
           <small>{`From ${shortenAddress(owner)}`}</small>
         </CardOptionText>
-        <AiButton $height={32} disabled={stopping} onClick={(): void => stop(schedule)}>
+        <AiButton $height={32} disabled={stopping} onClick={(): void => void stop(schedule)}>
           {stopping ? 'Stopping...' : 'Stop'}
         </AiButton>
       </RowBox>
