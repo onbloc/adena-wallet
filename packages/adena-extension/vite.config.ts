@@ -175,7 +175,7 @@ export default defineConfig(({ mode }) => {
 
   const manifest = buildManifest(isFirefox ? 'firefox' : 'chrome') as unknown as ManifestV3Export;
 
-  // Real environment variables (CI secrets) take precedence over the local .env file.
+  // Real environment variables take precedence over the local .env file.
   const env = loadEnv(mode, root, '');
   const define = {
     [`process.env.${BUILD_TAG_ENV_KEY}`]: JSON.stringify(env[BUILD_TAG_ENV_KEY] ?? ''),
