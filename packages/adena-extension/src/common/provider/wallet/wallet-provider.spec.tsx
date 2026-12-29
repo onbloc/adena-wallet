@@ -12,7 +12,7 @@ import type { Mock } from 'vitest';
 import { WalletContext, WalletProvider } from './wallet-provider';
 
 // Mocked wholesale rather than with `requireActual`: the real module reaches
-// the provider barrel, which pulls @adena-wallet/sdk's social-wallet stack into
+// the provider barrel, which pulls @adena-wallet/sdk into
 // jsdom and blows up on import.
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: vi.fn(),

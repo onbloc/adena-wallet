@@ -1,5 +1,8 @@
 import { MockLedgerConnector } from './../test-utils/mock-ledgerconnector';
+import { isSingleAccount } from './account/account-util';
 import { SessionAccount } from './account/session-account';
+import { hasPrivateKey } from './keyring/keyring-util';
+import { PrivateKeyKeyring } from './keyring/private-key-keyring';
 import { SessionKeyring } from './keyring/session-keyring';
 import { AdenaWallet } from './wallet';
 import { generateKdfSalt } from './wallet-crypto-util';
@@ -30,28 +33,52 @@ describe('create wallet by mnemonic', () => {
   });
 });
 
-describe('create wallet by web3 auth', () => {
-  it('create success', async () => {
-    const privateKeyHexStr = 'ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605';
-    const wallet = await AdenaWallet.createByWeb3Auth(privateKeyHexStr);
+describe('restore accounts created by the removed social login', () => {
+  const privateKey = 'ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605';
+  const types = ['WEB3_AUTH', 'WEB3_AUTH_EMAIL', 'WEB3_AUTH_X'] as const;
 
-    expect(wallet.currentKeyring.type).toBe('WEB3_AUTH');
+  const restore = async (type: (typeof types)[number]) => {
+    const { publicKey } = await PrivateKeyKeyring.fromPrivateKeyStr(privateKey);
+    const stored = new AdenaWallet({
+      accounts: [{
+        id: 'account',
+        index: 1,
+        type,
+        name: 'Account 1',
+        keyringId: 'keyring',
+        publicKey: Array.from(publicKey),
+      }],
+      keyrings: [{
+        id: 'keyring',
+        type,
+        publicKey: Array.from(publicKey),
+        privateKey: Array.from(Buffer.from(privateKey, 'hex')),
+      }],
+      currentAccountId: 'account',
+    });
+    const salt = await generateKdfSalt();
+    return AdenaWallet.deserialize(await stored.serialize('PASSWORD', salt), 'PASSWORD', salt);
+  };
+
+  it.each(types)('keeps the %s type and address', async (type) => {
+    const wallet = await restore(type);
+
+    expect(wallet.currentAccount.type).toBe(type);
+    expect(wallet.currentKeyring.type).toBe(type);
+    expect(isSingleAccount(wallet.currentAccount)).toBe(true);
+    expect(hasPrivateKey(wallet.currentKeyring)).toBe(true);
+    await expect(wallet.currentAccount.getAddress('g')).resolves.toBe(
+      'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5',
+    );
   });
 
-  it('account initialize success', async () => {
-    const privateKeyHexStr = 'ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605';
-    const wallet = await AdenaWallet.createByWeb3Auth(privateKeyHexStr);
+  it.each(types)('exports the key and signs with a restored %s account', async (type) => {
+    const wallet = await restore(type);
+    const imported = await PrivateKeyKeyring.fromPrivateKeyStr(privateKey);
+    const bytes = new TextEncoder().encode('message');
 
-    expect(wallet.accounts.length).toBe(1);
-  });
-
-  it('initilaize account\' address is corret', async () => {
-    const privateKeyHexStr = 'ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605';
-    const wallet = await AdenaWallet.createByWeb3Auth(privateKeyHexStr);
-    const account = wallet.accounts[0];
-    const address = await account.getAddress('g');
-
-    expect(address).toBe('g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5');
+    await expect(wallet.getPrivateKeyStr()).resolves.toBe(privateKey);
+    expect(await wallet.currentKeyring.signRaw(bytes)).toEqual(await imported.signRaw(bytes));
   });
 });
 

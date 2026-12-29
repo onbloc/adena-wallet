@@ -45,7 +45,7 @@ export const LaunchAdena = (): JSX.Element => {
     }
 
     setClicked(true);
-    if (params.type === 'GOOGLE' || params.type === 'LEDGER') {
+    if (params.type === 'LEDGER') {
       closeUnlessSidePanel();
     }
 

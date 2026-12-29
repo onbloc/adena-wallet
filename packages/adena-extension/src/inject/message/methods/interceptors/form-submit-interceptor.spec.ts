@@ -6,7 +6,7 @@ import { GnoConnectInfoProvider } from '../gno-connect-info-provider';
 import { InterceptorContext } from '../gno-interceptor.types';
 import { FormSubmitInterceptor } from './form-submit-interceptor';
 
-// The real command handler pulls @adena-wallet/sdk, whose web3auth → nested
+// The real command handler pulls @adena-wallet/sdk, whose
 // @noble/hashes dependency ships sources jest does not transpile ("Uint8Array
 // expected"). These tests always inject their own handler, so the default one is
 // never exercised; mocking the module keeps the suite loadable.

@@ -92,11 +92,6 @@ stays there.
    pnpm install
    ```
 
-4. Social login reads its Web3Auth settings at build time. Copy
-   `packages/adena-extension/.env.example` to `packages/adena-extension/.env` and fill
-   it in; environment variables take precedence over the file. Without them social
-   login is unavailable, the rest of the wallet works.
-
 ## Development Build
 
 ```

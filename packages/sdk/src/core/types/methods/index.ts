@@ -6,7 +6,6 @@ export * from './disconnect.types';
 export * from './get-account.types';
 export * from './get-connection-state.types';
 export * from './get-network.types';
-export * from './get-social-user-profile.types';
 export * from './is-connected.types';
 export * from './off-connection-change';
 export * from './on-change-account.types';
