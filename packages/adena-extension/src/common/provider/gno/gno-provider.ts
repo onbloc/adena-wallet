@@ -497,7 +497,8 @@ export class GnoProvider extends GnoJSONRPCProvider {
     });
   }
 
-  async simulateTx(tx: Tx): Promise<ResponseDeliverTx> {
+  /** For a signed `tx`, `maySend` is asked right before every request, as in `sendTransactionSync`. */
+  async simulateTx(tx: Tx, maySend?: () => Promise<boolean>): Promise<ResponseDeliverTx> {
     // For SessionAccount simulates the placeholder signature emitted by
     // documentToDefaultTx carries session_addr, so the node routes the
     // simulate as a session signature and skips the master pubkey-address
@@ -507,9 +508,10 @@ export class GnoProvider extends GnoJSONRPCProvider {
       request: newRequest(ABCIEndpoint.ABCI_QUERY, ['.app/simulate', `${encodedTx}`, '0', false]),
     };
 
-    const abciResponse = await this.endpoints.run(baseURL =>
-      axios.post<RPCResponse<ABCIResponse>>(baseURL, params.request, {}),
-    );
+    const abciResponse = await this.endpoints.run(async (baseURL) => {
+      if (maySend && !(await maySend())) throw new Error('The transaction may not be sent any more');
+      return axios.post<RPCResponse<ABCIResponse>>(baseURL, params.request, {});
+    });
 
     const responseValue = abciResponse.data.result?.response.Value;
     if (!responseValue) {

@@ -119,6 +119,7 @@ describe('starting a schedule', () => {
 
   beforeEach(() => {
     areas = installFakeChrome();
+    areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
     posted = [];
     accepted = true;
     balance = 10_000_000;
@@ -152,6 +153,7 @@ describe('starting a schedule', () => {
   afterEach(() => {
     removeFakeChrome();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   const callOf = (message: unknown): Record<string, unknown> => (message as { value: Record<string, unknown> }).value;
@@ -391,6 +393,32 @@ describe('starting a schedule', () => {
     expect(types().slice(-3)).toEqual(['APPROVE', 'UNSENT', 'STOP']);
     expect(posted[posted.length - 2]).toMatchObject({ id: 's1', hash: 'h' });
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  const stubPermissions = (getAll: () => Promise<unknown>): void => {
+    vi.stubGlobal('browser', { permissions: { getAll } });
+  };
+
+  it.each<[string, () => void]>([
+    ['the consent of the owner is removed', () => areas.local.set('ADENA_AI_CONSENTS', [])],
+    ['Firefox takes its data consent back', () => stubPermissions(async () => ({ data_collection: [] }))],
+    ['the permissions cannot be read', () => stubPermissions(() => Promise.reject(new Error('no')))],
+  ])('sends nothing when %s before the yes of the background arrives', async (_, change) => {
+    const made = await quote();
+    const reached = vi.fn(async () => ({}));
+    mocks.broadcast.mockImplementation(sentThen(reached));
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) => {
+      if (message.type.endsWith('APPROVE')) change();
+      return send(message);
+    }) as unknown as typeof chrome.runtime.sendMessage;
+    const onSending = vi.fn();
+    await expect(approveSchedule(signing, made, new AbortController().signal, onSending))
+      .rejects.toMatchObject({ reason: 'refused' });
+    expect(types().slice(-2)).toEqual(['APPROVE', 'UNSENT']);
+    expect(onSending).not.toHaveBeenCalled();
+    expect(reached).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledOnce();
   });
 
   it('tells that nothing was sent when the APPROVE gets no answer', async () => {

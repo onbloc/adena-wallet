@@ -17,6 +17,18 @@ export const wallet = atom<Wallet | null>(null);
 
 export const state = atom<StateType>('NONE');
 
+/** A wallet reset in this page. Kept in memory only. */
+export const resetStatus = atom<'NONE' | 'PENDING' | 'FAILED'>('NONE');
+
+/**
+ * The wallet the last reset set out to remove, known by its KDF salt from a later one.
+ * Null when the storage could not be read then.
+ */
+export const resetTarget = atom<{ salt: string | null } | null>(null);
+
+/** Whether only a reset started over can remove the wallet the failed one left. */
+export const resetMustRestart = atom(false);
+
 export const currentAccount = atomWithReset<Account | null>(null);
 
 export const accountNames = atom<{ [key in string]: string }>({});

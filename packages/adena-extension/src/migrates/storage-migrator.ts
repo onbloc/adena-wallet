@@ -73,6 +73,20 @@ const LegacyStorageKeys = [
   'ACCOUNT_TOKEN_METAINFOS',
 ];
 
+const STORAGE_KEY = 'ADENA_DATA';
+// The key `backup` writes: the storage key and `Date.now()`.
+const BACKUP_KEY_PATTERN = new RegExp(`^${STORAGE_KEY}_\\d{13}$`);
+
+/**
+ * For a deliberate wallet reset only: removes the copies of the wallet kept
+ * outside the current blob, including what a failed migration is repaired from.
+ */
+export const clearMigrationCopies = async (): Promise<void> => {
+  const backups = Object.keys(await chrome.storage.local.get(null))
+    .filter(key => BACKUP_KEY_PATTERN.test(key));
+  await chrome.storage.local.remove([...backups, ...LegacyStorageKeys]);
+};
+
 // The latest storage model type
 export type StorageModelLatest = StorageModelV030;
 
@@ -150,7 +164,7 @@ interface Storage {
 
 // Handles storage migrations and serialization/deserialization of storage data
 export class StorageMigrator implements Migrator {
-  private static StorageKey = 'ADENA_DATA';
+  private static StorageKey = STORAGE_KEY;
 
   constructor(
     private migrations: Migration[], // Array of migration strategies

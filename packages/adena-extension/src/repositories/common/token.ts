@@ -21,6 +21,7 @@ import {
   resolveGrc721Events,
 } from '@common/utils/grc721-config';
 import { parseGrc721CollectionId } from '@common/utils/grc721-token-id';
+import { runAllSteps } from '@common/utils/run-all-steps';
 import { parseTokenDecimals } from '@common/utils/token-decimals';
 import {
   Grc20RouteMap,
@@ -323,6 +324,14 @@ export class TokenRepository implements ITokenRepository {
 
   public deleteAllTokenMetainfo = async (): Promise<boolean> => {
     await this.localStorage.setByObject(LocalValueType.AccountTokenMetainfos, {});
+    return true;
+  };
+
+  public deleteAllGRC721AccountData = async (): Promise<boolean> => {
+    await runAllSteps([
+      () => this.localStorage.setByObject(LocalValueType.AccountGRC721Collections, {}),
+      () => this.localStorage.setByObject(LocalValueType.AccountGRC721PinnedPackages, {}),
+    ]);
     return true;
   };
 
@@ -1607,9 +1616,8 @@ export class TokenRepository implements ITokenRepository {
       () => undefined,
     );
 
-    await remove.catch((error) => {
-      console.warn('[grc721-sync] failed to clear cursors', error);
-    });
+    // Thrown on: the reset must not be reported as done with cursors left.
+    await remove;
 
     return true;
   }

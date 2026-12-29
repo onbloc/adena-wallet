@@ -1,4 +1,7 @@
-import { makeWalletLockedQueryKey } from '@common/constants/query-key.constant';
+import {
+  makeWalletExistsQueryKey,
+  makeWalletLockedQueryKey,
+} from '@common/constants/query-key.constant';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useWallet } from '@hooks/use-wallet';
 import { WalletState } from '@states';
@@ -203,6 +206,20 @@ describe('WalletProvider lock-state cache', () => {
     await waitFor(() => expect(walletStatus).toBe('LOGIN'));
     await waitFor(() => expect(lockedWallet).toBe(true));
     expect(wallet).toBeNull();
+  });
+
+  it('reports no wallet when it was removed while the load waited', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // A reset holds the password lock the second try waits for.
+    const existsWallet = vi.fn().mockResolvedValue(true);
+    const loadWalletOrLock = vi.fn(async () => {
+      existsWallet.mockResolvedValue(false);
+      return null;
+    });
+    renderWith(unlockedService({ existsWallet, loadWalletOrLock }));
+
+    await waitFor(() => expect(walletStatus).toBe('CREATE'));
+    expect(queryClient.getQueryData(makeWalletExistsQueryKey(WALLET_SERVICE_ID))).toBe(false);
   });
 
   it('uses the wallet that opens on the second try', async () => {
