@@ -3,7 +3,7 @@ import { readSchedules } from '@common/ai/ai-schedule-store';
 import { mayLeavePermission } from '@common/ai/leftover-permissions';
 import { aiAddresses } from '@common/ai/prune-ai-consents';
 import type { Account, Wallet } from 'adena-module';
-import { useEffect, useState } from 'react';
+import { ButtonHTMLAttributes, KeyboardEvent, MouseEvent, useEffect, useRef, useState } from 'react';
 
 /**
  * Undefined while being read. Read once and not watched: a reset deletes the records
@@ -63,15 +63,31 @@ export const useWarningBeforeRead = (
   notice: string | null | undefined,
   unreadText: string,
   isRetry: boolean,
-): { text: string | null; holdsBack: (clickCount: number) => boolean } => {
+): {
+  text: string | null;
+  holdsBack: (event: Pick<MouseEvent, 'detail'>) => boolean;
+  /** For the confirm button, so that a held key confirms nothing. */
+  keyProps: Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'onKeyDown' | 'onKeyUp'>;
+} => {
   const [isWarned, setIsWarned] = useState(false);
-  const holdsBack = (clickCount: number): boolean => {
+  // A held Enter key makes a click for each repeat; only the first of a press counts.
+  const keyClicksRef = useRef<number | null>(null);
+  const keyProps = {
+    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>): void => {
+      if (!event.repeat) keyClicksRef.current = 0;
+    },
+    onKeyUp: (): void => {
+      keyClicksRef.current = null;
+    },
+  };
+  const holdsBack = ({ detail }: Pick<MouseEvent, 'detail'>): boolean => {
+    if (detail === 0 && keyClicksRef.current !== null && ++keyClicksRef.current > 1) return true;
     if (isRetry) return false;
     // The rest of a double click comes before the text can have been read.
-    if (isWarned) return clickCount > 1;
+    if (isWarned) return detail > 1;
     if (notice !== undefined) return false;
     setIsWarned(true);
     return true;
   };
-  return { text: notice === undefined ? (isWarned ? unreadText : null) : notice, holdsBack };
+  return { text: notice === undefined ? (isWarned ? unreadText : null) : notice, holdsBack, keyProps };
 };

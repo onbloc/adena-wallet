@@ -31,14 +31,14 @@ export const ResetWallet = (): JSX.Element => {
   const isForgotPassword = params?.from === 'forgot-password';
   const advice = isForgotPassword || hasFailed ? 'none' : 'reset';
   const leftovers = useLeftoverSchedules();
-  const { text: notice, holdsBack } = useWarningBeforeRead(
+  const { text: notice, holdsBack, keyProps } = useWarningBeforeRead(
     leftovers && leftoverPermissionText(leftovers, advice),
     unreadLeftoverText(advice),
     isResetFailed,
   );
 
   const resetButtonClick = (event: React.MouseEvent): void => {
-    if (holdsBack(event.detail)) {
+    if (holdsBack(event)) {
       return;
     }
     // A reset that did not remove the wallet stays here.
@@ -68,7 +68,7 @@ export const ResetWallet = (): JSX.Element => {
           onClick: resetButtonClick,
           text: 'Reset',
           hierarchy: 'danger',
-          props: { disabled: isResetting },
+          props: { disabled: isResetting, ...keyProps },
         }}
       />
     </Wrapper>

@@ -283,6 +283,50 @@ describe('leftover schedule permissions on the screens that forget them', () => 
         expect(mocks.clear).toHaveBeenCalledTimes(1);
       });
 
+      it.each([
+        ['before the warning', false],
+        ['once the records are read', true],
+      ])('confirms nothing by a held Enter key %s, and goes on with a fresh press', async (_case, isRead) => {
+        const read = deferRead();
+        await open(Screen);
+        const confirm = (): HTMLElement => screen.getByRole('button', { name: button });
+        // What a native button gets for one Enter press, held: a click with detail 0 for each keydown.
+        // Each event on its own, as the repeats of a held key come with renders in between.
+        const fire = (event: () => void): Promise<void> => act(async () => event());
+        const press = async (repeats: number): Promise<void> => {
+          await fire(() => fireEvent.keyDown(confirm(), { key: 'Enter' }));
+          await fire(() => fireEvent.click(confirm(), { detail: 0 }));
+          for (let index = 0; index < repeats; index += 1) {
+            await fire(() => fireEvent.keyDown(confirm(), { key: 'Enter', repeat: true }));
+            await fire(() => fireEvent.click(confirm(), { detail: 0 }));
+          }
+          await fire(() => fireEvent.keyUp(confirm(), { key: 'Enter' }));
+          await settle();
+        };
+
+        if (isRead) {
+          await click(button);
+          await read.finish();
+        }
+        else {
+          await press(3);
+          expect(notice()).toBe(UNREAD_NOTICE);
+        }
+        expect(mocks.clear).not.toHaveBeenCalled();
+
+        await press(0);
+        expect(mocks.clear).toHaveBeenCalledTimes(1);
+      });
+
+      it('takes a click without a key, such as from assistive software, as a fresh press', async () => {
+        deferRead();
+        await open(Screen);
+
+        await click(button, 0);
+        await click(button, 0);
+        expect(mocks.clear).toHaveBeenCalledTimes(1);
+      });
+
       it('does not hold back the retry of a failed reset', async () => {
         deferRead();
         jotai.set(WalletState.resetStatus, 'FAILED');

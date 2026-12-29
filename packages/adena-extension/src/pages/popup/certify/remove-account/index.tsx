@@ -49,7 +49,7 @@ export const RemoveAccount = (): JSX.Element => {
   const leftovers = isReset || !schedules?.length
     ? schedules
     : losingSigner === undefined ? undefined : schedules.filter(({ owner }) => owner === losingSigner);
-  const { text, holdsBack } = useWarningBeforeRead(
+  const { text, holdsBack, keyProps } = useWarningBeforeRead(
     leftovers && leftoverPermissionText(leftovers, advice),
     unreadLeftoverText(advice),
     isResetFailed,
@@ -102,7 +102,7 @@ export const RemoveAccount = (): JSX.Element => {
   };
 
   const removeButtonClick = async (event: React.MouseEvent): Promise<void> => {
-    if (isRemovingRef.current || holdsBack(event.detail)) {
+    if (isRemovingRef.current || holdsBack(event)) {
       return;
     }
     isRemovingRef.current = true;
@@ -137,7 +137,7 @@ export const RemoveAccount = (): JSX.Element => {
           onClick: removeButtonClick,
           text: 'Remove',
           hierarchy: 'danger',
-          props: { disabled: isResetting },
+          props: { disabled: isResetting, ...keyProps },
         }}
       />
     </Wrapper>
