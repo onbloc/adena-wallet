@@ -399,22 +399,21 @@ const StartedSchedule = ({ schedule, stopper: { stopping, failed, stop } }: {
 /** The key is gone already; this frees the place its session takes on the account. */
 const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElement | null => {
   const { gnoProvider } = useWalletContext();
-  const { data: present, refetch } = useQuery({
+  const { data: present, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['ai', 'schedule-session', schedule.id],
     queryFn: () => gnoProvider ? hasSession(gnoProvider, schedule) : false,
     enabled: !!gnoProvider,
     staleTime: 0,
   });
-  const [unconfirmed, setUnconfirmed] = useState(false);
+  // When the read after a removal failed. Only a newer read settles what happened.
+  const [unreadSince, setUnreadSince] = useState(0);
+  const unconfirmed = dataUpdatedAt <= unreadSince;
   const approval = useScheduleApproval({
-    quote: (signing) => {
-      setUnconfirmed(false);
-      return quoteRevoke(signing, schedule);
-    },
+    quote: signing => quoteRevoke(signing, schedule),
     approve: async (signing, quote, signal, onSending) => {
       await revokeSession(signing, quote, signal, onSending);
       const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
-      if (!read || read.isError) setUnconfirmed(true);
+      if (!read || read.isError) setUnreadSince(Date.now());
     },
   });
   if (!present) return null;

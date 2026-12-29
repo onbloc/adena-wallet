@@ -3,7 +3,7 @@ import { AiSchedule, aiScheduleId } from '@common/ai/ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from '@common/ai/ai-schedule-store';
 import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
 import theme from '@styles/theme';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { ThemeProvider } from 'styled-components';
@@ -351,12 +351,13 @@ describe('stopping a schedule', () => {
       expect(screen.queryByText(NOT_REMOVED)).toBeNull();
     });
 
-    it.each<[string, () => Promise<unknown>]>([
-      ['does not answer', () => new Promise(() => undefined)],
+    it.each<[string, (late: Promise<unknown>) => Promise<unknown>]>([
+      ['does not answer', late => late],
       ['fails', () => Promise.reject(new Error('No node'))],
     ])('closes the review and says that the removal is unconfirmed when the node %s', async (_, answer) => {
+      const late = deferred<unknown>();
       const finish = await remove();
-      mocks.hasSession.mockImplementation(answer);
+      mocks.hasSession.mockImplementation(() => answer(late.promise));
       vi.useFakeTimers();
       await finish();
       await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -365,10 +366,30 @@ describe('stopping a schedule', () => {
       expect(screen.getByText(NOT_REMOVED)).toHaveAttribute('role', 'alert');
       expect(screen.queryByText(/still on chain/)).toBeNull();
 
+      // Opening a retry reads nothing new, so nothing is known better than before.
+      const stillUnconfirmed = (): void => {
+        expect(screen.getByText(NOT_REMOVED)).toBeInTheDocument();
+        expect(screen.queryByText(/still on chain/)).toBeNull();
+      };
       vi.useRealTimers();
       fireEvent.click(screen.getByRole('button', { name: 'Remove permission' }));
-      expect(await screen.findByRole('button', { name: 'Cancel' })).toBeEnabled();
+      await screen.findByText('0.003 GNOT');
+      stillUnconfirmed();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      stillUnconfirmed();
+
+      // A read that answers settles it.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 60_000);
+      mocks.hasSession.mockResolvedValue(true);
+      await act(async () => {
+        late.resolve(true);
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      expect(await screen.findByText(/still on chain/)).toBeInTheDocument();
       expect(screen.queryByText(NOT_REMOVED)).toBeNull();
+      focusManager.setFocused(undefined);
     });
   });
 });
