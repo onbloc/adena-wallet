@@ -417,9 +417,9 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
     queryFn: async () => {
       if (!gnoProvider) return { present: false, sequence: 0 };
       // Read here: what is drawn may be older than the removal this has to settle.
-      const open = (await readSchedules()).find(item => item.id === schedule.id)?.removalSequence;
+      const isOpen = Boolean((await readSchedules()).find(item => item.id === schedule.id)?.openRemovals?.length);
       // The sequence first: a removal that lands between the reads must not look like a failed one.
-      const sequence = open === undefined
+      const sequence = !isOpen
         ? 0
         : await withTimeout(gnoProvider.getAccountSequence(schedule.owner), SEQUENCE_TIMEOUT_MS).catch(() => 0);
       return { present: await hasSession(gnoProvider, schedule), sequence };
@@ -430,9 +430,8 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
   // When the read after a removal failed. Only a newer read settles what happened.
   const [unreadSince, setUnreadSince] = useState(0);
   // Finding the permission settles a removal without an answer only past its sequence.
-  const { removalSequence } = schedule;
   const unconfirmed = dataUpdatedAt <= unreadSince
-    || (removalSequence !== undefined && (data?.sequence ?? 0) <= removalSequence);
+    || (schedule.openRemovals ?? []).some(({ sequence }) => (data?.sequence ?? 0) <= sequence);
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
     approve: async (signing, quote, signal, onSending, leaving) => {

@@ -516,10 +516,17 @@ export const quoteRevoke = async (signing: AiScheduleWallet, schedule: AiSchedul
   };
 };
 
-/** Keeps on the record which removal may still be taken. Not a change of the schedule itself. */
-const noteRemoval = (id: string, next: (open?: number) => number | undefined): Promise<boolean> =>
+type OpenRemoval = NonNullable<AiSchedule['openRemovals']>[number];
+
+/** Keeps on the record which removals may still be taken. Not a change of the schedule itself. */
+const noteRemovals = (id: string, next: (open: OpenRemoval[]) => OpenRemoval[]): Promise<boolean> =>
   updateSchedules(({ schedules, secrets }) => ({
-    schedules: schedules.map(item => (item.id === id ? { ...item, removalSequence: next(item.removalSequence) } : item)),
+    schedules: schedules.map((item) => {
+      if (item.id !== id) return item;
+      const { openRemovals = [], ...rest } = item;
+      const left = next(openRemovals);
+      return left.length > 0 ? { ...rest, openRemovals: left } : rest;
+    }),
     secrets,
   }));
 
@@ -541,12 +548,10 @@ export const revokeSession = async (
     // Read after signing: a swap approved from here on uses the same or a later account sequence.
     if (isAllowanceStale(await readSchedules(), schedule, allowances, quotedAt)) throw new AiScheduleError('refused');
     if (signal.aborted) throw new AiTransactionError('cancelled');
-    // Before anything is sent, so that closing the view or the window does not forget it.
-    let earlier: number | undefined;
-    await noteRemoval(schedule.id, (open) => {
-      earlier = open;
-      return Math.max(open ?? 0, signed.sequence);
-    });
+    // Before anything is sent, so that closing the view or the window does not forget it. Another
+    // window may sign the same transaction, so each attempt counts on its own.
+    const attempt: OpenRemoval = { id: crypto.randomUUID(), sequence: signed.sequence };
+    await noteRemovals(schedule.id, open => [...open, attempt]);
     // Not the AI settings, as turning the AI off must not keep a permission on chain.
     const selected = { accountId: signing.currentAccount?.id, chainId: schedule.chainId, rpcUrl: signing.rpcUrl };
     const gate = sendGate(
@@ -554,12 +559,8 @@ export const revokeSession = async (
       { signal, expiresAt: request.expiresAt, onSending, leaving },
     );
     let isOpen = false;
-    let isConfirmed = false;
     try {
-      await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).then(
-        () => {
-          isConfirmed = gate.sent;
-        },
+      await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).catch(
         (error) => {
           if (!gate.sent) {
             // Told below as refused or cancelled.
@@ -576,8 +577,8 @@ export const revokeSession = async (
       if (!gate.sent) throw signal.aborted ? new AiTransactionError('cancelled') : new AiScheduleError('refused');
     }
     finally {
-      // Refused or never sent, only an earlier attempt can still be open. Confirmed, none is.
-      if (!isOpen) await noteRemoval(schedule.id, () => (isConfirmed ? undefined : earlier)).catch(console.warn);
+      // Confirmed, refused or never sent, this one is settled. Other attempts keep their own.
+      if (!isOpen) await noteRemovals(schedule.id, open => open.filter(({ id }) => id !== attempt.id)).catch(console.warn);
     }
   }
   finally {

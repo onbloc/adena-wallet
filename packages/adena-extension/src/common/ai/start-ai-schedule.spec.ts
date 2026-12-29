@@ -731,8 +731,11 @@ describe('starting a schedule', () => {
       expect(types()).not.toContain('UNSENT');
     });
 
-    const stored = (): number | undefined =>
-      (areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[])[0].removalSequence;
+    /** The sequences of the removals that are still open, in the order they were made. */
+    const stored = (): number[] =>
+      ((areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[])[0].openRemovals ?? []).map(({ sequence }) => sequence);
+    const open = (...sequences: number[]): Partial<AiSchedule> =>
+      ({ openRemovals: sequences.map((sequence, index) => ({ id: `earlier-${index}`, sequence })) });
     /** A removal of an ended schedule whose record is kept, signed with sequence 7. */
     const kept = async (change: Partial<AiSchedule> = {}): Promise<() => Promise<unknown>> => {
       const over = { ...schedule, ...draft, state: 'done', ...change } as AiSchedule;
@@ -743,35 +746,62 @@ describe('starting a schedule', () => {
 
     it('records the removal before its request', async () => {
       const revoke = await kept();
-      let during: number | undefined;
+      let during: number[] = [];
       answering(async () => {
         during = stored();
       });
       await revoke();
-      expect(during).toBe(7);
+      expect(during).toEqual([7]);
     });
 
-    it.each<[string, (() => Promise<unknown>)[], number | undefined, number | undefined]>([
-      ['the node took it', [accepts], undefined, undefined],
-      ['the node took a retry of an open one', [accepts], 7, undefined],
-      ['the only node refused it', [refuses], undefined, undefined],
-      ['a retry of an open one is refused', [refuses], 7, 7],
-      ['its answer is lost', [loses], undefined, 7],
-      ['the answer of a retry is lost', [loses], 9, 9],
+    it.each<[string, (() => Promise<unknown>)[], number[], number[]]>([
+      ['the node took it', [accepts], [], []],
+      ['the node took a retry of an open one', [accepts], [7], [7]],
+      ['the only node refused it', [refuses], [], []],
+      ['a retry of an open one is refused', [refuses], [7], [7]],
+      ['its answer is lost', [loses], [], [7]],
+      ['the answer of a retry is lost', [loses], [9], [9, 7]],
     ])('keeps what is still open after %s', async (_, answers, before, after) => {
-      const revoke = await kept({ removalSequence: before });
+      const revoke = await kept(open(...before));
       answering(...answers);
       await revoke().catch(() => undefined);
-      expect(stored()).toBe(after);
+      expect(stored()).toEqual(after);
     });
 
-    it.each<[string, number | undefined]>([['a first removal', undefined], ['a retry of an open one', 7]])(
+    it.each<[string, number[]]>([['a first removal', []], ['a retry of an open one', [7]]])(
       'keeps only what was open when %s is never sent', async (_, before) => {
-        const revoke = await kept({ removalSequence: before });
+        const revoke = await kept(open(...before));
         changingBefore(0, lock);
         await expect(revoke()).rejects.toMatchObject({ reason: 'refused' });
-        expect(stored()).toBe(before);
+        expect(stored()).toEqual(before);
       });
+
+    it('keeps a later removal without an answer when an earlier one with the same sequence is refused', async () => {
+      const revoke = await kept();
+      let refuse = (): void => undefined;
+      const refusal = new Promise<void>((resolve) => {
+        refuse = resolve;
+      });
+      let onAsked = (): void => undefined;
+      const asked = new Promise<void>((resolve) => {
+        onAsked = resolve;
+      });
+      mocks.broadcast
+        .mockImplementationOnce(async (maySend: () => Promise<boolean>) => {
+          if (!(await maySend())) throw new Error('held back');
+          onAsked();
+          await refusal;
+          throw new TM2Error('invalid sequence error');
+        })
+        .mockImplementationOnce(sentThen(() => Promise.reject(new Error('Failed to fetch'))));
+      const first = revoke().catch(error => error);
+      await asked;
+      await revoke();
+      expect(stored()).toEqual([7, 7]);
+      refuse();
+      expect(await first).toMatchObject({ reason: 'removal_rejected' });
+      expect(stored()).toEqual([7]);
+    });
 
     it.each([0, 1])('removes a permission with the AI turned off before request %i', async (at) => {
       const revoke = await removal();

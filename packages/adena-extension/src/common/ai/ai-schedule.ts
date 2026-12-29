@@ -97,8 +97,11 @@ export interface AiSchedule extends AiScheduleTerms {
   createCost?: number;
   /** The account sequence that transaction was signed with. */
   createSequence?: number;
-  /** Of a removal of its session that no node confirmed: it may be taken until the account passes this. */
-  removalSequence?: number;
+  /**
+   * Removals of its session that no node confirmed, one for each attempt, also from other windows.
+   * One may be taken until the account passes its sequence.
+   */
+  openRemovals?: { id: string; sequence: number }[];
   /** When it left `preparing`. */
   approvedAt?: number;
   /** How often the start or the key was looked for. */

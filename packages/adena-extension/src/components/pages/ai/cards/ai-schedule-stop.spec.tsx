@@ -462,7 +462,7 @@ describe('stopping a schedule', () => {
     it('looks for the permission although the account of an open removal cannot be read in time', async () => {
       mocks.accountSequence.mockImplementation(never);
       vi.useFakeTimers();
-      stopped({ removalSequence: 7 });
+      stopped({ openRemovals: [{ id: 'earlier', sequence: 7 }] });
       // Past the bound of the read. React draws between the acts, so it takes several.
       for (let passed = 0; passed < 5_000; passed += 500) await act(() => vi.advanceTimersByTimeAsync(500));
       expect(screen.getByRole('button', { name: 'Remove permission' })).toBeInTheDocument();
@@ -471,7 +471,7 @@ describe('stopping a schedule', () => {
 
     it('tells that it is still on chain once the account has passed an open removal', async () => {
       mocks.accountSequence.mockResolvedValue(8);
-      stopped({ removalSequence: 7 });
+      stopped({ openRemovals: [{ id: 'earlier', sequence: 7 }] });
       expect(await screen.findByText(/still on chain/)).toBeInTheDocument();
       expect(screen.queryByText(NOT_REMOVED)).toBeNull();
     });
