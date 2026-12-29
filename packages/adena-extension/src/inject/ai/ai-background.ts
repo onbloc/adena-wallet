@@ -10,7 +10,14 @@ import {
   AiScheduleMessage,
 } from '@common/ai/ai-schedule-messages';
 import { scheduleNotice } from '@common/ai/ai-schedule-text';
-import { getAiSettings, isAiAllowed, watchAiSettings } from '@common/ai/ai-settings';
+import {
+  getAiSettings,
+  isAiAllowed,
+  isAiEnabled,
+  setAiLabsEnabled,
+  watchAiSettings,
+} from '@common/ai/ai-settings';
+import { clearAiTokens } from '@common/ai/ai-token-store';
 import {
   AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
@@ -25,6 +32,7 @@ import {
   AiTransactionReply,
   TransactionAnswer,
 } from '@common/ai/ai-transaction-messages';
+import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { getWalletFundingAddress } from '@common/utils/account-address';
 import { isSessionMasterAccount, isSessionSupportedNetwork } from '@common/utils/account-session';
@@ -96,6 +104,15 @@ const getScheduleContext = async (memory: MemoryProvider): Promise<AiWalletConte
   return context;
 };
 
+/** A data consent taken back in the browser turns the AI off, as it does in an open page. */
+const applyDataConsent = async (): Promise<void> => {
+  // Before the first consent the browser has not been asked either.
+  const { consents } = await getAiSettings();
+  if (consents.length === 0 || (await hasDataConsent()) !== false) return;
+  await setAiLabsEnabled(false);
+  await clearAiTokens();
+};
+
 const notifySchedule = (schedule: AiSchedule): void => {
   const { title, text } = scheduleNotice(schedule);
   createNotification(`adena-ai-schedule-${schedule.sessionAddress}`, title, text);
@@ -137,7 +154,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
       return accounts?.some(({ id }) => id === accountId) ?? false;
     },
     isAllowed,
-    isEnabled: async () => Boolean(serviceUrl) && (await getAiSettings()).labsEnabled,
+    isEnabled: async () => Boolean(serviceUrl) && isAiEnabled(),
     chain: createScheduleChain(new InjectCore(memory).walletService),
     notify: notifySchedule,
   });
@@ -149,6 +166,19 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
     schedules.withdraw();
     tick();
   });
+
+  if (serviceUrl) {
+    const checkDataConsent = (): void => {
+      applyDataConsent().catch(console.warn);
+    };
+    // Registered while the worker starts, so that Firefox can wake it for this.
+    watchDataConsentRemoved(() => {
+      schedules.withdraw();
+      checkDataConsent();
+    });
+    // It may have been taken back while nothing was running.
+    checkDataConsent();
+  }
 
   const request = async (message: AiSendRequestMessage): Promise<AiTransactionReply> => {
     const { owner } = (message.request ?? {}) as { owner?: unknown };

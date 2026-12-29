@@ -1,5 +1,6 @@
 import { identityKey } from '../identity';
 import { challengeFor, identity, MemoryTokenStore, NOW, ORIGIN, OTHER, OWNER } from '../testing/fixtures';
+import { abortError } from '../transport/abort';
 import { AiServiceError } from '../transport/errors';
 import { HttpTransport } from '../transport/http';
 import { createWalletAuth, LoginProof, WalletAuth } from './wallet-auth';
@@ -31,6 +32,8 @@ const setup = (challenge: Record<string, unknown> = challengeFor(OWNER)): {
 };
 
 const unauthorized = new AiServiceError('unauthorized', 'expired', { status: 401 });
+// Long enough for another client to store, unless it has to wait.
+const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
 
 describe('createWalletAuth', () => {
   it('signs the checked challenge and sends the proof', async () => {
@@ -45,10 +48,12 @@ describe('createWalletAuth', () => {
         purpose: 'auth/SignIn',
       },
       identity,
+      expect.any(AbortSignal),
     );
     expect(json).toHaveBeenLastCalledWith('/auth/verify', {
       method: 'POST',
       body: { challenge_id: 'challenge', proof },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -92,6 +97,132 @@ describe('createWalletAuth', () => {
     await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
     await expect(kept).resolves.toBeUndefined();
     expect(signLogin).toHaveBeenCalledTimes(1);
+  });
+
+  /** A login that waits for its signature. */
+  const signing = (): ReturnType<typeof setup> & { finish: () => void } => {
+    const context = setup();
+    let finish: () => void = () => undefined;
+    context.signLogin.mockReturnValueOnce(new Promise<LoginProof>((resolve) => {
+      finish = () => resolve(proof);
+    }));
+    return { ...context, finish: (): void => finish() };
+  };
+
+  /** Leaves the request of `path` open until its signal aborts it, as the transport does. */
+  const hang = (json: ReturnType<typeof vi.fn>, path: string): (() => AbortSignal | undefined) => {
+    const respond = json.getMockImplementation() as (path: string) => Promise<unknown>;
+    let signal: AbortSignal | undefined;
+    json.mockImplementation((requested: string, request: { signal?: AbortSignal }) => {
+      if (requested !== path || signal) return respond(requested);
+      signal = request.signal;
+      return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(abortError())));
+    });
+    return () => signal;
+  };
+
+  it('sends no proof once its only caller aborted', async () => {
+    const { auth, json, signLogin, store, finish } = signing();
+    const controller = new AbortController();
+    const login = auth.signIn(identity, controller.signal);
+    await vi.waitFor(() => expect(signLogin).toHaveBeenCalled());
+    controller.abort();
+    await expect(login).rejects.toMatchObject({ name: 'AbortError' });
+    finish();
+    await settle();
+    expect(json).toHaveBeenCalledTimes(1);
+    expect(store.tokens.size).toBe(0);
+  });
+
+  it.each(['its only caller aborted', 'signed out'])('tells the signing host once %s', async (stop) => {
+    const { auth, signLogin } = signing();
+    const controller = new AbortController();
+    const login = auth.signIn(identity, controller.signal);
+    await vi.waitFor(() => expect(signLogin).toHaveBeenCalled());
+    const signal = signLogin.mock.calls[0]?.[2] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    login.catch(() => undefined);
+    if (stop === 'signed out') await auth.signOut(identity);
+    else controller.abort();
+    await vi.waitFor(() => expect(signal.aborted).toBe(true));
+  });
+
+  it('cancels the request of a login only once every caller left', async () => {
+    const { auth, json } = setup();
+    const request = hang(json, '/auth/verify');
+    const [first, second] = [new AbortController(), new AbortController()];
+    const logins = [first, second].map(({ signal }) => auth.signIn(identity, signal));
+    await vi.waitFor(() => expect(request()).toBeDefined());
+    first.abort();
+    await expect(logins[0]).rejects.toMatchObject({ name: 'AbortError' });
+    expect(request()?.aborted).toBe(false);
+    second.abort();
+    await expect(logins[1]).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(request()?.aborted).toBe(true));
+  });
+
+  it('keeps no token of a login that its last caller left while it was stored', async () => {
+    const { auth, signLogin, store } = setup();
+    const set = store.set.bind(store);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let writing = false;
+    store.set = async (key, token): Promise<void> => {
+      await set(key, token);
+      if (token.accessToken === 'token-1') {
+        writing = true;
+        await held;
+      }
+    };
+    const controller = new AbortController();
+    const login = auth.signIn(identity, controller.signal);
+    await vi.waitFor(() => expect(writing).toBe(true));
+    controller.abort();
+    await expect(login).rejects.toMatchObject({ name: 'AbortError' });
+    release();
+    await auth.signIn(identity);
+    expect(signLogin).toHaveBeenCalledTimes(2);
+    expect(store.tokens.get(identityKey(identity))?.accessToken).toBe('token-2');
+  });
+
+  it('starts a new login for a caller that comes after every other one left', async () => {
+    const { auth, signLogin, store } = signing();
+    const controller = new AbortController();
+    const login = auth.signIn(identity, controller.signal);
+    await vi.waitFor(() => expect(signLogin).toHaveBeenCalled());
+    controller.abort();
+    await expect(login).rejects.toMatchObject({ name: 'AbortError' });
+    await auth.signIn(identity);
+    expect(signLogin).toHaveBeenCalledTimes(2);
+    expect(store.tokens.size).toBe(1);
+  });
+
+  it('does not start a login for a caller that aborted while the token was read', async () => {
+    const { auth, json } = setup();
+    const controller = new AbortController();
+    const login = auth.signIn(identity, controller.signal);
+    controller.abort();
+    await expect(login).rejects.toMatchObject({ name: 'AbortError' });
+    await settle();
+    expect(json).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/auth/challenge', 'the account', identity],
+    ['/auth/verify', 'the account', identity],
+    ['/auth/verify', 'every account', undefined],
+  ])('aborts %s when signing out %s', async (path, _, target) => {
+    const { auth, json, store } = setup();
+    const request = hang(json, path);
+    const logins = [auth.signIn(identity), auth.signIn(identity, new AbortController().signal)];
+    const results = logins.map(login => expect(login).rejects.toMatchObject({ kind: 'signed_out' }));
+    await vi.waitFor(() => expect(request()).toBeDefined());
+    await auth.signOut(target);
+    expect(request()?.aborted).toBe(true);
+    await Promise.all(results);
+    expect(store.tokens.size).toBe(0);
   });
 
   it('signs in again once after a 401', async () => {
@@ -196,9 +327,6 @@ describe('createWalletAuth', () => {
     signLogin.mockImplementation(() => new Promise<LoginProof>(resolve => signatures.push(() => resolve(proof))));
     return { ...first, other, signatures };
   };
-  // Long enough for another client to store, unless it has to wait.
-  const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
-
   it.each(['the token is written', 'the cancelled token is removed'])(
     'keeps the token another client stores while %s',
     async (step) => {

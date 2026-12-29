@@ -48,7 +48,7 @@ export const createScheduleChain = (walletService: WalletService): ScheduleChain
 
   check: ({ trigger }, now) => checkTrigger(trigger, now),
 
-  sign: async (schedule, { privateKey, terms }, { sequence, now, isUnlocked }) => {
+  sign: async (schedule, { privateKey, terms }, { sequence, now, isUnlocked, maySimulate }) => {
     const provider = providerOf(schedule);
     const messages = await withTimeout(buildRun(provider, terms, now));
     if (await readSequence(provider, terms.owner, schedule.sessionAddress) === null) {
@@ -74,7 +74,8 @@ export const createScheduleChain = (walletService: WalletService): ScheduleChain
       if (document.sequence !== String(sequence)) throw new Error('The session has another sequence');
       if (!(await isUnlocked())) throw new Error('The wallet was locked');
       const { signed } = await keyring.sign(provider, document);
-      await withTimeout(provider.simulateTx(signed)).catch((error) => {
+      // The node gets the signed run here, so it could send it on.
+      await withTimeout(provider.simulateTx(signed, maySimulate)).catch((error) => {
         throw refusalOf(error) ?? error;
       });
       return { hash: service.createHash(signed), tx: service.encodeTransaction(signed) };

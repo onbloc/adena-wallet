@@ -35,12 +35,18 @@ export interface ScheduleChain {
   check(terms: AiScheduleTerms, now: number): Promise<TriggerCheck>;
   /**
    * Builds, signs and simulates one run with exactly this sequence. Throws a ScheduleRunError
-   * when it cannot succeed any more and a ScheduleWaitError when it cannot now.
+   * when it cannot succeed any more and a ScheduleWaitError when it cannot now. Asks
+   * `maySimulate` before every request that hands a node the signed run.
    */
   sign(
     schedule: AiSchedule,
     secret: ScheduleSecret,
-    options: { sequence: number; now: number; isUnlocked: () => Promise<boolean> },
+    options: {
+      sequence: number;
+      now: number;
+      isUnlocked: () => Promise<boolean>;
+      maySimulate: () => Promise<boolean>;
+    },
   ): Promise<{ hash: string; tx: string }>;
   /** Asks `maySend` before every request, as a node that does not answer leads to another one. */
   broadcast(schedule: AiSchedule, tx: string, maySend: () => Promise<boolean>): Promise<void>;
@@ -261,10 +267,20 @@ export class AiSchedules {
       }
       return;
     }
-    const isRefused = !isOver(schedule) && !(await this.options.isAllowed(schedule.owner));
-    if (isRefused && !(await this.options.isEnabled())) {
-      await this.end(schedule, 'disabled');
-      return;
+    let isRefused = false;
+    if (!isOver(schedule)) {
+      // Null when it cannot be read: that ends nothing.
+      const allowed = await this.options.isAllowed(schedule.owner).catch((error) => {
+        console.warn(error);
+        return null;
+      });
+      isRefused = allowed === false;
+      if (isRefused && !(await this.options.isEnabled())) {
+        await this.end(schedule, 'disabled');
+        return;
+      }
+      // What was already sent is still looked for, and `mayRun` refuses any other send.
+      if (allowed === null && schedule.state !== 'starting' && !schedule.pending) return;
     }
     // Removing an account takes its consent too. Which of the two it is shows once unlocked.
     if (!(await this.options.getVaultKey())) return;
@@ -368,21 +384,28 @@ export class AiSchedules {
     && (await this.options.getVaultKey()) !== null;
 
   /**
-   * Whether a stored run may be sent now. Asked right before every request, since the wallet may be
+   * Whether a node may get a signed run now. Asked right before every request, since the wallet may be
    * locked or the schedule stopped at any time, also while this reads. So the last line awaits nothing.
    */
-  private maySend = async ({ id }: AiSchedule, { hash, signedAt }: { hash: string; signedAt: number }): Promise<boolean> => {
+  private isPermitted = async (
+    { id }: AiSchedule,
+    matches: (current: AiSchedule) => boolean = () => true,
+  ): Promise<boolean> => {
     try {
       const { withdrawals } = this;
       const isStillUnlocked = await this.options.getUnlockCheck();
       const current = (await readSchedules()).find(item => item.id === id);
-      if (!isStillUnlocked || current?.state !== 'active' || current.pending?.hash !== hash || !(await this.mayRun(current))) return false;
-      return isStillUnlocked() && withdrawals === this.withdrawals && this.isTimely(current, signedAt);
+      if (!isStillUnlocked || current?.state !== 'active' || !(await this.mayRun(current))) return false;
+      return isStillUnlocked() && withdrawals === this.withdrawals && matches(current);
     }
     catch {
       return false;
     }
   };
+
+  /** Whether a stored run may be sent now. */
+  private maySend = (schedule: AiSchedule, { hash, signedAt }: { hash: string; signedAt: number }): Promise<boolean> =>
+    this.isPermitted(schedule, current => current.pending?.hash === hash && this.isTimely(current, signedAt));
 
   /** Checks the condition once in every interval and makes a run when it is met. */
   private act = async (schedule: AiSchedule): Promise<void> => {
@@ -427,6 +450,7 @@ export class AiSchedules {
         sequence: completed,
         now: began,
         isUnlocked: async () => (await this.options.getVaultKey()) !== null,
+        maySimulate: () => this.isPermitted(schedule),
       });
     }
     catch (error) {

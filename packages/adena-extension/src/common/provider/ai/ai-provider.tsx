@@ -1,5 +1,6 @@
 import {
   AdenaAi,
+  AiServiceError,
   ANSWER_CARD_KINDS,
   createAdenaAi,
   FetchLike,
@@ -23,6 +24,8 @@ import {
   AiSettings,
   DEFAULT_AI_SETTINGS,
   getAiSettings,
+  isAiAllowed,
+  isAiEnabled,
   setAiLabsEnabled,
   setAiMode,
   watchAiSettings,
@@ -30,8 +33,9 @@ import {
 import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '@common/ai/ai-token-store';
 import { AiTransactionError } from '@common/ai/ai-transaction-messages';
 import { ChatSession } from '@common/ai/chat-session';
+import { unlessAborted, withDataConsent } from '@common/ai/consent-fetch';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
-import { requestAiTransaction } from '@common/ai/request-ai-transaction';
+import { requestAiTransaction, withTimeout } from '@common/ai/request-ai-transaction';
 import { loadSavedAddresses, SavedAddress, withRecipient } from '@common/ai/saved-addresses';
 import { signAiTransaction } from '@common/ai/sign-ai-transaction';
 import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
@@ -51,6 +55,7 @@ import { AiAccount, AiContext, AiContextProps, AiLoginState, AiSendTransactionOp
 const AI_QUERY_KEY = 'ai';
 // The SDK signs in again when less than this is left.
 const TOKEN_MARGIN_MS = 60_000;
+const PERMISSION_TIMEOUT_MS = 10_000;
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
 
@@ -116,6 +121,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     };
   }, []);
 
+  const aiRef = useRef<AdenaAi | null>(null);
+
   // Consent withdrawn in Firefox's add-on settings turns the beta off.
   const checkDataConsent = useCallback(async (): Promise<void> => {
     const granted = await hasDataConsent().catch(() => undefined);
@@ -133,7 +140,11 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       checkDataConsent().catch(console.warn);
     };
     check();
-    const unwatch = watchDataConsentRemoved(check);
+    const unwatch = watchDataConsentRemoved(() => {
+      // Before the permissions are read again, so that no sign-in under way goes on.
+      aiRef.current?.signOut().catch(console.warn);
+      check();
+    });
     return (): void => {
       unwatch();
       setDataAllowed(null);
@@ -165,7 +176,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   });
   const deviceLoginRef = useRef(false);
 
-  const signLogin = useCallback<SignLogin>(async (content, identity) => {
+  const signLoginContent = useCallback<SignLogin>(async (content, identity) => {
     assertLoginContent(content, identity, extensionOrigin());
     const signer = signerRef.current;
     const account = await findSigningAccount(
@@ -194,6 +205,21 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       await transport.close().catch(() => undefined);
     }
   }, [queryClient]);
+
+  const signLogin = useCallback<SignLogin>(async (content, identity, signal) => {
+    const proof = await signLoginContent(content, identity, signal);
+    // The proof leaves as soon as this returns, and signing can take long.
+    const read = withTimeout(isAiAllowed(identity.owner), PERMISSION_TIMEOUT_MS);
+    if (!(await unlessAborted(read, signal).catch(() => false))) {
+      throw new AiServiceError('signed_out', 'The AI is not allowed to sign in');
+    }
+    return proof;
+  }, [signLoginContent]);
+
+  const consentFetch = useMemo(
+    () => withDataConsent(fetch ?? ((input, init): Promise<Response> => globalThis.fetch(input, init))),
+    [fetch],
+  );
 
   // What the user approved, for the handler that runs once the request passed its checks.
   const approvalsRef = useRef(new Map<string, AiApproval>());
@@ -238,13 +264,14 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
           signLogin,
           handlers: { requestTransaction },
           cards: ANSWER_CARD_KINDS,
-          fetch,
+          fetch: consentFetch,
         })
       : null,
-    [labsEnabled, serviceUrl, signLogin, requestTransaction, fetch],
+    [labsEnabled, serviceUrl, signLogin, requestTransaction, consentFetch],
   );
 
   useEffect(() => {
+    aiRef.current = ai;
     if (!ai) return;
     const unwatch = watchWalletLock((isLocked) => {
       if (!isLocked) return;
@@ -362,7 +389,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     catch (error) {
       account.session.dropResult(request.proposalId);
       // Turning the AI off leaves the chat, so the card cannot say this. A removed account only takes its consent.
-      const isOff = await getAiSettings().then(({ labsEnabled }) => !labsEnabled, () => false);
+      const isOff = await isAiEnabled().then(isOn => !isOn, () => false);
       if (isOff) showToast('Nothing was sent. AI mode was turned off.');
       throw error;
     }
