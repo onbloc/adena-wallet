@@ -298,6 +298,57 @@ describe('ChatSession', () => {
     expect(ai.chat.send).toHaveBeenCalledTimes(1);
   });
 
+  describe('secrets in a message', () => {
+    const phrase = `${'abandon '.repeat(11)}about`;
+    const hash = 'ab'.repeat(32);
+
+    it.each([
+      ['typed', { typed: true }],
+      ['composed by the wallet', {}],
+      ['answered by a card', { fromCard: true }],
+      ['offered back as something else', { offerBack: 'gno.land/r/demo/foo' }],
+      ['confirmed', { typed: true, confirmed: true }],
+    ])('never sends a seed phrase that is %s', async (_, options) => {
+      const { ai, session, onChanged } = setup();
+      const before = session.getSnapshot();
+      expect(session.send(`restore ${phrase}`, options)).toBe(false);
+      expect(session.getSnapshot()).toBe(before);
+      expect(ai.chat.send).not.toHaveBeenCalled();
+      expect(onChanged).not.toHaveBeenCalled();
+      await expect(aiLastChatStore.getThread(key)).resolves.toBeNull();
+    });
+
+    it.each([
+      ['typed', hash, { typed: true }],
+      ['typed for a card', `Use ${hash}`, { offerBack: hash }],
+    ])('holds back 64 hex characters that are %s', (_, text, options) => {
+      const { ai, session } = setup();
+      expect(session.send(text, options)).toBe(false);
+      expect(session.getSnapshot()).toMatchObject({ messages: [], status: 'idle', unsentText: null });
+      expect(ai.chat.send).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['confirmed by the user', { typed: true, confirmed: true }],
+      ['confirmed for a card', { offerBack: hash, confirmed: true }],
+      ['composed by the wallet', {}],
+      ['answered by a card', { fromCard: true }],
+      ['quoted beside what the user typed for a card', { offerBack: 'gno.land/r/demo/foo' }],
+    ])('sends 64 hex characters that are %s', async (_, options) => {
+      const { ai, session, settled } = setup();
+      expect(session.send(`Why did it fail? ${hash}`, options)).toBe(true);
+      await settled();
+      expect(ai.chat.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends ordinary words and addresses', async () => {
+      const { ai, session, settled } = setup();
+      expect(session.send(`Send 1 GNOT to g1${'q'.repeat(38)}, not to my wallet`, { typed: true })).toBe(true);
+      await settled();
+      expect(ai.chat.send).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('offers the text again when the service refused it', async () => {
     const { ai, session, settled } = setup();
     ai.chat.send.mockImplementation(events(new AiServiceError('rate_limited', 'limit')));
