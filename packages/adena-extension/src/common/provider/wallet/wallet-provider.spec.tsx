@@ -1,3 +1,5 @@
+import { addAiConsent, getAiSettings } from '@common/ai/ai-settings';
+import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
 import {
   makeWalletExistsQueryKey,
   makeWalletLockedQueryKey,
@@ -46,11 +48,12 @@ const makeAdenaContext = (
   // An empty network list makes `initNetworkMetainfos` bail out early, so the
   // test only exercises the wallet half of the provider's bootstrap.
   chainService: { getNetworks: vi.fn().mockResolvedValue([]) },
-  chainRegistry: { register: vi.fn() },
+  chainRegistry: { register: vi.fn(), getChain: (): unknown => ({ bech32Prefix: 'g' }) },
   tokenRegistry: { register: vi.fn() },
 });
 
 let initWallet: () => Promise<boolean>;
+let updateWallet: (next: never) => Promise<boolean>;
 let walletStatus: string;
 let clearWallet: () => Promise<void>;
 let lockedWallet: boolean | undefined;
@@ -60,6 +63,7 @@ let currentAccount: unknown;
 const Probe = (): JSX.Element => {
   const context = useWalletContext();
   initWallet = context.initWallet;
+  updateWallet = context.updateWallet;
   walletStatus = context.walletStatus;
   clearWallet = context.clearWallet;
   wallet = context.wallet;
@@ -253,5 +257,65 @@ describe('WalletProvider lock-state cache', () => {
 
     await waitFor(() => expect(walletStatus).toBe('FAIL'));
     expect(loadWalletOrLock).not.toHaveBeenCalled();
+  });
+
+  describe('AI consent of an added account', () => {
+    const account = (id: string, address: string): Record<string, unknown> =>
+      ({ id, type: 'HD_WALLET', getAddress: async () => `g1${address}` });
+    const walletOf = (...accounts: Record<string, unknown>[]): never =>
+      ({ accounts, currentAccountId: null, hasHDWallet: () => false }) as never;
+    const save = vi.fn(async () => undefined);
+    const consents = async (): Promise<string[]> => (await getAiSettings()).consents;
+
+    const open = async (...accounts: Record<string, unknown>[]): Promise<void> => {
+      renderWith(unlockedService({ loadWallet: vi.fn().mockResolvedValue(walletOf(...accounts)), updateWallet: save }));
+      await waitFor(() => expect(wallet).toBeTruthy());
+    };
+
+    beforeEach(async () => {
+      installFakeChrome();
+      save.mockClear();
+      await addAiConsent('g1a');
+      await addAiConsent('g1b');
+    });
+
+    afterEach(removeFakeChrome);
+
+    // What is left when removing the consent with its account failed.
+    it('is asked again when the consent of its address was left behind', async () => {
+      await open(account('2', 'b'));
+      await act(() => updateWallet(walletOf(account('2', 'b'), account('1', 'a'))));
+      expect(await consents()).toEqual(['g1b']);
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays for an address the wallet already has', async () => {
+      await open(account('1', 'a'), account('2', 'b'));
+      await act(() => updateWallet(walletOf(account('1', 'a'), account('2', 'b'), account('3', 'a'))));
+      expect(await consents()).toEqual(['g1a', 'g1b']);
+    });
+
+    it('keeps the account out while the leftover consent cannot be removed', async () => {
+      await open(account('2', 'b'));
+      const before = wallet;
+      vi.spyOn(chrome.storage.local, 'set').mockRejectedValue(new Error('quota'));
+      await expect(updateWallet(walletOf(account('2', 'b'), account('1', 'a')))).rejects.toThrow('quota');
+      expect(save).not.toHaveBeenCalled();
+      expect(wallet).toBe(before);
+    });
+
+    // The session is already on chain when its account is saved.
+    it.each([
+      ['a session account of that address', [{ ...account('3', 'a'), type: 'SESSION' }]],
+      ['an account of another address', [account('3', 'c')]],
+      ['no account', []],
+    ])('does not hold up a save that adds %s', async (_name, added) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await open(account('2', 'b'));
+      vi.spyOn(chrome.storage.local, 'set').mockRejectedValue(new Error('quota'));
+      await act(() => updateWallet(walletOf(account('2', 'b'), ...added)));
+      expect(save).toHaveBeenCalledTimes(1);
+      vi.restoreAllMocks();
+    });
   });
 });

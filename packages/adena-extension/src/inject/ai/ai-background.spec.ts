@@ -1,6 +1,12 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity, deviceActivitySource } from '@common/ai/ai-activity';
-import { AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_SEND_PORT, AI_TRANSACTION_SUBMIT } from '@common/ai/ai-transaction-messages';
+import {
+  AI_ACTIVITY_REFRESH,
+  AI_ACTIVITY_REPORTED,
+  AI_ACTIVITY_UNLINK,
+  AI_SEND_PORT,
+  AI_TRANSACTION_SUBMIT,
+} from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 
@@ -13,6 +19,7 @@ const core = {
   getInMemoryKey: async (): Promise<null> => null,
   isLockedBy: async (): Promise<boolean> => false,
   getCurrentAccount: async (): Promise<unknown> => core.account,
+  getAccounts: async (): Promise<unknown[]> => [core.account],
   getCurrentNetwork: async () => ({ chainId: 'onyx-1', rpcUrl: 'https://rpc', addressPrefix: 'g' }),
   getAgentPolicyKey: async () => ({ password: 'pw', salt: new Uint8Array(16) }),
 };
@@ -166,6 +173,20 @@ describe('AI transactions in the background', () => {
     expect(await activity()).toMatchObject({ reported: 'rejected' });
   });
 
+  it('takes the link to a deleted chat only from a page of Adena', async () => {
+    const { request: start, send } = await startWorker();
+    (await start({ ...open, threadId: 't1' })).post({ type: 'answer', outcome: 'failure', notSent: true });
+    await stateBecomes('rejected');
+    const unlink = { type: AI_ACTIVITY_UNLINK, chainId: 'onyx-1', owner: OWNER, threadId: 't1' };
+    await send(unlink, webPage);
+    expect(await activity()).toMatchObject({ threadId: 't1' });
+    vi.spyOn(chrome.storage.local, 'set').mockRejectedValueOnce(new Error('quota'));
+    expect(await send(unlink)).toEqual({ unlinked: false });
+    expect(await activity()).toMatchObject({ threadId: 't1' });
+    expect(await send(unlink)).toEqual({ unlinked: true });
+    expect(await activity()).not.toHaveProperty('threadId');
+  });
+
   it.each([
     ['a web page or its content script', webPage],
     ['another extension', { id: 'other', url: `${TEST_ORIGIN}/popup.html` }],
@@ -214,7 +235,7 @@ describe('AI transactions in the background', () => {
   });
 
   it('ends the schedules as soon as the AI is turned off', async () => {
-    const schedule = { id: 's1', owner: OWNER, state: 'active', trigger: { kind: 'interval' }, action: { kind: 'messages', messages: [{ type: '/bank.MsgSend', value: { to_address: OWNER, amount: '1ugnot' } }] } };
+    const schedule = { id: 's1', accountId: 'a1', owner: OWNER, state: 'active', trigger: { kind: 'interval' }, action: { kind: 'messages', messages: [{ type: '/bank.MsgSend', value: { to_address: OWNER, amount: '1ugnot' } }] } };
     areas.local.set('ADENA_AI_SCHEDULES', [schedule]);
     await startWorker();
     await chrome.storage.local.set({ ADENA_AI_CONSENTS: [] });
@@ -267,6 +288,18 @@ describe('AI transactions in the background', () => {
       const withdraw = vi.spyOn(workers.schedules[workers.schedules.length - 1], 'withdraw');
       onRemoved.emit({ data_collection: ['locationInfo'] });
       expect(withdraw).toHaveBeenCalledOnce();
+    });
+
+    it('ends a schedule of a locked wallet also where no consent is left to turn off', async () => {
+      // As after removing the account: only the consent of the browser tells that it is off.
+      areas.local.set('ADENA_AI_CONSENTS', []);
+      stubFirefox(async () => ({ data_collection: [] }));
+      const locked = vi.spyOn(core, 'getAgentPolicyKey').mockResolvedValue(null as never);
+      const { send } = await startWorker();
+      await send({ type: 'ADENA_AI_SCHEDULE_TICK' });
+      await vi.waitFor(() =>
+        expect(areas.local.get('ADENA_AI_SCHEDULES')).toMatchObject([{ state: 'failed', reason: 'disabled' }]));
+      locked.mockRestore();
     });
 
     it('turns the AI off when it starts after it was taken back', async () => {
