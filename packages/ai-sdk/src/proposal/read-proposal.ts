@@ -1,6 +1,6 @@
 import { readArtifact } from '../artifact';
 import { PromptSuggestion, toSuggestion } from '../client/suggestions';
-import { asRecord, isLine, isPositiveInteger, isUnsignedAmount, JsonRecord, parseZonedDate } from '../guards';
+import { asRecord, isPositiveInteger, isStrictLine, isUnsignedAmount, JsonRecord, parseZonedDate } from '../guards';
 import { DisplayToken, isSymbol, isTokenDecimals, readDisplayToken, TOKEN_PATH } from './display-token';
 import {
   InvalidRequestError,
@@ -91,7 +91,7 @@ const readEstimatedOutput = (input: unknown): ProposalDisplay['estimatedOutput']
 
 const readArgument = (input: unknown): CallArgument | null => {
   const { name, role, token } = asRecord(input) ?? {};
-  return isLine(name, MAX_NAME)
+  return isStrictLine(name, MAX_NAME)
     ? { name, role: role === 'pay' || role === 'receive_min' ? role : null, token: readDisplayToken(token) }
     : null;
 };
@@ -102,7 +102,7 @@ const readCall = (input: unknown, message: TransactionMessage): CallDisplay | nu
   if (message.type !== '/vm.m_call' || !call || !Array.isArray(call.args)) return null;
   if (call.args.length !== (message.value.args?.length ?? 0)) return null;
   const args = call.args.map(readArgument).filter((arg): arg is CallArgument => arg !== null);
-  return args.length === call.args.length ? { app: isLine(call.app, MAX_NAME) ? call.app : null, args } : null;
+  return args.length === call.args.length ? { app: isStrictLine(call.app, MAX_NAME) ? call.app : null, args } : null;
 };
 
 const readCalls = (input: unknown, messages: readonly TransactionMessage[]): ProposalDisplay['calls'] => {

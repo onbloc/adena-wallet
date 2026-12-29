@@ -56,4 +56,15 @@ describe('recentRecipients', () => {
     const listed = send(FIRST, 1);
     expect(read([listed], [record(FIRST, listed.hash)])).toMatchObject([{ count: 1, height: 1, lastAt: null }]);
   });
+
+  it('lists no address for a token it was sent', () => {
+    const token: AiActivity = {
+      ...record(SECOND, 'cd'.repeat(32)),
+      items: [
+        { kind: 'call', realm: 'gno.land/r/demo/foo20', func: 'Transfer', amount: '', to: FIRST },
+        { kind: 'call', realm: 'gno.land/r/demo/foo20', func: 'Transfer', amount: '', to: SECOND },
+      ],
+    };
+    expect(read([send(FIRST, 1)], [token])).toEqual(read([send(FIRST, 1)]));
+  });
 });

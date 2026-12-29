@@ -47,8 +47,9 @@ and `extension-release.yml`, builds Chrome and Firefox side by side:
 
 The XPI is not signed. AMO accepts a version number only once per add-on, so the
 release version is only uploaded by the listed submission in
-`.github/workflows/extension-publish.yml`. Load the unsigned XPI via `about:debugging` or
-in a build with `xpinstall.signatures.required=false`.
+`.github/workflows/extension-publish.yml`, which only takes a release tag whose commit is on
+`main`. Load the unsigned XPI via `about:debugging` or in a build with
+`xpinstall.signatures.required=false`.
 
 ## What differs from the Chrome build
 
