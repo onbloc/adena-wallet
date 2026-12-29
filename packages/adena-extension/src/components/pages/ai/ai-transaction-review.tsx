@@ -50,9 +50,11 @@ export const AiTransactionEstimate = ({ request, run, children }: {
 };
 
 /** Approve and Cancel, under fees that are already on screen. */
-export const AiApproveButtons = ({ sending, onApprove, onCancel, fee, usesDevice }: AiReviewProps & {
+export const AiApproveButtons = ({ sending, sent, onApprove, onCancel, fee, usesDevice }: AiReviewProps & {
   fee: AiEstimate['fee'];
   usesDevice: boolean;
+  /** It can no longer be cancelled. */
+  sent?: boolean;
 }): ReactElement => (
   <>
     {sending && usesDevice && (
@@ -65,15 +67,18 @@ export const AiApproveButtons = ({ sending, onApprove, onCancel, fee, usesDevice
       <AiButton $primary $fill disabled={sending || !fee} onClick={(): void => fee ? onApprove(fee) : undefined}>
         {sending ? usesDevice ? 'Confirm on your Ledger' : 'Signing...' : 'Approve'}
       </AiButton>
-      <AiButton onClick={onCancel}>Cancel</AiButton>
+      <AiButton disabled={sent} onClick={onCancel}>Cancel</AiButton>
     </AiButtonRow>
   </>
 );
 
 /** The fees with the buttons, for an approval whose card does not show them. */
 export const AiReviewPanel = ({
-  sending, onApprove, onCancel, loading, error, usesDevice, ...current
-}: AiReviewProps & Omit<AiTransactionFeeState, 'balance' | 'estimatedGasFee' | 'simulationPassed' | 'refresh'> & { usesDevice: boolean }): ReactElement => {
+  sending, sent, onApprove, onCancel, loading, error, usesDevice, ...current
+}: AiReviewProps & Omit<AiTransactionFeeState, 'balance' | 'estimatedGasFee' | 'simulationPassed' | 'refresh'> & {
+  usesDevice: boolean;
+  sent?: boolean;
+}): ReactElement => {
   // The estimate goes on while it signs; what is shown must stay what was approved.
   const [approved, setApproved] = useState(current);
   const { fee, storageDeposit, storageRefund } = sending ? approved : current;
@@ -92,6 +97,7 @@ export const AiReviewPanel = ({
       )}
       <AiApproveButtons
         sending={sending}
+        sent={sent}
         usesDevice={usesDevice}
         fee={current.fee}
         onApprove={(approvedFee): void => {
