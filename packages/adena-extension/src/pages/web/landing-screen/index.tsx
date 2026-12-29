@@ -73,7 +73,7 @@ const LandingScreen = (): ReactElement => {
             figure='primary'
             iconElement={<IconStandardWallet />}
             text='Standard Wallets'
-            description='Create or import accounts with a seed phrase, private key, or Google login.'
+            description='Create or import accounts with a seed phrase or private key.'
             onClick={(): void => {
               navigate(RoutePath.WebAdvancedOption);
             }}

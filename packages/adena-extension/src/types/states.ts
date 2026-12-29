@@ -79,11 +79,6 @@ export interface LedgerState {
   currentAccount: string | null;
 }
 
-export interface GoogleState {
-  type: 'GOOGLE';
-  privateKey: string;
-}
-
-export type CreateAccountState = SeedState | LedgerState | GoogleState;
+export type CreateAccountState = SeedState | LedgerState;
 
 export type WindowSizeType = 'EXPAND' | 'DEFAULT';

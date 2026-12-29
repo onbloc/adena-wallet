@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-// Stub out `@adena-wallet/sdk` to avoid loading @web3auth's native crypto,
+// Stub out `@adena-wallet/sdk` to avoid loading its crypto,
 // which fails under jsdom's Uint8Array. Handlers use the enum values as
 // plain strings. Mirrors the setup in `cosmos.spec.ts`.
 vi.mock('@adena-wallet/sdk', () => ({

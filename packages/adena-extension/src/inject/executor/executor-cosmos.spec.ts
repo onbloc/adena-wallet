@@ -1,7 +1,7 @@
 import type { StdSignDoc } from '@cosmjs/amino';
 import type { SignDoc } from 'cosmjs-types/cosmos/tx/v1beta1/tx';
 
-// Stub out `@adena-wallet/sdk` to avoid pulling in @web3auth's native crypto at
+// Stub out `@adena-wallet/sdk` to avoid pulling in its crypto at
 // import time. jsdom's globals fail noble-hashes' Uint8Array instance check.
 // Most cosmos executor methods build their request messages directly; doContract
 // needs the SDK metadata for request construction.

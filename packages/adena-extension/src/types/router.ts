@@ -1,4 +1,3 @@
-import { SocialKeySetType } from '@common/constants/web3auth.constant';
 import type { StdSignDoc } from '@cosmjs/amino';
 import { InjectionMessage } from '@inject/message';
 import { AddressBookItem } from '@repositories/wallet';
@@ -106,9 +105,6 @@ export enum RoutePath {
   WebConnectLedgerSelectAccount = '/web/connect-ledger/select-account',
   WebAdvancedOption = '/web/option',
   WebCreatePassword = '/web/create-password',
-  WebGoogleLogin = '/web/google-login',
-  WebEmailLogin = '/web/email-login',
-  WebXLogin = '/web/x-login',
   WebSetupAirgap = '/web/airgap',
   WebSetupMultisig = '/web/multisig',
   WebWalletCreate = '/web/wallet-create',
@@ -316,19 +312,6 @@ export type RouteParams = {
   [RoutePath.WebSelectHardWallet]: null;
   [RoutePath.WebAdvancedOption]: null;
   [RoutePath.WebCreatePassword]: null;
-  [RoutePath.WebGoogleLogin]: {
-    doneQuestionnaire: boolean;
-    keySetType?: SocialKeySetType;
-  } | null;
-  [RoutePath.WebEmailLogin]: {
-    doneQuestionnaire: boolean;
-    keySetType?: SocialKeySetType;
-    email?: string;
-  } | null;
-  [RoutePath.WebXLogin]: {
-    doneQuestionnaire: boolean;
-    keySetType?: SocialKeySetType;
-  } | null;
   [RoutePath.WebSetupAirgap]: null;
   [RoutePath.WebSetupMultisig]: null;
   [RoutePath.WebWalletCreate]: {
@@ -355,19 +338,10 @@ export type RouteParams = {
   [RoutePath.WebQuestionnaire]: {
     callbackPath:
       | RoutePath.WebWalletCreate
-      | RoutePath.WebGoogleLogin
-      | RoutePath.WebEmailLogin
-      | RoutePath.WebXLogin
       | RoutePath.WebAccountAdd
       | RoutePath.WebWalletExport
       | RoutePath.WebWalletImport
       | RoutePath.WebAccountImport
       | RoutePath.WebSessionAdd;
-    // Screen state that has to survive the questionnaire round trip and be
-    // handed back to the callback screen.
-    callbackState?: {
-      keySetType?: SocialKeySetType;
-      email?: string;
-    };
   };
 };

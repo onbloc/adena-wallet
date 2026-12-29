@@ -42,7 +42,7 @@ deploy/*
 deploy-latest/*
 **/storybook-static
 
-# local Web3Auth verifier values
+# local environment values
 .env
 
 deploy-firefox/*

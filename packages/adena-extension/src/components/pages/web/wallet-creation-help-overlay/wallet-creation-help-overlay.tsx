@@ -99,13 +99,10 @@ const TOOLTIP_CONFIGS: Record<string, TooltipConfig> = {
         with
         {' '}
         <b>Seed Phrases</b>
-        ,
-        {' '}
-        <b>Private Key</b>
         {' '}
         or
         {' '}
-        <b>Google Login</b>
+        <b>Private Key</b>
         .
       </WalletCreationHelpOverlayItem>
     ),

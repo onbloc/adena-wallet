@@ -1,4 +1,4 @@
-// Stub out `@adena-wallet/sdk` to avoid pulling in @web3auth's native crypto at
+// Stub out `@adena-wallet/sdk` to avoid pulling in its crypto at
 // import time. jsdom's globals fail noble-hashes' Uint8Array instance check.
 vi.mock('@adena-wallet/sdk', () => ({
   WalletResponseExecuteType: {},

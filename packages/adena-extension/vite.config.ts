@@ -12,28 +12,6 @@ import { buildManifest } from './manifest.config';
 
 const root = import.meta.dirname;
 
-// web3auth.constant.ts reads these from process.env; they are inlined at build time.
-const WEB3AUTH_ENV_KEYS = [
-  'WEB3_AUTH_LEGACY_CLIENT_ID',
-  'GOOGLE_LEGACY_VERIFIER',
-  'GOOGLE_LEGACY_CLIENT_ID',
-  'WEB3_AUTH_PRODUCTION_CLIENT_ID',
-  'GOOGLE_PRODUCTION_VERIFIER',
-  'GOOGLE_PRODUCTION_CLIENT_ID',
-  'WEB3_AUTH_EMAIL_LEGACY_CLIENT_ID',
-  'EMAIL_LEGACY_VERIFIER_NAME',
-  'WEB3_AUTH_EMAIL_CLIENT_ID',
-  'EMAIL_VERIFIER_NAME',
-  'WEB3_AUTH_X_LEGACY_CLIENT_ID',
-  'X_LEGACY_VERIFIER_NAME',
-  'X_LEGACY_CLIENT_ID',
-  'X_LEGACY_AUTH0_DOMAIN',
-  'WEB3_AUTH_X_CLIENT_ID',
-  'X_VERIFIER_NAME',
-  'X_CLIENT_ID',
-  'X_AUTH0_DOMAIN',
-];
-
 // The git tag a QA build is made from (e.g. v1.23.0-rc.0); it picks the
 // adena-mcp channel the AI agent setup page shows. Empty for local builds.
 const BUILD_TAG_ENV_KEY = 'ADENA_BUILD_TAG';
@@ -199,12 +177,9 @@ export default defineConfig(({ mode }) => {
 
   // Real environment variables (CI secrets) take precedence over the local .env file.
   const env = loadEnv(mode, root, '');
-  const define = Object.fromEntries(
-    [...WEB3AUTH_ENV_KEYS, BUILD_TAG_ENV_KEY].map(key => [
-      `process.env.${key}`,
-      JSON.stringify(env[key] ?? ''),
-    ]),
-  );
+  const define = {
+    [`process.env.${BUILD_TAG_ENV_KEY}`]: JSON.stringify(env[BUILD_TAG_ENV_KEY] ?? ''),
+  };
 
   return {
     plugins: [
