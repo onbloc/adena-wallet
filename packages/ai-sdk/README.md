@@ -63,7 +63,8 @@ instance, so call them in every page or worker that has one.
 Callers that need a login at the same time share it. One that aborts its `signal` stops
 waiting, and the login stops once no caller is left. A stopped login, by that or by
 `signOut`, aborts its request and does not send a proof that was not sent yet. A signature
-that `signLogin` already asked for is not cancelled; its result is dropped.
+that `signLogin` already asked for is not cancelled; its result is dropped. `signLogin` gets
+the login's `signal` as its third argument, to end whatever else it waits for.
 
 Pages can share one token store. `tokenStore.exclusive(key, task)` must lock across all of
 them (in an extension, with `navigator.locks`), so that a cancelled login removes only its

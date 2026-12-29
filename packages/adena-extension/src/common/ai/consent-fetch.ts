@@ -5,7 +5,7 @@ import { hasDataConsent } from './firefox-data-consent';
 const abortError = (): Error => new DOMException('The operation was aborted', 'AbortError');
 
 /** Rejects when `signal` aborts, as the read of a permission cannot be cancelled. */
-const unlessAborted = <T>(task: Promise<T>, signal?: AbortSignal | null): Promise<T> =>
+export const unlessAborted = <T>(task: Promise<T>, signal?: AbortSignal | null): Promise<T> =>
   new Promise((resolve, reject) => {
     const onAbort = (): void => reject(abortError());
     if (signal?.aborted) onAbort();

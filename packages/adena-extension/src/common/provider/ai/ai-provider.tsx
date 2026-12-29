@@ -32,9 +32,9 @@ import {
 import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '@common/ai/ai-token-store';
 import { AiTransactionError } from '@common/ai/ai-transaction-messages';
 import { ChatSession } from '@common/ai/chat-session';
-import { withDataConsent } from '@common/ai/consent-fetch';
+import { unlessAborted, withDataConsent } from '@common/ai/consent-fetch';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
-import { requestAiTransaction } from '@common/ai/request-ai-transaction';
+import { requestAiTransaction, withTimeout } from '@common/ai/request-ai-transaction';
 import { loadSavedAddresses, SavedAddress, withRecipient } from '@common/ai/saved-addresses';
 import { signAiTransaction } from '@common/ai/sign-ai-transaction';
 import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
@@ -54,6 +54,7 @@ import { AiAccount, AiContext, AiContextProps, AiLoginState, AiSendTransactionOp
 const AI_QUERY_KEY = 'ai';
 // The SDK signs in again when less than this is left.
 const TOKEN_MARGIN_MS = 60_000;
+const PERMISSION_TIMEOUT_MS = 10_000;
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
 
@@ -204,10 +205,11 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
   }, [queryClient]);
 
-  const signLogin = useCallback<SignLogin>(async (content, identity) => {
-    const proof = await signLoginContent(content, identity);
+  const signLogin = useCallback<SignLogin>(async (content, identity, signal) => {
+    const proof = await signLoginContent(content, identity, signal);
     // The proof leaves as soon as this returns, and signing can take long.
-    if (!(await isAiAllowed(identity.owner).catch(() => false))) {
+    const read = withTimeout(isAiAllowed(identity.owner), PERMISSION_TIMEOUT_MS);
+    if (!(await unlessAborted(read, signal).catch(() => false))) {
       throw new AiServiceError('signed_out', 'The AI is not allowed to sign in');
     }
     return proof;

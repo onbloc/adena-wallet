@@ -24,7 +24,12 @@ export interface LoginProof {
   };
 }
 
-export type SignLogin = (content: LoginContent, identity: WalletIdentity) => Promise<LoginProof>;
+/** `signal` aborts when the login is stopped, so that the host can end its own waits. */
+export type SignLogin = (
+  content: LoginContent,
+  identity: WalletIdentity,
+  signal: AbortSignal,
+) => Promise<LoginProof>;
 
 export interface StoredToken {
   accessToken: string;
@@ -137,6 +142,7 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     const { signed, signature } = await signLogin(
       { chainId, signer, data, origin, purpose: LOGIN_PURPOSE },
       identity,
+      signal,
     );
     assertSignedIn();
 

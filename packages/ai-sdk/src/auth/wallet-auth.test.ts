@@ -48,6 +48,7 @@ describe('createWalletAuth', () => {
         purpose: 'auth/SignIn',
       },
       identity,
+      expect.any(AbortSignal),
     );
     expect(json).toHaveBeenLastCalledWith('/auth/verify', {
       method: 'POST',
@@ -131,6 +132,19 @@ describe('createWalletAuth', () => {
     await settle();
     expect(json).toHaveBeenCalledTimes(1);
     expect(store.tokens.size).toBe(0);
+  });
+
+  it.each(['its only caller aborted', 'signed out'])('tells the signing host once %s', async (stop) => {
+    const { auth, signLogin } = signing();
+    const controller = new AbortController();
+    const login = auth.signIn(identity, controller.signal);
+    await vi.waitFor(() => expect(signLogin).toHaveBeenCalled());
+    const signal = signLogin.mock.calls[0]?.[2] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    login.catch(() => undefined);
+    if (stop === 'signed out') await auth.signOut(identity);
+    else controller.abort();
+    await vi.waitFor(() => expect(signal.aborted).toBe(true));
   });
 
   it('cancels the request of a login only once every caller left', async () => {

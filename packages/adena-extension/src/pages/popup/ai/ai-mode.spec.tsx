@@ -1651,6 +1651,45 @@ describe('AI mode', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ['taken back', true],
+    ['never read', false],
+  ])('frees the Ledger sign-in when the consent is %s after signing', async (_name, takenBack) => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    let signed = false;
+    let pending = false;
+    let withdraw = (_removed: object): void => undefined;
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: () => {
+          if (!signed) return Promise.resolve({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] });
+          pending = true;
+          return new Promise(() => undefined);
+        },
+        onRemoved: { addListener: (listener: typeof withdraw) => (withdraw = listener), removeListener: vi.fn() },
+      },
+    });
+    mocks.signWithLedger.mockImplementation(async () => {
+      signed = true;
+      return { signed: {}, signature: { pubKey: {}, signature: 's' } };
+    });
+    renderApp(RoutePath.AiHistory);
+    const button = await screen.findByText('Sign in with Ledger');
+    if (!takenBack) vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(button);
+    await waitFor(() => expect(pending).toBe(true));
+    await act(async () => {
+      if (takenBack) withdraw({ data_collection: ['locationInfo'] });
+      else await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(await screen.findByText('You were signed out. Please try again.')).toBeInTheDocument();
+    expect(screen.getByText('Sign in with Ledger')).toBeInTheDocument();
+    expect(count('POST /auth/verify')).toBe(0);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
   it('asks Firefox for its permission inside the click and stays off without it', async () => {
     enable([]);
     let granted: string[] = [];
