@@ -35,12 +35,18 @@ export interface ScheduleChain {
   check(terms: AiScheduleTerms, now: number): Promise<TriggerCheck>;
   /**
    * Builds, signs and simulates one run with exactly this sequence. Throws a ScheduleRunError
-   * when it cannot succeed any more and a ScheduleWaitError when it cannot now.
+   * when it cannot succeed any more and a ScheduleWaitError when it cannot now. Asks
+   * `maySimulate` before every request that hands a node the signed run.
    */
   sign(
     schedule: AiSchedule,
     secret: ScheduleSecret,
-    options: { sequence: number; now: number; isUnlocked: () => Promise<boolean> },
+    options: {
+      sequence: number;
+      now: number;
+      isUnlocked: () => Promise<boolean>;
+      maySimulate: () => Promise<boolean>;
+    },
   ): Promise<{ hash: string; tx: string }>;
   /** Asks `maySend` before every request, as a node that does not answer leads to another one. */
   broadcast(schedule: AiSchedule, tx: string, maySend: () => Promise<boolean>): Promise<void>;
@@ -58,6 +64,8 @@ export interface AiSchedulesOptions {
   hasAccount: (accountId: string) => Promise<boolean>;
   /** The AI features are on and the account agreed to them. */
   isAllowed: (owner: string) => Promise<boolean>;
+  /** The AI features are on, for any account. */
+  isEnabled: () => Promise<boolean>;
   chain: ScheduleChain;
   notify: (schedule: AiSchedule) => void;
   now?: () => number;
@@ -160,10 +168,14 @@ export class AiSchedules {
   /**
    * The gate right before the session is created: broadcast only when it returned true.
    * `allowances` are the tokens whose allowance the cleanups in the same transaction set.
-   * The own token of a swap always counts.
+   * The own token of a swap always counts. `createCost` is the GNOT that transaction takes,
+   * and `createSequence` the account sequence it was signed with.
    */
-  public approve = async (id: string, sessionAddress: string, hash: string, allowances: string[]): Promise<boolean> => {
-    if (!HASH.test(hash) || !Array.isArray(allowances)) return false;
+  public approve = async (
+    id: string, sessionAddress: string, hash: string, allowances: string[], createCost = 0, createSequence = 0,
+  ): Promise<boolean> => {
+    const isAmount = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
+    if (!HASH.test(hash) || !Array.isArray(allowances) || !isAmount(createCost) || !isAmount(createSequence)) return false;
     return this.change(id, async (schedule, all) => {
       const allowed = await this.options.isAllowed(schedule.owner);
       const selection = await this.options.getSelection();
@@ -178,7 +190,11 @@ export class AiSchedules {
         && selection.chainId === schedule.chainId
         && selection.rpcUrl === schedule.rpcUrl
         && !isAllowanceStale(all, schedule, tokens, schedule.createdAt)
-        ? { state: 'starting', createHash: hash, approvedAt: this.now() }
+        // Its balance checks, made after `createdAt`, may have missed what was approved since.
+        // Also when that one ended: the transaction that creates it was sent and costs GNOT.
+        && !all.some(item => item.owner === schedule.owner && item.chainId === schedule.chainId
+          && (item.approvedAt ?? 0) >= schedule.createdAt)
+        ? { state: 'starting', createHash: hash, createCost, createSequence, approvedAt: this.now() }
         : null;
     });
   };
@@ -186,6 +202,12 @@ export class AiSchedules {
   /** Deletes the key, so nothing more can be signed. A run already sent cannot be taken back. */
   public stop = (id: string): Promise<boolean> =>
     this.withdrawn(() => this.change(id, schedule => (isOver(schedule) ? null : { state: 'stopped' })));
+
+  /** For an approved transaction that was never broadcast: it creates nothing and costs nothing. */
+  public releaseUnsent = (id: string, hash: string): Promise<boolean> =>
+    this.change(id, schedule => (schedule.createHash === hash
+      ? { createCost: 0, ...(isOver(schedule) ? {} : { state: 'stopped' }) }
+      : null));
 
   /** The approval was closed before anything was broadcast. */
   public discard = async (id: string, sessionAddress: string): Promise<void> => {
@@ -245,14 +267,30 @@ export class AiSchedules {
       }
       return;
     }
-    if (!isOver(schedule) && !(await this.options.isAllowed(schedule.owner))) {
-      await this.end(schedule, 'disabled');
-      return;
+    let isRefused = false;
+    if (!isOver(schedule)) {
+      // Null when it cannot be read: that ends nothing.
+      const allowed = await this.options.isAllowed(schedule.owner).catch((error) => {
+        console.warn(error);
+        return null;
+      });
+      isRefused = allowed === false;
+      if (isRefused && !(await this.options.isEnabled())) {
+        await this.end(schedule, 'disabled');
+        return;
+      }
+      // What was already sent is still looked for, and `mayRun` refuses any other send.
+      if (allowed === null && schedule.state !== 'starting' && !schedule.pending) return;
     }
+    // Removing an account takes its consent too. Which of the two it is shows once unlocked.
     if (!(await this.options.getVaultKey())) return;
     if (!isOver(schedule) && !(await this.options.hasAccount(schedule.accountId))) {
       // It may just have been locked, which hides the accounts.
       if (await this.options.getVaultKey()) await this.end(schedule, 'account_removed');
+      return;
+    }
+    if (isRefused) {
+      await this.end(schedule, 'disabled');
       return;
     }
     if (schedule.state === 'starting') return this.start(schedule);
@@ -346,21 +384,28 @@ export class AiSchedules {
     && (await this.options.getVaultKey()) !== null;
 
   /**
-   * Whether a stored run may be sent now. Asked right before every request, since the wallet may be
+   * Whether a node may get a signed run now. Asked right before every request, since the wallet may be
    * locked or the schedule stopped at any time, also while this reads. So the last line awaits nothing.
    */
-  private maySend = async ({ id }: AiSchedule, { hash, signedAt }: { hash: string; signedAt: number }): Promise<boolean> => {
+  private isPermitted = async (
+    { id }: AiSchedule,
+    matches: (current: AiSchedule) => boolean = () => true,
+  ): Promise<boolean> => {
     try {
       const { withdrawals } = this;
       const isStillUnlocked = await this.options.getUnlockCheck();
       const current = (await readSchedules()).find(item => item.id === id);
-      if (!isStillUnlocked || current?.state !== 'active' || current.pending?.hash !== hash || !(await this.mayRun(current))) return false;
-      return isStillUnlocked() && withdrawals === this.withdrawals && this.isTimely(current, signedAt);
+      if (!isStillUnlocked || current?.state !== 'active' || !(await this.mayRun(current))) return false;
+      return isStillUnlocked() && withdrawals === this.withdrawals && matches(current);
     }
     catch {
       return false;
     }
   };
+
+  /** Whether a stored run may be sent now. */
+  private maySend = (schedule: AiSchedule, { hash, signedAt }: { hash: string; signedAt: number }): Promise<boolean> =>
+    this.isPermitted(schedule, current => current.pending?.hash === hash && this.isTimely(current, signedAt));
 
   /** Checks the condition once in every interval and makes a run when it is met. */
   private act = async (schedule: AiSchedule): Promise<void> => {
@@ -405,6 +450,7 @@ export class AiSchedules {
         sequence: completed,
         now: began,
         isUnlocked: async () => (await this.options.getVaultKey()) !== null,
+        maySimulate: () => this.isPermitted(schedule),
       });
     }
     catch (error) {

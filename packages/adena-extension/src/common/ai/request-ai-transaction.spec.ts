@@ -15,7 +15,7 @@ describe('requestAiTransaction', () => {
   const isStillSelected = vi.fn();
   const release = vi.fn(async () => undefined);
   let areas: ReturnType<typeof installFakeChrome>;
-  const signed: SignedAiTransaction = { hash: HASH, broadcast, release };
+  const signed: SignedAiTransaction = { hash: HASH, sequence: 0, broadcast, release };
 
   const send = (sign = async (): Promise<SignedAiTransaction> => signed, signal = new AbortController().signal) =>
     requestAiTransaction(request, { signer: 'g1a', rpcUrl: 'https://rpc', sign, isStillSelected, signal });
@@ -52,6 +52,7 @@ describe('requestAiTransaction', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     removeFakeChrome();
   });
 
@@ -133,6 +134,29 @@ describe('requestAiTransaction', () => {
     await expect(send()).rejects.toMatchObject({ reason: 'refused' });
     expect(broadcast).not.toHaveBeenCalled();
     expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it('sends nothing when Firefox takes its data consent back while the wallet is read', async () => {
+    let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+    const listeners = new Set<(removed: object) => void>();
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: async () => ({ data_collection: granted }),
+        onRemoved: {
+          addListener: (listener: (removed: object) => void) => listeners.add(listener),
+          removeListener: (listener: (removed: object) => void) => listeners.delete(listener),
+        },
+      },
+    });
+    isStillSelected.mockImplementationOnce(async () => {
+      granted = [];
+      listeners.forEach(listener => listener({ data_collection: ['locationInfo'] }));
+      return true;
+    });
+    await expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+    expect(listeners.size).toBe(0);
   });
 
   it.each([

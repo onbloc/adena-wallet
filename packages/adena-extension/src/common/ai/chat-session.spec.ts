@@ -923,6 +923,74 @@ describe('ChatSession', () => {
     expect(session.getSnapshot().threadId).toBe('t1');
   });
 
+  describe('a chat that is gone', () => {
+    const unlink = { type: 'ADENA_AI_ACTIVITY_UNLINK', chainId: 'onyx-1', owner: 'g1owner', threadId: 't1' };
+
+    it('unlinks the records of this device when it is deleted', async () => {
+      const { session } = setup();
+      const sendMessage = vi.spyOn(chrome.runtime, 'sendMessage');
+      await aiLastChatStore.setThread(key, 't1');
+      session.remove('t1');
+      await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
+      expect(sendMessage.mock.calls).toEqual([[unlink]]);
+    });
+
+    it('unlinks them when it was deleted elsewhere', async () => {
+      const { ai, session } = setup();
+      const sendMessage = vi.spyOn(chrome.runtime, 'sendMessage');
+      ai.threads.getMessages.mockRejectedValue(new AiServiceError('not_found', 'gone'));
+      await session.open('t1');
+      await vi.waitFor(() => expect(sendMessage.mock.calls).toEqual([[unlink]]));
+    });
+
+    it('keeps them when the chat could not be read', async () => {
+      const { ai, session } = setup();
+      const sendMessage = vi.spyOn(chrome.runtime, 'sendMessage');
+      ai.threads.getMessages.mockRejectedValue(new AiServiceError('network', 'offline'));
+      await session.open('t1');
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, unknown, string[]]>([
+      ['until the background unlinked it', { unlinked: false }, [`ADENA_AI_GONE:${key}:t1`]],
+      ['no longer once it did', { unlinked: true }, []],
+    ])('keeps the unlink pending %s', async (_name, reply, pending) => {
+      const { session } = setup();
+      vi.spyOn(chrome.runtime, 'sendMessage').mockImplementation(async () => reply);
+      await aiLastChatStore.setThread(key, 't1');
+      session.remove('t1');
+      await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
+      expect(Object.keys(await chrome.storage.local.get(null)).filter(name => name.startsWith('ADENA_AI_GONE:')))
+        .toEqual(pending);
+    });
+
+    it('is forgotten even when the background does not answer', async () => {
+      const { session } = setup();
+      vi.spyOn(chrome.runtime, 'sendMessage').mockRejectedValue(new Error('no receiver'));
+      await aiLastChatStore.setThread(key, 't1');
+      session.remove('t1');
+      await vi.waitFor(async () => expect(await aiLastChatStore.getThread(key)).toBeNull());
+    });
+
+    it('no longer waits for a result of the deleted chat', async () => {
+      const { session } = setup();
+      await session.open('t1');
+      session.expectResult('p1');
+      expect(session.getSnapshot().awaited).toEqual(['p1']);
+      session.remove('t1');
+      expect(session.getSnapshot().awaited).toEqual([]);
+      expect(session.expectsResult('p1')).toBe(false);
+    });
+
+    it('still waits for a result of another chat', async () => {
+      const { session } = setup();
+      await session.open('t1');
+      session.expectResult('p1');
+      session.remove('t2');
+      expect(session.getSnapshot().awaited).toEqual(['p1']);
+    });
+  });
+
   it('forgets a chat that no longer exists', async () => {
     const { ai, session } = setup();
     await aiLastChatStore.setThread(key, 't1');

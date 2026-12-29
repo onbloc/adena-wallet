@@ -434,7 +434,7 @@ const transactionResult = {
     `${Number(amount) / 1_000_000} ${asset === 'ugnot' ? 'GNOT' : 'GNS'}`,
 };
 
-const reviewFee = { fee: { gasWanted: 1_000_000, gasFee: 12_000, rpcUrl: 'https://rpc' }, loading: false, storageDeposit: 0, storageRefund: 0, error: null };
+const reviewFee = { fee: { gasWanted: 1_000_000, gasFee: 12_000, rpcUrl: 'https://rpc' }, loading: false, storageDeposit: 0, storageRefund: 0, error: null, simulationPassed: true };
 
 const estimate: AiEstimate = {
   ...reviewFee, balance: 412_523_340, usesDevice: false, gnotPrice: 0.1409,

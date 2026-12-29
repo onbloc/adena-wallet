@@ -52,6 +52,13 @@ export interface EncodeTxSignature {
   signature: string;
 }
 
+export interface SignedGnoTransaction {
+  signed: Tx;
+  signature: EncodeTxSignature[];
+  /** The one that was signed: it is read again right before signing. */
+  sequence: string;
+}
+
 export class TransactionService {
   private walletService: WalletService;
 
@@ -266,7 +273,7 @@ export class TransactionService {
     wallet: Wallet,
     account: Account,
     document: Document,
-  ): Promise<{ signed: Tx; signature: EncodeTxSignature[] }> => {
+  ): Promise<SignedGnoTransaction> => {
     const provider = this.getGnoProvider();
     const signingDocument = await this.refreshGnoSigningDocument(account, document);
     const { signed, signature } = await wallet.signByAccountId(
@@ -281,7 +288,7 @@ export class TransactionService {
       },
       signature: uint8ArrayToBase64(s.signature),
     }));
-    return { signed, signature: encodedSignature };
+    return { signed, signature: encodedSignature, sequence: signingDocument.sequence };
   };
 
   /**
@@ -296,7 +303,7 @@ export class TransactionService {
     ledgerConnector: AdenaLedgerConnector,
     account: LedgerAccount,
     document: Document,
-  ): Promise<{ signed: Tx; signature: EncodeTxSignature[] }> => {
+  ): Promise<SignedGnoTransaction> => {
     const provider = this.getGnoProvider();
     const keyring = await LedgerKeyring.fromLedger(ledgerConnector);
     await keyring.assertPublicKey(account.publicKey, account.derivationPath);
@@ -313,7 +320,7 @@ export class TransactionService {
       },
       signature: uint8ArrayToBase64(s.signature),
     }));
-    return { signed, signature: encodedSignature };
+    return { signed, signature: encodedSignature, sequence: signingDocument.sequence };
   };
 
   /**

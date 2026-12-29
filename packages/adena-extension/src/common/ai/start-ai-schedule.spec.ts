@@ -1,7 +1,7 @@
 import type { ScheduleDraft } from '@adena-wallet/ai-sdk';
 import { SimulationRefusedError } from '@common/provider/gno/gno-provider';
 
-import type { AiSchedule } from './ai-schedule';
+import { AiSchedule, totalUgnot } from './ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from './ai-schedule-store';
 import {
   AiScheduleWallet,
@@ -62,6 +62,9 @@ const schedule = {
   createdAt: Date.now(),
   state: 'preparing',
   completed: 0,
+  nextSlot: 0,
+  gasFee: 1000,
+  maxDeposit: 0,
 } as unknown as AiSchedule;
 
 describe('starting a schedule', () => {
@@ -72,12 +75,14 @@ describe('starting a schedule', () => {
   let gas: () => number;
   let present: string[];
   let balanceOf: string;
+  let accountSequence: number;
   const signing = {
     transactionService: { createDocument: async (_: unknown, chainId: string, msgs: unknown[]) => ({ chainId, msgs }) },
     transactionGasService: { simulateTx: async () => ({ gas_used: gas() }) },
     gnoProvider: {
       getGasPriceRatio: async () => 0.001,
       getBalance: async () => balance,
+      getAccountSequence: async () => accountSequence,
       evaluateFunction: async (_: string, name: string, args: string[]) =>
         name === 'BalanceOf' ? { value: balanceOf, rest: '' } : { value: args[2], rest: '("2400" string)\n(undefined)' },
       getSession: async (_: string, address: string) => (present.includes(address) ? {} : null),
@@ -89,12 +94,14 @@ describe('starting a schedule', () => {
 
   beforeEach(() => {
     areas = installFakeChrome();
+    areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
     posted = [];
     accepted = true;
     balance = 10_000_000;
     gas = (): number => 1_000_000;
     present = [];
     balanceOf = '9000';
+    accountSequence = 7;
     chrome.runtime.sendMessage = (async (message: { type: string }) => {
       posted.push(message);
       if (message.type.endsWith('PREPARE')) {
@@ -103,7 +110,7 @@ describe('starting a schedule', () => {
       }
       return message.type.endsWith('APPROVE') ? { accepted } : undefined;
     }) as typeof chrome.runtime.sendMessage;
-    mocks.sign.mockReset().mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast, release: mocks.release });
+    mocks.sign.mockReset().mockResolvedValue({ hash: 'h', sequence: 7, broadcast: mocks.broadcast, release: mocks.release });
     mocks.broadcast.mockReset().mockResolvedValue({});
     mocks.release.mockReset();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -111,6 +118,7 @@ describe('starting a schedule', () => {
   afterEach(() => {
     removeFakeChrome();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   const callOf = (message: unknown): Record<string, unknown> => (message as { value: Record<string, unknown> }).value;
@@ -152,7 +160,8 @@ describe('starting a schedule', () => {
       { ...swap, id: 'over', state: 'done', sessionAddress: 'over', action: { ...watch.action, ...other } },
     ]);
     present = ['over', 'run'];
-    const { messages, removed } = await quote(watch);
+    balanceOf = '9500';
+    const { messages, removed } = await quote({ ...watch, action: { ...watch.action, amount: '9000' } as ScheduleDraft['action'] });
     expect(removed).toBe(1);
     expect(messages.slice(1, 3).map(message => [callOf(message).pkg_path, callOf(message).args])).toEqual([
       ['gno.land/r/a/t', [ROUTER, '0']],
@@ -236,6 +245,12 @@ describe('starting a schedule', () => {
     expect(posted.find(({ type }) => type.endsWith('APPROVE'))).toMatchObject({ allowances: [GNS] });
   });
 
+  it('tells the background what the approval itself costs', async () => {
+    const made = await quote();
+    await approveSchedule(signing, made, new AbortController().signal);
+    expect(posted.find(({ type }) => type.endsWith('APPROVE'))).toMatchObject({ createCost: made.fee.gasFee + made.storageDeposit, createSequence: 7 });
+  });
+
   it('does not lower the allowance of a swap approved after a cleanup was worked out', async () => {
     const over = { ...schedule, ...watch, id: 'over', state: 'done', tokenCap: '5' } as unknown as AiSchedule;
     const made = await quoteRevoke(signing, over);
@@ -312,6 +327,8 @@ describe('starting a schedule', () => {
     accepted = false;
     await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toMatchObject({ reason: 'refused' });
     expect(mocks.broadcast).not.toHaveBeenCalled();
+    // Nothing was saved, and the same transaction may be another approval's.
+    expect(types()).not.toContain('UNSENT');
     expect(mocks.release).toHaveBeenCalledOnce();
 
     accepted = true;
@@ -338,7 +355,45 @@ describe('starting a schedule', () => {
       return send(message);
     }) as unknown as typeof chrome.runtime.sendMessage;
     await expect(approveSchedule(signing, made, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
-    expect(types().slice(-2)).toEqual(['APPROVE', 'STOP']);
+    expect(types().slice(-3)).toEqual(['APPROVE', 'UNSENT', 'STOP']);
+    expect(posted[posted.length - 2]).toMatchObject({ id: 's1', hash: 'h' });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  const stubPermissions = (getAll: () => Promise<unknown>): void => {
+    vi.stubGlobal('browser', { permissions: { getAll } });
+  };
+
+  it.each<[string, () => void]>([
+    ['the consent of the owner is removed', () => areas.local.set('ADENA_AI_CONSENTS', [])],
+    ['Firefox takes its data consent back', () => stubPermissions(async () => ({ data_collection: [] }))],
+    ['the permissions cannot be read', () => stubPermissions(() => Promise.reject(new Error('no')))],
+  ])('sends nothing when %s before the yes of the background arrives', async (_, change) => {
+    const made = await quote();
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) => {
+      if (message.type.endsWith('APPROVE')) change();
+      return send(message);
+    }) as unknown as typeof chrome.runtime.sendMessage;
+    const onSending = vi.fn();
+    await expect(approveSchedule(signing, made, new AbortController().signal, onSending))
+      .rejects.toMatchObject({ reason: 'refused' });
+    expect(types().slice(-2)).toEqual(['APPROVE', 'UNSENT']);
+    expect(onSending).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledOnce();
+  });
+
+  it('tells that nothing was sent when the APPROVE gets no answer', async () => {
+    const made = await quote();
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) => {
+      const reply = await send(message);
+      if (message.type.endsWith('APPROVE')) throw new Error('port closed');
+      return reply;
+    }) as unknown as typeof chrome.runtime.sendMessage;
+    await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toThrow('port closed');
+    expect(posted).toContainEqual({ type: 'ADENA_AI_SCHEDULE_UNSENT', id: 's1', hash: 'h' });
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
@@ -425,5 +480,167 @@ describe('starting a schedule', () => {
     mocks.broadcast.mockRejectedValue(new Error('timeout'));
     await approveSchedule(signing, await quote(), new AbortController().signal);
     expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
+    expect(types()).not.toContain('UNSENT');
+  });
+
+  describe('beside other schedules', () => {
+    const REALM = 'gno.land/r/a/foo';
+    const FOO = `${REALM}.FOO`;
+    const swapOf = (amount: string, token = FOO): ScheduleDraft => ({
+      ...draft,
+      checks: 5,
+      maxRuns: 5,
+      action: { ...watch.action, inputToken: token, route: `${token}:${GNS}:3000`, outputToken: GNS, amount } as ScheduleDraft['action'],
+    });
+    const allOf: ScheduleDraft = { ...watch, action: swapOf('all').action };
+    const transferOf = (amount: string, pkg_path = REALM): ScheduleDraft => ({
+      ...draft,
+      checks: 5,
+      maxRuns: 5,
+      action: {
+        kind: 'messages',
+        messages: [{ type: '/vm.m_call', value: { caller: OWNER, pkg_path, func: 'Transfer', args: [ROUTER, amount], send: '', max_deposit: '' } }],
+      },
+    });
+    const stored = (input: ScheduleDraft, change: Partial<AiSchedule> = {}): AiSchedule =>
+      ({ ...schedule, ...input, id: 'a', sessionAddress: 'a', state: 'active', ...change });
+    const store = (...items: AiSchedule[]): void => {
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, items);
+    };
+    /** Whether the token balance is just enough for the new schedule, with `held` kept for others. */
+    const holdsBack = async (input: ScheduleDraft, need: number, held: number): Promise<void> => {
+      balanceOf = String(need + held - 1);
+      posted = [];
+      await expect(quote(input)).rejects.toMatchObject({ reason: held ? 'token_reserved' : 'token_balance' });
+      expect(posted).toEqual([]);
+      balanceOf = String(need + held);
+      await expect(quote(input)).resolves.toBeDefined();
+    };
+
+    it('keeps the tokens of a running swap for it', async () => {
+      store(stored(swapOf('10'), { tokenCap: '50' }));
+      balanceOf = '60';
+      await expect(quote(swapOf('10'))).rejects.toMatchObject({ reason: 'token_reserved' });
+      expect(posted).toEqual([]);
+      await holdsBack(swapOf('10'), 50, 50);
+    });
+
+    it.each<[string, Partial<AiSchedule>, number]>([
+      ['the runs left', { completed: 2, nextSlot: 2 }, 30],
+      ['a run on its way too', { completed: 2, nextSlot: 3, pending: {} as AiSchedule['pending'] }, 30],
+      ['no skipped interval', { completed: 1, nextSlot: 4 }, 10],
+      ['no more than the runs it has', { checks: 10, completed: 3, nextSlot: 3 }, 20],
+      ['all runs of one that is starting', { state: 'starting' }, 50],
+      ['the run on its way of a stopped one', { state: 'stopped', completed: 1, pending: {} as AiSchedule['pending'] }, 10],
+      ['nothing of a finished one', { state: 'done', completed: 3 }, 0],
+      ['nothing of a failed one', { state: 'failed' }, 0],
+      ['nothing of another owner', { owner: 'g1other' }, 0],
+      ['nothing of another chain', { chainId: 'other-1' }, 0],
+    ])('counts %s', async (_, change, held) => {
+      store(stored(swapOf('10'), { tokenCap: '50', ...change }));
+      await holdsBack(swapOf('10'), 50, held);
+    });
+
+    it('checks the tokens again for one approved while this was quoted', async () => {
+      const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+      chrome.runtime.sendMessage = (async (message: { type: string }) => {
+        if (message.type.endsWith('PREPARE')) store(stored(transferOf('10')));
+        return send(message);
+      }) as unknown as typeof chrome.runtime.sendMessage;
+      balanceOf = '60';
+      await expect(quote(swapOf('10'))).rejects.toMatchObject({ reason: 'token_reserved' });
+      expect(types()).toEqual(['PREPARE', 'DISCARD']);
+    });
+
+    it('counts running transfers against a new swap', async () => {
+      store(stored(transferOf('10'), { completed: 1, nextSlot: 1 }));
+      await holdsBack(swapOf('10'), 50, 40);
+    });
+
+    it('counts running swaps against a new transfer', async () => {
+      store(stored(swapOf('10'), { tokenCap: '50' }));
+      await holdsBack(transferOf('10'), 50, 50);
+    });
+
+    it('counts running transfers against a new transfer, and only of the same token', async () => {
+      store(stored(transferOf('10')), stored(transferOf('10', 'gno.land/r/a/bar'), { id: 'b' }));
+      await holdsBack(transferOf('10'), 50, 50);
+    });
+
+    it('lets no transfer into what the router may spend', async () => {
+      store(stored(transferOf('10')), stored(swapOf('3'), { id: 'b', tokenCap: '15' }));
+      balanceOf = '1000';
+      const { messages } = await quote(swapOf('10'));
+      expect(callOf(messages[0])).toMatchObject({ func: 'Approve', args: [ROUTER, '65'] });
+    });
+
+    it('swaps everything only when no other schedule needs the token', async () => {
+      store(stored(swapOf('10'), { tokenCap: '50' }));
+      balanceOf = '1000';
+      await expect(quote(allOf)).rejects.toMatchObject({ reason: 'token_reserved' });
+      expect(posted).toEqual([]);
+      balanceOf = '0';
+      await expect(quote(allOf)).rejects.toMatchObject({ reason: 'token_balance' });
+      store(stored(swapOf('10'), { tokenCap: '50', state: 'done' }));
+      balanceOf = '1000';
+      await expect(quote(allOf)).resolves.toMatchObject({ swap: { amount: '1000' } });
+    });
+
+    it('keeps what a running swap of everything may take', async () => {
+      store(stored(allOf, { tokenCap: '60' }));
+      await holdsBack(swapOf('10'), 50, 60);
+    });
+
+    it('keeps the GNOT of the runs left, also for their fees', async () => {
+      const made = await quote();
+      const need = totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit);
+      // Two of three runs are left, each with 1 GNOT sent and a fee of 1000ugnot.
+      store(stored(draft, { completed: 1, nextSlot: 1 }));
+      balance = Number(need) + 2_002_000 - 1;
+      await expect(quote()).rejects.toMatchObject({ reason: 'balance_reserved' });
+      expect(types().slice(-2)).toEqual(['PREPARE', 'DISCARD']);
+      balance += 1;
+      await expect(quote()).resolves.toBeDefined();
+      store(stored(draft, { state: 'done', completed: 3, nextSlot: 3 }));
+      balance = Number(need);
+      await expect(quote()).resolves.toBeDefined();
+    });
+
+    it.each<[AiSchedule['state'], number]>([['starting', 3_003_000], ['stopped', 0], ['failed', 0]])(
+      'keeps the GNOT that creates a %s schedule while its place in the account is free',
+      async (state, runs) => {
+        const made = await quote();
+        const need = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit));
+        // Approved long ago, and still not in a block.
+        store(stored(draft, { state, createCost: 5000, createSequence: 7, approvedAt: Date.now() - 86_400_000 }));
+        balance = need + runs + 5000 - 1;
+        await expect(quote()).rejects.toMatchObject({ reason: 'balance_reserved' });
+        balance += 1;
+        await expect(quote()).resolves.toBeDefined();
+        // It is in a block, or another transaction took its place: the balance shows what it cost.
+        accountSequence = 8;
+        balance = need + runs;
+        await expect(quote()).resolves.toBeDefined();
+      },
+    );
+
+    it('keeps nothing for the creation of a schedule whose session was seen', async () => {
+      const made = await quote();
+      store(stored(draft, { state: 'stopped', createCost: 5000, createSequence: 7, startAt: Date.now() }));
+      balance = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit));
+      await expect(quote()).resolves.toBeDefined();
+    });
+
+    it('does not take wugnot for GNOT', async () => {
+      const made = await quote();
+      balance = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit)) + 5000;
+      // Its 5 fees are all the GNOT it needs.
+      store(stored(transferOf('1000000000', 'gno.land/r/gnoland/wugnot')));
+      await expect(quote()).resolves.toBeDefined();
+      // Sending GNOT takes no wugnot.
+      store(stored(draft));
+      balance = 10_000_000;
+      await holdsBack(swapOf('10', WUGNOT), 50, 0);
+    });
   });
 });

@@ -119,6 +119,7 @@ describe('stopping a schedule', () => {
       return type.endsWith('STOP') ? stop() : undefined;
     }) as typeof chrome.runtime.sendMessage;
     areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule()]);
+    areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => {

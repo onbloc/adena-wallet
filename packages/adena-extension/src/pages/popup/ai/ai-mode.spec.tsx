@@ -125,7 +125,7 @@ vi.mock('adena-module', async importOriginal => ({
 }));
 
 import { aiActivityId } from '@common/ai/ai-activity';
-import { setAiLabsEnabled } from '@common/ai/ai-settings';
+import { keepAiConsents, setAiLabsEnabled } from '@common/ai/ai-settings';
 import type { AiSendPortMessage, AiTransactionReply } from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
@@ -1522,11 +1522,11 @@ describe('AI mode', () => {
   it('forgets the sign-in when Firefox data consent is withdrawn', async () => {
     enable();
     let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
-    let withdraw = (): void => undefined;
+    let withdraw = (_removed: object): void => undefined;
     vi.stubGlobal('browser', {
       permissions: {
         getAll: async () => ({ data_collection: granted }),
-        onRemoved: { addListener: (listener: () => void) => (withdraw = listener), removeListener: vi.fn() },
+        onRemoved: { addListener: (listener: typeof withdraw) => (withdraw = listener), removeListener: vi.fn() },
       },
     });
     renderApp();
@@ -1534,7 +1534,7 @@ describe('AI mode', () => {
     await screen.findByText('smart contract');
     expect([...areas.session.keys()]).toHaveLength(2);
     granted = [];
-    await act(async () => withdraw());
+    await act(async () => withdraw({ data_collection: ['locationInfo'] }));
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     await waitFor(() => expect([...areas.session.keys()]).toEqual(['ENCRYPTED_PASSWORD']));
     vi.unstubAllGlobals();
@@ -1557,6 +1557,160 @@ describe('AI mode', () => {
     expect(calls).toEqual([]);
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(areas.local.get('ADENA_LABS_AI_ENABLED')).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('sends no sign-in proof once Firefox consent is taken back while it is signed', async () => {
+    enable();
+    let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+    // No removal event, so only the check before the proof leaves can stop it.
+    vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: granted }) } });
+    mocks.sign.mockImplementation(async () => {
+      granted = [];
+      return { signed: {}, signature: { pubKey: {}, signature: 's' } };
+    });
+    renderApp();
+    await waitFor(() => expect(mocks.sign).toHaveBeenCalled());
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(count('POST /auth/verify')).toBe(0);
+    expect([...areas.session.keys()]).toEqual(['ENCRYPTED_PASSWORD']);
+    vi.unstubAllGlobals();
+  });
+
+  it('aborts a sign-in under way as soon as Firefox removes a permission', async () => {
+    enable();
+    let removed = false;
+    let withdraw = (_removed: object): void => undefined;
+    vi.stubGlobal('browser', {
+      permissions: {
+        // No answer after the removal, so only the event itself can stop the sign-in.
+        getAll: () => removed
+          ? new Promise(() => undefined)
+          : Promise.resolve({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] }),
+        onRemoved: { addListener: (listener: typeof withdraw) => (withdraw = listener), removeListener: vi.fn() },
+      },
+    });
+    let signal: AbortSignal | null | undefined;
+    replies['POST /auth/verify'] = (init) => {
+      signal = init.signal;
+      return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    };
+    renderApp();
+    await waitFor(() => expect(signal).toBeDefined());
+    expect(signal?.aborted).toBe(false);
+    removed = true;
+    await act(async () => withdraw({ data_collection: ['locationInfo'] }));
+    expect(signal?.aborted).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['with a sign-in token', false],
+    ['without one', true],
+  ])('holds back a request started while Firefox permissions are read again, %s', async (_name, forgetToken) => {
+    enable();
+    let removed = false;
+    let withdraw = (_removed: object): void => undefined;
+    const answers: ((value: { data_collection: string[] }) => void)[] = [];
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: () => removed
+          ? new Promise(resolve => answers.push(resolve))
+          : Promise.resolve({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] }),
+        onRemoved: { addListener: (listener: typeof withdraw) => (withdraw = listener), removeListener: vi.fn() },
+      },
+    });
+    renderApp();
+    await waitFor(() => expect(count('GET /me/run-limits')).toBe(1));
+    removed = true;
+    await act(async () => withdraw({ data_collection: ['locationInfo'] }));
+    if (forgetToken) {
+      [...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'))
+        .forEach(key => areas.session.delete(key));
+    }
+    calls = [];
+    await ask();
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(calls).toEqual([]);
+    await act(async () => answers.forEach(answer => answer({ data_collection: [] })));
+    expect(await screen.findByText('Wallet home')).toBeInTheDocument();
+    expect(calls).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it('leaves a sign-in under way alone when another permission is removed', async () => {
+    enable();
+    let remove = (_removed: object): void => undefined;
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: async () => ({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] }),
+        onRemoved: { addListener: (listener: typeof remove) => (remove = listener), removeListener: vi.fn() },
+      },
+    });
+    let signal: AbortSignal | null | undefined;
+    replies['POST /auth/verify'] = (init) => {
+      signal = init.signal;
+      return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    };
+    renderApp();
+    await waitFor(() => expect(signal).toBeDefined());
+    await act(async () => remove({ permissions: ['nativeMessaging'], data_collection: [] }));
+    expect(signal?.aborted).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('does not blame the Ledger when its sign-in is not sent for the consent', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+    vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: granted }) } });
+    mocks.signWithLedger.mockImplementation(async () => {
+      granted = [];
+      return { signed: {}, signature: { pubKey: {}, signature: 's' } };
+    });
+    renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByText('Sign in with Ledger'));
+    expect(await screen.findByText('You were signed out. Please try again.')).toBeInTheDocument();
+    expect(count('POST /auth/verify')).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['taken back', true],
+    ['never read', false],
+  ])('frees the Ledger sign-in when the consent is %s after signing', async (_name, takenBack) => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    let signed = false;
+    let pending = false;
+    let withdraw = (_removed: object): void => undefined;
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: () => {
+          if (!signed) return Promise.resolve({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] });
+          pending = true;
+          return new Promise(() => undefined);
+        },
+        onRemoved: { addListener: (listener: typeof withdraw) => (withdraw = listener), removeListener: vi.fn() },
+      },
+    });
+    mocks.signWithLedger.mockImplementation(async () => {
+      signed = true;
+      return { signed: {}, signature: { pubKey: {}, signature: 's' } };
+    });
+    renderApp(RoutePath.AiHistory);
+    const button = await screen.findByText('Sign in with Ledger');
+    if (!takenBack) vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(button);
+    await waitFor(() => expect(pending).toBe(true));
+    await act(async () => {
+      if (takenBack) withdraw({ data_collection: ['locationInfo'] });
+      else await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(await screen.findByText('You were signed out. Please try again.')).toBeInTheDocument();
+    expect(screen.getByText('Sign in with Ledger')).toBeInTheDocument();
+    expect(count('POST /auth/verify')).toBe(0);
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -1652,6 +1806,38 @@ describe('AI mode', () => {
     expect(count('DELETE /threads/t1')).toBe(0);
     fireEvent.click(screen.getByText('Delete'));
     expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['unlinks the records of a chat the service deleted', 204, 1, 0],
+    ['keeps the records of a chat linked when the service refuses to delete it', 403, 0, 0],
+    ['keeps the deletion noted while it is unknown whether it happened', 500, 0, 1],
+  ])('%s', async (_name, status, unlinks, noted) => {
+    enable();
+    const now = new Date().toISOString();
+    replies['POST /threads/search'] = json([{ thread_id: 't1', created_at: now, updated_at: now, status: 'idle', metadata: {} }]);
+    const deleting = (): string[] => [...areas.local.keys()].filter(key => key.startsWith('ADENA_AI_DELETING:'));
+    let keptBeforeAsking: string[] = [];
+    replies['DELETE /threads/t1'] = () => {
+      // Kept before the service is asked, as the popup can close before it answers.
+      keptBeforeAsking = deleting();
+      return new Response(null, { status });
+    };
+    const sendMessage = vi.spyOn(chrome.runtime, 'sendMessage');
+
+    renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete chat' }));
+    fireEvent.click(screen.getByText('Delete'));
+    await waitFor(() => expect(count('DELETE /threads/t1')).toBeGreaterThan(0));
+    // Over once the row asks no more, or lets the user answer again.
+    await waitFor(() => expect(screen.queryByText('Delete')?.hasAttribute('disabled') ?? false).toBe(false));
+
+    const sent = (): number => sendMessage.mock.calls
+      .filter(([message]) => (message as { type?: string }).type === 'ADENA_AI_ACTIVITY_UNLINK').length;
+    // The sync tries again beside the chat, so it can be asked more than once.
+    await waitFor(() => expect(Math.min(sent(), 1)).toBe(unlinks));
+    expect(keptBeforeAsking).toHaveLength(1);
+    await waitFor(() => expect(deleting()).toHaveLength(noted));
   });
 
   it('leaves AI mode for the full history of the wallet and keeps the consent', async () => {
@@ -1773,6 +1959,7 @@ describe('AI mode', () => {
       mocks.networkFee = {
         isLoading: false,
         isSimulateError: false,
+        simulationPassed: true,
         networkFee: { amount: '0.012', denom: 'GNOT' },
         currentGasInfo: { gasWanted: 700, gasFee: 12_000 },
         currentGasFeeRawAmount: 12_000,
@@ -1849,6 +2036,38 @@ describe('AI mode', () => {
       expect(await screen.findByText('Nothing was sent. AI mode was turned off.')).toBeInTheDocument();
       await waitFor(() => expect(path).toBe('/wallet'));
       expect(mocks.steps).toEqual(['sign', 'answer failure not sent']);
+    });
+
+    // The settings are turned off only once the page has handled the removal.
+    it('says the AI is off when Firefox data consent is taken back before the broadcast', async () => {
+      await openChat();
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: [] }) } });
+        return { accepted: false };
+      });
+      fireEvent.click(reviewButton());
+      await approve();
+      expect(await screen.findByText('Nothing was sent. AI mode was turned off.')).toBeInTheDocument();
+      vi.unstubAllGlobals();
+    });
+
+    it.each([
+      ['the background refuses', false],
+      ['the background already said yes', true],
+    ])('does not say the AI was turned off when the account is removed before the broadcast and %s', async (_name, yes) => {
+      await openChat();
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        // What a removal in another window does to the AI settings.
+        await keepAiConsents(async () => [OTHER]);
+        return { accepted: yes };
+      });
+      fireEvent.click(reviewButton());
+      await approve();
+      await waitFor(() => expect(mocks.steps).toEqual(['sign', 'answer failure not sent']));
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText(/AI mode was turned off/)).toBeNull();
     });
 
     it('does not say the AI was turned off when the user cancels', async () => {
@@ -2209,12 +2428,14 @@ describe('AI mode', () => {
       status: 'simulated', checked_at: '2026-12-23T00:00:00Z', block_height: 2477839, gas_used: 1236842,
     };
 
-    it('is verified only when the service says so, and is signed without that', async () => {
+    it('turns green with its own simulation only, and is signed without the word of the service', async () => {
       await openChat(undefined, {
         verification, estimated_output: { token: 'gno.land/r/x/gns.GNS', amount: '1250000', decimals: 6 },
       });
-      expect(screen.getByText('Verified on-chain · block 2,477,839')).toBeInTheDocument();
-      expect(screen.getByText('1.25')).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Simulation passed in Adena' })).toBeInTheDocument();
+      expect(screen.queryByText(/2,477,839/)).toBeNull();
+      // A send has no swap to estimate.
+      expect(screen.queryByText('1.25')).toBeNull();
       fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
       await approve();
       await waitFor(() => expect(requests()).toHaveLength(1));
@@ -2224,7 +2445,7 @@ describe('AI mode', () => {
       areas.local.delete('ADENA_AI_ACTIVITY');
 
       await openChat();
-      expect(screen.queryByText(/Verified/)).toBeNull();
+      expect(screen.queryByText(/Checked by/)).toBeNull();
       expect(await screen.findByRole('button', { name: 'Review and sign' })).toBeEnabled();
     });
 
@@ -2232,14 +2453,14 @@ describe('AI mode', () => {
       mocks.history.mockReturnValue(new Promise(() => undefined));
       await openChat(undefined, { verification });
       expect(await screen.findByText('Checking the address...')).toBeInTheDocument();
-      expect(screen.queryByText(/Verified/)).toBeNull();
+      expect(screen.queryByText(/Simulation passed|Checked by/)).toBeNull();
     });
 
     it('shows no badge beside a new address', async () => {
       knownSends([sendTo(OWNER)]);
       await openChat(undefined, { verification });
       expect(await screen.findByText('New address')).toBeInTheDocument();
-      expect(screen.queryByText(/Verified/)).toBeNull();
+      expect(screen.queryByText(/Simulation passed|Checked by/)).toBeNull();
     });
 
     it('asks to check an address the account never sent to', async () => {

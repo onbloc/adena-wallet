@@ -75,7 +75,7 @@ export const AiApproveButtons = ({ sending, sent, onApprove, onCancel, fee, uses
 /** The fees with the buttons, for an approval whose card does not show them. */
 export const AiReviewPanel = ({
   sending, sent, onApprove, onCancel, loading, error, usesDevice, ...current
-}: AiReviewProps & Omit<AiTransactionFeeState, 'balance' | 'estimatedGasFee' | 'refresh'> & {
+}: AiReviewProps & Omit<AiTransactionFeeState, 'balance' | 'estimatedGasFee' | 'simulationPassed' | 'refresh'> & {
   usesDevice: boolean;
   sent?: boolean;
 }): ReactElement => {

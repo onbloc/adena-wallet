@@ -19,6 +19,8 @@ export interface UseNetworkFeeReturn {
   isFetchedPriceTiers: boolean;
   isFetchedEstimateGasInfo: boolean;
   isSimulateError: boolean;
+  /** The latest simulation passed; false while only an earlier one did. */
+  simulationPassed: boolean;
   currentGasInfo: GasInfo | null;
   currentGasFeeRawAmount: number;
   currentStorageDeposits: {
@@ -250,6 +252,7 @@ export const useNetworkFee = (
       ? true
       : isFetchedEstimateGasInfo && isFetchedPriceTiers,
     isSimulateError,
+    simulationPassed: !staticGasPriceTiers && Boolean(estimatedGas?.simulationPassed),
     currentGasInfo,
     currentStorageDeposits,
     currentGasFeeRawAmount,

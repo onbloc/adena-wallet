@@ -12,6 +12,7 @@ import {
   AiTransactionSubmitMessage,
   TransactionAnswer,
 } from './ai-transaction-messages';
+import { watchDataConsentRemoved } from './firefox-data-consent';
 
 // Chrome stops an idle worker after 30 seconds.
 const PING_INTERVAL_MS = 20_000;
@@ -23,6 +24,8 @@ const MAX_LAST_READS = 3;
 
 export interface SignedAiTransaction {
   hash: string;
+  /** Of the signing account. Once it has moved past this, the transaction landed or never will. */
+  sequence: number;
   /** Resolves once a block has it. */
   broadcast: () => Promise<unknown>;
   release?: () => Promise<void>;
@@ -80,12 +83,22 @@ const signUnlessAborted = async (
   }
 };
 
-/** Notes any storage change from now on: the lock, the selection and the AI settings are all in storage. */
-const watchStorage = (): { changed: boolean; stop: () => void } => {
+/**
+ * Notes any change from now on of what allows the send: the lock, the selection and the AI
+ * settings are all in storage, the consent of the browser is not.
+ */
+const watchPermission = (): { changed: boolean; stop: () => void } => {
   const onChanged = (): void => {
     watch.changed = true;
   };
-  const watch = { changed: false, stop: (): void => chrome.storage.onChanged.removeListener(onChanged) };
+  const unwatchConsent = watchDataConsentRemoved(onChanged);
+  const watch = {
+    changed: false,
+    stop: (): void => {
+      chrome.storage.onChanged.removeListener(onChanged);
+      unwatchConsent();
+    },
+  };
   chrome.storage.onChanged.addListener(onChanged);
   return watch;
 };
@@ -134,20 +147,20 @@ export const requestAiTransaction = async (
       // The wallet or the AI settings can change while the yes is on its way. The wallet is read last and
       // nothing is awaited after it. A change reported meanwhile reads both again, within one deadline.
       const deadline = Date.now() + SELECTION_TIMEOUT_MS;
-      const storage = watchStorage();
+      const permission = watchPermission();
       let maySend = false;
       try {
         for (let attempt = 0; attempt < MAX_LAST_READS && !maySend; attempt++) {
-          storage.changed = false;
+          permission.changed = false;
           const allowed = await withTimeout(isAiAllowed(request.owner), deadline - Date.now()).catch(() => false);
           if (!allowed) break;
           const selected = await withTimeout(isStillSelected(), deadline - Date.now()).catch(() => false);
           if (!selected) break;
-          maySend = !storage.changed;
+          maySend = !permission.changed;
         }
       }
       finally {
-        storage.stop();
+        permission.stop();
       }
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!maySend) throw new AiTransactionError('refused');

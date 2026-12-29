@@ -1,4 +1,5 @@
 import { CommonError } from '@common/errors/common';
+import { runAllSteps } from '@common/utils/run-all-steps';
 import { ChainRepository, NetworkModeValue } from '@repositories/common';
 import { AtomoneNetworkMetainfo, NetworkMetainfo } from '@types';
 
@@ -125,12 +126,12 @@ export class ChainService {
     return this.chainRepository.updateCurrentAtomoneNetworkId(networkId);
   };
 
-  public clear = async (): Promise<void> => {
-    await this.chainRepository.deleteCurrentChainId();
-    await this.chainRepository.deleteNetworks();
-    await this.chainRepository.deleteAtomoneNetworks();
-    await this.chainRepository.deleteCurrentNetworkId();
-    await this.chainRepository.deleteCurrentAtomoneNetworkId();
-    await this.chainRepository.deleteNetworkMode();
-  };
+  public clear = (): Promise<void> => runAllSteps([
+    () => this.chainRepository.deleteCurrentChainId(),
+    () => this.chainRepository.deleteNetworks(),
+    () => this.chainRepository.deleteAtomoneNetworks(),
+    () => this.chainRepository.deleteCurrentNetworkId(),
+    () => this.chainRepository.deleteCurrentAtomoneNetworkId(),
+    () => this.chainRepository.deleteNetworkMode(),
+  ]);
 }
