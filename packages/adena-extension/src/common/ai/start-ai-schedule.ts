@@ -33,6 +33,7 @@ import {
 } from './ai-schedule-messages';
 import { readSchedules } from './ai-schedule-store';
 import { AiTransactionError } from './ai-transaction-messages';
+import { withTimeout } from './request-ai-transaction';
 import { limitDeposit } from './schedule-run';
 import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage } from './schedule-swap';
 import { AiSigningWallet, AiTransactionFee, signAiTransaction } from './sign-ai-transaction';
@@ -84,10 +85,11 @@ const DEPOSIT_MARGIN = 1.5;
 /** 500 bytes, as a later run may store a little more than the first. */
 const MIN_DEPOSIT = 50_000;
 const APPROVAL_MS = 10 * 60_000;
+const STOP_TIMEOUT_MS = 10_000;
 const MAX_CLEANUPS = 5;
 const DENOM = GNOT_TOKEN.denom;
 
-const post = (message: AiScheduleMessage): Promise<unknown> => chrome.runtime.sendMessage(message);
+const post = async (message: AiScheduleMessage): Promise<unknown> => chrome.runtime.sendMessage(message);
 
 const simulate = async (
   { wallet, currentAccount, transactionService, transactionGasService, gnoProvider, signer }: AiScheduleWallet,
@@ -295,6 +297,8 @@ export const approveSchedule = async (
   signal: AbortSignal,
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
+  /** Called when it was cancelled too late and could not be stopped either. */
+  onStillRunning?: () => void,
 ): Promise<void> => {
   const { id, sessionAddress, chainId } = schedule;
   const request = { chainId, messages, expiresAt: schedule.createdAt + APPROVAL_MS };
@@ -304,7 +308,7 @@ export const approveSchedule = async (
     const reply = await post({ type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
     if (signal.aborted) {
-      await stopSchedule(schedule);
+      if (!(await stopSchedule(schedule))) onStillRunning?.();
       throw new AiTransactionError('cancelled');
     }
     onSending?.();
@@ -317,8 +321,18 @@ export const approveSchedule = async (
   }
 };
 
-export const stopSchedule = async ({ id }: AiSchedule): Promise<void> => {
-  await post({ type: AI_SCHEDULE_STOP, id });
+/** False when it may still run. Without a yes from the background, the stored state decides. */
+export const stopSchedule = async ({ id }: AiSchedule): Promise<boolean> => {
+  const reply = await withTimeout(post({ type: AI_SCHEDULE_STOP, id }), STOP_TIMEOUT_MS).catch(console.warn);
+  if ((reply as { stopped?: unknown } | undefined)?.stopped === true) return true;
+  try {
+    const current = (await readSchedules()).find(item => item.id === id);
+    return !current || !isRunning(current);
+  }
+  catch (error) {
+    console.warn(error);
+    return false;
+  }
 };
 
 export const quoteRevoke = async (signing: AiScheduleWallet, schedule: AiSchedule): Promise<AiScheduleQuote> => {

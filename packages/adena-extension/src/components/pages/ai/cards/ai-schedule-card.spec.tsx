@@ -127,7 +127,7 @@ describe('AiScheduleCard', () => {
     mocks.quote.mockResolvedValue({ schedule: schedule({ state: 'preparing' }), messages: [], fee: { gasWanted: 1, gasFee: 3000 }, storageDeposit: 0, removed: 1 });
     mocks.approve.mockResolvedValue(undefined);
     mocks.discard.mockResolvedValue(undefined);
-    mocks.stop.mockResolvedValue(undefined);
+    mocks.stop.mockResolvedValue(true);
   });
   afterEach(() => {
     cleanup();

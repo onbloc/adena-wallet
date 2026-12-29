@@ -8,6 +8,7 @@ import {
   failureText,
   intervalText,
   LIMIT_TEXT,
+  NOT_STOPPED_TEXT,
   progressText,
   routeText,
 } from '@common/ai/ai-schedule-text';
@@ -22,7 +23,6 @@ import {
   quoteRevoke,
   quoteSchedule,
   revokeSession,
-  stopSchedule,
 } from '@common/ai/start-ai-schedule';
 import { markThreadActed } from '@common/ai/thread-results';
 import { formatCoins } from '@common/ai/transaction-text';
@@ -33,6 +33,7 @@ import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useAiSchedules } from '@hooks/ai/use-ai-schedules';
 import { useRecipientCheck } from '@hooks/ai/use-recipient-check';
 import { ScheduleApproval, useScheduleApproval } from '@hooks/ai/use-schedule-approval';
+import { ScheduleStop, useStopSchedule } from '@hooks/ai/use-stop-schedule';
 import { useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import useLink from '@hooks/use-link';
@@ -80,6 +81,8 @@ const KnownSchedule = ({ card, account, schedule }: {
 }): ReactElement => {
   // The card the open review was started from, which is what its quote is made of.
   const [reviewed, setReviewed] = useState(card);
+  // Also above both views, as a late cancel reports here once the draft is gone.
+  const stopper = useStopSchedule();
   // Kept above both views: the record changes while the approval is still sent.
   const approval = useScheduleApproval({
     quote: (signing) => {
@@ -89,12 +92,12 @@ const KnownSchedule = ({ card, account, schedule }: {
     approve: async (signing, quote, signal) => {
       const { threadId } = account.session.getSnapshot();
       // Noted as it is sent: a refused approval did nothing, and this window can close after it.
-      await approveSchedule(signing, quote, signal, () => void markThreadActed(account.key, threadId));
+      await approveSchedule(signing, quote, signal, () => void markThreadActed(account.key, threadId), stopper.fail);
     },
     discard: ({ schedule: unused }) => discardSchedule(unused),
   });
   return schedule && schedule.state !== 'preparing' && !approval.sending
-    ? <StartedSchedule schedule={schedule} />
+    ? <StartedSchedule schedule={schedule} stopper={stopper} />
     : <ScheduleDraft card={approval.open ? reviewed : card} account={account} approval={approval} />;
 };
 
@@ -345,7 +348,10 @@ const startedText = (schedule: AiSchedule): string => {
   return checkText(schedule) ?? 'Adena is waiting for its condition.';
 };
 
-const StartedSchedule = ({ schedule }: { schedule: AiSchedule }): ReactElement => {
+const StartedSchedule = ({ schedule, stopper: { stopping, failed, stop } }: {
+  schedule: AiSchedule;
+  stopper: ScheduleStop;
+}): ReactElement => {
   const { openScannerLink } = useLink();
   const { state, lastHash } = schedule;
   const over = isOver(schedule);
@@ -358,16 +364,11 @@ const StartedSchedule = ({ schedule }: { schedule: AiSchedule }): ReactElement =
       {state === 'failed' && <AiBadge icon='warning' tone='warn'>Stopped by Adena</AiBadge>}
       <AiLead title={progressText(schedule)} text={startedText(schedule)} />
       <Terms terms={schedule} chainId={schedule.chainId} />
+      {failed && !over && <Warning>{NOT_STOPPED_TEXT}</Warning>}
       <AiButtonRow>
         {!over && (
-          <AiButton
-            $fill
-            $height={38}
-            onClick={(): void => {
-              stopSchedule(schedule).catch(console.warn);
-            }}
-          >
-            Stop
+          <AiButton $fill $height={38} disabled={stopping} onClick={(): void => stop(schedule)}>
+            {stopping ? 'Stopping...' : 'Stop'}
           </AiButton>
         )}
         {lastHash && (

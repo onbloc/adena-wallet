@@ -3,7 +3,14 @@ import { SimulationRefusedError } from '@common/provider/gno/gno-provider';
 
 import type { AiSchedule } from './ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from './ai-schedule-store';
-import { AiScheduleWallet, approveSchedule, quoteRevoke, quoteSchedule, revokeSession } from './start-ai-schedule';
+import {
+  AiScheduleWallet,
+  approveSchedule,
+  quoteRevoke,
+  quoteSchedule,
+  revokeSession,
+  stopSchedule,
+} from './start-ai-schedule';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
 
 const mocks = vi.hoisted(() => ({ sign: vi.fn(), broadcast: vi.fn(), release: vi.fn() }));
@@ -333,6 +340,49 @@ describe('starting a schedule', () => {
     await expect(approveSchedule(signing, made, controller.signal)).rejects.toMatchObject({ reason: 'cancelled' });
     expect(types().slice(-2)).toEqual(['APPROVE', 'STOP']);
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['the background says no', async () => ({ stopped: false })],
+    ['there is no answer', async () => undefined],
+    ['the message is rejected', () => Promise.reject(new Error('closed'))],
+    ['sending throws', () => {
+      throw new Error('Extension context invalidated.');
+    }],
+  ])('takes the stored state for the truth about a stop when %s', async (_, answer) => {
+    chrome.runtime.sendMessage = answer as unknown as typeof chrome.runtime.sendMessage;
+    const stored = async (...states: AiSchedule['state'][]): Promise<boolean> => {
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, states.map(state => ({ ...schedule, state })));
+      return stopSchedule(schedule);
+    };
+    for (const state of ['done', 'stopped', 'failed'] as const) expect(await stored(state)).toBe(true);
+    expect(await stored()).toBe(true);
+    for (const state of ['starting', 'active'] as const) expect(await stored(state)).toBe(false);
+    chrome.storage.local.get = (() => Promise.reject(new Error('no storage'))) as typeof chrome.storage.local.get;
+    expect(await stopSchedule(schedule)).toBe(false);
+  });
+
+  it.each<[AiSchedule['state'], number]>([
+    ['starting', 1],
+    ['stopped', 0],
+  ])('sends nothing when the late stop fails and the record is %s', async (state, calls) => {
+    const made = await quote();
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [{ ...made.schedule, state }]);
+    const controller = new AbortController();
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) => {
+      if (message.type.endsWith('APPROVE')) controller.abort();
+      if (message.type.endsWith('STOP')) return { stopped: false };
+      return send(message);
+    }) as unknown as typeof chrome.runtime.sendMessage;
+    const onSending = vi.fn();
+    const onStillRunning = vi.fn();
+    await expect(approveSchedule(signing, made, controller.signal, onSending, onStillRunning))
+      .rejects.toMatchObject({ reason: 'cancelled' });
+    expect(onStillRunning).toHaveBeenCalledTimes(calls);
+    expect(onSending).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledOnce();
   });
 
   it('leaves a broadcast without an answer to the background', async () => {

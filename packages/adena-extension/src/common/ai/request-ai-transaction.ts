@@ -37,7 +37,7 @@ export interface AiSendOptions {
   signal: AbortSignal;
 }
 
-const withTimeout = async <T>(task: Promise<T>, milliseconds: number): Promise<T> => {
+export const withTimeout = async <T>(task: Promise<T>, milliseconds: number): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
