@@ -1,10 +1,14 @@
 // @vitest-environment node
 import { addAiConsent, AI_CONSENT_STORAGE_KEY, getAiSettings } from '@common/ai/ai-settings';
 import { GnoProvider } from '@common/provider/gno/gno-provider';
+import { ChromeLocalStorage } from '@common/storage/chrome-local-storage';
+import { StorageManager } from '@common/storage/storage-manager';
 import { withPasswordLock } from '@common/utils/password-lock';
 import { Wallet as Tm2Wallet } from '@gnolang/tm2-js-client';
+import { WalletAccountRepository } from '@repositories/wallet';
 import { NetworkMetainfo } from '@types';
 import {
+  Account,
   AdenaWallet,
   ChainRegistry,
   fromHex,
@@ -29,6 +33,7 @@ import {
   tearDownWindows,
   TestWindow,
 } from './testing/two-windows';
+import { WalletAccountService } from './wallet-account';
 import { WalletSessionService } from './wallet-session';
 
 vi.mock('@common/utils/crypto-utils', () => ({
@@ -371,6 +376,26 @@ describe('removing an account from the stored wallet', () => {
     await withPasswordLock(async () => undefined);
 
     expect(order).toEqual([`cleanup ${ids[2]} of 2`, 'other window']);
+  });
+
+  it('keeps the account another window chooses, also the one the removal fell back to', async () => {
+    const { window, ids } = await openWithThree();
+    const accounts = new WalletAccountService(
+      new WalletAccountRepository(new StorageManager(new ChromeLocalStorage())),
+      null,
+    );
+    let switched: Promise<unknown> = Promise.resolve();
+    vi.spyOn(window.repository, 'updateSerializedWallet').mockImplementationOnce(async () => {
+      // The fallback for the removed current account, chosen in another window.
+      switched = accounts.changeCurrentAccount({ id: ids[1] } as Account);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      throw new Error('quota');
+    });
+
+    await expect(window.service.removeAccount(ids[2], false)).rejects.toThrow('quota');
+    await switched;
+
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[1]);
   });
 
   it('keeps the current account when the vault cannot be written', async () => {

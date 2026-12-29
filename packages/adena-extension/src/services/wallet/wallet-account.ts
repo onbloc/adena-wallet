@@ -1,4 +1,5 @@
 import { AccountInfo, GnoProvider } from '@common/provider/gno';
+import { withPasswordLock } from '@common/utils/password-lock';
 import { WalletAccountRepository } from '@repositories/wallet';
 import { Account } from 'adena-module';
 
@@ -74,8 +75,9 @@ export class WalletAccountService {
     return this.walletAccountRepository.getCurrentAccountId();
   };
 
+  // Not while a wallet save runs, which may still switch away from a removed account or undo that.
   public changeCurrentAccount = async (account: Account): Promise<boolean> => {
-    await this.walletAccountRepository.updateCurrentAccountId(account.id);
+    await withPasswordLock(() => this.walletAccountRepository.updateCurrentAccountId(account.id));
     return true;
   };
 
