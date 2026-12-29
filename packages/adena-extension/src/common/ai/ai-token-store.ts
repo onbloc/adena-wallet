@@ -1,6 +1,8 @@
 import type { StoredToken, TokenStore } from '@adena-wallet/ai-sdk';
 import { runExclusive } from '@common/utils/web-lock';
 
+import { getAiSettings } from './ai-settings';
+
 const TOKEN_PREFIX = 'ADENA_AI_TOKEN:';
 // Set while the wallet is unlocked; see WalletRepository.
 const PASSWORD_KEY = 'ENCRYPTED_PASSWORD';
@@ -14,6 +16,16 @@ const isStoredToken = (value: unknown): value is StoredToken => {
 export const isWalletUnlocked = async (): Promise<boolean> =>
   Boolean((await chrome.storage.session.get(PASSWORD_KEY))[PASSWORD_KEY]);
 
+// The key is an `identityKey`, which holds the owner second.
+const ownerOf = (key: string): string => key.split('|')[1];
+
+/** AI settings first, wallet last. */
+const mayKeepToken = async (key: string): Promise<boolean> => {
+  const owner = ownerOf(key);
+  const { labsEnabled, consents } = await getAiSettings();
+  return labsEnabled && consents.includes(owner) && isWalletUnlocked();
+};
+
 /** Login tokens live in session storage only: never on disk, gone on lock. */
 export const aiTokenStore: TokenStore = {
   get: async (key) => {
@@ -21,8 +33,10 @@ export const aiTokenStore: TokenStore = {
     return isStoredToken(value) ? value : null;
   },
   set: async (key, token) => {
-    if (!(await isWalletUnlocked())) return;
+    if (!(await mayKeepToken(key))) return;
     await chrome.storage.session.set({ [TOKEN_PREFIX + key]: token });
+    // A lock or AI off can clear the tokens before this write lands. Both say so before clearing.
+    if (!(await mayKeepToken(key).catch(() => false))) await chrome.storage.session.remove(TOKEN_PREFIX + key);
   },
   delete: async (key) => {
     await chrome.storage.session.remove(TOKEN_PREFIX + key);
@@ -31,9 +45,22 @@ export const aiTokenStore: TokenStore = {
   exclusive: (key, task) => runExclusive(TOKEN_PREFIX + key, task),
 };
 
+const readTokenKeys = async (): Promise<string[]> =>
+  Object.keys(await chrome.storage.session.get(null)).filter(key => key.startsWith(TOKEN_PREFIX));
+
 export const clearAiTokens = async (): Promise<void> => {
-  const keys = Object.keys(await chrome.storage.session.get(null)).filter(key => key.startsWith(TOKEN_PREFIX));
+  const keys = await readTokenKeys();
   if (keys.length > 0) await chrome.storage.session.remove(keys);
+};
+
+/** For addresses that lost their consent, such as that of a removed account. */
+export const clearAiTokensWithoutConsent = async (): Promise<void> => {
+  // Tokens first: one stored after that has a consent the read below sees.
+  const keys = await readTokenKeys();
+  if (keys.length === 0) return;
+  const { consents } = await getAiSettings();
+  const dropped = keys.filter(key => !consents.includes(ownerOf(key.slice(TOKEN_PREFIX.length))));
+  if (dropped.length > 0) await chrome.storage.session.remove(dropped);
 };
 
 export const watchWalletLock = (listener: (locked: boolean) => void): (() => void) => {

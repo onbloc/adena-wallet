@@ -47,9 +47,14 @@ vi.mock('@hooks/use-context', () => ({
         return mocks.addressBook;
       },
     },
+    walletService: { reload: (): void => undefined },
     accountService: { getAccountNames: async () => ({}), getCurrentAccountId: async () => mocks.stored.accountId ?? (mocks.account as { id: string }).id },
     chainService: {
       getCurrentNetwork: async () => ({ chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl }),
+      getSelection: async () => ({
+        accountId: mocks.stored.accountId ?? (mocks.account as { id: string }).id,
+        network: { chainId: mocks.chainId, rpcUrl: mocks.stored.rpcUrl ?? mocks.rpcUrl },
+      }),
     },
     transactionService: {
       signArbitraryDoc: mocks.sign,
@@ -125,6 +130,7 @@ vi.mock('adena-module', async importOriginal => ({
   AdenaLedgerConnector: { openConnected: mocks.openLedger, fromTransport: (value: unknown): unknown => value },
 }));
 
+import { identityKey } from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { keepAiConsents, setAiLabsEnabled } from '@common/ai/ai-settings';
 import type { AiSendPortMessage, AiTransactionReply } from '@common/ai/ai-transaction-messages';
@@ -1756,6 +1762,254 @@ describe('AI mode', () => {
     renderApp();
     expect(await screen.findByText('Change network')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  const PROOF = { signed: {}, signature: { pubKey: {}, signature: 's' } };
+
+  it.each([
+    ['the wallet is locked', (): void => void areas.session.delete('ENCRYPTED_PASSWORD')],
+    ['another account is selected', (): void => void (mocks.stored.accountId = 'other')],
+    ['another network is selected', (): void => void (mocks.chainId = 'staging')],
+  ])('signs no sign-in once %s while the challenge is fetched', async (_name, change) => {
+    enable();
+    let answerChallenge = (): void => undefined;
+    const waiting = new Promise<void>(resolve => (answerChallenge = resolve));
+    const challenge = replies['POST /auth/challenge'];
+    replies['POST /auth/challenge'] = async init => waiting.then(() => challenge(init));
+    renderApp();
+    await waitFor(() => expect(count('POST /auth/challenge')).toBe(1));
+    // Nothing tells this window, so only its own check can stop the sign-in.
+    change();
+    await act(async () => answerChallenge());
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(count('POST /auth/verify')).toBe(0);
+  });
+
+  it.each([
+    ['the wallet is locked', (): void => void areas.session.delete('ENCRYPTED_PASSWORD')],
+    ['another account is selected', (): void => void (mocks.stored.accountId = 'other')],
+    ['another network is selected', (): void => void (mocks.chainId = 'staging')],
+  ])('sends no sign-in proof once %s while it is signed', async (_name, change) => {
+    enable();
+    mocks.sign.mockImplementation(async () => {
+      change();
+      return PROOF;
+    });
+    renderApp();
+    await waitFor(() => expect(mocks.sign).toHaveBeenCalled());
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(count('POST /auth/verify')).toBe(0);
+    expect([...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'))).toEqual([]);
+  });
+
+  it('sends no proof when another account is selected while Firefox permissions are read for it', async () => {
+    enable();
+    let signed = false;
+    let readsAfterSigning = 0;
+    const granted = { data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] };
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: async () => {
+          // The second read after signing is the one made for the proof request.
+          if (signed && ++readsAfterSigning === 2) mocks.stored.accountId = 'other';
+          return granted;
+        },
+      },
+    });
+    mocks.sign.mockImplementation(async () => {
+      signed = true;
+      return PROOF;
+    });
+    renderApp();
+    await waitFor(() => expect(mocks.sign).toHaveBeenCalled());
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(count('POST /auth/verify')).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
+  /** A Ledger that runs the device checks, then the sign command of the Cosmos app. */
+  const deviceWithSignCommand = (beforeCommand: () => void): ReturnType<typeof vi.fn> => {
+    const send = vi.fn(async (..._apdu: unknown[]) => Buffer.alloc(0));
+    mocks.openLedger.mockResolvedValue({ close: async () => undefined, send });
+    mocks.signWithLedger.mockImplementation(async (transport: { send: typeof send }) => {
+      await transport.send(0x55, 0x00, 0, 0, Buffer.alloc(0));
+      // The first chunk only loads the path; the prompt comes with the last one.
+      await transport.send(0x55, 0x02, 0, 0, Buffer.alloc(0));
+      beforeCommand();
+      await transport.send(0x55, 0x02, 2, 0, Buffer.alloc(0));
+      return PROOF;
+    });
+    return send;
+  };
+  const lastSignChunks = (send: ReturnType<typeof vi.fn>): number =>
+    send.mock.calls.filter(([, ins, p1]) => ins === 0x02 && p1 === 2).length;
+
+  it('sends the Ledger no last sign chunk once another account is selected while it signs', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    const send = deviceWithSignCommand(() => void (mocks.stored.accountId = 'other'));
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(lastSignChunks(send)).toBe(0);
+    expect(count('POST /auth/verify')).toBe(0);
+  });
+
+  it('sends the Ledger its sign command while the account is still selected', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    const send = deviceWithSignCommand(() => undefined);
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
+    await waitFor(() => expect(count('POST /auth/verify')).toBe(1));
+    expect(lastSignChunks(send)).toBe(1);
+  });
+
+  it('stops waiting for a Ledger that never opens and closes it if it does', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    let open = (_transport: object): void => undefined;
+    mocks.openLedger.mockImplementation(() => new Promise(resolve => (open = resolve)));
+    const close = vi.fn(async () => undefined);
+    renderApp();
+    const button = await screen.findByRole('button', { name: 'Sign in with Ledger' });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(button);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+
+    expect(await screen.findByText('The sign-in was not confirmed on your Ledger.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with Ledger' })).toBeEnabled();
+    await act(async () => open({ close }));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mocks.signWithLedger).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  /** A device that stays taken until the prompt on it is answered, as a real transport does. */
+  const holdDevice = (): { answer: () => void; close: ReturnType<typeof vi.fn> } => {
+    let answer = (): void => undefined;
+    const answered = new Promise<void>(resolve => (answer = resolve));
+    let taken = false;
+    const close = vi.fn(async () => {
+      await answered;
+      taken = false;
+    });
+    mocks.openLedger.mockImplementation(async () => {
+      if (taken) throw new Error('The device is already open.');
+      taken = true;
+      return { close };
+    });
+    mocks.signWithLedger.mockImplementationOnce(async () => {
+      await answered;
+      return PROOF;
+    });
+    mocks.signWithLedger.mockImplementationOnce(async () => {
+      close.mockImplementation(async () => void (taken = false));
+      return PROOF;
+    });
+    return { answer: () => answer(), close };
+  };
+
+  const startDeviceSignIn = async (): Promise<ReturnType<typeof renderApp>> => {
+    const app = renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
+    await waitFor(() => expect(mocks.signWithLedger).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: 'Waiting...' })).toBeDisabled();
+    return app;
+  };
+
+  it('leaves a Ledger sign-in to its account when another one is selected', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    const device = holdDevice();
+    const { update } = await startDeviceSignIn();
+
+    mocks.account = accountOf('LEDGER', OTHER);
+    update();
+
+    const button = await screen.findByRole('button', { name: 'Sign in with Ledger' });
+    expect(button).toBeEnabled();
+    expect(screen.queryByText('Confirm the sign-in on your Ledger.')).toBeNull();
+    // Closed as soon as the prompt on it allows.
+    expect(device.close).toHaveBeenCalledTimes(1);
+
+    // Its own sign-in waits for the earlier prompt to be answered.
+    fireEvent.click(button);
+    expect(await screen.findByRole('button', { name: 'Waiting...' })).toBeDisabled();
+    await act(async () => device.answer());
+    await waitFor(() => expect(count('POST /auth/verify')).toBe(1), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByText(/Ledger/)).toBeNull());
+    expect(mocks.signWithLedger).toHaveBeenCalledTimes(2);
+    expect(mocks.signWithLedger.mock.calls[1][1]).toBe(mocks.account);
+  });
+
+  it('keeps the device from a login that another account starts meanwhile', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    holdDevice();
+    const { update } = await startDeviceSignIn();
+    const challenges = count('POST /auth/challenge');
+    // Its stored sign-in is refused by the service, so it logs in again by itself.
+    const key = identityKey({ chainId: 'onyx-1', owner: OTHER, signer: OTHER });
+    areas.session.set(`ADENA_AI_TOKEN:${key}`, { accessToken: 'old', expiresAt: Date.now() + 3_600_000 });
+    replies['GET /me/run-limits'] = json({}, 401);
+
+    mocks.account = accountOf('LEDGER', OTHER);
+    update();
+
+    await waitFor(() => expect(count('POST /auth/challenge')).toBeGreaterThan(challenges));
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(mocks.openLedger).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Sign in with Ledger' })).toBeEnabled();
+  });
+
+  it('stops waiting for a device that an abandoned sign-in never releases', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    holdDevice();
+    const { update } = await startDeviceSignIn();
+    mocks.account = accountOf('LEDGER', OTHER);
+    update();
+    const button = await screen.findByRole('button', { name: 'Sign in with Ledger' });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(button);
+    // Unplugged: the earlier prompt is never answered, so the device is never freed.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+
+    expect(await screen.findByText('The sign-in was not confirmed on your Ledger.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with Ledger' })).toBeEnabled();
+    vi.useRealTimers();
+  });
+
+  it('shows no error of a Ledger sign-in that ends after its account was left', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    let reject = (_error: Error): void => undefined;
+    mocks.signWithLedger.mockImplementation(() => new Promise((_, fail) => (reject = fail)));
+    const { update } = await startDeviceSignIn();
+
+    mocks.account = accountOf('LEDGER', OTHER);
+    update();
+    await act(async () => reject(new Error('Rejected on the device')));
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+
+    expect(screen.getByRole('button', { name: 'Sign in with Ledger' })).toBeEnabled();
+    expect(screen.queryByText('The sign-in was not confirmed on your Ledger.')).toBeNull();
+    expect(count('POST /auth/verify')).toBe(0);
+  });
+
+  it('keeps the sign-in of an account that is left', async () => {
+    enable();
+    const { update } = renderApp();
+    await waitFor(() => expect(count('GET /me/run-limits')).toBe(1));
+    mocks.account = accountOf('HD_WALLET', OTHER);
+    update();
+    await waitFor(() => expect(count('GET /me/run-limits')).toBe(2));
+    expect([...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'))).toHaveLength(2);
   });
 
   it('signs in with a Ledger only from the button', async () => {
