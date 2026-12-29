@@ -1788,6 +1788,38 @@ describe('AI mode', () => {
     expect(count('POST /auth/verify')).toBe(0);
   });
 
+  it('waits for a Ledger that an abandoned sign-in was still opening', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    let finishOpen = (): void => undefined;
+    let taken = false;
+    const close = vi.fn(async () => void (taken = false));
+    mocks.openLedger.mockImplementationOnce(() => new Promise((resolve) => {
+      taken = true;
+      finishOpen = () => resolve({ close });
+    }));
+    mocks.openLedger.mockImplementation(async () => {
+      if (taken) throw new Error('The device is already open.');
+      taken = true;
+      return { close: async () => void (taken = false) };
+    });
+    const { update } = renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
+    await waitFor(() => expect(mocks.openLedger).toHaveBeenCalledTimes(1));
+
+    mocks.account = accountOf('LEDGER', OTHER);
+    update();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
+    await waitFor(() => expect(mocks.openLedger).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: 'Waiting...' })).toBeDisabled();
+    expect(screen.queryByText('The sign-in was not confirmed on your Ledger.')).toBeNull();
+
+    await act(async () => finishOpen());
+    await waitFor(() => expect(count('POST /auth/verify')).toBe(1), { timeout: 3000 });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mocks.signWithLedger).toHaveBeenCalledTimes(1);
+  });
+
   it('stops waiting for a Ledger that never opens and closes it if it does', async () => {
     enable();
     mocks.account = accountOf('LEDGER');

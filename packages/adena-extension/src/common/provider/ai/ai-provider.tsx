@@ -198,7 +198,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     signerRef.current = signer;
   });
   const deviceLoginRef = useRef<DeviceLogin | null>(null);
-  // Transports of abandoned sign-ins, which stay open while the device shows their prompt.
+  // Abandoned sign-ins that still hold the device: opening it or showing their prompt.
   const closingDevicesRef = useRef(0);
 
   /** A login is signed and sent only while the AI is allowed and its account is the selected one. */
@@ -237,8 +237,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
     catch (error) {
       over = true;
-      // One that opens after all is not for this sign-in any more.
-      opening.then(transport => transport?.close()).catch(() => undefined);
+      // Still holds the device until it is closed, which the next sign-in waits for.
+      closingDevicesRef.current++;
+      opening
+        .then(transport => transport?.close())
+        .catch(() => undefined)
+        .finally(() => closingDevicesRef.current--);
       throw error;
     }
   }, []);
