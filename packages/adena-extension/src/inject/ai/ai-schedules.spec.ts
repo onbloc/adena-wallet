@@ -833,6 +833,28 @@ describe('AiSchedules', () => {
     expect(chain.sign).toHaveBeenCalledOnce();
   });
 
+  it('still ends as turned off when the accounts cannot be read', async () => {
+    const schedules = worker();
+    await start(schedules);
+    allowed = false;
+    accounts = {
+      includes: (): boolean => {
+        throw new Error('unreadable');
+      },
+    } as unknown as string[];
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'failed', reason: 'disabled' });
+  });
+
+  it('ends as turned off while locked, which hides the accounts', async () => {
+    const schedules = worker();
+    await start(schedules);
+    allowed = false;
+    locked = true;
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'failed', reason: 'disabled' });
+  });
+
   it('looks again when AI is turned off during a tick', async () => {
     const schedules = worker();
     await start(schedules);
@@ -851,6 +873,10 @@ describe('AiSchedules', () => {
     ['the run fails on chain', () => chain.broadcast.mockImplementation(async (_, tx) => land(tx, 'failed')), 'run_failed'],
     ['AI mode is turned off', () => { allowed = false; }, 'disabled'],
     ['the account was removed', () => { accounts = []; }, 'account_removed'],
+    ['the account was removed with its agreement', () => {
+      accounts = [];
+      allowed = false;
+    }, 'account_removed'],
   ])('ends and deletes the key when %s', async (_, arrange, reason) => {
     const schedules = worker();
     await start(schedules);

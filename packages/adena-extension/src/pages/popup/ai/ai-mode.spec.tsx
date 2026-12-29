@@ -1622,6 +1622,28 @@ describe('AI mode', () => {
     expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
   });
 
+  it.each([
+    ['unlinks the records of a chat the service deleted', 204, 1],
+    ['keeps the records of a chat linked when the service could not delete it', 500, 0],
+  ])('%s', async (_name, status, unlinks) => {
+    enable();
+    const now = new Date().toISOString();
+    replies['POST /threads/search'] = json([{ thread_id: 't1', created_at: now, updated_at: now, status: 'idle', metadata: {} }]);
+    replies['DELETE /threads/t1'] = () => new Response(null, { status });
+    const sendMessage = vi.spyOn(chrome.runtime, 'sendMessage');
+
+    renderApp(RoutePath.AiHistory);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete chat' }));
+    fireEvent.click(screen.getByText('Delete'));
+    await waitFor(() => expect(count('DELETE /threads/t1')).toBeGreaterThan(0));
+    // Over once the row asks no more, or lets the user answer again.
+    await waitFor(() => expect(screen.queryByText('Delete')?.hasAttribute('disabled') ?? false).toBe(false));
+
+    const sent = (): number => sendMessage.mock.calls
+      .filter(([message]) => (message as { type?: string }).type === 'ADENA_AI_ACTIVITY_UNLINK').length;
+    await waitFor(() => expect(sent()).toBe(unlinks));
+  });
+
   it('leaves AI mode for the full history of the wallet and keeps the consent', async () => {
     enable();
     replies['POST /threads/search'] = json([]);

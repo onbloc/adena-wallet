@@ -14,6 +14,7 @@ import {
   AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
   AI_ACTIVITY_REPORTED,
+  AI_ACTIVITY_UNLINK,
   AI_SEND_PORT,
   AI_TRANSACTION_SUBMIT,
   AiBackgroundMessage,
@@ -40,7 +41,7 @@ const KEY_PREFIX = 'adena-ai-';
 
 const AI_MESSAGE_TYPES: readonly unknown[]
   = [
-    AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_CLEAR,
+    AI_TRANSACTION_SUBMIT, AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_ACTIVITY_UNLINK, AI_ACTIVITY_CLEAR,
     AI_SCHEDULE_PREPARE, AI_SCHEDULE_APPROVE, AI_SCHEDULE_DISCARD, AI_SCHEDULE_STOP, AI_SCHEDULE_TICK,
   ];
 
@@ -248,6 +249,11 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
           return;
         case AI_ACTIVITY_REPORTED:
           transactions.markReported(message.id, message.state)
+            .catch(console.warn)
+            .then(() => sendResponse(undefined));
+          return;
+        case AI_ACTIVITY_UNLINK:
+          transactions.unlinkThread(message, message.threadId)
             .catch(console.warn)
             .then(() => sendResponse(undefined));
           return;

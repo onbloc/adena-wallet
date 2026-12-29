@@ -246,7 +246,9 @@ export class AiSchedules {
       return;
     }
     if (!isOver(schedule) && !(await this.options.isAllowed(schedule.owner))) {
-      await this.end(schedule, 'disabled');
+      // Removing an account takes its consent too, which is not turning the AI off.
+      const removed = await this.isRemoved(schedule).catch(() => false);
+      await this.end(schedule, removed ? 'account_removed' : 'disabled');
       return;
     }
     if (!(await this.options.getVaultKey())) return;
@@ -259,6 +261,12 @@ export class AiSchedules {
     if (schedule.pending) return this.settle(schedule, schedule.pending);
     return this.act(schedule);
   };
+
+  /** False while locked, which hides the accounts. It may also lock while they are read. */
+  private isRemoved = async ({ accountId }: AiSchedule): Promise<boolean> =>
+    (await this.options.getVaultKey()) !== null
+    && !(await this.options.hasAccount(accountId))
+    && (await this.options.getVaultKey()) !== null;
 
   private start = async (schedule: AiSchedule): Promise<void> => {
     const { chain } = this.options;

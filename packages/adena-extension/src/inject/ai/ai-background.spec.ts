@@ -1,6 +1,12 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import { AiActivity, deviceActivitySource } from '@common/ai/ai-activity';
-import { AI_ACTIVITY_REFRESH, AI_ACTIVITY_REPORTED, AI_SEND_PORT, AI_TRANSACTION_SUBMIT } from '@common/ai/ai-transaction-messages';
+import {
+  AI_ACTIVITY_REFRESH,
+  AI_ACTIVITY_REPORTED,
+  AI_ACTIVITY_UNLINK,
+  AI_SEND_PORT,
+  AI_TRANSACTION_SUBMIT,
+} from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 
@@ -149,6 +155,17 @@ describe('AI transactions in the background', () => {
     expect(await activity()).not.toHaveProperty('reported');
     await send(reported);
     expect(await activity()).toMatchObject({ reported: 'rejected' });
+  });
+
+  it('takes the link to a deleted chat only from a page of Adena', async () => {
+    const { request: start, send } = await startWorker();
+    (await start({ ...open, threadId: 't1' })).post({ type: 'answer', outcome: 'failure', notSent: true });
+    await stateBecomes('rejected');
+    const unlink = { type: AI_ACTIVITY_UNLINK, chainId: 'onyx-1', owner: OWNER, threadId: 't1' };
+    await send(unlink, webPage);
+    expect(await activity()).toMatchObject({ threadId: 't1' });
+    await send(unlink);
+    expect(await activity()).not.toHaveProperty('threadId');
   });
 
   it.each([

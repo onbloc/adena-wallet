@@ -8,6 +8,7 @@ import {
   AI_ACTIVITY_STORAGE_KEY,
   AiActivity,
   aiActivityId,
+  AiActivityOwner,
   AiActivityState,
   clearAiActivities,
   readAiActivities,
@@ -193,6 +194,18 @@ export class AiTransactions {
       records.some(record => record.id === id && record.state === state && record.reported !== state)
         ? records.map(record => (record.id === id ? { ...record, reported: state } : record))
         : null);
+  };
+
+  public unlinkThread = async ({ chainId, owner }: AiActivityOwner, threadId: string): Promise<void> => {
+    const isLinked = (record: TransactionRecord): boolean =>
+      record.chainId === chainId && record.owner === owner && record.threadId === threadId;
+    await this.update(records => records.some(isLinked)
+      ? records.map((record) => {
+          if (!isLinked(record)) return record;
+          const { threadId: _, ...rest } = record;
+          return rest;
+        })
+      : null);
   };
 
   /** Queued, so a write in progress cannot bring the records back. */

@@ -1,7 +1,9 @@
+import { removeAccountConsent } from '@common/ai/remove-account-consent';
 import { SESSIONS_QUERY_KEY } from '@hooks/use-sessions';
 import { useQueryClient } from '@tanstack/react-query';
 import { Account, isSessionAccount } from 'adena-module';
 
+import { useChain } from './use-chain';
 import { useAdenaContext, useWalletContext } from './use-context';
 import { useCurrentAccount } from './use-current-account';
 
@@ -13,6 +15,7 @@ export const useRemoveAccount = (): {
   const { sessionRepository } = useAdenaContext();
   const { changeCurrentAccount } = useCurrentAccount();
   const queryClient = useQueryClient();
+  const chain = useChain();
 
   const availRemoveAccount = async (): Promise<boolean> => {
     const accounts = wallet?.accounts ?? [];
@@ -35,6 +38,8 @@ export const useRemoveAccount = (): {
     clone.currentAccountId = nextAccount.id;
     await changeCurrentAccount(nextAccount);
     await updateWallet(clone);
+    // Only once the account is gone. A failure here must not look like a failed removal.
+    await removeAccountConsent(account, clone.accounts, chain.bech32Prefix).catch(console.warn);
 
     if (isSessionAccount(account)) {
       const sessionAddr = await account.getAddress('g').catch(() => null);
