@@ -1,0 +1,299 @@
+// @vitest-environment node
+import { openSecret, sealSecret, updateSchedules } from '@common/ai/ai-schedule-store';
+import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
+import { ChromeLocalStorage } from '@common/storage/chrome-local-storage';
+import { ChromeSessionStorage } from '@common/storage/chrome-session-storage';
+import { StorageManager } from '@common/storage/storage-manager';
+import {
+  addConnectionToken,
+  hasConnectionToken,
+  readAgentPolicy,
+  writeAgentPolicy,
+} from '@inject/agent-host/agent-host-settings';
+import { WalletRepository } from '@repositories/wallet';
+import { AdenaWallet } from 'adena-module';
+
+import { WalletService } from './wallet';
+
+// The background encrypts the session password; a reversible stand-in is enough here.
+vi.mock('@common/utils/crypto-utils', () => ({
+  encryptPassword: async (password: string): Promise<object> => ({
+    encryptedKey: 'iv',
+    encryptedPassword: Buffer.from(password).toString('base64'),
+  }),
+  decryptPassword: async (_iv: string, encrypted: string): Promise<string> => Buffer.from(encrypted, 'base64').toString(),
+  clearInMemoryKey: async (): Promise<void> => undefined,
+}));
+
+const OLD = 'Old-password-1';
+const NEW = 'New-password-2';
+const MNEMONIC
+  = 'source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast';
+const AGENT = { pid: 1, start: 'now' };
+
+const VAULT = 'ADENA_DATA';
+const SESSION_KEY = 'ENCRYPTED_KEY';
+const SESSION_PASSWORD = 'ENCRYPTED_PASSWORD';
+const POLICY = 'AGENT_HOST_POLICY';
+const GRANTS = 'AGENT_HOST_CONNECTION_GRANTS';
+const SECRETS = 'ADENA_AI_SCHEDULE_SECRETS';
+
+type Which = 'old' | 'new' | 'none';
+
+let local: Map<string, unknown>;
+let session: Map<string, unknown>;
+let salt: Uint8Array;
+
+const createService = (): { service: WalletService; repository: WalletRepository } => {
+  const repository = new WalletRepository(
+    new StorageManager(new ChromeLocalStorage()),
+    new StorageManager(new ChromeSessionStorage()),
+  );
+  return { service: new WalletService(repository), repository };
+};
+
+const storedData = (): Record<string, string> => JSON.parse(local.get(VAULT) as string).data;
+
+const whichOf = async (opens: (password: string) => Promise<boolean>): Promise<Which> => {
+  if (await opens(NEW)) return 'new';
+  if (await opens(OLD)) return 'old';
+  return 'none';
+};
+
+/** What each piece of stored data opens with, read from storage and not from any cache. */
+const state = async (): Promise<Record<'vault' | 'session' | 'policy' | 'grants' | 'schedule', Which>> => {
+  const stored = session.get(SESSION_PASSWORD) as string | undefined;
+  const sessionPassword = stored ? Buffer.from(stored, 'base64').toString() : '';
+  return {
+    vault: await whichOf(password => AdenaWallet.deserialize(storedData().SERIALIZED, password, salt)
+      .then(() => true, () => false)),
+    session: sessionPassword === NEW ? 'new' : sessionPassword === OLD ? 'old' : 'none',
+    policy: await whichOf(async password => (await readAgentPolicy({ password, salt })).maxSpendLimitUgnot === '123'),
+    grants: await whichOf(password => hasConnectionToken('account', 'agent', 'token', AGENT, { password, salt })),
+    schedule: await whichOf(async password => (await openSecret('s1', { password, salt })) !== null),
+  };
+};
+
+const UNCHANGED = { vault: 'old', session: 'old', policy: 'old', grants: 'old', schedule: 'old' };
+const CHANGED = { vault: 'new', session: 'new', policy: 'new', grants: 'new', schedule: 'new' };
+
+/** Rejects the writes of the storage keys; `times` limits how many. */
+const failSet = (area: 'local' | 'session', keys: string | string[], times = Infinity): void => {
+  const storage = chrome.storage[area] as unknown as { set: (values: object) => Promise<void> };
+  const set = storage.set.bind(storage);
+  let left = times;
+  vi.spyOn(storage, 'set').mockImplementation(async (values) => {
+    if ([keys].flat().some(key => key in values) && left > 0) {
+      left -= 1;
+      throw new Error(`cannot write ${Object.keys(values)}`);
+    }
+    await set(values);
+  });
+};
+
+/** The storage as it was right before the first write of a key: what a closed browser leaves. */
+const snapshotBefore = (area: 'local' | 'session', key: string): (() => void) => {
+  const storage = chrome.storage[area] as unknown as { set: (values: object) => Promise<void> };
+  const set = storage.set.bind(storage);
+  let saved: [Map<string, unknown>, Map<string, unknown>] | null = null;
+  vi.spyOn(storage, 'set').mockImplementation(async (values) => {
+    if (key in values && !saved) saved = [new Map(local), new Map(session)];
+    await set(values);
+  });
+  return () => {
+    if (!saved) throw new Error(`${key} was never written`);
+    const [savedLocal, savedSession] = saved;
+    local.clear();
+    savedLocal.forEach((value, name) => local.set(name, value));
+    session.clear();
+    savedSession.forEach((value, name) => session.set(name, value));
+  };
+};
+
+beforeEach(async () => {
+  ({ local, session } = installFakeChrome());
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+  const { service, repository } = createService();
+  await service.saveWallet(await AdenaWallet.createByMnemonic(MNEMONIC), OLD);
+  salt = (await repository.getKdfSalt()) as Uint8Array;
+
+  const key = { password: OLD, salt };
+  await writeAgentPolicy(key, { maxSpendLimitUgnot: '123' });
+  await addConnectionToken('account', 'agent', 'token', AGENT, true, key);
+  const sealed = await sealSecret({ id: 's1', privateKey: 'aa', terms: {} as never }, key);
+  await updateSchedules(() => ({ schedules: [{ id: 's1' } as never], secrets: { s1: sealed } }));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  removeFakeChrome();
+});
+
+describe('WalletService.changePassword', () => {
+  it('moves everything to the new password', async () => {
+    const { service } = createService();
+
+    await expect(service.changePassword(NEW)).resolves.toBe(true);
+
+    expect(await state()).toEqual(CHANGED);
+  });
+
+  it.each([
+    ['sealing the wallet', (): void => {
+      vi.spyOn(AdenaWallet.prototype, 'serialize').mockRejectedValue(new Error('cannot seal'));
+    }],
+    ['writing the session key', (): void => failSet('session', SESSION_KEY, 1)],
+    ['writing the session password', (): void => failSet('session', SESSION_PASSWORD, 1)],
+    ['writing the wallet', (): void => failSet('local', VAULT)],
+  ])('changes nothing when %s fails, and works on another try', async (_, fail) => {
+    const { service } = createService();
+    fail();
+
+    await expect(service.changePassword(NEW)).resolves.toBe(false);
+    expect(await state()).toEqual(UNCHANGED);
+    // The same document must not go on with a wallet it could not store.
+    await expect(service.deserializeWallet(OLD)).resolves.toBeDefined();
+    await expect(service.loadWallet()).resolves.toBeDefined();
+
+    vi.restoreAllMocks();
+    await expect(service.changePassword(NEW)).resolves.toBe(true);
+    expect(await state()).toEqual(CHANGED);
+  });
+
+  it('locks when the previous session password cannot be put back', async () => {
+    const { service } = createService();
+    failSet('local', VAULT);
+    const set = chrome.storage.session.set.bind(chrome.storage.session);
+    let sessionWrites = 0;
+    vi.spyOn(chrome.storage.session, 'set').mockImplementation(async (values: object) => {
+      if (SESSION_PASSWORD in values && ++sessionWrites === 2) throw new Error('cannot restore');
+      await set(values as Record<string, unknown>);
+    });
+
+    await expect(service.changePassword(NEW)).resolves.toBe(false);
+
+    expect(await state()).toMatchObject({ vault: 'old', session: 'none' });
+    await expect(service.isLocked()).resolves.toBe(true);
+    // Unlocking writes the wallet storage back, so it needs working storage again.
+    vi.restoreAllMocks();
+    await expect(service.equalsPassword(OLD)).resolves.toBe(true);
+  });
+
+  it('reports success and drops the agent data that could not be sealed again', async () => {
+    const { service } = createService();
+    failSet('local', POLICY);
+
+    await expect(service.changePassword(NEW)).resolves.toBe(true);
+
+    expect(await state()).toEqual({ ...CHANGED, policy: 'none', grants: 'none' });
+    expect(local.has(POLICY)).toBe(false);
+    expect(local.has(GRANTS)).toBe(false);
+  });
+
+  it('drops the grants that could not be sealed again', async () => {
+    const { service } = createService();
+    failSet('local', GRANTS);
+
+    await expect(service.changePassword(NEW)).resolves.toBe(true);
+
+    expect(await state()).toEqual({ ...CHANGED, policy: 'none', grants: 'none' });
+    expect(local.has(GRANTS)).toBe(false);
+  });
+
+  it('reports success and drops the schedule keys that could not be sealed again', async () => {
+    const { service } = createService();
+    failSet('local', SECRETS);
+
+    await expect(service.changePassword(NEW)).resolves.toBe(true);
+
+    expect(await state()).toEqual({ ...CHANGED, schedule: 'none' });
+    expect(local.has(SECRETS)).toBe(false);
+  });
+
+  it('reports success even when the leftovers cannot be removed', async () => {
+    const { service } = createService();
+    failSet('local', [POLICY, SECRETS]);
+    vi.spyOn(chrome.storage.local, 'remove').mockRejectedValue(new Error('cannot remove'));
+
+    await expect(service.changePassword(NEW)).resolves.toBe(true);
+
+    expect(await state()).toMatchObject({ vault: 'new', session: 'new' });
+  });
+
+  it('keeps both changes working when two run at once', async () => {
+    const first = createService().service;
+    const second = createService().service;
+
+    await expect(Promise.all([first.changePassword(NEW), second.changePassword(NEW)])).resolves.toEqual([true, true]);
+
+    expect(await state()).toEqual(CHANGED);
+  });
+});
+
+describe('a browser closed during a password change', () => {
+  it.each([
+    ['the session password', 'session', SESSION_KEY, 'old', OLD],
+    ['the wallet', 'local', VAULT, 'old', OLD],
+    ['the agent policy', 'local', POLICY, 'new', NEW],
+    ['the grants', 'local', GRANTS, 'new', NEW],
+    ['the schedule keys', 'local', SECRETS, 'new', NEW],
+  ] as const)('before writing %s leaves nothing stuck after a restart', async (_, area, key, vault, valid) => {
+    const restore = snapshotBefore(area, key);
+    await createService().service.changePassword(NEW);
+    restore();
+    session.clear();
+
+    const { service } = createService();
+    await expect(service.equalsPassword(valid)).resolves.toBe(true);
+    await service.updatePassword(valid);
+    await expect(service.loadWallet()).resolves.toBeDefined();
+    expect((await state()).vault).toBe(vault);
+
+    // Unreadable agent data reads as the default and takes new values.
+    const vaultKey = { password: valid, salt };
+    await writeAgentPolicy(vaultKey, { maxSpendLimitUgnot: '123' });
+    await addConnectionToken('account', 'agent', 'token', AGENT, false, vaultKey);
+    expect(await state()).toMatchObject({ policy: vault, grants: vault });
+  });
+
+  it('keeps the popup from sticking when only the popup closed before the wallet was written', async () => {
+    const restore = snapshotBefore('local', VAULT);
+    await createService().service.changePassword(NEW);
+    restore();
+
+    const { service } = createService();
+    await expect(service.loadWallet()).rejects.toThrow();
+    await expect(service.loadWalletOrLock()).resolves.toBeNull();
+
+    await expect(service.isLocked()).resolves.toBe(true);
+    await expect(service.equalsPassword(OLD)).resolves.toBe(true);
+  });
+
+  it('does not lock a wallet that opens', async () => {
+    const { service } = createService();
+
+    await expect(service.loadWalletOrLock()).resolves.not.toBeNull();
+
+    await expect(service.isLocked()).resolves.toBe(false);
+  });
+
+  it('waits for a running change before it decides to lock', async () => {
+    const changing = createService().service;
+    const loading = createService().service;
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    let recovered: Promise<unknown> | null = null;
+    vi.spyOn(chrome.storage.local, 'set').mockImplementation(async (values: object) => {
+      // The session already has the new password, the wallet not yet.
+      if (VAULT in values && !recovered) recovered = loading.loadWalletOrLock();
+      await set(values as Record<string, unknown>);
+    });
+
+    await expect(changing.changePassword(NEW)).resolves.toBe(true);
+
+    await expect(recovered).resolves.not.toBeNull();
+    expect(await state()).toEqual(CHANGED);
+  });
+});

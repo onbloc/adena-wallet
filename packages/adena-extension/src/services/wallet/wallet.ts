@@ -1,8 +1,9 @@
-import { reencryptSchedules } from '@common/ai/ai-schedule-store';
+import { dropScheduleSecrets, reencryptSchedules } from '@common/ai/ai-schedule-store';
 import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { QUESTIONNAIRE_EXPIRATION_MIN } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
+import { runExclusive } from '@common/utils/web-lock';
 import {
   AgentPolicyKey,
   clearAgentStorage,
@@ -21,6 +22,8 @@ import {
 } from 'adena-module';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
+
+const PASSWORD_CHANGE_LOCK = 'adena-password-change';
 
 export class WalletService {
   private _id: string;
@@ -337,26 +340,71 @@ export class WalletService {
     return this.walletRepository.updateWalletPassword(password);
   };
 
+  /**
+   * Re-encrypts everything the password protects. True means the wallet is stored
+   * under the new password; false means the previous one is still the valid one.
+   */
   public changePassword = async (password: string): Promise<boolean> => {
-    try {
-      const previous = await this.currentAgentPolicyKey();
-      const wallet = await this.loadWallet();
-      await this.saveWallet(wallet, password);
-      // The agent policy and grants are encrypted with the password too.
-      const salt = await this.walletRepository.getKdfSalt();
-      if (salt) {
-        await reencryptAgentStorage(previous, { password, salt });
-        await reencryptSchedules(previous, { password, salt });
-      }
-      else {
-        await clearAgentStorage();
-      }
-    }
-    catch (e) {
+    return runExclusive(PASSWORD_CHANGE_LOCK, () => this.replacePassword(password)).catch((e) => {
       console.error(e);
       return false;
+    });
+  };
+
+  /**
+   * For a wallet that did not load. A password change cut short can leave a session
+   * password that no longer opens the wallet, so it is locked for a new unlock.
+   *
+   * @returns the wallet when it opens now, after any change still running
+   */
+  public loadWalletOrLock = async (): Promise<AdenaWallet | null> => {
+    return runExclusive(PASSWORD_CHANGE_LOCK, () => this.loadWallet().catch(async (e) => {
+      console.error(e);
+      await this.lockWallet();
+      return null;
+    }));
+  };
+
+  // Writing the wallet is the commit point: a failure before it throws and keeps the
+  // previous password, and nothing after it may throw.
+  private replacePassword = async (password: string): Promise<boolean> => {
+    const previous = await this.currentAgentPolicyKey();
+    if (!previous) {
+      return false;
     }
+    const next = { password, salt: previous.salt };
+    const wallet = await this.loadWallet();
+    const serializedWallet = await wallet.serialize(password, next.salt);
+
+    // The session goes first, so that whoever sees the new wallet can open it.
+    try {
+      if (!(await this.walletRepository.updateWalletPassword(password))) {
+        throw new Error('could not store the session password');
+      }
+      await this.walletRepository.updateSerializedWallet(serializedWallet);
+    }
+    catch (e) {
+      await this.restoreSessionPassword(previous.password);
+      throw e;
+    }
+
+    // The agent data and schedule keys are encrypted with the password too.
+    // What cannot be sealed again is removed rather than left unreadable.
+    await reencryptAgentStorage(previous, next).catch(async (e) => {
+      console.warn(e);
+      await clearAgentStorage().catch(console.warn);
+    });
+    await reencryptSchedules(previous, next).catch(async (e) => {
+      console.warn(e);
+      await dropScheduleSecrets().catch(console.warn);
+    });
     return true;
+  };
+
+  private restoreSessionPassword = async (password: string): Promise<void> => {
+    if (!(await this.walletRepository.updateWalletPassword(password))) {
+      await this.lockWallet().catch(console.warn);
+    }
   };
 
   private currentAgentPolicyKey = async (): Promise<AgentPolicyKey | null> => {

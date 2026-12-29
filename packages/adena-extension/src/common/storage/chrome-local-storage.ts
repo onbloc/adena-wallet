@@ -190,7 +190,14 @@ export class ChromeLocalStorage implements Storage {
     };
 
     this.current = storageData;
-    await this.write(storageData);
+    try {
+      await this.write(storageData);
+    }
+    catch (e) {
+      // Not stored, so the next read must come from storage.
+      this.current = null;
+      throw e;
+    }
   };
 
   private write = async (data: unknown): Promise<void> => {

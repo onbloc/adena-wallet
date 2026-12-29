@@ -183,7 +183,13 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
 
     setWalletStatus('LOADING');
     try {
-      const wallet = await walletService.loadWallet();
+      const wallet = await walletService.loadWallet().catch(() => walletService.loadWalletOrLock());
+      if (!wallet) {
+        syncWalletLockQueries(true, true);
+        setWallet(null);
+        setWalletStatus('LOGIN');
+        return true;
+      }
       const currentAccountId = await accountService.getCurrentAccountId();
       wallet.currentAccountId = currentAccountId;
       setWallet(wallet);
