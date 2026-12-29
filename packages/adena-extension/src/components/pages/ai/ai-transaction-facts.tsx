@@ -103,6 +103,7 @@ export const AiRealmBlock = ({ path, known, summary }: {
 const Prefix = styled.span`
   margin-right: 6px;
   font-weight: 500;
+  white-space: nowrap;
   color: ${getTheme('neutral', '_3')};
 `;
 
