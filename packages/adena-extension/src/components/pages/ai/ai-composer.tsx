@@ -1,18 +1,23 @@
+import { secretInMessage } from '@common/ai/secret-text';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
-import React, { KeyboardEvent, ReactElement, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { KeyboardEvent, ReactElement, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import styled from 'styled-components';
 
+import { AiButton } from './ai-button';
 import { AiIcon } from './ai-icons';
+import { Problem, SEED_PHRASE_ERROR } from './cards/ai-own-answer';
 
 const MAX_LENGTH = 4_000;
 const MAX_INPUT_HEIGHT = 100;
+const HEX_WARNING = 'This looks like a private key. Never share one. Send it only if it is a transaction hash.';
 
 export interface AiComposerProps {
   value: string;
   placeholder: string;
   onChange: (value: string) => void;
-  onSend: (text: string) => void;
+  /** `confirmed`: the user said that the 64 hex characters in it are no private key. */
+  onSend: (text: string, confirmed: boolean) => void;
   /** An answer is running: the send button becomes a stop button. */
   answering?: boolean;
   canStop?: boolean;
@@ -45,6 +50,7 @@ export const AiComposer = ({
   openPageDisabled = false,
 }: AiComposerProps): ReactElement => {
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const secret = useMemo(() => secretInMessage(value, value), [value]);
   const canSend = !answering && value.trim() !== '';
 
   useEffect(() => {
@@ -59,9 +65,9 @@ export const AiComposer = ({
     input.style.height = `${Math.min(input.scrollHeight, MAX_INPUT_HEIGHT)}px`;
   }, [value]);
 
-  const send = (): void => {
-    if (!canSend) return;
-    onSend(value.trim());
+  const send = (confirmed = false): void => {
+    if (!canSend || secret === 'seed_phrase' || (secret !== null && !confirmed)) return;
+    onSend(value.trim(), confirmed);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -108,29 +114,51 @@ export const AiComposer = ({
         </SendButton>
       )
     : (
-        <SendButton type='button' aria-label='Send' disabled={!canSend} onClick={send}>
+        <SendButton type='button' aria-label='Send' disabled={!canSend || secret !== null} onClick={(): void => send()}>
           <AiIcon name='arrowUp' size={15} />
         </SendButton>
       );
 
   return (
-    <Box $inline={compact} $bare={!pageButton}>
-      {compact && pageButton}
-      <InputRow>
-        {!compact && <Sparkle><AiIcon name='sparkle' size={14} /></Sparkle>}
-        {input}
-      </InputRow>
-      {compact
-        ? sendButton
-        : (
-            <Actions>
-              {pageButton || <span />}
-              {sendButton}
-            </Actions>
-          )}
-    </Box>
+    <Stack>
+      <Box $inline={compact} $bare={!pageButton}>
+        {compact && pageButton}
+        <InputRow>
+          {!compact && <Sparkle><AiIcon name='sparkle' size={14} /></Sparkle>}
+          {input}
+        </InputRow>
+        {compact
+          ? sendButton
+          : (
+              <Actions>
+                {pageButton || <span />}
+                {sendButton}
+              </Actions>
+            )}
+      </Box>
+      {secret && <Problem role='alert'>{secret === 'seed_phrase' ? SEED_PHRASE_ERROR : HEX_WARNING}</Problem>}
+      {secret === 'private_key' && (
+        <AiButton
+          $height={32}
+          disabled={answering}
+          onClick={(): void => {
+            send(true);
+            // This button goes away with the text.
+            inputRef.current?.focus();
+          }}
+        >
+          Send as transaction hash
+        </AiButton>
+      )}
+    </Stack>
   );
 };
+
+const Stack = styled.div`
+  ${mixins.flex({ align: 'stretch' })};
+  width: 100%;
+  gap: 6px;
+`;
 
 /** Takes the input's place when nothing can be sent. */
 export const AiComposerDisabled = styled.div`

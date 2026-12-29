@@ -11,9 +11,11 @@ import {
 import { aiActivityId } from '@common/ai/ai-activity';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { isAiTab, openAiTab } from '@common/ai/ai-tab';
+import type { SendOptions } from '@common/ai/chat-session';
 import { toChatTurns } from '@common/ai/chat-turns';
 import type { RecipientCheck } from '@common/ai/recipient-check';
 import { withoutRecipient } from '@common/ai/saved-addresses';
+import { holdsSeedPhrase } from '@common/ai/secret-text';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { transferAsset } from '@common/ai/signed-calls';
 import { AiDepositChain, BUY_GNOT_MESSAGE } from '@common/ai/suggestions';
@@ -179,16 +181,15 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     .find(asksForRealm);
   const lastQuestion = lastTurn.flatMap(message => (message.kind === 'user' ? [session.typedText(message)] : []))[0];
 
-  const onSend = (message: string): boolean => {
+  const onSend = (message: string, confirmed: boolean): boolean => {
     const typed = message.trim();
     const answer = status === 'idle' ? amountAnswer(lastTurn, typed) : null;
-    let sent: boolean;
     // A pasted path or a typed amount answers the card; a refused one puts back what was typed.
-    if (realmCard && PASTED_PATH.test(typed)) {
-      sent = session.send(realmMessage(realmCard, typed, lastQuestion), { offerBack: typed });
-    }
-    else if (answer) sent = session.send(answer, { offerBack: typed });
-    else sent = session.send(message, { typed: true });
+    const composed = realmCard && PASTED_PATH.test(typed) ? realmMessage(realmCard, typed, lastQuestion) : answer;
+    // An earlier question can hold a seed phrase, which is not sent again: what was typed goes alone.
+    const sent = composed && !holdsSeedPhrase(composed)
+      ? session.send(composed, { offerBack: typed, confirmed })
+      : session.send(message, { typed: true, confirmed });
     if (sent) {
       recalledRef.current = null;
       setText('');
@@ -220,7 +221,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     setEdits(count => count + 1);
   };
 
-  const onAsk = (message: string, options?: { typed?: boolean; fromCard?: boolean }): void => {
+  const onAsk = (message: string, options?: SendOptions): void => {
     if (!session.send(message, options)) offer(message);
   };
 
@@ -296,7 +297,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
         questionText && question === messages.find(message => message.kind === 'user')
         && withoutRecipient(questionText) === questionText
       ) {
-        onAsk(questionText, { typed: true });
+        // Sent in this chat before, so a hash in it is not asked about again.
+        onAsk(questionText, { typed: true, confirmed: true });
       }
       else offer(questionText);
     };
@@ -386,7 +388,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
           {...context}
           // The request as it was typed, so a saved name gets its address again. After a
           // transaction of the same request it could prepare that one twice: the user edits it.
-          onAsk={(message): void => (proposed ? offer(message) : onAsk(message, { typed: true }))}
+          onAsk={(message): void => (proposed ? offer(message) : onAsk(message, { typed: true, confirmed: true }))}
           // The card does not say which token it was, so the user picks it.
           onSendInWallet={(): void => navigate(RoutePath.WalletSearch, { state: { type: 'send' } })}
         />
