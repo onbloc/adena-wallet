@@ -33,7 +33,7 @@ import {
 } from './ai-schedule-messages';
 import { readSchedules } from './ai-schedule-store';
 import { AiTransactionError } from './ai-transaction-messages';
-import { BROADCAST_TIMEOUT_MS, withTimeout } from './request-ai-transaction';
+import { BROADCAST_TIMEOUT_MS, TimeoutError, withTimeout } from './request-ai-transaction';
 import { limitDeposit } from './schedule-run';
 import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage } from './schedule-swap';
 import { AiSigningWallet, AiTransactionFee, signAiTransaction } from './sign-ai-transaction';
@@ -85,7 +85,8 @@ const DEPOSIT_MARGIN = 1.5;
 /** 500 bytes, as a later run may store a little more than the first. */
 const MIN_DEPOSIT = 50_000;
 const APPROVAL_MS = 10 * 60_000;
-const STOP_TIMEOUT_MS = 10_000;
+/** For what the background or the storage of the browser answers. */
+const REPLY_TIMEOUT_MS = 10_000;
 const MAX_CLEANUPS = 5;
 const DENOM = GNOT_TOKEN.denom;
 
@@ -314,7 +315,7 @@ export const approveSchedule = async (
     onSending?.();
     // It may still get into a block after an error, so the background looks for the session.
     await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS).catch(console.warn);
-    await post({ type: AI_SCHEDULE_TICK }).catch(() => undefined);
+    await withTimeout(post({ type: AI_SCHEDULE_TICK }), REPLY_TIMEOUT_MS).catch(() => undefined);
   }
   finally {
     await signed.release?.();
@@ -323,10 +324,10 @@ export const approveSchedule = async (
 
 /** False when it may still run. Without a yes from the background, the stored state decides. */
 export const stopSchedule = async ({ id }: AiSchedule): Promise<boolean> => {
-  const reply = await withTimeout(post({ type: AI_SCHEDULE_STOP, id }), STOP_TIMEOUT_MS).catch(console.warn);
+  const reply = await withTimeout(post({ type: AI_SCHEDULE_STOP, id }), REPLY_TIMEOUT_MS).catch(console.warn);
   if ((reply as { stopped?: unknown } | undefined)?.stopped === true) return true;
   try {
-    const current = (await readSchedules()).find(item => item.id === id);
+    const current = (await withTimeout(readSchedules(), REPLY_TIMEOUT_MS)).find(item => item.id === id);
     return !current || !isRunning(current);
   }
   catch (error) {
@@ -369,7 +370,10 @@ export const revokeSession = async (
     if (isAllowanceStale(await readSchedules(), schedule, allowances, quotedAt)) throw new AiScheduleError('refused');
     if (signal.aborted) throw new AiTransactionError('cancelled');
     onSending?.();
-    await signed.broadcast();
+    await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS).catch((error) => {
+      // It may still get into a block, and the card asks the chain again.
+      if (!(error instanceof TimeoutError)) throw error;
+    });
   }
   finally {
     await signed.release?.();

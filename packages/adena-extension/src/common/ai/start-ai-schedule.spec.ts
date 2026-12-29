@@ -391,6 +391,36 @@ describe('starting a schedule', () => {
     expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
   }, 1_000);
 
+  /** Settles the call with nothing but the time limits to end its waits. */
+  const afterAMinute = async (task: () => Promise<unknown>): Promise<unknown> => {
+    vi.useFakeTimers();
+    const settled = task();
+    settled.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    return settled;
+  };
+
+  it('does not wait for good for the background to look for a sent one', async () => {
+    const made = await quote();
+    const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
+    chrome.runtime.sendMessage = (async (message: { type: string }) =>
+      message.type.endsWith('TICK') ? new Promise(() => undefined) : send(message)
+    ) as unknown as typeof chrome.runtime.sendMessage;
+    await afterAMinute(() => approveSchedule(signing, made, new AbortController().signal));
+    expect(mocks.release).toHaveBeenCalledOnce();
+  }, 1_000);
+
+  it('does not wait for good for a removal, and still tells why one was refused', async () => {
+    const over = { ...schedule, ...draft, state: 'done' } as AiSchedule;
+    const made = await quoteRevoke(signing, over);
+    const revoke = (): Promise<unknown> => revokeSession(signing, made, new AbortController().signal);
+    mocks.broadcast.mockReturnValue(new Promise(() => undefined));
+    await afterAMinute(revoke);
+    mocks.broadcast.mockRejectedValue(new Error('insufficient fee'));
+    await expect(revoke()).rejects.toThrow('insufficient fee');
+  }, 1_000);
+
   it('leaves a broadcast without an answer to the background', async () => {
     mocks.broadcast.mockRejectedValue(new Error('timeout'));
     await approveSchedule(signing, await quote(), new AbortController().signal);

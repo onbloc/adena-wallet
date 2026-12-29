@@ -189,6 +189,19 @@ describe('stopping a schedule', () => {
       expect(button()).toBeEnabled();
       expect(screen.getByText(NOT_STOPPED)).toHaveAttribute('role', 'alert');
     });
+
+    it('is free again when the stored state cannot be read either', async () => {
+      stop = () => new Promise(() => undefined);
+      await start();
+      chrome.storage.local.get = (() => new Promise(() => undefined)) as typeof chrome.storage.local.get;
+      vi.useFakeTimers();
+      await press();
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(button()).toBeEnabled();
+      expect(screen.getByText(NOT_STOPPED)).toHaveAttribute('role', 'alert');
+      await press();
+      expect(stops()).toBe(2);
+    });
   });
 
   /** A promise the test answers itself. */
