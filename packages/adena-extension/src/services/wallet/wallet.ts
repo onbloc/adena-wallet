@@ -225,7 +225,11 @@ export class WalletService {
 
   /** Saves a wallet where there was none, after any reset running on another page. */
   public saveNewWallet = (wallet: Wallet, password: string): Promise<void> =>
-    runExclusive(WALLET_RESET_LOCK, () => this.saveWallet(wallet, password));
+    runExclusive(WALLET_RESET_LOCK, () => {
+      // A reset may have removed the salt this page still holds.
+      this.walletRepository.reload();
+      return this.saveWallet(wallet, password);
+    });
 
   public updateWallet = async (wallet: Wallet): Promise<void> => {
     await withPasswordLock(async () => {

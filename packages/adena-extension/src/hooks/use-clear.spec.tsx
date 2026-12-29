@@ -243,6 +243,55 @@ describe('wallet reset', () => {
     tokenService.clear = clearTokens;
   };
 
+  /** A failed reset that removed the wallet, followed by setup on another page. */
+  const failThenSetUp = async (clear: () => Promise<boolean>): Promise<void> => {
+    await failAfterWallet(clear);
+    await walletService().saveNewWallet(newWallet, 'New-password-1!');
+  };
+
+  it('lets go of the screen when the page cannot reload the new wallet', async () => {
+    seed();
+    const clear = renderClear();
+    await failThenSetUp(clear);
+    mocks.initNetworkMetainfos.mockRejectedValueOnce(new Error('offline'));
+
+    await expect(clear()).resolves.toBe(true);
+
+    expect(jotai.get(WalletState.resetStatus)).toBe('NONE');
+    expect(blob().SERIALIZED).toBe('new-vault');
+  });
+
+  it('removes nothing while it cannot read what a retry would remove', async () => {
+    seed();
+    const clear = renderClear();
+    await failThenSetUp(clear);
+    const { getKdfSalt } = repository;
+    repository.getKdfSalt = async (): Promise<Uint8Array | null> => {
+      throw new Error('unreadable');
+    };
+
+    await expect(clear()).rejects.toThrow('unreadable');
+
+    expect(jotai.get(WalletState.resetStatus)).toBe('FAILED');
+    expect(blob().SERIALIZED).toBe('new-vault');
+
+    repository.getKdfSalt = getKdfSalt;
+    await clear();
+    expect(blob().SERIALIZED).toBe('new-vault');
+  });
+
+  it('saves a new wallet with its salt when this page still holds the removed one', async () => {
+    seed();
+    // A write leaves this page holding the stored data.
+    await repository.updatedQuestionnaireExpiredDate(1);
+    // Removed by another page, whose change event has not arrived.
+    areas.local.set('ADENA_DATA', JSON.stringify({ version: 30, data: {} }));
+
+    await walletService().saveNewWallet(newWallet, 'New-password-1!');
+
+    expect(blob().KDF_SALT).toBeTruthy();
+  });
+
   it('removes a vault an open page wrote back after a failed reset', async () => {
     seed();
     const clear = renderClear();

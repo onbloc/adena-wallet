@@ -90,10 +90,7 @@ export const useClear = (): UseClearReturn => {
 
   // A late account update from an open page restores the vault only, never its salt.
   const hasNewWallet = (): Promise<boolean> =>
-    walletService.getStoredWalletParts().then(
-      ({ vault, salt }) => vault && salt,
-      () => false,
-    );
+    walletService.getStoredWalletParts().then(({ vault, salt }) => vault && salt);
 
   const clear = async (): Promise<boolean> => {
     const retryWithoutWallet = store.get(WalletState.resetStatus) === 'FAILED'
@@ -102,14 +99,18 @@ export const useClear = (): UseClearReturn => {
     // Held across both passes, so a wallet set up on another page is saved after them.
     return runExclusive(WALLET_RESET_LOCK, async () => {
       // A wallet set up since the failed reset removed the last one is not the one to reset.
+      // Nothing is removed while that cannot be read.
       if (retryWithoutWallet && (await hasNewWallet())) {
-        // The failed reset had cleared this page.
-        await initWallet();
-        await initNetworkMetainfos();
+        // The failed reset had cleared this page; a failed reload must not keep its screen.
+        await initWallet().catch(console.warn);
+        await initNetworkMetainfos().catch(console.warn);
         store.set(WalletState.resetStatus, 'NONE');
         return true;
       }
       return removeAll();
+    }).catch((error) => {
+      store.set(WalletState.resetStatus, 'FAILED');
+      throw error;
     });
   };
 
