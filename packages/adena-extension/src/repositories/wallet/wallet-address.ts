@@ -14,6 +14,27 @@ export interface AddressBookItem {
   createdAt: string;
 }
 
+type VaultKey = { password: string; salt: Uint8Array };
+
+/** The stored address book sealed for a new password; null when there is none that opens. */
+export const reencryptAddressBook = async (
+  stored: string,
+  previous: VaultKey,
+  next: VaultKey,
+): Promise<string | null> => {
+  if (!stored) {
+    return null;
+  }
+  let addressBook: string;
+  try {
+    addressBook = await decryptXChacha20(JSON.parse(stored), previous.password, previous.salt);
+  }
+  catch {
+    return null;
+  }
+  return JSON.stringify(await encryptXChacha20(addressBook, next.password, next.salt));
+};
+
 export class WalletAddressRepository {
   private localStorage: StorageManager<LocalValueType>;
 

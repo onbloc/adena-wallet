@@ -10,10 +10,11 @@ import {
   readAgentPolicy,
   writeAgentPolicy,
 } from '@inject/agent-host/agent-host-settings';
-import { WalletRepository } from '@repositories/wallet';
+import { WalletAddressRepository, WalletRepository } from '@repositories/wallet';
 import { AdenaWallet } from 'adena-module';
 
 import { WalletService } from './wallet';
+import { WalletAddressBookService } from './wallet-address-book';
 
 // The background encrypts the session password; a reversible stand-in is enough here.
 vi.mock('@common/utils/crypto-utils', () => ({
@@ -24,6 +25,19 @@ vi.mock('@common/utils/crypto-utils', () => ({
   decryptPassword: async (_iv: string, encrypted: string): Promise<string> => Buffer.from(encrypted, 'base64').toString(),
   clearInMemoryKey: async (): Promise<void> => undefined,
 }));
+
+// The wallet seals itself inside adena-module, so this reaches only the extension's own sealing.
+const sealing = vi.hoisted(() => ({ fail: false }));
+vi.mock('adena-module', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('adena-module')>();
+  return {
+    ...actual,
+    encryptXChacha20: async (value: string, password: string, sealSalt: Uint8Array) => {
+      if (sealing.fail) throw new Error('cannot seal');
+      return actual.encryptXChacha20(value, password, sealSalt);
+    },
+  };
+});
 
 const OLD = 'Old-password-1';
 const NEW = 'New-password-2';
@@ -54,6 +68,11 @@ const createService = (): { service: WalletService; repository: WalletRepository
 
 const storedData = (): Record<string, string> => JSON.parse(local.get(VAULT) as string).data;
 
+const addressBookNames = async (password: string): Promise<string[]> => {
+  const book = new WalletAddressRepository(new StorageManager(new ChromeLocalStorage()));
+  return (await book.getAddressBook(password, salt)).map(item => item.name);
+};
+
 const whichOf = async (opens: (password: string) => Promise<boolean>): Promise<Which> => {
   if (await opens(NEW)) return 'new';
   if (await opens(OLD)) return 'old';
@@ -61,12 +80,13 @@ const whichOf = async (opens: (password: string) => Promise<boolean>): Promise<W
 };
 
 /** What each piece of stored data opens with, read from storage and not from any cache. */
-const state = async (): Promise<Record<'vault' | 'session' | 'policy' | 'grants' | 'schedule', Which>> => {
+const state = async (): Promise<Record<'vault' | 'book' | 'session' | 'policy' | 'grants' | 'schedule', Which>> => {
   const stored = session.get(SESSION_PASSWORD) as string | undefined;
   const sessionPassword = stored ? Buffer.from(stored, 'base64').toString() : '';
   return {
     vault: await whichOf(password => AdenaWallet.deserialize(storedData().SERIALIZED, password, salt)
       .then(() => true, () => false)),
+    book: await whichOf(async password => (await addressBookNames(password)).includes('friend')),
     session: sessionPassword === NEW ? 'new' : sessionPassword === OLD ? 'old' : 'none',
     policy: await whichOf(async password => (await readAgentPolicy({ password, salt })).maxSpendLimitUgnot === '123'),
     grants: await whichOf(password => hasConnectionToken('account', 'agent', 'token', AGENT, { password, salt })),
@@ -74,8 +94,8 @@ const state = async (): Promise<Record<'vault' | 'session' | 'policy' | 'grants'
   };
 };
 
-const UNCHANGED = { vault: 'old', session: 'old', policy: 'old', grants: 'old', schedule: 'old' };
-const CHANGED = { vault: 'new', session: 'new', policy: 'new', grants: 'new', schedule: 'new' };
+const UNCHANGED = { vault: 'old', book: 'old', session: 'old', policy: 'old', grants: 'old', schedule: 'old' };
+const CHANGED = { vault: 'new', book: 'new', session: 'new', policy: 'new', grants: 'new', schedule: 'new' };
 
 /** Rejects the writes of the storage keys; `times` limits how many. */
 const failSet = (area: 'local' | 'session', keys: string | string[], times = Infinity): void => {
@@ -120,6 +140,13 @@ beforeEach(async () => {
   await service.saveWallet(await AdenaWallet.createByMnemonic(MNEMONIC), OLD);
   salt = (await repository.getKdfSalt()) as Uint8Array;
 
+  const addressBook = new WalletAddressBookService(
+    repository,
+    new WalletAddressRepository(new StorageManager(new ChromeLocalStorage())),
+  );
+  await repository.updateWalletPassword(OLD);
+  await addressBook.addAddressBookItem({ name: 'friend', address: 'g1friend' });
+
   const key = { password: OLD, salt };
   await writeAgentPolicy(key, { maxSpendLimitUgnot: '123' });
   await addConnectionToken('account', 'agent', 'token', AGENT, true, key);
@@ -128,6 +155,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  sealing.fail = false;
   vi.restoreAllMocks();
   removeFakeChrome();
 });
@@ -223,6 +251,26 @@ describe('WalletService.changePassword', () => {
     expect(await state()).toMatchObject({ vault: 'new', session: 'new' });
   });
 
+  it('changes nothing when the address book cannot be sealed again', async () => {
+    const { service } = createService();
+    sealing.fail = true;
+
+    await expect(service.changePassword(NEW)).resolves.toBe(false);
+
+    expect(await state()).toEqual(UNCHANGED);
+  });
+
+  it('leaves an address book that the previous password does not open as it is', async () => {
+    const data = JSON.parse(local.get(VAULT) as string);
+    data.data.ADDRESS_BOOK = JSON.stringify({ ciphertext: 'AAAA', nonce: 'AAAA' });
+    local.set(VAULT, JSON.stringify(data));
+
+    await expect(createService().service.changePassword(NEW)).resolves.toBe(true);
+
+    expect(storedData().ADDRESS_BOOK).toBe(data.data.ADDRESS_BOOK);
+    expect((await state()).vault).toBe('new');
+  });
+
   it('keeps both changes working when two run at once', async () => {
     const first = createService().service;
     const second = createService().service;
@@ -250,7 +298,8 @@ describe('a browser closed during a password change', () => {
     await expect(service.equalsPassword(valid)).resolves.toBe(true);
     await service.updatePassword(valid);
     await expect(service.loadWallet()).resolves.toBeDefined();
-    expect((await state()).vault).toBe(vault);
+    // The address book is written together with the wallet.
+    expect(await state()).toMatchObject({ vault, book: vault });
 
     // Unreadable agent data reads as the default and takes new values.
     const vaultKey = { password: valid, salt };

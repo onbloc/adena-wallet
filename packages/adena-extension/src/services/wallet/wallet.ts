@@ -11,6 +11,7 @@ import {
 } from '@inject/agent-host/agent-host-settings';
 import { CommandMessage } from '@inject/message/command-message';
 import { WalletRepository } from '@repositories/wallet';
+import { reencryptAddressBook } from '@repositories/wallet/wallet-address';
 import {
   AdenaWallet,
   generateKdfSalt,
@@ -375,13 +376,18 @@ export class WalletService {
     const next = { password, salt: previous.salt };
     const wallet = await this.loadWallet();
     const serializedWallet = await wallet.serialize(password, next.salt);
+    const addressBook = await reencryptAddressBook(
+      await this.walletRepository.getEncryptedAddressBook(),
+      previous,
+      next,
+    );
 
     // The session goes first, so that whoever sees the new wallet can open it.
     try {
       if (!(await this.walletRepository.updateWalletPassword(password))) {
         throw new Error('could not store the session password');
       }
-      await this.walletRepository.updateSerializedWallet(serializedWallet);
+      await this.walletRepository.updateSerializedWallet(serializedWallet, addressBook);
     }
     catch (e) {
       await this.restoreSessionPassword(previous.password);

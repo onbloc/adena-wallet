@@ -11,6 +11,8 @@ export interface StorageModel<T = any> {
 export interface Storage {
   get: (key: string) => Promise<any>;
   set: (key: string, value: any) => Promise<void>;
+  /** Writes several values at once: all of them are stored, or none. */
+  setMany?: (values: Record<string, unknown>) => Promise<void>;
   /** Replaces a value from its latest stored state, exclusive of other documents' updates. */
   update?: (key: string, updater: (value: unknown) => unknown) => Promise<void>;
   remove: (key: string) => Promise<void>;

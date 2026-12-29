@@ -22,6 +22,14 @@ export class StorageManager<T extends string = string> {
     await this.storage.set(valueType, `${value}`);
   };
 
+  /** All of the values are stored, or none. */
+  setMany = async (values: Partial<Record<T, string>>): Promise<void> => {
+    if (!this.storage.setMany) {
+      throw new Error('This storage cannot write several values at once');
+    }
+    await this.storage.setMany(values as Record<string, unknown>);
+  };
+
   remove = async (valueType: T): Promise<void> => {
     await this.storage.remove(valueType);
   };
