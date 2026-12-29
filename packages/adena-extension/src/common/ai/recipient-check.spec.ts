@@ -83,21 +83,21 @@ describe('checkRecipients of a token transfer', () => {
     expect(check([transfer(TO)], [row(TO)])).toMatchObject([{ sentCount: 1, lookAlike: null }]);
   });
 
-  it('knows an address a token was sent to from this device', () => {
+  it('does not call a recipient known after a token call, which can succeed and move nothing', () => {
     const found = check([transfer(TO)], [], [record([transfer(TO)])]);
-    expect(found).toMatchObject([{ sentCount: 1, token: true }]);
-    expect(check([transfer(TO)], [], [record([transfer(OTHER), transfer(TO)])])).toMatchObject([{ sentCount: 1 }]);
+    expect(found).toEqual([{ address: TO, sentCount: 0, complete: true, lookAlike: null, token: true }]);
+    expect(check([send(TO)], [], [record([transfer(TO)])])).toMatchObject([{ sentCount: 0 }]);
   });
 
   it.each<AiActivityState>(['reviewing', 'rejected', 'submitted', 'failed', 'unknown'])(
-    'does not count a %s record',
+    'does not compare with the recipient of a %s record',
     (state) => {
-      expect(check([transfer(TO)], [], [record([transfer(TO)], state)])).toMatchObject([{ sentCount: 0 }]);
+      expect(check([transfer(ALIKE)], [], [record([transfer(TO)], state)])).toMatchObject([{ lookAlike: null }]);
     },
   );
 
-  it('does not count a transfer of nothing', () => {
-    expect(check([transfer(TO)], [], [record([transfer(TO, '0')])])).toMatchObject([{ sentCount: 0 }]);
+  it('does not compare with the recipient of a transfer of nothing', () => {
+    expect(check([transfer(ALIKE)], [], [record([transfer(TO, '0')])])).toMatchObject([{ lookAlike: null }]);
   });
 
   it.each([
@@ -108,7 +108,7 @@ describe('checkRecipients of a token transfer', () => {
     expect(check([transfer(ALIKE)], [planted])).toMatchObject([{ sentCount: 0, lookAlike: null }]);
   });
 
-  it('warns of an address that looks like one GNOT or a token was sent to', () => {
+  it('warns of an address that looks like one GNOT was sent to or a token call named', () => {
     expect(check([transfer(ALIKE)], [row(TO)])).toMatchObject([{ sentCount: 0, lookAlike: TO }]);
     expect(check([transfer(ALIKE)], [], [record([transfer(TO)])])).toMatchObject([{ lookAlike: TO }]);
     expect(check([send(ALIKE)], [], [record([transfer(TO)])])).toMatchObject([{ lookAlike: TO }]);
@@ -119,12 +119,6 @@ describe('checkRecipients of a token transfer', () => {
     expect(check([send(ALIKE)], [row(TO)], activities)).toEqual([
       { address: ALIKE, sentCount: 0, complete: true, lookAlike: TO },
     ]);
-  });
-
-  it('keeps the warning when a token transfer comes with GNOT to the same address', () => {
-    const activities = [record([transfer(TO)])];
-    expect(check([send(TO), transfer(TO, '1')], [], activities)).toMatchObject([{ sentCount: 0, token: true }]);
-    expect(check([transfer(TO, '1'), send(TO)], [], activities)).toMatchObject([{ sentCount: 0, token: true }]);
   });
 
   it('says when a known address shares its edges with another', () => {

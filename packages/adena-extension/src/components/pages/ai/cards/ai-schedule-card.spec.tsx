@@ -286,14 +286,33 @@ describe('AiScheduleCard', () => {
       expect(await button()).toBeEnabled();
     });
 
-    it('tags a known recipient', async () => {
+    it('keeps asking after a token call to it that succeeded', async () => {
       showTransfers([TO], [sentTo(TO)]);
+      expect(await screen.findByText('New address')).toBeInTheDocument();
+      expect(screen.queryByText('Sent before')).toBeNull();
+      expect(await button()).toBeDisabled();
+    });
+
+    it('tags a known recipient', async () => {
+      showTransfers([TO], [], [{
+        hash: 'cd'.repeat(32),
+        logo: '',
+        type: 'TRANSFER',
+        typeName: 'Send',
+        title: 'Send',
+        status: 'SUCCESS',
+        amount: { value: '1', denom: 'ugnot' },
+        valueType: 'DEFAULT',
+        date: '',
+        originFrom: OWNER,
+        originTo: TO,
+      }]);
       expect(await screen.findByText('Sent before')).toBeInTheDocument();
       expect(screen.queryByText('New address')).toBeNull();
       expect(await button()).toBeEnabled();
     });
 
-    it('warns of a recipient that looks like a known one', async () => {
+    it('warns of a recipient that looks like one of an earlier token call', async () => {
       showTransfers([ALIKE], [sentTo(TO)]);
       expect(await screen.findByText(/It starts and ends like an address you have sent to/)).toBeInTheDocument();
       expect(await button()).toBeDisabled();

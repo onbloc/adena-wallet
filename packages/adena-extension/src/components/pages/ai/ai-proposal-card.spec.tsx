@@ -611,6 +611,19 @@ describe('a token transfer on the proposal card', () => {
     updatedAt: 0,
   });
   const none: RecipientHistory = { transactions: [], complete: true };
+  const gnotSentTo = (originTo: string): TransactionInfo => ({
+    hash: 'cd'.repeat(32),
+    logo: '',
+    type: 'TRANSFER',
+    typeName: 'Send',
+    title: 'Send',
+    status: 'SUCCESS',
+    amount: { value: '1', denom: 'ugnot' },
+    valueType: 'DEFAULT',
+    date: '',
+    originFrom: OWNER,
+    originTo,
+  });
   const show = (
     messages: TransactionRequest['messages'],
     activities: AiActivity[] = [],
@@ -640,7 +653,7 @@ describe('a token transfer on the proposal card', () => {
   });
 
   it('tags a known recipient and keeps the badge', () => {
-    show([transfer(TO)], [sentTo(TO)], none, { display: { verification } });
+    show([transfer(TO)], [], { transactions: [gnotSentTo(TO)], complete: true }, { display: { verification } });
     expect(screen.queryByText('New address')).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByText(/Verified on-chain/)).toBeInTheDocument();
@@ -648,7 +661,14 @@ describe('a token transfer on the proposal card', () => {
     expect(button()).toBeEnabled();
   });
 
-  it('warns of a recipient that looks like a known one', () => {
+  it('keeps asking after a token call to it that succeeded', () => {
+    show([transfer(TO)], [sentTo(TO)]);
+    expect(screen.getByText('New address')).toBeInTheDocument();
+    expect(screen.queryByText('Sent before')).toBeNull();
+    expect(button()).toBeDisabled();
+  });
+
+  it('warns of a recipient that looks like one of an earlier token call', () => {
     show([transfer(ALIKE)], [sentTo(TO)]);
     expect(screen.getByText(/It starts and ends like an address you have sent to/)).toBeInTheDocument();
     expect(screen.getByText(ALIKE)).toBeInTheDocument();
@@ -680,20 +700,7 @@ describe('a token transfer on the proposal card', () => {
   });
 
   it('is not made known by a transfer event in the history', () => {
-    const planted: TransactionInfo = {
-      hash: 'cd'.repeat(32),
-      logo: '',
-      type: 'TRANSFER',
-      typeName: 'Send',
-      isTokenTransfer: true,
-      title: 'Send',
-      status: 'SUCCESS',
-      amount: { value: '1', denom: 'ugnot' },
-      valueType: 'DEFAULT',
-      date: '',
-      originFrom: OWNER,
-      originTo: TO,
-    };
+    const planted = { ...gnotSentTo(TO), isTokenTransfer: true };
     show([transfer(TO)], [], { transactions: [planted], complete: true }, { display: { verification } });
     expect(screen.getByText('New address')).toBeInTheDocument();
     expect(screen.queryByText(/Verified on-chain/)).toBeNull();

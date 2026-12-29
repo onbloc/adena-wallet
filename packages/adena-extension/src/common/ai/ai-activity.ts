@@ -10,7 +10,7 @@ import { transferRecipient } from './signed-calls';
  */
 export type AiActivityState = 'reviewing' | 'rejected' | 'submitted' | 'confirmed' | 'failed' | 'unknown';
 
-/** What a message does; of its arguments only who a token transfer pays. */
+/** What a message does; of its arguments only who a token transfer call names. */
 export type AiActivityItem
   = { kind: 'send'; to: string; amount: string }
     | { kind: 'call'; realm: string; func: string; amount: string; to?: string };
@@ -53,7 +53,7 @@ export const toActivityItems = (messages: readonly TransactionMessage[]): AiActi
       return { kind: 'send', to: message.value.to_address, amount: message.value.amount };
     }
     const { pkg_path, func, send, args } = message.value;
-    // A transfer of nothing does not make its recipient a known one.
+    // A transfer of nothing is not a send.
     const to = /^[1-9]\d*$/.test(args?.[1] ?? '') ? transferRecipient(message) : null;
     return { kind: 'call', realm: pkg_path, func, amount: send, ...(to ? { to } : {}) };
   });

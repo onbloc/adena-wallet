@@ -8,7 +8,7 @@ import { transferRecipient } from './signed-calls';
 
 export interface RecipientCheck {
   address: string;
-  /** Earlier sends that were found: of GNOT, and for a token recipient also of tokens. */
+  /** Earlier GNOT sends that were found. */
   sentCount: number;
   /** The whole history was read, so no send found means there was none. */
   complete: boolean;
@@ -16,7 +16,7 @@ export interface RecipientCheck {
   lookAlike: string | null;
   /** Sent to, but so was another address that looks the same when shortened. */
   sharesEdges?: true;
-  /** Gets a token. Token sends are not all seen: no exact count, and only GNOT sends can be ruled out. */
+  /** Gets a token. Token sends are not counted, so neither a count nor their absence covers them. */
   token?: true;
 }
 
@@ -30,9 +30,8 @@ export interface RecipientHistory {
 }
 
 /**
- * Of the history only the account's own successful GNOT sends count. Token transfers
- * come from events any realm can emit, so they could plant a look-alike address here.
- * Token sends are taken from this device's records alone, which hold what was signed.
+ * Only the account's own successful GNOT sends count. Token transfers come from
+ * events any realm can emit, so they could plant a look-alike address here.
  */
 const countGnotSends = (
   transactions: TransactionInfo[],
@@ -61,7 +60,8 @@ export const checkRecipients = (
   activities: readonly AiActivity[] = [],
 ): RecipientCheck[] => {
   const { counts, counted } = countGnotSends(history.transactions, owner);
-  const tokenCounts = new Map<string, number>();
+  // A token call can succeed and move nothing: its recipient is only compared with, never known.
+  const tokenNamed = new Set<string>();
   for (const { state, hash, items } of activities) {
     // A row that names no recipient, e.g. of several messages, leaves the record to count it.
     if (state !== 'confirmed' || !hash || counted.has(toHexHash(hash))) continue;
@@ -70,32 +70,29 @@ export const checkRecipients = (
         counts.set(item.to, (counts.get(item.to) ?? 0) + 1);
       }
       else if (item.kind === 'call' && item.to && item.to !== owner) {
-        tokenCounts.set(item.to, (tokenCounts.get(item.to) ?? 0) + 1);
+        tokenNamed.add(item.to);
       }
     }
   }
   // A transaction with several messages does not say who each one paid.
   const complete = history.complete
     && !history.transactions.some(({ type }) => type === 'MULTI_CONTRACT_CALL');
-  const known = new Set([...counts.keys(), ...tokenCounts.keys()]);
+  const compared = new Set([...counts.keys(), ...tokenNamed]);
   const tokenRecipients = new Set(messages.map(transferRecipient));
-  const gnotRecipients = new Set(messages.map(message => (message.type === '/bank.MsgSend' ? message.value.to_address : null)));
   const recipients = new Set(messages.flatMap((message) => {
     const to = message.type === '/bank.MsgSend' ? message.value.to_address : transferRecipient(message);
     return to !== null && to !== owner ? [to] : [];
   }));
   return [...recipients].map((address) => {
-    const token = tokenRecipients.has(address);
-    // An earlier token send never vouches for a recipient of GNOT.
-    const sentCount = (counts.get(address) ?? 0) + (gnotRecipients.has(address) ? 0 : tokenCounts.get(address) ?? 0);
-    const alike = [...known].find(other => other !== address && edges(other) === edges(address));
+    const sentCount = counts.get(address) ?? 0;
+    const alike = [...compared].find(other => other !== address && edges(other) === edges(address));
     return {
       address,
       sentCount,
       complete,
       lookAlike: sentCount > 0 ? null : alike ?? null,
       ...(sentCount > 0 && alike ? { sharesEdges: true as const } : {}),
-      ...(token ? { token: true as const } : {}),
+      ...(tokenRecipients.has(address) ? { token: true as const } : {}),
     };
   });
 };
