@@ -1,7 +1,7 @@
 import { getWalletFundingAddress } from '@common/utils/account-address';
 import { inferChainGroup } from '@common/utils/address-chain';
 import { formatAddress, formatNickname } from '@common/utils/client-utils';
-import { AddressBookItem } from '@repositories/wallet';
+import { AddressBookItem, AddressBookUnreadableError } from '@repositories/wallet';
 import { isSessionAccount, validateCosmosAddress } from 'adena-module';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -59,11 +59,12 @@ export const useAddressBookInput = (chainGroup = 'gno'): UseAddressBookInputHook
     }[]
   >([]);
 
-  // Without the book, own accounts and a typed address still work.
+  // Without the book, own accounts and a typed address still work. Contacts of a book
+  // that no longer opens are not offered; on a passing failure the last read stays.
   const updateAddressBook = async (): Promise<void> => {
     const addressBooks = await addressBookService.getAddressBook().catch((error) => {
       console.warn(error);
-      return null;
+      return error instanceof AddressBookUnreadableError ? [] : null;
     });
     if (addressBooks) {
       setAddressBooks(addressBooks);

@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => {
   // Stable like the app's own, which the hook's effects depend on.
   return {
     getAddressBook,
-    adena: { addressBookService: { getAddressBook }, chainRegistry: {} },
+    adena: { addressBookService: { getAddressBook }, chainRegistry: { listChains: (): unknown[] => [] } },
     wallet: {
       wallet: {
         accounts: [
@@ -42,5 +42,24 @@ describe('useAddressBookInput', () => {
 
     act(() => result.current.onChangeAddress('g1typed'));
     expect(result.current.resultAddress).toBe('g1typed');
+  });
+
+  it.each([
+    ['no longer opens', new AddressBookUnreadableError('key'), ['a2']],
+    ['cannot be read for now', new Error('locked'), ['a2', 'c1']],
+  ])('offers the contacts read before only while the book %s', async (_, error, offered) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mocks.getAddressBook
+      .mockResolvedValueOnce([{ id: 'c1', name: 'alice', address: 'g1alice', createdAt: '1' }])
+      .mockRejectedValue(error);
+    const { result } = renderHook(() => useAddressBookInput());
+
+    await act(() => result.current.updateAddressBook());
+    await waitFor(() => expect(result.current.addressBookInfos.map(info => info.addressBookId)).toEqual(['a2', 'c1']));
+    await act(() => result.current.updateAddressBook());
+    await waitFor(() => expect(result.current.addressBookInfos.map(info => info.addressBookId)).toEqual(offered));
+
+    await act(() => result.current.onClickAddressBook('c1'));
+    expect(result.current.selected).toBe(offered.includes('c1'));
   });
 });

@@ -68,6 +68,9 @@ const UNREADABLE: [string, () => Promise<string>, 'key' | 'format'][] = [
   ['JSON that is not sealed data', async (): Promise<string> => JSON.stringify([ITEM]), 'format'],
   ['sealed text that is not JSON', (): Promise<string> => seal('not json'), 'format'],
   ['a sealed value that is not a list', (): Promise<string> => seal(JSON.stringify({ items: [ITEM] })), 'format'],
+  ['a list with an empty entry', (): Promise<string> => seal(JSON.stringify([ITEM, null])), 'format'],
+  ['a list with an entry without an address', (): Promise<string> => seal(JSON.stringify([{ ...ITEM, address: undefined }])), 'format'],
+  ['a list with a name that is not text', (): Promise<string> => seal(JSON.stringify([{ ...ITEM, name: 1 }])), 'format'],
 ];
 
 beforeEach(async () => {

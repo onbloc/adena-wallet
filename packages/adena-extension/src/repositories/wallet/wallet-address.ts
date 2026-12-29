@@ -18,7 +18,7 @@ type VaultKey = { password: string; salt: Uint8Array };
 
 /**
  * A stored address book that does not open. `key`: sealed under another password or salt;
- * `format`: it opens, or is not sealed data, but is not a list.
+ * `format`: it opens, or is not sealed data, but is not a list of contacts.
  */
 export class AddressBookUnreadableError extends Error {
   constructor(public readonly reason: 'key' | 'format') {
@@ -31,6 +31,14 @@ const isSealed = (value: unknown): value is EncryptedData =>
   typeof value === 'object' && value !== null
   && typeof (value as EncryptedData).ciphertext === 'string'
   && typeof (value as EncryptedData).nonce === 'string';
+
+const isItem = (value: unknown): value is AddressBookItem => {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { id, name, address, createdAt } = value as Record<string, unknown>;
+  return [id, name, address, createdAt].every(field => typeof field === 'string');
+};
 
 const parseJson = (text: string): unknown => {
   try {
@@ -108,10 +116,10 @@ export class WalletAddressRepository {
       return { items: [], setAside: stored };
     }
     const items = parseJson(addressBookRaw);
-    if (!Array.isArray(items)) {
+    if (!Array.isArray(items) || !items.every(isItem)) {
       throw new AddressBookUnreadableError('format');
     }
-    return { items: items as AddressBookItem[], setAside: null };
+    return { items, setAside: null };
   };
 
   /** `setAside` is the unreadable stored value, kept in the same write that replaces it. */
