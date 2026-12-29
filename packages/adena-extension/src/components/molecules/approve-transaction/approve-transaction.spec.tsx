@@ -58,6 +58,7 @@ const args: ApproveTransactionProps = {
     isFetchedEstimateGasInfo: true,
     isFetchedPriceTiers: true,
     isSimulateError: false,
+    simulationPassed: true,
     currentGasInfo: {
       gasFee: 0.00000048,
       gasPrice: 0.00000000048,

@@ -160,10 +160,14 @@ export class AiSchedules {
   /**
    * The gate right before the session is created: broadcast only when it returned true.
    * `allowances` are the tokens whose allowance the cleanups in the same transaction set.
-   * The own token of a swap always counts.
+   * The own token of a swap always counts. `createCost` is the GNOT that transaction takes,
+   * and `createSequence` the account sequence it was signed with.
    */
-  public approve = async (id: string, sessionAddress: string, hash: string, allowances: string[]): Promise<boolean> => {
-    if (!HASH.test(hash) || !Array.isArray(allowances)) return false;
+  public approve = async (
+    id: string, sessionAddress: string, hash: string, allowances: string[], createCost = 0, createSequence = 0,
+  ): Promise<boolean> => {
+    const isAmount = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
+    if (!HASH.test(hash) || !Array.isArray(allowances) || !isAmount(createCost) || !isAmount(createSequence)) return false;
     return this.change(id, async (schedule, all) => {
       const allowed = await this.options.isAllowed(schedule.owner);
       const selection = await this.options.getSelection();
@@ -178,7 +182,11 @@ export class AiSchedules {
         && selection.chainId === schedule.chainId
         && selection.rpcUrl === schedule.rpcUrl
         && !isAllowanceStale(all, schedule, tokens, schedule.createdAt)
-        ? { state: 'starting', createHash: hash, approvedAt: this.now() }
+        // Its balance checks, made after `createdAt`, may have missed what was approved since.
+        // Also when that one ended: the transaction that creates it was sent and costs GNOT.
+        && !all.some(item => item.owner === schedule.owner && item.chainId === schedule.chainId
+          && (item.approvedAt ?? 0) >= schedule.createdAt)
+        ? { state: 'starting', createHash: hash, createCost, createSequence, approvedAt: this.now() }
         : null;
     });
   };
@@ -186,6 +194,12 @@ export class AiSchedules {
   /** Deletes the key, so nothing more can be signed. A run already sent cannot be taken back. */
   public stop = (id: string): Promise<boolean> =>
     this.withdrawn(() => this.change(id, schedule => (isOver(schedule) ? null : { state: 'stopped' })));
+
+  /** For an approved transaction that was never broadcast: it creates nothing and costs nothing. */
+  public releaseUnsent = (id: string, hash: string): Promise<boolean> =>
+    this.change(id, schedule => (schedule.createHash === hash
+      ? { createCost: 0, ...(isOver(schedule) ? {} : { state: 'stopped' }) }
+      : null));
 
   /** The approval was closed before anything was broadcast. */
   public discard = async (id: string, sessionAddress: string): Promise<void> => {

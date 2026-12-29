@@ -94,8 +94,12 @@ export const scheduleErrorText = (error: unknown): string => {
       return 'The network could not simulate it, so its costs are unknown. Check your balance and the commands.';
     case 'balance':
       return 'Not enough GNOT for all runs and their costs.';
+    case 'balance_reserved':
+      return 'Your other schedules may still spend GNOT, so not enough is free for this one and its costs. Stop them or try again later.';
     case 'token_balance':
       return 'This account does not hold enough of the token for every run.';
+    case 'token_reserved':
+      return 'Your other schedules may still spend this token, so not enough is free for this one. Stop them or try again later.';
     case 'swap_quote':
       return 'GnoSwap gives no quote for this swap now. Ask the AI for a new one.';
     case 'swap_rate':

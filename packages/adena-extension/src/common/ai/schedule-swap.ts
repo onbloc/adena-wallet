@@ -18,9 +18,11 @@ const BPS = BigInt(10_000);
 export const MAX_RATE_LOSS_PERCENT = 5;
 
 export const tokenPath = (key: string): string => key.slice(0, key.lastIndexOf('.'));
+/** Only GnoSwap deploys under it. */
+export const GNOSWAP_NAMESPACE = 'gno.land/r/gnoswap/';
 /** The whole key unless GnoSwap or Gno.land own its path, as anyone can choose a symbol. */
 export const tokenSymbol = (key: string): string =>
-  key === WRAPPED_GNOT || key.startsWith('gno.land/r/gnoswap/') ? key.slice(key.lastIndexOf('.') + 1) : key;
+  key === WRAPPED_GNOT || key.startsWith(GNOSWAP_NAMESPACE) ? key.slice(key.lastIndexOf('.') + 1) : key;
 
 const readInteger = async (reader: Reader, path: string, name: string, args: string[]): Promise<bigint> => {
   const result = await reader.evaluateFunction(path, name, args);
