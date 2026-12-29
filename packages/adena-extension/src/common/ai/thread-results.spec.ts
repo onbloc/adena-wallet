@@ -262,6 +262,12 @@ describe('results kept on threads', () => {
       expect(sendMessage).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps the note of one try when another made beside it is refused', async () => {
+      remove.mockRejectedValueOnce(new AiServiceError('network', 'offline')).mockRejectedValueOnce(refusal(403));
+      await Promise.allSettled([ask(), ask()]);
+      expect(stored()).toEqual([marker]);
+    });
+
     it('keeps the note of a try made while the sync was looking at an older one', async () => {
       vi.useFakeTimers({ now: Date.now() - HOUR, toFake: ['Date'] });
       await threadSyncStore.markDeleting('k', 't9');
