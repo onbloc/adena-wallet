@@ -1,4 +1,4 @@
-import type { ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
+import type { AnswerCard, ChatMessage, TransactionRequest } from '@adena-wallet/ai-sdk';
 import { fireEvent, render, screen } from '@testing-library/react';
 import React, { ReactElement, useState } from 'react';
 
@@ -31,4 +31,33 @@ it('forgets what the user checked when the transaction under the same id changes
   expect(screen.getByText('p1 checked')).toBeInTheDocument();
   rerender(turn('2ugnot'));
   expect(screen.getByText('p1 open')).toBeInTheDocument();
+});
+
+const Stateful = ({ label }: { label: string }): ReactElement => {
+  const [checked, setChecked] = useState(false);
+  return <button onClick={() => setChecked(true)}>{`${label} ${checked ? 'checked' : 'open'}`}</button>;
+};
+
+const cardTurn = (card: object): ReactElement => (
+  <AiTurn
+    messages={[{ kind: 'card', id: 'm1', card } as unknown as ChatMessage]}
+    renderProposal={() => null}
+    renderCard={(value: AnswerCard) => <Stateful label={value.kind} />}
+  />
+);
+
+it('forgets what the user checked when the schedule under the same id changes', () => {
+  const { rerender } = render(cardTurn({ kind: 'schedule', id: 'd1', maxRuns: 2 }));
+  fireEvent.click(screen.getByRole('button'));
+  rerender(cardTurn({ kind: 'schedule', id: 'd1', maxRuns: 2 }));
+  expect(screen.getByText('schedule checked')).toBeInTheDocument();
+  rerender(cardTurn({ kind: 'schedule', id: 'd1', maxRuns: 3 }));
+  expect(screen.getByText('schedule open')).toBeInTheDocument();
+});
+
+it('keeps what the user typed into a form when its card changes', () => {
+  const { rerender } = render(cardTurn({ kind: 'input_request', question: 'How much?' }));
+  fireEvent.click(screen.getByRole('button'));
+  rerender(cardTurn({ kind: 'input_request', question: 'How much GNOT?' }));
+  expect(screen.getByText('input_request checked')).toBeInTheDocument();
 });
