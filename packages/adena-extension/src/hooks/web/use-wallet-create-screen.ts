@@ -28,7 +28,7 @@ const useWalletCreateScreen = (): UseWalletCreateReturn => {
   const { ableToSkipQuestionnaire } = useQuestionnaire();
   const { wallet } = useWalletContext();
   const { walletService } = useAdenaContext();
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { showCurrentAccount } = useCurrentAccount();
 
   const [step, setStep] = useState<WalletCreateStateType>(
     params?.doneQuestionnaire ? 'GET_SEED_PHRASE' : 'INIT',
@@ -69,7 +69,7 @@ const useWalletCreateScreen = (): UseWalletCreateReturn => {
       return { selected: account };
     });
     if (selected && !rejected) {
-      await changeCurrentAccount(selected);
+      showCurrentAccount(selected);
     }
     return rejected !== 'wallet-replaced';
   };

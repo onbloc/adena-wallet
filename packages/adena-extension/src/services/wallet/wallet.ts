@@ -1,6 +1,7 @@
 import { dropScheduleSecrets, reencryptSchedules } from '@common/ai/ai-schedule-store';
 import { clearAiTokens } from '@common/ai/ai-token-store';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
+import { pruneAiConsents, pruneAiConsentsBeforeSave } from '@common/ai/prune-ai-consents';
 import { QUESTIONNAIRE_EXPIRATION_MIN, WALLET_RESET_LOCK } from '@common/constants/storage.constant';
 import { WalletError } from '@common/errors/wallet/wallet-error';
 import { withPasswordLock, withSessionLock } from '@common/utils/password-lock';
@@ -34,11 +35,14 @@ export const WALLET_REPLACED_MESSAGE = 'The wallet has changed. Please reload th
 export interface WalletEdit<R extends string = never> {
   /** Why nothing is to be written. The wallet must not have been changed. */
   rejected?: R;
-  /** Stored as the current account in the same write as the wallet. */
+  /** Stored as the current account with the wallet. With `rejected` it is only reported. */
   selected?: Account;
   /** Undoes what the edit stored elsewhere when the wallet cannot be written. */
   revert?: () => Promise<void>;
 }
+
+// AI consents are kept per gno funding address; the gno chain's prefix is always `g`.
+const CONSENT_ADDRESS_PREFIX = 'g';
 
 // The KDF salt each wallet instance was read with. A reset and a new setup change it.
 const walletSalts = new WeakMap<Wallet, Uint8Array>();
@@ -51,6 +55,8 @@ export class WalletService {
   private currentWalletResolver: (() => Wallet | null) | null = null;
   // Of the wallet this window shows. Kept across a lock, which drops the resolver.
   private windowSalt: Uint8Array | null = null;
+  // The vault last found to hold only the account being removed; unchanged, it still does.
+  private onlyAccountVault: string | null = null;
   private walletListener: ((wallet: Wallet) => void) | null = null;
 
   constructor(walletRepository: WalletRepository) {
@@ -127,7 +133,8 @@ export class WalletService {
     password: string;
   }): Promise<AdenaWallet> => {
     const wallet = await this.createWalletByMnemonic(mnemonic);
-    await this.saveNewWallet(wallet, password);
+    // Restoring from a seed phrase replaces the stored wallet, as its screen says.
+    await this.saveNewWallet(wallet, password, { replaceExisting: true });
     return wallet;
   };
 
@@ -245,45 +252,91 @@ export class WalletService {
    * @param wallet Wallet instance
    * @param password wallet's password
    */
-  public saveWallet = async (wallet: Wallet, password: string): Promise<void> => {
-    let salt = await this.walletRepository.getKdfSalt();
-    if (!salt) {
-      salt = await generateKdfSalt();
-      await this.walletRepository.updateKdfSalt(salt);
-    }
-    const serializedWallet = await wallet.serialize(password, salt);
-    await this.walletRepository.updateWalletPassword(password);
-    await this.walletRepository.updateSerializedWallet(serializedWallet);
-  };
-
-  /** Saves a wallet where there was none, after any reset running on another page. */
-  public saveNewWallet = (wallet: Wallet, password: string): Promise<void> =>
-    runExclusive(WALLET_RESET_LOCK, async () => {
+  /**
+   * Saves a new wallet, after any reset or save running on another page.
+   * A stored wallet is replaced only when asked.
+   *
+   * @throws WalletError 'ALREADY_EXISTS'
+   */
+  public saveNewWallet = (
+    wallet: Wallet,
+    password: string,
+    { replaceExisting = false }: { replaceExisting?: boolean } = {},
+  ): Promise<void> =>
+    runExclusive(WALLET_RESET_LOCK, () => withPasswordLock(async () => {
       // Reads afresh, and rejects before anything changes when the storage cannot be read.
       const { vault } = await this.getStoredWalletParts();
-      if (vault) {
-        await this.saveWallet(wallet, password);
-        return;
+      // A window that still offers setup must not replace a wallet set up since.
+      if (vault && !replaceExisting) {
+        throw new WalletError('ALREADY_EXISTS');
       }
-      // Never the salt a removed wallet left behind: a reset tells wallets apart by it.
-      const salt = await generateKdfSalt();
+      // A replaced wallet keeps the salt, which the address book is sealed with. Otherwise
+      // never the salt a removed wallet left behind: a reset tells wallets apart by it.
+      const salt = (vault && (await this.walletRepository.getKdfSalt())) || (await generateKdfSalt());
       const serializedWallet = await wallet.serialize(password, salt);
       await this.walletRepository.updateWalletPassword(password);
       await this.walletRepository.createSerializedWallet(serializedWallet, salt);
-    });
+      this.windowSalt = salt;
+      walletSalts.set(wallet, salt);
+    }));
 
-  public updateWallet = async (wallet: Wallet): Promise<void> => {
-    await withPasswordLock(async () => {
-      const password = await this.walletRepository.getWalletPassword();
-      const salt = await this.walletRepository.getKdfSalt();
-      if (!salt) {
-        throw new WalletError('FAILED_TO_LOAD');
+  /** Removes an account from the stored wallet. The only one is left for a reset to remove. */
+  public removeAccount = (
+    accountId: string,
+    isOnlyAccountShown: boolean,
+  ): Promise<WalletEdit<'not-found' | 'list-changed' | 'last' | 'wallet-replaced'>> =>
+    this.mutateWallet<'not-found' | 'list-changed' | 'last'>(async (wallet) => {
+      const storedId = await this.walletRepository.getCurrentAccountId();
+      // The one another window switched to, else the last that remains.
+      const nextAccount = (): Account =>
+        wallet.accounts.find(({ id }) => id === storedId) ?? wallet.accounts[wallet.accounts.length - 1];
+
+      const target = wallet.accounts.find(({ id }) => id === accountId);
+      if (!target) {
+        return { rejected: 'not-found', selected: nextAccount() };
       }
-      const serializedWallet = await wallet.serialize(password, salt);
-
-      await this.walletRepository.updateSerializedWallet(serializedWallet);
+      const isOnlyAccount = wallet.accounts.length === 1;
+      // A window that sees otherwise did not ask for what this would do.
+      if (isOnlyAccount !== isOnlyAccountShown) {
+        return { rejected: 'list-changed' };
+      }
+      if (isOnlyAccount) {
+        return { rejected: 'last' };
+      }
+      wallet.removeAccount(target);
+      return { selected: nextAccount() };
     });
-  };
+
+  /**
+   * Removes the wallet while `accountId` is still its only account, checked and removed
+   * under one hold of the password lock. False leaves the wallet as it is; true also
+   * when there is no wallet left to keep.
+   */
+  public clearIfOnlyAccount = (accountId: string): Promise<boolean> =>
+    withPasswordLock(async () => {
+      const { vault, salt } = await this.getStoredWalletParts();
+      // Without both there is only what a reset cut short left, for the reset to remove.
+      if (!vault || salt === null) {
+        return true;
+      }
+      // Any change seals the vault again. A failed reset can leave it without a password.
+      const serialized = await this.walletRepository.getSerializedWallet();
+      if (serialized !== this.onlyAccountVault) {
+        const { accounts } = await this.loadWallet();
+        if (accounts.length !== 1 || accounts[0].id !== accountId) {
+          return false;
+        }
+        this.onlyAccountVault = serialized;
+      }
+      // The rest of the reset runs these steps again and reports what still fails.
+      await this.clear().catch(async (error) => {
+        if ((await this.getStoredWalletParts().catch(() => null))?.vault !== false) {
+          throw error;
+        }
+        console.warn(error);
+      });
+      return true;
+    });
 
   /**
    * Add multisig account to wallet
@@ -385,6 +438,8 @@ export class WalletService {
 
     const wallet = await this.deserializeWallet(password);
     const storedAccountId = await this.walletRepository.getCurrentAccountId();
+    // The edit changes the wallet in place.
+    const saved = [...wallet.accounts];
     const result = await edit(wallet);
 
     const current = wallet.accounts.find(account => account.id === storedAccountId) ?? wallet.accounts[0];
@@ -392,20 +447,40 @@ export class WalletService {
 
     if (!result.rejected) {
       try {
-        const serializedWallet = await wallet.serialize(password, salt);
-        if (result.selected) {
-          await this.walletRepository.updateSerializedWalletAndAccount(serializedWallet, result.selected.id);
-        }
-        else {
-          await this.walletRepository.updateSerializedWallet(serializedWallet);
-        }
+        // Before anything is added, so no added account gets a consent that was left behind.
+        await pruneAiConsentsBeforeSave(saved, wallet.accounts, CONSENT_ADDRESS_PREFIX);
+        await this.writeEditedWallet(await wallet.serialize(password, salt), saved, result.selected);
       }
       catch (e) {
         await result.revert?.().catch(console.warn);
         throw e;
       }
+      // Still under the lock: later, another window could have added an account.
+      await pruneAiConsents(wallet.accounts, CONSENT_ADDRESS_PREFIX).catch(console.warn);
     }
     return { result, wallet };
+  };
+
+  private writeEditedWallet = async (
+    serializedWallet: string,
+    saved: readonly Account[],
+    selected: Account | undefined,
+  ): Promise<void> => {
+    if (!selected) {
+      await this.walletRepository.updateSerializedWallet(serializedWallet);
+    }
+    else if (saved.some(({ id }) => id === selected.id)) {
+      // Switched before the vault drops an account, so sites can still be told what they saw.
+      const previousId = await this.walletRepository.getCurrentAccountId();
+      await this.walletRepository.updateCurrentAccountId(selected.id);
+      await this.walletRepository.updateSerializedWallet(serializedWallet).catch(async (error) => {
+        await this.walletRepository.updateCurrentAccountId(previousId).catch(console.warn);
+        throw error;
+      });
+    }
+    else {
+      await this.walletRepository.updateSerializedWalletAndAccount(serializedWallet, selected.id);
+    }
   };
 
   /**

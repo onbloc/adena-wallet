@@ -10,11 +10,14 @@ import {
   TestWindow,
 } from '@services/wallet/testing/two-windows';
 import { act, renderHook } from '@testing-library/react';
+import { RoutePath } from '@types';
 import { toBech32 } from 'adena-module';
 
 const mocks = vi.hoisted(() => ({
   window: null as unknown,
   navigate: vi.fn(),
+  changeCurrentAccount: vi.fn(async () => true),
+  showCurrentAccount: vi.fn(),
 }));
 
 vi.mock('@common/utils/crypto-utils', () => ({
@@ -31,7 +34,10 @@ vi.mock('@hooks/use-context', () => ({
   useWalletContext: (): unknown => ({ wallet: (mocks.window as TestWindow).wallet() }),
 }));
 vi.mock('@hooks/use-current-account', () => ({
-  useCurrentAccount: (): unknown => ({ changeCurrentAccount: vi.fn(async () => true) }),
+  useCurrentAccount: (): unknown => ({
+    changeCurrentAccount: mocks.changeCurrentAccount,
+    showCurrentAccount: mocks.showCurrentAccount,
+  }),
 }));
 vi.mock('@hooks/use-app-navigate', () => ({
   default: (): unknown => ({ navigate: mocks.navigate, params: { doneQuestionnaire: true } }),
@@ -129,6 +135,8 @@ beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   mocks.navigate.mockClear();
+  mocks.showCurrentAccount.mockClear();
+  mocks.changeCurrentAccount.mockReset().mockResolvedValue(true);
   await setUpWindows();
 });
 
@@ -221,5 +229,15 @@ describe('adding accounts in two windows', () => {
     await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(2), DONE);
 
     expect((await storedWallet()).accounts).toHaveLength(2);
+  });
+
+  it('does not report a saved account as failed when the account id cannot be written again', async () => {
+    mocks.changeCurrentAccount.mockRejectedValue(new Error('quota'));
+
+    await addAccountIn(await openWindow());
+
+    const added = (await storedWallet()).accounts[1];
+    expect(mocks.navigate).toHaveBeenCalledWith(RoutePath.WebAccountAddedComplete);
+    expect(mocks.showCurrentAccount).toHaveBeenCalledWith(expect.objectContaining({ id: added.id }));
   });
 });

@@ -9,7 +9,7 @@ import { AdenaWallet, Wallet } from 'adena-module';
 import { WalletService } from '../wallet';
 
 export const PASSWORD = 'Password-1';
-const MNEMONIC
+export const MNEMONIC
   = 'source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast';
 
 export interface TestWindow {
@@ -46,7 +46,7 @@ const createRepositories = (): { repository: WalletRepository; sessionRepository
 export const createService = (): WalletService => new WalletService(createRepositories().repository);
 
 export const createWallet = async (): Promise<void> => {
-  await createService().saveWallet(await AdenaWallet.createByMnemonic(MNEMONIC), PASSWORD);
+  await createService().saveNewWallet(await AdenaWallet.createByMnemonic(MNEMONIC), PASSWORD);
 };
 
 let pendingEvents: (() => void)[] = [];

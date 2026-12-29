@@ -1,4 +1,3 @@
-import { pruneAiConsentsBeforeSave } from '@common/ai/prune-ai-consents';
 import {
   makeWalletExistsQueryKey,
   makeWalletLockedQueryKey,
@@ -32,7 +31,6 @@ export interface WalletContextProps {
   walletStatus: StateType;
   tokenMetainfos: TokenModel[];
   networkMetainfos: NetworkMetainfo[];
-  updateWallet: (wallet: Wallet) => Promise<boolean>;
   initWallet: () => Promise<boolean>;
   initNetworkMetainfos: () => Promise<boolean>;
   changeNetwork: (network: NetworkMetainfo) => Promise<NetworkMetainfo>;
@@ -216,17 +214,6 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
     return true;
   }
 
-  async function updateWallet(next: Wallet): Promise<boolean> {
-    // Before anything is added, so no added account gets a consent that was left behind.
-    if (wallet) {
-      const prefix = chainRegistry.getChain('gno')?.bech32Prefix ?? 'g';
-      await pruneAiConsentsBeforeSave(wallet.accounts, next.accounts, prefix);
-    }
-    setWallet(next);
-    await walletService.updateWallet(next);
-    return true;
-  }
-
   // Drops the popup's references to the deserialized wallet and the selected
   // account. The previous implementation passed *functions* to `Promise.all`
   // instead of promises, so neither setter ever ran and a locked wallet kept
@@ -322,7 +309,6 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
         networkMetainfos,
         gnoProvider,
         initWallet,
-        updateWallet,
         initNetworkMetainfos,
         changeNetwork,
         clearWallet,

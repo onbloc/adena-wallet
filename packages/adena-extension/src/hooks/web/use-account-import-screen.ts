@@ -73,7 +73,7 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
   const { ableToSkipQuestionnaire } = useQuestionnaire();
   const { walletService } = useAdenaContext();
   const isImportingRef = useRef(false);
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { showCurrentAccount } = useCurrentAccount();
   const { hasHDWallet } = useWallet();
   const chain = useChain();
 
@@ -272,7 +272,7 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
       return rejected === 'duplicate' ? 'Private key already registered' : WALLET_REPLACED_MESSAGE;
     }
     if (selected) {
-      await changeCurrentAccount(selected);
+      showCurrentAccount(selected);
     }
     return '';
   };
@@ -404,7 +404,7 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
       if (!selected) {
         return;
       }
-      await changeCurrentAccount(selected);
+      showCurrentAccount(selected);
     }
     catch (error) {
       console.error(error);

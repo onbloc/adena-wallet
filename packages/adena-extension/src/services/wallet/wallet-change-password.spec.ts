@@ -173,7 +173,7 @@ beforeEach(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
   const { service, repository } = createService();
-  await service.saveWallet(await AdenaWallet.createByMnemonic(MNEMONIC), OLD);
+  await service.saveNewWallet(await AdenaWallet.createByMnemonic(MNEMONIC), OLD);
   salt = (await repository.getKdfSalt()) as Uint8Array;
 
   const addressBook = new WalletAddressBookService(
@@ -331,7 +331,6 @@ describe('WalletService.changePassword', () => {
       other.repository,
       new WalletAddressRepository(new StorageManager(new ChromeLocalStorage())),
     );
-    const wallet = await other.service.loadWallet();
     const set = chrome.storage.session.set.bind(chrome.storage.session);
     let writes: Promise<unknown> | null = null;
     let waiting = 0;
@@ -339,7 +338,7 @@ describe('WalletService.changePassword', () => {
       if (SESSION_KEY in values && !writes) {
         // Started while the previous password is still the session one.
         writes = Promise.all([
-          other.service.updateWallet(wallet),
+          other.service.mutateWallet(() => ({})),
           otherBook.addAddressBookItem({ name: 'later', address: 'g1later' }),
         ]);
         await new Promise(resolve => setTimeout(resolve, 50));
@@ -461,9 +460,10 @@ describe('a window whose copy of the storage is behind', () => {
     const stale = await createStaleWindow();
     const other = createService();
     await addressBookOf(other.repository).addAddressBookItem({ name: 'later', address: 'g1later' });
-    const wallet = await other.service.loadWallet();
-    wallet.accounts[0].name = 'renamed';
-    await other.service.updateWallet(wallet);
+    await other.service.mutateWallet((wallet) => {
+      wallet.accounts[0].name = 'renamed';
+      return {};
+    });
 
     await expect(stale.service.changePassword(NEW)).resolves.toBe(true);
 

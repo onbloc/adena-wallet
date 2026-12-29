@@ -46,7 +46,7 @@ export type UseSocialLoginAccountReturn = {
 const useSocialLoginAccount = (): UseSocialLoginAccountReturn => {
   const { walletService } = useAdenaContext();
   const { navigate } = useAppNavigate();
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { showCurrentAccount } = useCurrentAccount();
 
   const addAccount = useCallback(
     async (
@@ -92,15 +92,15 @@ const useSocialLoginAccount = (): UseSocialLoginAccountReturn => {
         return;
       }
 
-      // Switching after the save keeps the current account off an unsaved one.
-      await changeCurrentAccount(selected);
+      // Only after the save, which stored it as the current account.
+      showCurrentAccount(selected);
       if (!isCurrentRequest()) {
         return;
       }
 
       navigate(RoutePath.WebAccountAddedComplete);
     },
-    [navigate, walletService, changeCurrentAccount],
+    [navigate, walletService, showCurrentAccount],
   );
 
   const createWallet = useCallback(

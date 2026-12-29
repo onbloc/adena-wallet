@@ -169,7 +169,8 @@ export const useCreatePassword = (): UseCreatePasswordReturn => {
         mnemonic: seedState.seeds,
         password: pwd,
       });
-      await accountService.changeCurrentAccount(wallet.currentAccount);
+      // Saved: without this the wallet opens on its first account, so it is not a failed setup.
+      await accountService.changeCurrentAccount(wallet.currentAccount).catch(console.warn);
       clearPassword();
     }
     catch (error) {
@@ -185,7 +186,8 @@ export const useCreatePassword = (): UseCreatePasswordReturn => {
     try {
       const wallet = await AdenaWallet.createByWeb3Auth(googleState.privateKey);
       await accountService.changeCurrentAccount(wallet.currentAccount);
-      await walletService.saveNewWallet(wallet, pwd);
+      // Reached by restoring over a stored wallet, like the seed phrase path.
+      await walletService.saveNewWallet(wallet, pwd, { replaceExisting: true });
       clearPassword();
     }
     catch (error) {

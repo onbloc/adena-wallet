@@ -56,7 +56,7 @@ export const MAX_SIGNERS = 7;
 
 const useSetupMultisigScreen = (): UseSetupMultisigScreenReturn => {
   const { multisigService, walletService } = useAdenaContext();
-  const { changeCurrentAccount, currentAddress } = useCurrentAccount();
+  const { showCurrentAccount, currentAddress } = useCurrentAccount();
   const chain = useChain();
 
   const [setupMultisigState, setSetupMultisigState]
@@ -208,7 +208,7 @@ const useSetupMultisigScreen = (): UseSetupMultisigScreenReturn => {
         signerPublicKeys,
       );
 
-      await changeCurrentAccount(multisigAccount);
+      showCurrentAccount(multisigAccount);
       return multisigAddress;
     }
     catch (error) {
@@ -219,7 +219,7 @@ const useSetupMultisigScreen = (): UseSetupMultisigScreenReturn => {
         throw new Error('Failed to create multisig account. Please try again.');
       }
     }
-  }, [multisigService, walletService, multisigConfig, changeCurrentAccount]);
+  }, [multisigService, walletService, multisigConfig, showCurrentAccount]);
 
   const createMultisigAccount = React.useCallback(async () => {
     if (blockedEvent) {

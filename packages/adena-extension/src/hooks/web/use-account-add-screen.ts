@@ -34,7 +34,7 @@ const useAccountAddScreen = (): UseAccountAddScreenReturn => {
   const { ableToSkipQuestionnaire } = useQuestionnaire();
   const { wallet } = useWalletContext();
   const { walletService } = useAdenaContext();
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { showCurrentAccount } = useCurrentAccount();
   // Each call adds the next account, so one run at a time.
   const isAddingRef = useRef(false);
 
@@ -175,7 +175,7 @@ const useAccountAddScreen = (): UseAccountAddScreenReturn => {
       if (rejected || !selected) {
         return false;
       }
-      await changeCurrentAccount(selected);
+      showCurrentAccount(selected);
       return true;
     }
     catch {

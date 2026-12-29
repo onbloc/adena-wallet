@@ -72,6 +72,10 @@ export class WalletRepository {
     return this.localStorage.get('CURRENT_ACCOUNT_ID');
   };
 
+  public updateCurrentAccountId = async (accountId: string): Promise<void> => {
+    await this.localStorage.set('CURRENT_ACCOUNT_ID', accountId);
+  };
+
   /** A new vault and its salt in one write. */
   public createSerializedWallet = async (serializedWallet: string, salt: Uint8Array): Promise<void> => {
     await this.localStorage.setMany({
@@ -241,7 +245,7 @@ export class WalletRepository {
     const salt = Uint8Array.from(Buffer.from(saltB64, 'base64'));
     // Argon2id requires exactly 16-byte salts. Treat any other length
     // (including corrupted base64 like the literal "undefined" string)
-    // as missing so saveWallet generates a fresh salt.
+    // as missing.
     if (salt.length !== 16) {
       return null;
     }

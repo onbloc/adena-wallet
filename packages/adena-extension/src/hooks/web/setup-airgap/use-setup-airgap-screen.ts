@@ -57,7 +57,7 @@ const useSetupAirgapScreen = (): UseSetupAirgapScreenReturn => {
   const [address, setAddress] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [blockedEvent, setBlockedEvent] = useState<boolean>(false);
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { showCurrentAccount } = useCurrentAccount();
   const { existWallet } = useWallet();
 
   const indicatorInfo = useIndicatorStep<SetupAirgapStateType>({
@@ -136,10 +136,10 @@ const useSetupAirgapScreen = (): UseSetupAirgapScreenReturn => {
       return rejected === 'duplicate' ? 'Address already synced' : WALLET_REPLACED_MESSAGE;
     }
     if (selected) {
-      await changeCurrentAccount(selected);
+      showCurrentAccount(selected);
     }
     return '';
-  }, [address, walletService, chain.bech32Prefix, changeCurrentAccount]);
+  }, [address, walletService, chain.bech32Prefix, showCurrentAccount]);
 
   const _createAddressAccount = useCallback(async () => {
     return AdenaWallet.createByAddress(address);

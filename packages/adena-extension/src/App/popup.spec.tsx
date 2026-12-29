@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   storedParts: vi.fn(),
   initWallet: vi.fn(),
   lastStep: vi.fn(),
-  availRemoveAccount: vi.fn(),
+  removeAccount: vi.fn(),
   openRegister: vi.fn(),
   closeUnlessSidePanel: vi.fn(),
 }));
@@ -49,6 +49,13 @@ vi.mock('@hooks/use-context', () => {
     walletService: {
       id: 'wallet',
       clear: (): unknown => mocks.walletClear(),
+      // Removes the wallet itself before the rest of the reset, while there is one.
+      clearIfOnlyAccount: async (): Promise<boolean> => {
+        if (mocks.exists) {
+          await mocks.walletClear();
+        }
+        return true;
+      },
       existsWallet: async (): Promise<boolean> => mocks.exists,
       getStoredWalletParts: (): unknown => mocks.storedParts(),
       isLocked: async (): Promise<boolean> => mocks.locked,
@@ -116,7 +123,7 @@ vi.mock('@hooks/use-current-account', () => ({
   useCurrentAccount: (): unknown => ({ currentAccount: mocks.account }),
 }));
 vi.mock('@hooks/use-remove-account', () => ({
-  useRemoveAccount: (): unknown => ({ availRemoveAccount: mocks.availRemoveAccount, removeAccount: vi.fn() }),
+  useRemoveAccount: (): unknown => ({ removeAccount: mocks.removeAccount }),
 }));
 vi.mock('@common/utils/side-panel', () => ({
   isSidePanelSurface: (): boolean => mocks.sidePanel,
@@ -183,7 +190,7 @@ describe('the reset screen when the reset fails', () => {
       return true;
     });
     mocks.lastStep.mockReset().mockResolvedValue(true);
-    mocks.availRemoveAccount.mockReset().mockResolvedValue(false);
+    mocks.removeAccount.mockReset().mockResolvedValue('last');
     mocks.openRegister.mockClear();
     mocks.closeUnlessSidePanel.mockClear();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -219,7 +226,8 @@ describe('the reset screen when the reset fails', () => {
 
       click(label);
       await expectSetup(sidePanel);
-      expect(mocks.walletClear).toHaveBeenCalledTimes(4);
+      // Two passes a try; removing the last account first removes the wallet on its own.
+      expect(mocks.walletClear).toHaveBeenCalledTimes(route === RoutePath.RemoveAccount ? 5 : 4);
     });
 
     it('goes to setup on Cancel', async () => {
@@ -268,7 +276,8 @@ describe('the reset screen when the reset fails', () => {
       expect(screen.getByText(RESTART_TEXT)).toBeTruthy();
       expect(screen.queryByText(ERROR_TEXT)).toBeNull();
       expect(button(label).disabled).toBe(false);
-      expect(mocks.walletClear).toHaveBeenCalledTimes(2);
+      // Removing the last account stops where it removes the wallet on its own.
+      expect(mocks.walletClear).toHaveBeenCalledTimes(route === RoutePath.RemoveAccount ? 1 : 2);
 
       click('Cancel');
       await waitFor(() => expect(path()).not.toBe(route));
@@ -329,19 +338,19 @@ describe('the reset screen when the reset fails', () => {
   });
 
   it('removes the last account once when Remove is clicked twice', async () => {
-    let answer: (value: boolean) => void = () => undefined;
-    mocks.availRemoveAccount.mockReturnValue(new Promise<boolean>((resolve) => {
+    let answer: (value: string) => void = () => undefined;
+    mocks.removeAccount.mockReturnValue(new Promise<string>((resolve) => {
       answer = resolve;
     }));
     await open(RoutePath.RemoveAccount);
 
     click('Remove');
     click('Remove');
-    await act(async () => answer(false));
+    await act(async () => answer('last'));
 
     await screen.findByText(SETUP_TEXT);
-    expect(mocks.availRemoveAccount).toHaveBeenCalledTimes(1);
-    expect(mocks.walletClear).toHaveBeenCalledTimes(2);
+    expect(mocks.removeAccount).toHaveBeenCalledTimes(1);
+    expect(mocks.walletClear).toHaveBeenCalledTimes(3);
   });
 
   it('goes to setup when the failed screen is left by the header', async () => {

@@ -505,7 +505,7 @@ const CreateTab = ({
   const { walletService, sessionRepository, accountService, transactionService, transactionGasService }
     = useAdenaContext();
   const { wallet, gnoProvider } = useWalletContext();
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { showCurrentAccount } = useCurrentAccount();
   const { currentNetwork } = useNetwork();
   const [sessionPrivKey] = useState<string>(generateSessionPrivateKeyHex);
   const [blurSessionKey, setBlurSessionKey] = useState(true);
@@ -978,7 +978,7 @@ const CreateTab = ({
       if (!isSaved) {
         throw new Error(SESSION_NOT_SAVED_MESSAGE);
       }
-      await changeCurrentAccount(sessionAccount);
+      showCurrentAccount(sessionAccount);
 
       onComplete();
     }
@@ -1004,7 +1004,7 @@ const CreateTab = ({
     sessionRepository,
     transactionService,
     transactionGasService,
-    changeCurrentAccount,
+    showCurrentAccount,
     gnoProvider,
     masterCandidates,
     selectedMasterId,

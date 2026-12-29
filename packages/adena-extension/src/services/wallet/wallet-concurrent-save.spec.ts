@@ -1,13 +1,17 @@
 // @vitest-environment node
+import { addAiConsent, AI_CONSENT_STORAGE_KEY, getAiSettings } from '@common/ai/ai-settings';
 import { GnoProvider } from '@common/provider/gno/gno-provider';
 import { Wallet as Tm2Wallet } from '@gnolang/tm2-js-client';
 import { NetworkMetainfo } from '@types';
 import {
+  AdenaWallet,
   ChainRegistry,
   fromHex,
   MultisigConfig,
+  PrivateKeyKeyring,
   publicKeyToAddress,
   SeedAccount,
+  SingleAccount,
   toBase64,
   toBech32,
 } from 'adena-module';
@@ -16,7 +20,9 @@ import {
   createService,
   createWallet,
   deliverChangeEvents,
+  MNEMONIC,
   openWindow,
+  PASSWORD,
   setUpWindows,
   storedWallet,
   tearDownWindows,
@@ -213,6 +219,164 @@ describe('WalletService.mutateWallet with two windows', () => {
     await addSeedAccount({ service } as TestWindow);
 
     expect((await storedWallet()).accounts).toHaveLength(2);
+  });
+
+  it('accepts a window that set up a new wallet after a reset elsewhere', async () => {
+    const window = await openWindow();
+    await createService().clear();
+    const created = await AdenaWallet.createByMnemonic(MNEMONIC);
+    await window.service.saveNewWallet(created, PASSWORD);
+    window.service.setCurrentWalletResolver(() => created);
+
+    await addSeedAccount(window);
+
+    expect((await storedWallet()).accounts).toHaveLength(2);
+  });
+
+  it('does not set up a wallet over a stored one', async () => {
+    await addSeedAccount(await openWindow());
+    const before = local.get('ADENA_DATA');
+    const created = await AdenaWallet.createByMnemonic(MNEMONIC);
+
+    await expect(createService().saveNewWallet(created, 'New-password-2')).rejects.toThrow();
+
+    expect(local.get('ADENA_DATA')).toBe(before);
+    expect((await storedWallet()).accounts).toHaveLength(2);
+  });
+});
+
+describe('restoring from a seed phrase over a stored wallet', () => {
+  const restore = (): Promise<unknown> =>
+    createService().createWallet({ mnemonic: MNEMONIC, password: 'New-password-2' });
+  const restored = (): Promise<AdenaWallet> => createService().deserializeWallet('New-password-2');
+
+  // What "Forgot password" and "Restore Wallet" do.
+  it('replaces the wallet and keeps the salt other data is sealed with', async () => {
+    await addSeedAccount(await openWindow());
+    const salt = storedData().KDF_SALT;
+
+    await restore();
+
+    expect((await restored()).accounts).toHaveLength(1);
+    expect(storedData().KDF_SALT).toBe(salt);
+  });
+
+  it('is not overwritten by a save another window has running', async () => {
+    const window = await openWindow();
+    const { serialize } = AdenaWallet.prototype;
+    let restoring: Promise<unknown> | undefined;
+    // The restore starts after the other window has sealed its wallet and before it writes.
+    vi.spyOn(AdenaWallet.prototype, 'serialize').mockImplementationOnce(async function (
+      this: AdenaWallet,
+      password: string,
+      salt: Uint8Array,
+    ) {
+      const sealed = await serialize.call(this, password, salt);
+      restoring = restore();
+      await Promise.race([restoring, new Promise(resolve => setTimeout(resolve, 2_000))]);
+      return sealed;
+    });
+
+    await addSeedAccount(window);
+    await restoring;
+
+    expect((await restored()).accounts).toHaveLength(1);
+  });
+});
+
+describe('removing an account from the stored wallet', () => {
+  /** A stored wallet of three accounts, and the window that shows it. */
+  const openWithThree = async (): Promise<{ window: TestWindow; ids: string[] }> => {
+    const setUp = await openWindow();
+    await addSeedAccount(setUp);
+    await addSeedAccount(setUp);
+    const window = await openWindow();
+    return { window, ids: window.wallet().accounts.map(account => account.id) };
+  };
+
+  it('switches away from the account before the vault drops it', async () => {
+    const { window, ids } = await openWithThree();
+    const before = storedData().SERIALIZED;
+    const set = vi.spyOn(chrome.storage.local, 'set');
+
+    await window.service.removeAccount(ids[2], false);
+
+    // So that the notifier can still tell which address a site saw before.
+    const [first] = set.mock.calls.map(([items]) => JSON.parse((items as Record<string, string>).ADENA_DATA).data);
+    expect(first).toMatchObject({ CURRENT_ACCOUNT_ID: ids[1], SERIALIZED: before });
+  });
+
+  it('keeps the account another window switched to', async () => {
+    const { window, ids } = await openWithThree();
+    await window.repository.updateCurrentAccountId(ids[0]);
+
+    const { selected } = await window.service.removeAccount(ids[2], false);
+
+    expect(selected?.id).toBe(ids[0]);
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[0]);
+  });
+
+  it('keeps the current account when the vault cannot be written', async () => {
+    const { window, ids } = await openWithThree();
+    const before = storedData().CURRENT_ACCOUNT_ID;
+    vi.spyOn(window.repository, 'updateSerializedWallet').mockRejectedValue(new Error('quota'));
+
+    await expect(window.service.removeAccount(ids[2], false)).rejects.toThrow('quota');
+
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(before);
+  });
+
+  it('leaves the only account to a reset', async () => {
+    const window = await openWindow();
+    const before = local.get('ADENA_DATA');
+
+    const { rejected } = await window.service.removeAccount(window.wallet().accounts[0].id, true);
+
+    expect(rejected).toBe('last');
+    expect(local.get('ADENA_DATA')).toBe(before);
+  });
+});
+
+describe('AI consent on the save path', () => {
+  const PRIVATE_KEY = '11'.repeat(32);
+  let address: string;
+
+  const importKey = (window: TestWindow, revert = async (): Promise<void> => undefined): Promise<unknown> =>
+    window.service.mutateWallet(async (wallet) => {
+      const keyring = await PrivateKeyKeyring.fromPrivateKeyStr(PRIVATE_KEY);
+      const account = await SingleAccount.createBy(keyring, wallet.nextAccountName);
+      wallet.addKeyring(keyring);
+      wallet.addAccount(account);
+      return { selected: account, revert };
+    });
+
+  beforeEach(async () => {
+    const keyring = await PrivateKeyKeyring.fromPrivateKeyStr(PRIVATE_KEY);
+    address = await (await SingleAccount.createBy(keyring, 'key')).getAddress('g');
+    // Left behind by an account that is gone.
+    await addAiConsent(address);
+  });
+
+  it('does not give an added account a consent that was left behind', async () => {
+    await importKey(await openWindow());
+
+    expect((await getAiSettings()).consents).toEqual([]);
+  });
+
+  it('adds nothing when the consent cannot be dropped', async () => {
+    const window = await openWindow();
+    const before = local.get('ADENA_DATA');
+    const revert = vi.fn(async () => undefined);
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, 'set').mockImplementation(async (items: object) => {
+      if (AI_CONSENT_STORAGE_KEY in items) throw new Error('quota');
+      return set(items as Record<string, unknown>);
+    });
+
+    await expect(importKey(window, revert)).rejects.toThrow('quota');
+
+    expect(revert).toHaveBeenCalledTimes(1);
+    expect(local.get('ADENA_DATA')).toBe(before);
   });
 });
 

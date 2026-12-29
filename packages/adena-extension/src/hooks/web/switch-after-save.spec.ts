@@ -31,13 +31,16 @@ const mocks = vi.hoisted(() => {
       this.accounts.push(added);
     },
     addKeyring: vi.fn(),
+    hasAddress: async () => false,
   });
   return {
     account,
     wallet: makeWallet(),
     makeWallet,
-    updateWallet: vi.fn(),
-    switchTo: vi.fn(),
+    mutateWallet: vi.fn(),
+    saved: vi.fn(),
+    showCurrentAccount: vi.fn(),
+    writeCurrentAccount: vi.fn(),
   };
 });
 
@@ -87,14 +90,14 @@ vi.mock('@hooks/use-app-navigate', () => ({
 }));
 vi.mock('@hooks/use-chain', () => ({ useChain: (): unknown => ({ bech32Prefix: 'g' }) }));
 vi.mock('@hooks/use-context', () => ({
-  useWalletContext: (): unknown => ({ wallet: mocks.wallet, updateWallet: mocks.updateWallet }),
+  useWalletContext: (): unknown => ({ wallet: mocks.wallet }),
   useAdenaContext: (): unknown => ({
-    accountService: { changeCurrentAccount: mocks.switchTo },
-    walletService: { loadWallet: async () => mocks.wallet },
+    accountService: { changeCurrentAccount: mocks.writeCurrentAccount },
+    walletService: { loadWallet: async () => mocks.wallet, mutateWallet: mocks.mutateWallet },
   }),
 }));
 vi.mock('@hooks/use-current-account', () => ({
-  useCurrentAccount: (): unknown => ({ changeCurrentAccount: mocks.switchTo }),
+  useCurrentAccount: (): unknown => ({ showCurrentAccount: mocks.showCurrentAccount }),
 }));
 vi.mock('@hooks/use-load-accounts', () => ({ useLoadAccounts: (): unknown => ({ accounts: [] }) }));
 vi.mock('@hooks/use-wallet', () => ({
@@ -152,28 +155,43 @@ const flows: [string, string, () => Promise<unknown>][] = [
   }],
 ];
 
-describe.each(flows)('%s', (_name, currentId, run) => {
+describe.each(flows)('%s', (name, currentId, run) => {
+  // The Ledger tab never showed the account itself; the save stores it as current.
+  const showsIt = name !== 'adding Ledger accounts';
+
   beforeEach(() => {
     mocks.wallet = mocks.makeWallet();
-    mocks.updateWallet.mockReset().mockResolvedValue(true);
-    mocks.switchTo.mockReset().mockResolvedValue(true);
+    mocks.saved.mockReset();
+    mocks.showCurrentAccount.mockReset();
+    mocks.writeCurrentAccount.mockReset();
+    mocks.mutateWallet.mockReset().mockImplementation(async (edit) => {
+      const decided = await edit(mocks.makeWallet([...mocks.wallet.accounts]));
+      mocks.saved(decided.selected);
+      return decided;
+    });
   });
 
-  it('switches to the added account once it is saved', async () => {
+  it('stores the added account as current and shows it once saved', async () => {
     await run();
 
-    expect(mocks.switchTo).toHaveBeenCalledTimes(1);
-    expect(mocks.switchTo.mock.calls[0][0].id).toBe(currentId);
-    expect(mocks.updateWallet.mock.invocationCallOrder[0])
-      .toBeLessThan(mocks.switchTo.mock.invocationCallOrder[0]);
+    await vi.waitFor(() => expect(mocks.saved).toHaveBeenCalledTimes(1));
+    expect(mocks.saved.mock.calls[0][0].id).toBe(currentId);
+    expect(mocks.writeCurrentAccount).not.toHaveBeenCalled();
+    expect(mocks.showCurrentAccount).toHaveBeenCalledTimes(showsIt ? 1 : 0);
+    if (showsIt) {
+      expect(mocks.showCurrentAccount.mock.calls[0][0].id).toBe(currentId);
+      expect(mocks.saved.mock.invocationCallOrder[0])
+        .toBeLessThan(mocks.showCurrentAccount.mock.invocationCallOrder[0]);
+    }
   });
 
   it('keeps the current account when the save fails', async () => {
-    mocks.updateWallet.mockRejectedValue(new Error('storage'));
+    mocks.mutateWallet.mockRejectedValue(new Error('storage'));
 
     await run().catch(() => undefined);
 
-    expect(mocks.updateWallet).toHaveBeenCalled();
-    expect(mocks.switchTo).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.mutateWallet).toHaveBeenCalled());
+    expect(mocks.showCurrentAccount).not.toHaveBeenCalled();
+    expect(mocks.writeCurrentAccount).not.toHaveBeenCalled();
   });
 });

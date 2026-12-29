@@ -17,6 +17,7 @@ export const useCurrentAccount = (): {
   currentBalanceAddress: string | null;
   getCurrentAddress: (prefix?: string) => Promise<string | null>;
   changeCurrentAccount: (changedAccount: Account) => Promise<boolean>;
+  showCurrentAccount: (account: Account) => void;
 } => {
   const [currentAccount, setCurrentAccount] = useAtom(WalletState.currentAccount);
   const { accountService } = useAdenaContext();
@@ -43,6 +44,9 @@ export const useCurrentAccount = (): {
     setCurrentAccount(changedAccount);
     return true;
   };
+
+  /** For an account the wallet save already stored as current. */
+  const showCurrentAccount = (account: Account): void => setCurrentAccount(account);
 
   const { data: currentAddress } = useQuery<string | null>({
     queryKey: ['currentAddress', currentAccount, chain.bech32Prefix],
@@ -95,5 +99,6 @@ export const useCurrentAccount = (): {
     currentBalanceAddress,
     getCurrentAddress,
     changeCurrentAccount,
+    showCurrentAccount,
   };
 };
