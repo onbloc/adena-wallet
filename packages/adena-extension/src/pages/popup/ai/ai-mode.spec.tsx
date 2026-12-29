@@ -114,7 +114,7 @@ vi.mock('adena-module', async importOriginal => ({
 }));
 
 import { aiActivityId } from '@common/ai/ai-activity';
-import { setAiLabsEnabled } from '@common/ai/ai-settings';
+import { removeAiConsent, setAiLabsEnabled } from '@common/ai/ai-settings';
 import type { AiSendPortMessage, AiTransactionReply } from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
@@ -1842,6 +1842,24 @@ describe('AI mode', () => {
       expect(await screen.findByText('Nothing was sent. AI mode was turned off.')).toBeInTheDocument();
       await waitFor(() => expect(path).toBe('/wallet'));
       expect(mocks.steps).toEqual(['sign', 'answer failure not sent']);
+    });
+
+    it.each([
+      ['the background refuses', false],
+      ['the background already said yes', true],
+    ])('does not say the AI was turned off when the account is removed before the broadcast and %s', async (_name, yes) => {
+      await openChat();
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        // What a removal in another window does to the AI settings.
+        await removeAiConsent(OWNER);
+        return { accepted: yes };
+      });
+      fireEvent.click(reviewButton());
+      await approve();
+      await waitFor(() => expect(mocks.steps).toEqual(['sign', 'answer failure not sent']));
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText(/AI mode was turned off/)).toBeNull();
     });
 
     it('does not say the AI was turned off when the user cancels', async () => {
