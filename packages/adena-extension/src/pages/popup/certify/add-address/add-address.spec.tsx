@@ -110,6 +110,21 @@ describe('AddAddress', () => {
     expect(mocks.add).toHaveBeenCalledTimes(1);
     expect(mocks.goBack).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps the fields as sent while saving, and editable again after a failure', async () => {
+    let finish: (saved: boolean) => void = () => undefined;
+    mocks.add.mockReturnValue(new Promise<boolean>((resolve) => {
+      finish = resolve;
+    }));
+    show();
+    const fields = [screen.getByPlaceholderText('Label'), screen.getByPlaceholderText('Address')];
+    await save();
+    fields.forEach(field => expect(field).toHaveAttribute('readonly'));
+
+    await act(async () => finish(false));
+    fields.forEach(field => expect(field).not.toHaveAttribute('readonly'));
+    expect(screen.getByText(MESSAGE)).toBeInTheDocument();
+  });
 });
 
 describe('AddAddress left while saving', () => {

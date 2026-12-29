@@ -221,7 +221,7 @@ const AddAddress = (): JSX.Element => {
           value={chainGroup}
           onChange={setChainGroup}
           options={chainOptions}
-          disabled={!isAdd}
+          disabled={!isAdd || saving}
         />
         <DefaultInput
           value={name}
@@ -229,6 +229,7 @@ const AddAddress = (): JSX.Element => {
           onChange={onChangeName}
           type='text'
           error={nameError}
+          readOnly={saving}
           ref={nameInputRef}
           margin='12px 0 0'
         />
@@ -240,6 +241,7 @@ const AddAddress = (): JSX.Element => {
           rows={1}
           maxLength={addressMaxLength}
           autoComplete='off'
+          readOnly={saving}
           error={addressError}
         />
         <ErrorText text={errorMsg} />
