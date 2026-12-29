@@ -1,9 +1,10 @@
 import { closeUnlessSidePanel, isAiTab } from '@common/utils/side-panel';
 import type { RouteParams, RoutePath } from '@types';
 
+import { HANDOFF_PREFIX, removeAiTabHandoffs } from './ai-tab-handoffs';
+import { isWalletUnlocked } from './ai-token-store';
 import { holdsPrivateKey, holdsSeedPhrase } from './secret-text';
 
-const HANDOFF_PREFIX = 'ADENA_AI_TAB_HANDOFF:';
 const HANDOFF_AGE_MS = 60_000;
 
 /** What a new tab takes over from the page that opened it. */
@@ -23,12 +24,7 @@ type StoredHandoff = AiTabHandoff & { at: number };
 const isFresh = ({ at }: StoredHandoff): boolean => Date.now() - at < HANDOFF_AGE_MS;
 
 /** A tab that was closed before it read leaves its entry behind. */
-const dropStaleHandoffs = async (): Promise<void> => {
-  const stale = Object.entries(await chrome.storage.session.get(null))
-    .filter(([key, value]) => key.startsWith(HANDOFF_PREFIX) && !isFresh(value as StoredHandoff))
-    .map(([key]) => key);
-  if (stale.length > 0) await chrome.storage.session.remove(stale);
-};
+const dropStaleHandoffs = (): Promise<void> => removeAiTabHandoffs(value => !isFresh(value as StoredHandoff));
 
 /** Opens the AI screen as a full page. A popup closes, the side panel stays. */
 export const openAiTab = async ({ text, ...handoff }: AiTabHandoff): Promise<void> => {
@@ -37,8 +33,10 @@ export const openAiTab = async ({ text, ...handoff }: AiTabHandoff): Promise<voi
   // Each tab has its own entry, so another AI tab cannot take it.
   const id = crypto.randomUUID();
   await dropStaleHandoffs();
-  // Written first: the popup is gone once the tab has the focus.
-  await chrome.storage.session.set({ [HANDOFF_PREFIX + id]: { ...handoff, text: kept, at: Date.now() } });
+  // Written first: the popup is gone once the tab has the focus. Not after a lock or a reset.
+  if (await isWalletUnlocked()) {
+    await chrome.storage.session.set({ [HANDOFF_PREFIX + id]: { ...handoff, text: kept, at: Date.now() } });
+  }
   await chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html?view=tab&handoff=${id}#${handoff.path}`) });
   closeUnlessSidePanel();
 };
