@@ -261,7 +261,120 @@ describe('AiSchedules', () => {
     const swap = await prepare(schedules, watch);
     expect(await schedules.approve(swap.id, swap.sessionAddress, CREATE_HASH, [GNS])).toBe(true);
     expect(await schedules.approve(cleaning.id, cleaning.sessionAddress, CREATE_HASH, [GNS])).toBe(false);
-    expect(await schedules.approve(cleaning.id, cleaning.sessionAddress, CREATE_HASH, [WUGNOT])).toBe(true);
+    // Nor anything else: its balance checks did not count that swap.
+    expect(await schedules.approve(cleaning.id, cleaning.sessionAddress, CREATE_HASH, [WUGNOT])).toBe(false);
+  });
+
+  describe('when another schedule was approved since one was worked out', () => {
+    const transfer = call('Transfer', [TO, '1']);
+    const approve = (schedules: AiSchedules, { id, sessionAddress }: AiSchedule): Promise<boolean> =>
+      schedules.approve(id, sessionAddress, CREATE_HASH, []);
+
+    it.each<[string, Parameters<typeof draft>[0], Parameters<typeof draft>[0]]>([
+      ['a transfer after a transfer', { action: transfer }, { action: transfer }],
+      ['a transfer after a swap', watch, { action: transfer }],
+      ['a swap after a transfer', { action: transfer }, watch],
+    ])('refuses %s, and approves it when quoted again', async (_, first, second) => {
+      const schedules = worker();
+      const one = await prepare(schedules, first);
+      const two = await prepare(schedules, { ...second, id: 'd2' });
+      now += 1;
+      expect(await approve(schedules, one)).toBe(true);
+      expect(await approve(schedules, two)).toBe(false);
+      await schedules.discard(two.id, two.sessionAddress);
+      expect(await readSchedules()).toHaveLength(1);
+      expect(secrets()).toEqual([one.id]);
+
+      now += 1;
+      expect(await approve(schedules, await prepare(schedules, { ...second, id: 'd2' }))).toBe(true);
+    });
+
+    it('refuses one approved in the same millisecond', async () => {
+      const schedules = worker();
+      const [one, two] = [await prepare(schedules), await prepare(schedules, { id: 'd2' })];
+      expect(await approve(schedules, one)).toBe(true);
+      expect(await approve(schedules, two)).toBe(false);
+    });
+
+    it('refuses one for a run of a schedule that was stopped since, before and after it is found', async () => {
+      const schedules = worker();
+      const [one, two] = [await prepare(schedules), await prepare(schedules, { id: 'd2' })];
+      now += 1;
+      expect(await approve(schedules, two)).toBe(true);
+      sessions.set(two.sessionAddress, 0);
+      chain.broadcast.mockReset().mockResolvedValue(undefined);
+      await schedules.tick();
+      await schedules.stop(two.id);
+      expect(await approve(schedules, one)).toBe(false);
+
+      land('h1', 'confirmed', two.sessionAddress);
+      await schedules.tick();
+      expect((await readSchedules()).find(({ id }) => id === two.id)).toMatchObject({ state: 'stopped', completed: 1 });
+      expect(await approve(schedules, one)).toBe(false);
+    });
+
+    it('refuses one for a schedule that has made its only run since', async () => {
+      const schedules = worker();
+      const one = await prepare(schedules);
+      const two = await prepare(schedules, { ...watch, id: 'd2', action: send('1000000ugnot') });
+      now += 1;
+      expect(await approve(schedules, two)).toBe(true);
+      sessions.set(two.sessionAddress, 0);
+      await schedules.tick();
+      await schedules.tick();
+      expect((await readSchedules()).find(({ id }) => id === two.id)).toMatchObject({ state: 'done', completed: 1 });
+      expect(await approve(schedules, one)).toBe(false);
+    });
+
+    it.each<[string, (schedules: AiSchedules, two: AiSchedule) => Promise<unknown>, Partial<AiSchedule>]>([
+      ['got its session and was stopped before a run', async (schedules, two) => {
+        check = { met: false };
+        sessions.set(two.sessionAddress, 0);
+        await schedules.tick();
+        await schedules.stop(two.id);
+      }, { state: 'stopped', startAt: START + 1, completed: 0 }],
+      ['was stopped while its creation was on the way', (schedules, two) => schedules.stop(two.id), { state: 'stopped' }],
+      ['was not created, which cost its fee', async (schedules) => {
+        onChain.set(CREATE_HASH, 'failed');
+        await schedules.tick();
+      }, { state: 'failed', reason: 'not_created' }],
+    ])('refuses one for a schedule that %s', async (_, happen, ended) => {
+      const schedules = worker();
+      const one = await prepare(schedules);
+      const two = await prepare(schedules, { ...watch, id: 'd2', action: send('1000000ugnot') });
+      now += 1;
+      expect(await approve(schedules, two)).toBe(true);
+      await happen(schedules, two);
+      expect((await readSchedules()).find(({ id }) => id === two.id)).toMatchObject(ended);
+      expect(chain.broadcast).not.toHaveBeenCalled();
+      expect(await approve(schedules, one)).toBe(false);
+    });
+
+    it('does not refuse for one that was never sent', async () => {
+      const schedules = worker();
+      const one = await prepare(schedules);
+      await prepare(schedules, { id: 'd2' });
+      const dropped = await prepare(schedules, { id: 'd3' });
+      await schedules.discard(dropped.id, dropped.sessionAddress);
+      now += 1;
+      expect(await approve(schedules, one)).toBe(true);
+    });
+
+    it.each<[string, (two: AiSchedule) => Partial<AiSchedule>]>([
+      ['approved before', two => ({ approvedAt: two.createdAt - 1 })],
+      ['approved before that has ended', two => ({ approvedAt: two.createdAt - 1, state: 'done', lastHash: 'h1' })],
+      ['of another account', () => ({ owner: TO })],
+      ['of another chain', () => ({ chainId: 'other-1' })],
+    ])('does not refuse for one %s', async (_, change) => {
+      const schedules = worker();
+      const one = await prepare(schedules);
+      const two = await prepare(schedules, { id: 'd2' });
+      now += 1;
+      expect(await approve(schedules, one)).toBe(true);
+      const stored = areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[];
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, stored.map(item => (item.id === one.id ? { ...item, ...change(two) } : item)));
+      expect(await approve(schedules, two)).toBe(true);
+    });
   });
 
   it.each([[2, 0], [0, 1]])('sends the last run only before its window ends (%i s of signing)', async (seconds, sent) => {
@@ -512,7 +625,11 @@ describe('AiSchedules', () => {
     expect(await schedules.prepare(draft(), LIMITS)).toEqual({ ok: false, reason: 'already_started' });
 
     const waiting = await prepare(schedules, { id: 'late' });
-    for (const id of ['d2', 'd3', 'd4']) await start(schedules, { id });
+    for (const id of ['d2', 'd3', 'd4']) {
+      // Each is worked out after the one before it was approved.
+      now += 1;
+      await start(schedules, { id });
+    }
     expect(await schedules.prepare(draft({ id: 'd5' }), LIMITS)).toEqual({ ok: false, reason: 'too_many' });
     expect(await schedules.approve(waiting.id, waiting.sessionAddress, CREATE_HASH, [])).toBe(false);
   });
@@ -527,6 +644,38 @@ describe('AiSchedules', () => {
     expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH, [])).toBe(false);
     await schedules.discard(second.id, second.sessionAddress);
     expect((await read()).state).toBe('starting');
+  });
+
+  it('keeps what the approval costs and its sequence, and takes no other numbers for them', async () => {
+    const schedules = worker();
+    const { id, sessionAddress } = await prepare(schedules);
+    for (const amount of [-1, 1.5, Number.NaN]) {
+      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], amount)).toBe(false);
+      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], 0, amount)).toBe(false);
+    }
+    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], 5000, 7)).toBe(true);
+    expect(await read()).toMatchObject({ createCost: 5000, createSequence: 7 });
+  });
+
+  it('drops the creation cost of the approval that was never sent, also of a stopped one', async () => {
+    const schedules = worker();
+    const { id, sessionAddress } = await prepare(schedules);
+    expect(await schedules.releaseUnsent(id, CREATE_HASH)).toBe(false);
+    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], 5000, 7)).toBe(true);
+    expect(await schedules.releaseUnsent(id, 'f'.repeat(64))).toBe(false);
+    await schedules.stop(id);
+    expect(await read()).toMatchObject({ state: 'stopped', createCost: 5000 });
+    expect(await schedules.releaseUnsent(id, CREATE_HASH)).toBe(true);
+    expect(await read()).toMatchObject({ state: 'stopped', createCost: 0 });
+  });
+
+  it('stops a schedule whose creation was never sent, and deletes its key', async () => {
+    const schedules = worker();
+    const { id, sessionAddress } = await prepare(schedules);
+    await schedules.approve(id, sessionAddress, CREATE_HASH, [], 5000, 7);
+    await schedules.releaseUnsent(id, CREATE_HASH);
+    expect(await read()).toMatchObject({ state: 'stopped', createCost: 0 });
+    expect(secrets()).toEqual([]);
   });
 
   it('does not approve once another node is selected', async () => {
@@ -895,6 +1044,7 @@ describe('AiSchedules', () => {
   it('does not use the key of another schedule', async () => {
     const schedules = worker();
     const first = await start(schedules);
+    now += 1;
     const second = await start(schedules, { id: 'd2' });
     const sealed = areas.local.get(AI_SCHEDULE_SECRETS_STORAGE_KEY) as Record<string, unknown>;
     areas.local.set(AI_SCHEDULE_SECRETS_STORAGE_KEY, { [first.id]: sealed[second.id] });

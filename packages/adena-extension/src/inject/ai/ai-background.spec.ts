@@ -190,6 +190,9 @@ describe('AI transactions in the background', () => {
     const stop = { type: 'ADENA_AI_SCHEDULE_STOP', id: reply.schedule.id };
     expect(await send(stop, webPage)).toBeUndefined();
     expect(await send(stop)).toEqual({ stopped: true });
+    const unsent = { type: 'ADENA_AI_SCHEDULE_UNSENT', id: reply.schedule.id, hash: 'a'.repeat(64) };
+    expect(await send(unsent, webPage)).toBeUndefined();
+    expect(await send(unsent)).toEqual({ released: false });
 
     areas.local.set('ADENA_AI_CONSENTS', []);
     expect(await send(prepare)).toEqual({ ok: false, reason: 'disabled' });
