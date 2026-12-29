@@ -398,6 +398,20 @@ describe('AI consent on the save path', () => {
     expect((await getAiSettings()).consents).toEqual([]);
   });
 
+  it('drops the consent and the AI sign-in of an account removed elsewhere in the same save', async () => {
+    const window = await openWindow();
+    await importKey(window);
+    await addAiConsent(address);
+    const token = `ADENA_AI_TOKEN:gnoland-1|${address}|agent`;
+    await chrome.storage.session.set({ [token]: { accessToken: 'token', expiresAt: Date.now() + 60_000 } });
+    const removed = (await storedWallet()).accounts[1];
+
+    await window.service.removeAccount(removed.id, false);
+
+    expect((await getAiSettings()).consents).toEqual([]);
+    expect((await chrome.storage.session.get(token))[token]).toBeUndefined();
+  });
+
   it('adds nothing when the consent cannot be dropped', async () => {
     const window = await openWindow();
     const before = local.get('ADENA_DATA');
