@@ -1580,6 +1580,40 @@ describe('AI mode', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ['with a sign-in token', false],
+    ['without one', true],
+  ])('holds back a request started while Firefox permissions are read again, %s', async (_name, forgetToken) => {
+    enable();
+    let removed = false;
+    let withdraw = (): void => undefined;
+    const answers: ((value: { data_collection: string[] }) => void)[] = [];
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: () => removed
+          ? new Promise(resolve => answers.push(resolve))
+          : Promise.resolve({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] }),
+        onRemoved: { addListener: (listener: () => void) => (withdraw = listener), removeListener: vi.fn() },
+      },
+    });
+    renderApp();
+    await waitFor(() => expect(count('GET /me/run-limits')).toBe(1));
+    removed = true;
+    await act(async () => withdraw());
+    if (forgetToken) {
+      [...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'))
+        .forEach(key => areas.session.delete(key));
+    }
+    calls = [];
+    await ask();
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(calls).toEqual([]);
+    await act(async () => answers.forEach(answer => answer({ data_collection: [] })));
+    expect(await screen.findByText('Wallet home')).toBeInTheDocument();
+    expect(calls).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
   it('does not blame the Ledger when its sign-in is not sent for the consent', async () => {
     enable();
     mocks.account = accountOf('LEDGER');

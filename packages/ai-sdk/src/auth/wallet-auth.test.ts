@@ -147,6 +147,32 @@ describe('createWalletAuth', () => {
     await vi.waitFor(() => expect(request()?.aborted).toBe(true));
   });
 
+  it('keeps no token of a login that its last caller left while it was stored', async () => {
+    const { auth, signLogin, store } = setup();
+    const set = store.set.bind(store);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let writing = false;
+    store.set = async (key, token): Promise<void> => {
+      await set(key, token);
+      if (token.accessToken === 'token-1') {
+        writing = true;
+        await held;
+      }
+    };
+    const controller = new AbortController();
+    const login = auth.signIn(identity, controller.signal);
+    await vi.waitFor(() => expect(writing).toBe(true));
+    controller.abort();
+    await expect(login).rejects.toMatchObject({ name: 'AbortError' });
+    release();
+    await auth.signIn(identity);
+    expect(signLogin).toHaveBeenCalledTimes(2);
+    expect(store.tokens.get(identityKey(identity))?.accessToken).toBe('token-2');
+  });
+
   it('starts a new login for a caller that comes after every other one left', async () => {
     const { auth, signLogin, store } = signing();
     const controller = new AbortController();

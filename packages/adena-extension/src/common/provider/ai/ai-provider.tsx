@@ -212,6 +212,14 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     return proof;
   }, [signLoginContent]);
 
+  const gatedFetch = useCallback<FetchLike>(async (input, init) => {
+    // Read for each request: a permission just removed may not have turned the AI off yet.
+    if ((await hasDataConsent()) === false) {
+      throw new AiServiceError('signed_out', 'The AI is not allowed to send data');
+    }
+    return fetch ? fetch(input, init) : globalThis.fetch(input, init);
+  }, [fetch]);
+
   // What the user approved, for the handler that runs once the request passed its checks.
   const approvalsRef = useRef(new Map<string, AiApproval>());
   const requestTransaction = useCallback<NonNullable<WalletActionHandlers['requestTransaction']>>(
@@ -255,10 +263,10 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
           signLogin,
           handlers: { requestTransaction },
           cards: ANSWER_CARD_KINDS,
-          fetch,
+          fetch: gatedFetch,
         })
       : null,
-    [labsEnabled, serviceUrl, signLogin, requestTransaction, fetch],
+    [labsEnabled, serviceUrl, signLogin, requestTransaction, gatedFetch],
   );
 
   useEffect(() => {

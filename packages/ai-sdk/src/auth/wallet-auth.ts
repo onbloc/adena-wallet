@@ -157,7 +157,7 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     await tokenStore.exclusive(key, async () => {
       assertSignedIn();
       await tokenStore.set(key, { accessToken, expiresAt: now() + expiresIn * 1000 });
-      if (generationOf(key) !== generation) await tokenStore.delete(key);
+      if (generationOf(key) !== generation || signal.aborted) await tokenStore.delete(key);
     });
     assertSignedIn();
     return accessToken;

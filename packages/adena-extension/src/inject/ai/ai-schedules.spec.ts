@@ -193,6 +193,25 @@ describe('AiSchedules', () => {
     expect(sentHashes()).toHaveLength(2);
   });
 
+  it('lets no signed run reach a node once it may not be sent', async () => {
+    const schedules = worker();
+    await start(schedules);
+    const answers: boolean[] = [];
+    chain.sign.mockImplementation(async (_, __, { maySimulate = async (): Promise<boolean> => true }) => {
+      answers.push(await maySimulate());
+      // Taken back while the node was asked, with and without a notice of it.
+      whileChecking = () => schedules.withdraw();
+      answers.push(await maySimulate());
+      whileChecking = null;
+      allowed = false;
+      answers.push(await maySimulate());
+      throw new Error('held back');
+    });
+    await schedules.tick();
+    expect(answers).toEqual([true, false, false]);
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  });
+
   it('keeps no key in plain text', async () => {
     await start(worker());
     expect(secrets()).toHaveLength(1);
