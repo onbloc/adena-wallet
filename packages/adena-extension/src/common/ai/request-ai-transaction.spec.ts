@@ -138,19 +138,19 @@ describe('requestAiTransaction', () => {
 
   it('sends nothing when Firefox takes its data consent back while the wallet is read', async () => {
     let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
-    const listeners = new Set<() => void>();
+    const listeners = new Set<(removed: object) => void>();
     vi.stubGlobal('browser', {
       permissions: {
         getAll: async () => ({ data_collection: granted }),
         onRemoved: {
-          addListener: (listener: () => void) => listeners.add(listener),
-          removeListener: (listener: () => void) => listeners.delete(listener),
+          addListener: (listener: (removed: object) => void) => listeners.add(listener),
+          removeListener: (listener: (removed: object) => void) => listeners.delete(listener),
         },
       },
     });
     isStillSelected.mockImplementationOnce(async () => {
       granted = [];
-      listeners.forEach(listener => listener());
+      listeners.forEach(listener => listener({ data_collection: ['locationInfo'] }));
       return true;
     });
     await expect(send()).rejects.toMatchObject({ reason: 'refused' });

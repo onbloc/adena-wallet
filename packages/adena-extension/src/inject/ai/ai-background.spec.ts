@@ -255,7 +255,7 @@ describe('AI transactions in the background', () => {
       await startWorker();
       await expectKept();
       granted = [];
-      onRemoved.emit();
+      onRemoved.emit({ data_collection: ['locationInfo'] });
       await expectTurnedOff();
     });
 
@@ -265,7 +265,7 @@ describe('AI transactions in the background', () => {
       await startWorker();
       await settle();
       const withdraw = vi.spyOn(workers.schedules[workers.schedules.length - 1], 'withdraw');
-      onRemoved.emit();
+      onRemoved.emit({ data_collection: ['locationInfo'] });
       expect(withdraw).toHaveBeenCalledOnce();
     });
 

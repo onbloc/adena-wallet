@@ -1498,11 +1498,11 @@ describe('AI mode', () => {
   it('forgets the sign-in when Firefox data consent is withdrawn', async () => {
     enable();
     let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
-    let withdraw = (): void => undefined;
+    let withdraw = (_removed: object): void => undefined;
     vi.stubGlobal('browser', {
       permissions: {
         getAll: async () => ({ data_collection: granted }),
-        onRemoved: { addListener: (listener: () => void) => (withdraw = listener), removeListener: vi.fn() },
+        onRemoved: { addListener: (listener: typeof withdraw) => (withdraw = listener), removeListener: vi.fn() },
       },
     });
     renderApp();
@@ -1510,7 +1510,7 @@ describe('AI mode', () => {
     await screen.findByText('smart contract');
     expect([...areas.session.keys()]).toHaveLength(2);
     granted = [];
-    await act(async () => withdraw());
+    await act(async () => withdraw({ data_collection: ['locationInfo'] }));
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     await waitFor(() => expect([...areas.session.keys()]).toEqual(['ENCRYPTED_PASSWORD']));
     vi.unstubAllGlobals();
@@ -1556,14 +1556,14 @@ describe('AI mode', () => {
   it('aborts a sign-in under way as soon as Firefox removes a permission', async () => {
     enable();
     let removed = false;
-    let withdraw = (): void => undefined;
+    let withdraw = (_removed: object): void => undefined;
     vi.stubGlobal('browser', {
       permissions: {
         // No answer after the removal, so only the event itself can stop the sign-in.
         getAll: () => removed
           ? new Promise(() => undefined)
           : Promise.resolve({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] }),
-        onRemoved: { addListener: (listener: () => void) => (withdraw = listener), removeListener: vi.fn() },
+        onRemoved: { addListener: (listener: typeof withdraw) => (withdraw = listener), removeListener: vi.fn() },
       },
     });
     let signal: AbortSignal | null | undefined;
@@ -1575,7 +1575,7 @@ describe('AI mode', () => {
     await waitFor(() => expect(signal).toBeDefined());
     expect(signal?.aborted).toBe(false);
     removed = true;
-    await act(async () => withdraw());
+    await act(async () => withdraw({ data_collection: ['locationInfo'] }));
     expect(signal?.aborted).toBe(true);
     vi.unstubAllGlobals();
   });
@@ -1586,20 +1586,20 @@ describe('AI mode', () => {
   ])('holds back a request started while Firefox permissions are read again, %s', async (_name, forgetToken) => {
     enable();
     let removed = false;
-    let withdraw = (): void => undefined;
+    let withdraw = (_removed: object): void => undefined;
     const answers: ((value: { data_collection: string[] }) => void)[] = [];
     vi.stubGlobal('browser', {
       permissions: {
         getAll: () => removed
           ? new Promise(resolve => answers.push(resolve))
           : Promise.resolve({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] }),
-        onRemoved: { addListener: (listener: () => void) => (withdraw = listener), removeListener: vi.fn() },
+        onRemoved: { addListener: (listener: typeof withdraw) => (withdraw = listener), removeListener: vi.fn() },
       },
     });
     renderApp();
     await waitFor(() => expect(count('GET /me/run-limits')).toBe(1));
     removed = true;
-    await act(async () => withdraw());
+    await act(async () => withdraw({ data_collection: ['locationInfo'] }));
     if (forgetToken) {
       [...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'))
         .forEach(key => areas.session.delete(key));
@@ -1611,6 +1611,27 @@ describe('AI mode', () => {
     await act(async () => answers.forEach(answer => answer({ data_collection: [] })));
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     expect(calls).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it('leaves a sign-in under way alone when another permission is removed', async () => {
+    enable();
+    let remove = (_removed: object): void => undefined;
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: async () => ({ data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] }),
+        onRemoved: { addListener: (listener: typeof remove) => (remove = listener), removeListener: vi.fn() },
+      },
+    });
+    let signal: AbortSignal | null | undefined;
+    replies['POST /auth/verify'] = (init) => {
+      signal = init.signal;
+      return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    };
+    renderApp();
+    await waitFor(() => expect(signal).toBeDefined());
+    await act(async () => remove({ permissions: ['nativeMessaging'], data_collection: [] }));
+    expect(signal?.aborted).toBe(false);
     vi.unstubAllGlobals();
   });
 
