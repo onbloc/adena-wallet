@@ -3,6 +3,7 @@ import { View, WebButton } from '@components/atoms';
 import Lottie from '@components/atoms/lottie';
 import { WebTitleWithDescription } from '@components/molecules';
 import { SocialLoginFailType } from '@hooks/web/social-login/use-social-login-account';
+import { WALLET_REPLACED_MESSAGE } from '@services/wallet/wallet';
 import React, { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
 
@@ -25,6 +26,9 @@ const SocialLoginFail: React.FC<SocialLoginFailProps> = ({ providerName, failTyp
   }, [retry]);
 
   const description = useMemo(() => {
+    if (failType === 'WALLET_REPLACED') {
+      return WALLET_REPLACED_MESSAGE;
+    }
     if (failType === 'DUPLICATE_ACCOUNT') {
       return 'This account already exists in your wallet. Please\ntry again with a different account. ';
     }

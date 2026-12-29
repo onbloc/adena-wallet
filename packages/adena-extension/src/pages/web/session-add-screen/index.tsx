@@ -43,6 +43,7 @@ import { RoutePath } from '@types';
 import {
   Account,
   fromHex,
+  isSessionAccount,
   publicKeyToAddress,
   SessionAccount,
   type SessionConfig,
@@ -953,8 +954,20 @@ const CreateTab = ({
         createdAt: Math.floor(Date.now() / 1000),
         txHash: popupResult.hash,
       };
-      const isSaved = await walletService
+      const saved = await walletService
         .mutateWallet(async (latest) => {
+          // Another window may have imported the copied key since the session showed on chain.
+          for (const existing of latest.accounts.filter(isSessionAccount)) {
+            if ((await existing.getAddress(GNO_PREFIX)) !== sessionAddr) continue;
+            const isNew = !(await sessionRepository.get(sessionAddr));
+            if (isNew) await sessionRepository.set(sessionAddr, sessionMetadata);
+            return {
+              selected: existing,
+              revert: async (): Promise<void> => {
+                if (isNew) await sessionRepository.remove(sessionAddr).catch(() => undefined);
+              },
+            };
+          }
           // createBy leaves the index at 0; the next "Session N" reads it.
           sessionAccount.name = latest.nextSessionAccountName;
           sessionAccount.index = latest.lastSessionAccountIndex + 1;
@@ -969,16 +982,16 @@ const CreateTab = ({
           };
         })
         .then(
-          ({ rejected }) => !rejected,
+          ({ rejected, selected }) => (rejected ? null : selected ?? null),
           (e) => {
             console.error(e);
-            return false;
+            return null;
           },
         );
-      if (!isSaved) {
+      if (!saved) {
         throw new Error(SESSION_NOT_SAVED_MESSAGE);
       }
-      showCurrentAccount(sessionAccount);
+      showCurrentAccount(saved);
 
       onComplete();
     }

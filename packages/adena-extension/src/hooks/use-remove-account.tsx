@@ -27,7 +27,24 @@ export const useRemoveAccount = (): {
     if (!wallet) {
       return 'list-changed';
     }
-    const { rejected, selected } = await walletService.removeAccount(account.id, wallet.accounts.length === 1);
+    // Under the same lock as the removal, so a session imported again right after keeps its metadata.
+    const removeSessionMetadata = async (removed: Account, remaining: readonly Account[]): Promise<void> => {
+      if (!isSessionAccount(removed)) {
+        return;
+      }
+      const sessionAddr = await removed.getAddress('g');
+      const sessionAddrs = await Promise.all(
+        remaining.filter(isSessionAccount).map(kept => kept.getAddress('g')),
+      );
+      if (!sessionAddrs.includes(sessionAddr)) {
+        await sessionRepository.remove(sessionAddr);
+      }
+    };
+    const { rejected, selected } = await walletService.removeAccount(
+      account.id,
+      wallet.accounts.length === 1,
+      removeSessionMetadata,
+    );
     if (rejected && rejected !== 'not-found') {
       return rejected;
     }
@@ -35,13 +52,8 @@ export const useRemoveAccount = (): {
       showCurrentAccount(selected);
     }
 
-    // Already removed by another window, which also took care of the metadata.
     if (!rejected && isSessionAccount(account)) {
-      const sessionAddr = await account.getAddress('g').catch(() => null);
-      if (sessionAddr) {
-        await sessionRepository.remove(sessionAddr).catch(() => undefined);
-        await queryClient.invalidateQueries({ queryKey: [SESSIONS_QUERY_KEY] });
-      }
+      await queryClient.invalidateQueries({ queryKey: [SESSIONS_QUERY_KEY] });
     }
     return 'removed';
   };

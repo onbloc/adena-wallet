@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { addAiConsent, AI_CONSENT_STORAGE_KEY, getAiSettings } from '@common/ai/ai-settings';
 import { GnoProvider } from '@common/provider/gno/gno-provider';
+import { withPasswordLock } from '@common/utils/password-lock';
 import { Wallet as Tm2Wallet } from '@gnolang/tm2-js-client';
 import { NetworkMetainfo } from '@types';
 import {
@@ -349,6 +350,27 @@ describe('removing an account from the stored wallet', () => {
 
     expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[0]);
     expect((await storedWallet()).accounts).toHaveLength(3);
+  });
+
+  it('cleans up after the removed account before another window can save', async () => {
+    const { window, ids } = await openWithThree();
+    const order: string[] = [];
+    const { updateSerializedWallet } = window.repository;
+    vi.spyOn(window.repository, 'updateSerializedWallet').mockImplementationOnce(async (...args) => {
+      const written = await updateSerializedWallet(...args);
+      // Another window that would import the account again waits for the lock.
+      void withPasswordLock(async () => {
+        order.push('other window');
+      });
+      return written;
+    });
+
+    await window.service.removeAccount(ids[2], false, async (removed, remaining) => {
+      order.push(`cleanup ${removed.id} of ${remaining.length}`);
+    });
+    await withPasswordLock(async () => undefined);
+
+    expect(order).toEqual([`cleanup ${ids[2]} of 2`, 'other window']);
   });
 
   it('keeps the current account when the vault cannot be written', async () => {

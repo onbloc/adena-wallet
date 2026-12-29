@@ -20,7 +20,7 @@ import { useCallback } from 'react';
 export type IsCurrentRequest = () => boolean;
 
 /** Why a social login ended on the failure step. */
-export type SocialLoginFailType = 'DEFAULT' | 'DUPLICATE_ACCOUNT';
+export type SocialLoginFailType = 'DEFAULT' | 'DUPLICATE_ACCOUNT' | 'WALLET_REPLACED';
 
 export class DuplicateSocialAccountError extends Error {
   constructor() {
@@ -29,8 +29,17 @@ export class DuplicateSocialAccountError extends Error {
   }
 }
 
+/** The wallet this page holds was reset and set up again elsewhere; only a reload helps. */
+export class WalletReplacedError extends Error {
+  constructor() {
+    super(WALLET_REPLACED_MESSAGE);
+    this.name = 'WalletReplacedError';
+  }
+}
+
 export function toSocialLoginFailType(error: unknown): SocialLoginFailType {
-  return error instanceof DuplicateSocialAccountError ? 'DUPLICATE_ACCOUNT' : 'DEFAULT';
+  if (error instanceof DuplicateSocialAccountError) return 'DUPLICATE_ACCOUNT';
+  return error instanceof WalletReplacedError ? 'WALLET_REPLACED' : 'DEFAULT';
 }
 
 export type UseSocialLoginAccountReturn = {
@@ -86,7 +95,7 @@ const useSocialLoginAccount = (): UseSocialLoginAccountReturn => {
         throw new DuplicateSocialAccountError();
       }
       if (rejected === 'wallet-replaced') {
-        throw new Error(WALLET_REPLACED_MESSAGE);
+        throw new WalletReplacedError();
       }
       if (!selected) {
         return;

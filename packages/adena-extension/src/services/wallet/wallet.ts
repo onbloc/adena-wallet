@@ -39,6 +39,8 @@ export interface WalletEdit<R extends string = never> {
   selected?: Account;
   /** Undoes what the edit stored elsewhere when the wallet cannot be written. */
   revert?: () => Promise<void>;
+  /** Runs once the wallet is written, before another window can change it. Must not throw. */
+  afterWrite?: () => Promise<void>;
 }
 
 // AI consents are kept per gno funding address; the gno chain's prefix is always `g`.
@@ -283,6 +285,8 @@ export class WalletService {
   public removeAccount = (
     accountId: string,
     isOnlyAccountShown: boolean,
+    // Cleans up what belongs to the removed account, before another window can add it again.
+    onRemoved?: (removed: Account, remaining: readonly Account[]) => Promise<void>,
   ): Promise<WalletEdit<'not-found' | 'list-changed' | 'last' | 'wallet-replaced'>> =>
     this.mutateWallet<'not-found' | 'list-changed' | 'last'>(async (wallet) => {
       const storedId = await this.walletRepository.getCurrentAccountId();
@@ -303,7 +307,10 @@ export class WalletService {
         return { rejected: 'last' };
       }
       wallet.removeAccount(target);
-      return { selected: nextAccount() };
+      return {
+        selected: nextAccount(),
+        afterWrite: onRemoved && ((): Promise<void> => onRemoved(target, wallet.accounts)),
+      };
     });
 
   /**
@@ -458,6 +465,7 @@ export class WalletService {
       }
       // Still under the lock: later, another window could have added an account.
       await pruneAiConsents(wallet.accounts, CONSENT_ADDRESS_PREFIX).catch(console.warn);
+      await result.afterWrite?.().catch(console.warn);
     }
     return { result, wallet };
   };

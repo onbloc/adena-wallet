@@ -233,7 +233,9 @@ const useSelectAccountScreen = (): useSelectAccountScreenReturn => {
           console.error(error);
           return null;
         });
+      // Another window added them all; the list now shows them as added.
       if (result?.rejected === 'nothing-new') {
+        setSelectAccountAddresses([]);
         return;
       }
       navigate(result && !result.rejected ? RoutePath.WebAccountAddedComplete : RoutePath.WebNotFound);

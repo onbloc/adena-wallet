@@ -3,7 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { AdenaWallet, SingleAccount, Web3AuthKeyring } from 'adena-module';
 import type { Mock } from 'vitest';
 
-import useSocialLoginAccount from './use-social-login-account';
+import useSocialLoginAccount, { toSocialLoginFailType } from './use-social-login-account';
 
 // Stub out the SDK to avoid pulling in @web3auth's native crypto at test time.
 vi.mock('@adena-wallet/sdk', () => ({}));
@@ -211,5 +211,26 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
     // Showing it first would show an account the wallet has not stored yet.
     expect(order).toEqual(['saved', 'shown']);
     expect(mockNavigate).toHaveBeenCalled();
+  });
+});
+
+describe('a social login into a wallet set up again elsewhere', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockExistsWallet.mockResolvedValue(true);
+    (SingleAccount.createBy as Mock).mockResolvedValue({ id: 'new-account', publicKey: new Uint8Array(33) });
+    (Web3AuthKeyring.fromPrivateKeyStr as Mock).mockResolvedValue({ id: 'keyring' });
+  });
+
+  it('ends on the reload instruction', async () => {
+    mockMutateWallet.mockResolvedValue({ rejected: 'wallet-replaced' });
+    const { result } = renderHook(() => useSocialLoginAccount());
+
+    const error = await result.current
+      .connectWithProvider(makeProvider() as never, 'WEB3_AUTH_EMAIL', () => true)
+      .catch((e: unknown) => e);
+
+    expect(toSocialLoginFailType(error)).toBe('WALLET_REPLACED');
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

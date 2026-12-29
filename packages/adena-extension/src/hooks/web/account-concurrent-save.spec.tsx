@@ -94,7 +94,10 @@ const importKeyIn = async (window: TestWindow): Promise<() => { errMsg: string; 
 };
 
 /** Imports the account at `index` of the seed phrase, as the two import steps do. */
-const importSeedAccountIn = async (window: TestWindow, index: number): Promise<void> => {
+const importSeedAccountIn = async (
+  window: TestWindow,
+  index: number,
+): Promise<() => { errMsg: string; step: string; selectedAddresses: string[] }> => {
   show(window);
   const { result } = renderHook(() => useAccountImportScreen({ wallet: window.wallet() }));
   act(() => {
@@ -111,6 +114,7 @@ const importSeedAccountIn = async (window: TestWindow, index: number): Promise<v
   await act(async () => {
     await result.current.submitSelectedAccounts(null);
   });
+  return () => result.current;
 };
 
 const syncAddressIn = async (window: TestWindow): Promise<() => { errorMessage: string | null; setupAirgapState: string }> => {
@@ -198,6 +202,18 @@ describe('adding accounts in two windows', () => {
     expect(keyrings).toHaveLength(2);
     expect(accounts).toHaveLength(3);
     expect(accounts[2].keyringId).toBe(accounts[1].keyringId);
+  });
+
+  it('says that the accounts were added already when another window added them all', async () => {
+    const [first, stale] = [await openWindow(), await openWindow()];
+    await importSeedAccountIn(first, 0);
+    mocks.navigate.mockClear();
+
+    const screen = await importSeedAccountIn(stale, 0);
+
+    expect(screen()).toMatchObject({ errMsg: 'Account already exists', step: 'SET_MNEMONIC', selectedAddresses: [] });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect((await storedWallet()).accounts).toHaveLength(2);
   });
 
   it('returns to the address input for an address another window synced', async () => {

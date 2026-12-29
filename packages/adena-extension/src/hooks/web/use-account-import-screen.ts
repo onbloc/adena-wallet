@@ -27,6 +27,8 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import useQuestionnaire from './use-questionnaire';
 
+// As the derivation path says it.
+const ACCOUNT_EXISTS_MESSAGE = 'Account already exists';
 const IMPORT_FAILED_MESSAGE = 'Failed to import the account.';
 
 export type UseAccountImportReturn = {
@@ -399,6 +401,12 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
 
       if (rejected === 'wallet-replaced') {
         showImportFailure(WALLET_REPLACED_MESSAGE);
+        return;
+      }
+      // Another window added them all.
+      if (rejected === 'nothing-new') {
+        setSelectedAddresses([]);
+        showImportFailure(ACCOUNT_EXISTS_MESSAGE);
         return;
       }
       if (!selected) {
