@@ -304,6 +304,48 @@ describe('AI transactions in the background', () => {
     }
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['the beta is turned off', { ADENA_LABS_AI_ENABLED: false }],
+    ['the consent of the account is removed', { ADENA_AI_CONSENTS: [] }],
+  ])('does not allow the broadcast when %s after the request', async (_name, change) => {
+    const { request: start, submit } = await startWorker();
+    const { post, reply } = await start();
+    await chrome.storage.local.set(change);
+    expect(await submit(reply.requestKey)).toEqual({ accepted: false });
+    post({ type: 'answer', outcome: 'failure', notSent: true });
+    await stateBecomes('rejected');
+    expect((await activity())?.hash).toBeUndefined();
+  });
+
+  it('does not allow the broadcast when the AI settings cannot be read', async () => {
+    const { request: start, submit } = await startWorker();
+    const { reply } = await start();
+    const get = chrome.storage.local.get.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, 'get').mockImplementation((async (keys: string[]) => {
+      if ([keys].flat().includes('ADENA_AI_CONSENTS')) throw new Error('no');
+      return get(keys);
+    }) as never);
+    expect(await submit(reply.requestKey)).toEqual({ accepted: false });
+    expect((await activity())?.state).toBe('reviewing');
+  });
+
+  it('allows the broadcast when another address loses its consent', async () => {
+    areas.local.set('ADENA_AI_CONSENTS', [OWNER, 'g1someoneelse']);
+    const { request: start, submit } = await startWorker();
+    const { reply } = await start();
+    await chrome.storage.local.set({ ADENA_AI_CONSENTS: [OWNER] });
+    expect(await submit(reply.requestKey)).toEqual({ accepted: true });
+  });
+
+  it('still finds the result of a sent transaction after the AI was turned off', async () => {
+    const { request: start, submit } = await startWorker();
+    const { reply } = await start();
+    await submit(reply.requestKey);
+    await chrome.storage.local.set({ ADENA_LABS_AI_ENABLED: false, ADENA_AI_CONSENTS: [] });
+    await startWorker();
+    await stateBecomes('confirmed');
+  });
+
   it('ends a send from before a restart', async () => {
     const { reply } = await (await startWorker()).request();
     const { submit } = await startWorker();

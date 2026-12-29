@@ -39,6 +39,12 @@ export const getAiSettings = async (): Promise<AiSettings> => {
   };
 };
 
+/** Whether the AI is on and `owner` agreed to it. Rejects when that cannot be read, which is not a yes. */
+export const isAiAllowed = async (owner: unknown): Promise<boolean> => {
+  const { labsEnabled, consents } = await getAiSettings();
+  return labsEnabled && consents.some(address => address === owner);
+};
+
 /** Either way starts over: in the wallet, and asking for consent again. */
 export const setAiLabsEnabled = (enabled: boolean): Promise<void> =>
   withLock(() => chrome.storage.local.set({
