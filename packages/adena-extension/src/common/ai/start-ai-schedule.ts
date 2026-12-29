@@ -33,6 +33,7 @@ import {
   AiScheduleRefusal,
 } from './ai-schedule-messages';
 import { readSchedules } from './ai-schedule-store';
+import { isAiAllowed } from './ai-settings';
 import { AiTransactionError } from './ai-transaction-messages';
 import { BROADCAST_TIMEOUT_MS, TimeoutError, withTimeout } from './request-ai-transaction';
 import { limitDeposit } from './schedule-run';
@@ -366,10 +367,16 @@ export const approveSchedule = async (
       throw error;
     });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
+    // The consent can be taken back while the yes is on its way. Nothing is awaited after this read.
+    const allowed = await withTimeout(isAiAllowed(schedule.owner), REPLY_TIMEOUT_MS).catch(() => false);
     if (signal.aborted) {
       await tellUnsent();
       await stop(schedule);
       throw new AiTransactionError('cancelled');
+    }
+    if (!allowed) {
+      await tellUnsent();
+      throw new AiScheduleError('refused');
     }
     onSending?.();
     // It may still get into a block after an error, so the background looks for the session.

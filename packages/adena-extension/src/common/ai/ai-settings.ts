@@ -1,3 +1,5 @@
+import { hasDataConsent } from './firefox-data-consent';
+
 export const AI_LABS_STORAGE_KEY = 'ADENA_LABS_AI_ENABLED';
 export const AI_MODE_STORAGE_KEY = 'ADENA_AI_MODE';
 export const AI_CONSENT_STORAGE_KEY = 'ADENA_AI_CONSENTS';
@@ -28,10 +30,15 @@ export const getAiSettings = async (): Promise<AiSettings> => {
   };
 };
 
-/** Whether the AI is on and `owner` agreed to it. Rejects when that cannot be read, which is not a yes. */
+/**
+ * Whether the AI is on, `owner` agreed to it and the browser still lets data leave.
+ * Rejects when that cannot be read, which is not a yes.
+ */
 export const isAiAllowed = async (owner: unknown): Promise<boolean> => {
   const { labsEnabled, consents } = await getAiSettings();
-  return labsEnabled && consents.some(address => address === owner);
+  if (!labsEnabled || !consents.some(address => address === owner)) return false;
+  // Null is a browser without such a consent.
+  return (await hasDataConsent()) !== false;
 };
 
 /** Either way starts over: in the wallet, and asking for consent again. */

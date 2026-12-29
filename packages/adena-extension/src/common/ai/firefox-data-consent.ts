@@ -5,10 +5,12 @@
  */
 const DATA_COLLECTION = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
 
+type RemovedListener = (removed: { data_collection?: string[] }) => void;
+
 interface DataPermissions {
   getAll(): Promise<{ data_collection?: string[] }>;
   request(permissions: { data_collection: string[] }): Promise<boolean>;
-  onRemoved?: { addListener(listener: () => void): void; removeListener(listener: () => void): void };
+  onRemoved?: { addListener(listener: RemovedListener): void; removeListener(listener: RemovedListener): void };
 }
 
 const getPermissions = (): DataPermissions | undefined =>
@@ -24,8 +26,13 @@ export const hasDataConsent = async (): Promise<boolean | null> => {
 export const requestDataConsent = async (): Promise<boolean> =>
   (await getPermissions()?.request({ data_collection: DATA_COLLECTION })) === true;
 
+/** Calls `listener` when a data category of the AI is removed. */
 export const watchDataConsentRemoved = (listener: () => void): (() => void) => {
   const onRemoved = getPermissions()?.onRemoved;
-  onRemoved?.addListener(listener);
-  return () => onRemoved?.removeListener(listener);
+  // Other optional permissions, such as nativeMessaging, come through the same event.
+  const onDataRemoved: RemovedListener = ({ data_collection: removed }) => {
+    if (removed?.some(item => DATA_COLLECTION.includes(item))) listener();
+  };
+  onRemoved?.addListener(onDataRemoved);
+  return () => onRemoved?.removeListener(onDataRemoved);
 };
