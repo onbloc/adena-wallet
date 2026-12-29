@@ -118,6 +118,7 @@ vi.mock('adena-module', async importOriginal => ({
   AdenaLedgerConnector: { openConnected: mocks.openLedger, fromTransport: (value: unknown): unknown => value },
 }));
 
+import { identityKey } from '@adena-wallet/ai-sdk';
 import { aiActivityId } from '@common/ai/ai-activity';
 import { keepAiConsents, setAiLabsEnabled } from '@common/ai/ai-settings';
 import type { AiSendPortMessage, AiTransactionReply } from '@common/ai/ai-transaction-messages';
@@ -1814,9 +1815,6 @@ describe('AI mode', () => {
     expect(screen.queryByText('Confirm the sign-in on your Ledger.')).toBeNull();
     // Closed as soon as the prompt on it allows.
     expect(device.close).toHaveBeenCalledTimes(1);
-    // The other account asked for nothing, so its requests leave the device alone.
-    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
-    expect(mocks.openLedger).toHaveBeenCalledTimes(1);
 
     // Its own sign-in waits for the earlier prompt to be answered.
     fireEvent.click(button);
@@ -1826,6 +1824,26 @@ describe('AI mode', () => {
     await waitFor(() => expect(screen.queryByText(/Ledger/)).toBeNull());
     expect(mocks.signWithLedger).toHaveBeenCalledTimes(2);
     expect(mocks.signWithLedger.mock.calls[1][1]).toBe(mocks.account);
+  });
+
+  it('keeps the device from a login that another account starts meanwhile', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    holdDevice();
+    const { update } = await startDeviceSignIn();
+    const challenges = count('POST /auth/challenge');
+    // Its stored sign-in is refused by the service, so it logs in again by itself.
+    const key = identityKey({ chainId: 'onyx-1', owner: OTHER, signer: OTHER });
+    areas.session.set(`ADENA_AI_TOKEN:${key}`, { accessToken: 'old', expiresAt: Date.now() + 3_600_000 });
+    replies['GET /me/run-limits'] = json({}, 401);
+
+    mocks.account = accountOf('LEDGER', OTHER);
+    update();
+
+    await waitFor(() => expect(count('POST /auth/challenge')).toBeGreaterThan(challenges));
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(mocks.openLedger).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Sign in with Ledger' })).toBeEnabled();
   });
 
   it('stops waiting for a device that an abandoned sign-in never releases', async () => {
