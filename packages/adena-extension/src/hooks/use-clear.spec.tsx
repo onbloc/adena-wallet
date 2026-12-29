@@ -330,7 +330,7 @@ describe('wallet reset', () => {
     expect(blob().SERIALIZED).toBe('new-vault');
   });
 
-  it('asks again when it could not tell which wallet the failed reset was removing', async () => {
+  it('leaves a wallet it cannot tell from the one being reset until the reset is started over', async () => {
     seed();
     const clear = renderClear();
     const service = walletService();
@@ -347,13 +347,14 @@ describe('wallet reset', () => {
     repository.getKdfSalt = getKdfSalt;
     service.clear = clearWallet;
 
+    // However often it is retried: the screen stays failed and removes nothing.
     await expect(clear()).resolves.toBe(false);
-
+    await expect(clear()).resolves.toBe(false);
+    expect(jotai.get(WalletState.resetStatus)).toBe('FAILED');
     expect(blob().SERIALIZED).toBe('vault');
-    expect(jotai.get(WalletState.resetStatus)).toBe('NONE');
-    expect(mocks.initWallet).toHaveBeenCalled();
 
-    // Confirmed again, for the wallet that is on screen now.
+    // The screen was left, and the reset asked for again.
+    jotai.set(WalletState.resetStatus, 'NONE');
     await expect(clear()).resolves.toBe(true);
     expectNoWalletData();
   });

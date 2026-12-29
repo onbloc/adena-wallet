@@ -30,7 +30,7 @@ export const RemoveAccount = (): JSX.Element => {
   // The checks before a reset are awaited, so a second click must not start over.
   const isRemovingRef = useRef(false);
 
-  // A reset that failed, or has to be confirmed again, stays here.
+  // A reset that did not remove the wallet stays here.
   const resetWallet = (): Promise<void> =>
     clear()
       .then((isDone) => {

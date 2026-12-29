@@ -98,12 +98,17 @@ export const useClear = (): UseClearReturn => {
       }
       // A retry leaves any other wallet alone. Nothing is removed while that cannot be read.
       else if (await hasOtherWallet()) {
+        // With the target unknown it may be that wallet still. The screen stays failed and
+        // no retry removes it; only a reset started over does.
+        if (store.get(WalletState.resetTarget) === null) {
+          store.set(WalletState.resetStatus, 'FAILED');
+          return false;
+        }
         // The failed reset had cleared this page; a failed reload must not keep its screen.
         await initWallet().catch(console.warn);
         await initNetworkMetainfos().catch(console.warn);
         store.set(WalletState.resetStatus, 'NONE');
-        // With the target unknown it may be that wallet still, so the screen asks again.
-        return store.get(WalletState.resetTarget) !== null;
+        return true;
       }
       return removeAll();
     }).catch((error) => {

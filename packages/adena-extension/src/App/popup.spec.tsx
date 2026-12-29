@@ -227,24 +227,39 @@ describe('the reset screen when the reset fails', () => {
     });
   });
 
-  it.each([
-    ['ResetWallet', RoutePath.ResetWallet, 'Reset'],
-    ['RemoveAccount', RoutePath.RemoveAccount, 'Remove'],
-  ])('stays on %s to be confirmed again when the wallet could not be told apart', async (_name, route, label) => {
-    mocks.storedParts.mockRejectedValueOnce(new Error('unreadable'));
-    mocks.walletClear.mockRejectedValue(new Error('stuck'));
-    await open(route);
-    click(label);
-    await screen.findByText(ERROR_TEXT);
-    await settle();
+  describe.each([
+    ['side panel', true],
+    ['popup', false],
+  ])('for a wallet it could not tell apart, in the %s', (_surface, sidePanel) => {
+    it.each([
+      ['ResetWallet', RoutePath.ResetWallet, 'Reset'],
+      ['RemoveAccount', RoutePath.RemoveAccount, 'Remove'],
+    ])('keeps %s and removes nothing on a retry', async (_name, route, label) => {
+      mocks.sidePanel = sidePanel;
+      mocks.storedParts.mockRejectedValueOnce(new Error('unreadable'));
+      // The session password is gone, the vault is not.
+      mocks.walletClear.mockImplementation(async () => {
+        mocks.locked = true;
+        throw new Error('stuck');
+      });
+      await open(route);
+      click(label);
+      await screen.findByText(ERROR_TEXT);
+      await settle();
 
-    click(label);
-    await waitFor(() => expect(screen.queryByText(ERROR_TEXT)).toBeNull());
-    await settle();
+      click(label);
+      await settle();
+      click(label);
+      await settle();
 
-    expect(path()).toBe(route);
-    expect(button(label).disabled).toBe(false);
-    expect(mocks.walletClear).toHaveBeenCalledTimes(2);
+      expect(path()).toBe(route);
+      expect(screen.getByText(ERROR_TEXT)).toBeTruthy();
+      expect(button(label).disabled).toBe(false);
+      expect(mocks.walletClear).toHaveBeenCalledTimes(2);
+
+      click('Cancel');
+      await waitFor(() => expect(path()).toBe(RoutePath.Login));
+    });
   });
 
   it('stays, with both buttons disabled, while the reset runs', async () => {
