@@ -19,6 +19,7 @@ import { useMainPortfolio } from '@hooks/wallet/use-main-portfolio';
 import { useVestingInfo } from '@hooks/wallet/use-vesting-info';
 import mixins from '@styles/mixins';
 import { revokedDimStyle } from '@styles/session-revoked';
+import { getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
 import { isAirgapAccount, isMultisigAccount, isSessionAccount } from 'adena-module';
 import type { JSX, ReactNode } from 'react';
@@ -52,6 +53,16 @@ function readCachedRowCount(): number {
 const NETWORK_LABEL_SLOT_HEIGHT = 37;
 // `main` gets `padding: 0 20px` from GlobalPopupStyle; full-bleed children cancel it.
 const MAIN_SIDE_PADDING = 20;
+
+// A see-through bar would show the undimmed notice under it, so only its content is dimmed.
+const opaqueDimmedBar = css`
+  opacity: 1;
+  background-color: ${getTheme('neutral', '_8')};
+
+  > * {
+    opacity: 0.5;
+  }
+`;
 
 const Wrapper = styled.main<{ $dimmed: boolean }>`
   padding-top: ${NETWORK_LABEL_SLOT_HEIGHT}px;
@@ -89,8 +100,7 @@ const Wrapper = styled.main<{ $dimmed: boolean }>`
     display: none;
   }
 
-  /* A see-through bar would show the undimmed notice under it, so only its content is dimmed. */
-  ${({ $dimmed, theme }): ReturnType<typeof css> | false =>
+  ${({ $dimmed }): ReturnType<typeof css> | false =>
     $dimmed
     && css`
       /* The bar still takes the click, which would else reach a Stop button hidden under it. */
@@ -105,11 +115,14 @@ const Wrapper = styled.main<{ $dimmed: boolean }>`
 
       .offline-banner-slot:has(~ .notice-slot:not(:empty)),
       .network-label-wrapper:has(~ .notice-slot:not(:empty)) {
-        opacity: 1;
-        background-color: ${theme.neutral._8};
+        ${opaqueDimmedBar}
+      }
 
-        > * {
-          opacity: 0.5;
+      /* Firefox before 121 has no :has, so there the bars cannot depend on the notice. */
+      @supports not selector(:has(*)) {
+        .offline-banner-slot,
+        .network-label-wrapper {
+          ${opaqueDimmedBar}
         }
       }
     `}

@@ -83,6 +83,28 @@ const home = (): HTMLElement => render(
   </QueryClientProvider>,
 ).container;
 
+/** Swaps the styles for what Firefox before 121 makes of them: it drops every `:has` rule. */
+const withoutHas = (run: () => void): void => {
+  const originals = Array.from(document.querySelectorAll('style'));
+  const read = (rule: CSSRule): string => {
+    const { selectorText, conditionText, cssRules } = rule as CSSStyleRule & CSSSupportsRule;
+    if (selectorText?.includes(':has(')) return '';
+    if (conditionText === 'not selector(:has(*))') return Array.from(cssRules, read).join('');
+    return rule.cssText;
+  };
+  const legacy = document.createElement('style');
+  legacy.textContent = originals.flatMap(style => Array.from(style.sheet?.cssRules ?? [], read)).join('');
+  originals.forEach(style => style.remove());
+  document.head.append(legacy);
+  try {
+    run();
+  }
+  finally {
+    legacy.remove();
+    document.head.append(...originals);
+  }
+};
+
 describe('wallet home with running schedules', () => {
   beforeEach(() => {
     mocks.available = true;
@@ -137,6 +159,22 @@ describe('wallet home with running schedules', () => {
       expect(opacity(bar)).toBe('1');
       expect(opacity(`${bar} > *`)).toBe('0.5');
     }
+  });
+
+  it('keeps those bars opaque on a browser without :has', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    mocks.revoked = true;
+    const container = home();
+    const opacity = (selector: string): string =>
+      getComputedStyle(container.querySelector(selector) as HTMLElement).opacity;
+
+    withoutHas(() => {
+      for (const bar of ['.offline-banner-slot', '.network-label-wrapper']) {
+        expect(opacity(bar)).toBe('1');
+        expect(opacity(`${bar} > *`)).toBe('0.5');
+      }
+      expect(opacity('.token-balance-wrapper')).toBe('0.5');
+    });
   });
 
   it('takes clicks on the dimmed bars, so none reaches a Stop hidden under them', () => {
