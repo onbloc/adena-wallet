@@ -120,6 +120,8 @@ entries to the emitted files.
   those files; the extension itself runs fine.
 - `browser_specific_settings.gecko.data_collection_permissions` requires no data. Its
   optional entries are what the AI beta sends; AI mode asks for them when an account first turns it on.
+  Taking one back turns the AI beta off, from an open page or from the background, which also
+  checks when it starts. While they cannot be read, nothing that waits for them is sent.
 
 ## Verification performed
 

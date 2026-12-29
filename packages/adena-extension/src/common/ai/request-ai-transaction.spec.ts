@@ -52,6 +52,7 @@ describe('requestAiTransaction', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     removeFakeChrome();
   });
 
@@ -133,6 +134,29 @@ describe('requestAiTransaction', () => {
     await expect(send()).rejects.toMatchObject({ reason: 'refused' });
     expect(broadcast).not.toHaveBeenCalled();
     expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+  });
+
+  it('sends nothing when Firefox takes its data consent back while the wallet is read', async () => {
+    let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+    const listeners = new Set<() => void>();
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: async () => ({ data_collection: granted }),
+        onRemoved: {
+          addListener: (listener: () => void) => listeners.add(listener),
+          removeListener: (listener: () => void) => listeners.delete(listener),
+        },
+      },
+    });
+    isStillSelected.mockImplementationOnce(async () => {
+      granted = [];
+      listeners.forEach(listener => listener());
+      return true;
+    });
+    await expect(send()).rejects.toMatchObject({ reason: 'refused' });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ type: 'answer', outcome: 'failure', notSent: true }]);
+    expect(listeners.size).toBe(0);
   });
 
   it.each([

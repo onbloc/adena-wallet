@@ -1,6 +1,6 @@
 import { asRecord } from '../guards';
 import { identityKey, WalletIdentity } from '../identity';
-import { raceAbort } from '../transport/abort';
+import { raceAbort, throwIfAborted } from '../transport/abort';
 import { AiServiceError } from '../transport/errors';
 import { HttpTransport } from '../transport/http';
 
@@ -52,10 +52,11 @@ export interface AuthSession {
 export interface WalletAuth {
   /** Work started here fails with `signed_out` after a sign-out instead of signing in again. */
   startSession(identity: WalletIdentity): AuthSession;
+  /** `signal` stops the wait, and the login too once no other caller waits for it. */
   signIn(identity: WalletIdentity, signal?: AbortSignal): Promise<void>;
   /**
-   * Drops the account's token and any login in flight. Without an identity it
-   * stops every login in flight, and the host clears its token store itself.
+   * Drops the account's token and aborts any login in flight. Without an identity it
+   * aborts every login in flight, and the host clears its token store itself.
    */
   signOut(identity?: WalletIdentity): Promise<void>;
   /** `startSession(identity).withToken(...)` for a single request. */
@@ -80,9 +81,17 @@ const MAX_LOGIN_DATA_LENGTH = 1024;
 
 const invalid = (message: string): AiServiceError => new AiServiceError('invalid_response', message);
 
+/** A login shared by every caller that waits for the same account. */
+interface Login {
+  token: Promise<string>;
+  /** Stops its requests, so that a proof not yet sent stays here. */
+  controller: AbortController;
+  callers: number;
+}
+
 export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
   const { http, origin, tokenStore, signLogin, now } = options;
-  const logins = new Map<string, Promise<string>>();
+  const logins = new Map<string, Login>();
   // Bumped by signOut, so a login still in flight cannot bring the token back.
   const generations = new Map<string, number>();
   let globalGeneration = 0;
@@ -93,18 +102,22 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     }
   };
 
-  const login = async (identity: WalletIdentity, key: string): Promise<string> => {
+  const login = async (identity: WalletIdentity, key: string, signal: AbortSignal): Promise<string> => {
     // The service only accepts a key whose own address is the account it logs in to.
     if (identity.signer !== identity.owner) {
       throw new AiServiceError('unsupported_account', 'Session accounts cannot sign in yet');
     }
     const generation = generationOf(key);
-    const assertSignedIn = (): void => assertGeneration(key, generation);
+    const assertSignedIn = (): void => {
+      assertGeneration(key, generation);
+      throwIfAborted(signal);
+    };
     const { chainId, signer } = identity;
 
     const challenge = asRecord(await http.json('/auth/challenge', {
       method: 'POST',
       body: { signer, chain_id: chainId },
+      signal,
     }));
     if (
       !challenge || challenge.signer !== signer || challenge.chain_id !== chainId
@@ -130,6 +143,7 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     const verified = asRecord(await http.json('/auth/verify', {
       method: 'POST',
       body: { challenge_id: challengeId, proof: { signed, signature } },
+      signal,
     }));
     const accessToken = verified?.access_token;
     const expiresIn = verified?.expires_in;
@@ -149,15 +163,47 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     return accessToken;
   };
 
+  const startLogin = (identity: WalletIdentity, key: string): Login => {
+    const controller = new AbortController();
+    const generation = generationOf(key);
+    const attempt = login(identity, key, controller.signal)
+      .catch((error: unknown) => {
+        // A request that a sign-out aborted only says that it was aborted.
+        assertGeneration(key, generation);
+        throw error;
+      })
+      .finally(() => {
+        if (logins.get(key) === started) logins.delete(key);
+      });
+    const started: Login = { token: attempt, controller, callers: 0 };
+    logins.set(key, started);
+    return started;
+  };
+
+  /** Waits for a shared login, and stops it when the last caller leaves. */
+  const join = async (key: string, shared: Login, signal?: AbortSignal): Promise<string> => {
+    shared.callers++;
+    try {
+      return await raceAbort(shared.token, signal);
+    }
+    finally {
+      if (--shared.callers === 0) {
+        if (logins.get(key) === shared) logins.delete(key);
+        shared.controller.abort();
+      }
+    }
+  };
+
   const token = async (
     identity: WalletIdentity,
     generation: number,
+    signal?: AbortSignal,
     rejected?: string,
   ): Promise<string> => {
     const key = identityKey(identity);
     assertGeneration(key, generation);
     const pending = logins.get(key);
-    if (pending) return pending;
+    if (pending) return join(key, pending, signal);
 
     const usable = await tokenStore.exclusive(key, async () => {
       const stored = await tokenStore.get(key);
@@ -170,28 +216,23 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     });
     assertGeneration(key, generation);
     if (usable) return usable;
+    throwIfAborted(signal);
     // Another caller may have started while the store was read.
-    const started = logins.get(key);
-    if (started) return started;
-    const attempt = login(identity, key).finally(() => {
-      if (logins.get(key) === attempt) logins.delete(key);
-    });
-    logins.set(key, attempt);
-    return attempt;
+    return join(key, logins.get(key) ?? startLogin(identity, key), signal);
   };
 
   const startSession = (identity: WalletIdentity): AuthSession => {
     const generation = generationOf(identityKey(identity));
     const session: AuthSession = {
       withToken: async (call, signal) => {
-        const first = await raceAbort(token(identity, generation), signal);
+        const first = await raceAbort(token(identity, generation, signal), signal);
         try {
           return await call(first);
         }
         catch (error) {
           if (!(error instanceof AiServiceError) || error.kind !== 'unauthorized') throw error;
         }
-        return call(await raceAbort(token(identity, generation, first), signal));
+        return call(await raceAbort(token(identity, generation, signal, first), signal));
       },
     };
     return session;
@@ -207,11 +248,13 @@ export const createWalletAuth = (options: WalletAuthOptions): WalletAuth => {
     signOut: async (identity) => {
       if (!identity) {
         globalGeneration++;
+        logins.forEach(({ controller }) => controller.abort());
         logins.clear();
         return;
       }
       const key = identityKey(identity);
       generations.set(key, (generations.get(key) ?? 0) + 1);
+      logins.get(key)?.controller.abort();
       logins.delete(key);
       await tokenStore.delete(key);
     },

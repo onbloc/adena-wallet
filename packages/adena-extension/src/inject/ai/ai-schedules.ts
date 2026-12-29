@@ -245,9 +245,18 @@ export class AiSchedules {
       }
       return;
     }
-    if (!isOver(schedule) && !(await this.options.isAllowed(schedule.owner))) {
-      await this.end(schedule, 'disabled');
-      return;
+    if (!isOver(schedule)) {
+      // Null when it cannot be read: that ends nothing.
+      const allowed = await this.options.isAllowed(schedule.owner).catch((error) => {
+        console.warn(error);
+        return null;
+      });
+      if (allowed === false) {
+        await this.end(schedule, 'disabled');
+        return;
+      }
+      // What was already sent is still looked for, and `mayRun` refuses any other send.
+      if (allowed === null && schedule.state !== 'starting' && !schedule.pending) return;
     }
     if (!(await this.options.getVaultKey())) return;
     if (!isOver(schedule) && !(await this.options.hasAccount(schedule.accountId))) {

@@ -1531,6 +1531,23 @@ describe('AI mode', () => {
     vi.unstubAllGlobals();
   });
 
+  it('sends no sign-in proof once Firefox consent is taken back while it is signed', async () => {
+    enable();
+    let granted = ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'];
+    // No removal event, so only the check before the proof leaves can stop it.
+    vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: granted }) } });
+    mocks.sign.mockImplementation(async () => {
+      granted = [];
+      return { signed: {}, signature: { pubKey: {}, signature: 's' } };
+    });
+    renderApp();
+    await waitFor(() => expect(mocks.sign).toHaveBeenCalled());
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(count('POST /auth/verify')).toBe(0);
+    expect([...areas.session.keys()]).toEqual(['ENCRYPTED_PASSWORD']);
+    vi.unstubAllGlobals();
+  });
+
   it('asks Firefox for its permission inside the click and stays off without it', async () => {
     enable([]);
     let granted: string[] = [];

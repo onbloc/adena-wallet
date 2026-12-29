@@ -33,6 +33,7 @@ describe('AiSchedules', () => {
   let locked: boolean;
   let rpcUrl: string;
   let allowed: boolean;
+  let unreadable: boolean;
   let accounts: string[];
   /** Runs while a check waits for its last read, whose answer is already fixed. */
   let whileChecking: (() => unknown) | null;
@@ -107,7 +108,10 @@ describe('AiSchedules', () => {
     },
     getUnlockCheck: async () => (locked ? null : () => !locked),
     hasAccount: async id => !locked && accounts.includes(id),
-    isAllowed: async () => allowed,
+    isAllowed: async () => {
+      if (unreadable) throw new Error('no');
+      return allowed;
+    },
     chain,
     notify,
     now: () => now,
@@ -134,6 +138,7 @@ describe('AiSchedules', () => {
     locked = false;
     rpcUrl = 'https://rpc';
     allowed = true;
+    unreadable = false;
     accounts = ['a1'];
     whileChecking = null;
     vault = { password: 'pw', salt: new Uint8Array(16) };
@@ -169,6 +174,23 @@ describe('AiSchedules', () => {
     expect(await read()).toMatchObject({ state: 'done', completed: 3 });
     expect(secrets()).toEqual([]);
     expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it('only skips the send while its permission cannot be read, and still follows what was sent', async () => {
+    const schedules = worker();
+    await start(schedules);
+    await schedules.tick();
+    unreadable = true;
+    now = START + MINUTE;
+    await schedules.tick();
+    expect(sentHashes()).toHaveLength(1);
+    expect(await read()).toMatchObject({ state: 'active', completed: 1 });
+    expect(secrets()).toHaveLength(1);
+    expect(notify).not.toHaveBeenCalled();
+
+    unreadable = false;
+    await schedules.tick();
+    expect(sentHashes()).toHaveLength(2);
   });
 
   it('keeps no key in plain text', async () => {

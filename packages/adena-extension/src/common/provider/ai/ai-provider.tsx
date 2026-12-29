@@ -166,7 +166,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   });
   const deviceLoginRef = useRef(false);
 
-  const signLogin = useCallback<SignLogin>(async (content, identity) => {
+  const signLoginContent = useCallback<SignLogin>(async (content, identity) => {
     assertLoginContent(content, identity, extensionOrigin());
     const signer = signerRef.current;
     const account = await findSigningAccount(
@@ -195,6 +195,13 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       await transport.close().catch(() => undefined);
     }
   }, [queryClient]);
+
+  const signLogin = useCallback<SignLogin>(async (content, identity) => {
+    const proof = await signLoginContent(content, identity);
+    // The proof leaves as soon as this returns, and signing can take long.
+    if (!(await isAiAllowed(identity.owner))) throw new Error('The AI is not allowed to sign in');
+    return proof;
+  }, [signLoginContent]);
 
   // What the user approved, for the handler that runs once the request passed its checks.
   const approvalsRef = useRef(new Map<string, AiApproval>());
