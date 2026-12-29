@@ -233,6 +233,12 @@ describe('starting a schedule', () => {
     expect(posted.find(({ type }) => type.endsWith('APPROVE'))).toMatchObject({ allowances: [GNS] });
   });
 
+  it('tells the background what the approval itself costs', async () => {
+    const made = await quote();
+    await approveSchedule(signing, made, new AbortController().signal);
+    expect(posted.find(({ type }) => type.endsWith('APPROVE'))).toMatchObject({ createCost: made.fee.gasFee + made.storageDeposit });
+  });
+
   it('does not lower the allowance of a swap approved after a cleanup was worked out', async () => {
     const over = { ...schedule, ...watch, id: 'over', state: 'done', tokenCap: '5' } as unknown as AiSchedule;
     const made = await quoteRevoke(signing, over);
@@ -465,6 +471,21 @@ describe('starting a schedule', () => {
       await expect(quote()).resolves.toBeDefined();
       store(stored(draft, { state: 'done', completed: 3, nextSlot: 3 }));
       balance = Number(need);
+      await expect(quote()).resolves.toBeDefined();
+    });
+
+    it('keeps the GNOT that creates a schedule until its session is seen', async () => {
+      const made = await quote();
+      const need = Number(totalUgnot(made.schedule) + BigInt(made.fee.gasFee) + BigInt(made.storageDeposit));
+      // All three runs of the other one, and what its own approval costs.
+      store(stored(draft, { state: 'starting', createCost: 5000 }));
+      balance = need + 3_003_000 + 5000 - 1;
+      await expect(quote()).rejects.toMatchObject({ reason: 'balance_reserved' });
+      balance += 1;
+      await expect(quote()).resolves.toBeDefined();
+      // Once it runs, the balance shows that cost.
+      store(stored(draft, { createCost: 5000 }));
+      balance = need + 3_003_000;
       await expect(quote()).resolves.toBeDefined();
     });
 

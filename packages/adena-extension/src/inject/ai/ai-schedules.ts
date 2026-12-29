@@ -160,10 +160,12 @@ export class AiSchedules {
   /**
    * The gate right before the session is created: broadcast only when it returned true.
    * `allowances` are the tokens whose allowance the cleanups in the same transaction set.
-   * The own token of a swap always counts.
+   * The own token of a swap always counts. `createCost` is the GNOT that transaction takes.
    */
-  public approve = async (id: string, sessionAddress: string, hash: string, allowances: string[]): Promise<boolean> => {
-    if (!HASH.test(hash) || !Array.isArray(allowances)) return false;
+  public approve = async (
+    id: string, sessionAddress: string, hash: string, allowances: string[], createCost = 0,
+  ): Promise<boolean> => {
+    if (!HASH.test(hash) || !Array.isArray(allowances) || !Number.isSafeInteger(createCost) || createCost < 0) return false;
     return this.change(id, async (schedule, all) => {
       const allowed = await this.options.isAllowed(schedule.owner);
       const selection = await this.options.getSelection();
@@ -182,7 +184,7 @@ export class AiSchedules {
         // One that ended counts too once a run of it was sent.
         && !all.some(item => item.owner === schedule.owner && item.chainId === schedule.chainId
           && (item.approvedAt ?? 0) >= schedule.createdAt && (isRunning(item) || item.pending || item.lastHash))
-        ? { state: 'starting', createHash: hash, approvedAt: this.now() }
+        ? { state: 'starting', createHash: hash, createCost, approvedAt: this.now() }
         : null;
     });
   };

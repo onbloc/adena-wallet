@@ -313,6 +313,19 @@ describe('AiSchedules', () => {
       expect(await approve(schedules, one)).toBe(false);
     });
 
+    it('refuses one for a schedule that has made its only run since', async () => {
+      const schedules = worker();
+      const one = await prepare(schedules);
+      const two = await prepare(schedules, { ...watch, id: 'd2', action: send('1000000ugnot') });
+      now += 1;
+      expect(await approve(schedules, two)).toBe(true);
+      sessions.set(two.sessionAddress, 0);
+      await schedules.tick();
+      await schedules.tick();
+      expect((await readSchedules()).find(({ id }) => id === two.id)).toMatchObject({ state: 'done', completed: 1 });
+      expect(await approve(schedules, one)).toBe(false);
+    });
+
     it.each<[string, Partial<AiSchedule>]>([
       ['done after its runs', { state: 'done', completed: 1, lastHash: 'h1' }],
       ['failed on a run', { state: 'failed', reason: 'run_failed', lastHash: 'h1' }],
@@ -613,6 +626,16 @@ describe('AiSchedules', () => {
     expect(await schedules.approve(second.id, second.sessionAddress, CREATE_HASH, [])).toBe(false);
     await schedules.discard(second.id, second.sessionAddress);
     expect((await read()).state).toBe('starting');
+  });
+
+  it('keeps what the approval costs, and takes no other amount for it', async () => {
+    const schedules = worker();
+    const { id, sessionAddress } = await prepare(schedules);
+    for (const cost of [-1, 1.5, Number.NaN]) {
+      expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], cost)).toBe(false);
+    }
+    expect(await schedules.approve(id, sessionAddress, CREATE_HASH, [], 5000)).toBe(true);
+    expect((await read()).createCost).toBe(5000);
   });
 
   it('does not approve once another node is selected', async () => {

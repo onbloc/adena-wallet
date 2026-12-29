@@ -153,8 +153,11 @@ const reservedBalance = (schedules: AiSchedule[], realm: string): bigint =>
     return sum + (action.amount === 'all' ? BigInt(tokenCap ?? 0) : BigInt(action.amount) * runs);
   }, BigInt(0));
 
+/** Also what creates a schedule, until its session is seen and the balance shows it. */
 const reservedUgnot = (schedules: AiSchedule[]): bigint =>
-  schedules.reduce((sum, schedule) => sum + totalUgnot({ ...schedule, maxRuns: runsLeft(schedule) }), BigInt(0));
+  schedules.reduce((sum, schedule) => sum
+    + totalUgnot({ ...schedule, maxRuns: runsLeft(schedule) })
+    + BigInt(schedule.state === 'starting' ? schedule.createCost ?? 0 : 0), BigInt(0));
 
 const tokensOf = (schedules: AiSchedule[]): string[] =>
   [...new Set(schedules.flatMap(({ action }) => (action.kind === 'swap' ? [action.inputToken] : [])))];
@@ -324,7 +327,7 @@ export const discardSchedule = async ({ id, sessionAddress }: AiSchedule): Promi
 /** Signs the one approval. Throws only when nothing was sent. */
 export const approveSchedule = async (
   signing: AiScheduleWallet,
-  { schedule, messages, fee, allowances }: AiScheduleQuote,
+  { schedule, messages, fee, storageDeposit, allowances }: AiScheduleQuote,
   signal: AbortSignal,
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
@@ -334,7 +337,8 @@ export const approveSchedule = async (
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
     if (signal.aborted) throw new AiTransactionError('cancelled');
-    const reply = await post({ type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances });
+    const createCost = fee.gasFee + storageDeposit;
+    const reply = await post({ type: AI_SCHEDULE_APPROVE, id, sessionAddress, hash: signed.hash, allowances, createCost });
     if ((reply as { accepted?: unknown } | undefined)?.accepted !== true) throw new AiScheduleError('refused');
     if (signal.aborted) {
       await stopSchedule(schedule);

@@ -93,6 +93,8 @@ export interface AiSchedule extends AiScheduleTerms {
   unconfirmed?: boolean;
   lastCheck?: { at: number; wait: AiScheduleWait; price?: string };
   createHash?: string;
+  /** Fee and storage deposit of that transaction, in ugnot. */
+  createCost?: number;
   /** When it left `preparing`. */
   approvedAt?: number;
   /** How often the start or the key was looked for. */
