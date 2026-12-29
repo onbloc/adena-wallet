@@ -34,7 +34,7 @@ import {
 import { readSchedules } from './ai-schedule-store';
 import { AiTransactionError } from './ai-transaction-messages';
 import { limitDeposit } from './schedule-run';
-import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage } from './schedule-swap';
+import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage, tokenPath } from './schedule-swap';
 import { AiSigningWallet, AiTransactionFee, signAiTransaction } from './sign-ai-transaction';
 
 export interface AiScheduleWallet extends AiSigningWallet {
@@ -64,7 +64,9 @@ export interface AiScheduleQuote {
 
 export class AiScheduleError extends Error {
   constructor(
-    public readonly reason: AiScheduleRefusal | 'fee' | 'balance' | 'token_balance' | 'swap_quote' | 'swap_rate' | 'refused',
+    public readonly reason:
+      | AiScheduleRefusal | 'fee' | 'balance' | 'balance_reserved' | 'token_balance' | 'token_reserved'
+      | 'swap_quote' | 'swap_rate' | 'refused',
     public readonly limit?: AiScheduleLimit,
     /** The chain said no, unlike a lost connection. */
     public readonly byChain = false,
@@ -133,6 +135,27 @@ const reservedOf = (schedules: AiSchedule[], token: string): bigint =>
     return sum + (action.amount === 'all' ? BigInt(tokenCap ?? 0) : BigInt(action.amount) * BigInt(maxRuns - completed));
   }, BigInt(0));
 
+/** Runs that may still get on chain: the intervals left, and one on its way even after a stop. */
+const runsLeft = (schedule: AiSchedule): number => {
+  const { maxRuns, completed, checks, nextSlot, pending } = schedule;
+  const sent = pending ? 1 : 0;
+  return isRunning(schedule) ? Math.min(maxRuns - completed, checks - nextSlot + sent) : sent;
+};
+
+/** What others may still take from a token balance, by swaps and transfers. Not for the allowance. */
+const reservedBalance = (schedules: AiSchedule[], realm: string): bigint =>
+  schedules.reduce((sum, schedule) => {
+    const { action, tokenCap } = schedule;
+    const runs = BigInt(runsLeft(schedule));
+    if (runs === BigInt(0)) return sum;
+    if (action.kind === 'messages') return sum + (sentTokens(action)?.get(realm) ?? BigInt(0)) * runs;
+    if (tokenPath(action.inputToken) !== realm) return sum;
+    return sum + (action.amount === 'all' ? BigInt(tokenCap ?? 0) : BigInt(action.amount) * runs);
+  }, BigInt(0));
+
+const reservedUgnot = (schedules: AiSchedule[]): bigint =>
+  schedules.reduce((sum, schedule) => sum + totalUgnot({ ...schedule, maxRuns: runsLeft(schedule) }), BigInt(0));
+
 const tokensOf = (schedules: AiSchedule[]): string[] =>
   [...new Set(schedules.flatMap(({ action }) => (action.kind === 'swap' ? [action.inputToken] : [])))];
 
@@ -160,6 +183,29 @@ interface RunPlan {
   swap?: AiScheduleQuote['swap'];
 }
 
+/**
+ * Only one run is simulated, so the tokens for all of them are checked here. A swap of `all`
+ * needs the whole balance, so it is refused while anything is reserved.
+ */
+const checkTokens = async (
+  gnoProvider: GnoProvider,
+  action: ScheduleDraft['action'],
+  maxRuns: number,
+  { chainId, owner }: Pick<AiSchedule, 'chainId' | 'owner'>,
+): Promise<void> => {
+  // Read before the balances, so that a run made in between is counted twice rather than not at all.
+  const own = await readOwn({ chainId, owner });
+  const needs: [string, bigint | 'all'][] = action.kind === 'swap'
+    ? [[tokenPath(action.inputToken), action.amount === 'all' ? 'all' : BigInt(action.amount) * BigInt(maxRuns)]]
+    : [...sentTokens(action) ?? []].map(([realm, amount]) => [realm, amount * BigInt(maxRuns)]);
+  for (const [realm, need] of needs) {
+    const balance = await readTokenBalance(gnoProvider, realm, owner);
+    const wanted = need === 'all' ? balance : need;
+    if (balance === BigInt(0) || balance < wanted) throw new AiScheduleError('token_balance');
+    if (balance < wanted + reservedBalance(own, realm)) throw new AiScheduleError('token_reserved');
+  }
+};
+
 const planSwap = async (
   gnoProvider: GnoProvider,
   action: SwapAction,
@@ -170,7 +216,6 @@ const planSwap = async (
   const balance = await readBalance(gnoProvider, action.inputToken, owner);
   const amount = action.amount === 'all' ? balance : BigInt(action.amount);
   const cap = action.amount === 'all' ? balance : amount * BigInt(maxRuns);
-  if (balance === BigInt(0) || balance < cap) throw new AiScheduleError('token_balance');
   const output = await quoteSwap(gnoProvider, action, amount).catch(() => null);
   if (output === null) throw new AiScheduleError('swap_quote');
   // No run would be made at such a rate, so the approval would be paid for nothing.
@@ -181,21 +226,6 @@ const planSwap = async (
     tokenCap: cap.toString(),
     swap: { amount: amount.toString(), output: output.toString() },
   };
-};
-
-/** Only one run is simulated, so the tokens for the later ones are checked here. */
-const planMessages = async (
-  gnoProvider: GnoProvider,
-  action: Extract<ScheduleDraft['action'], { kind: 'messages' }>,
-  maxRuns: number,
-  owner: string,
-): Promise<RunPlan> => {
-  for (const [realm, amount] of sentTokens(action) ?? []) {
-    if (await readTokenBalance(gnoProvider, realm, owner) < amount * BigInt(maxRuns)) {
-      throw new AiScheduleError('token_balance');
-    }
-  }
-  return { messages: action.messages };
 };
 
 const limitsOf = async (
@@ -233,9 +263,10 @@ export const quoteSchedule = async (
 ): Promise<AiScheduleQuote> => {
   const { gnoProvider } = signing;
   const { action, maxRuns } = draft;
-  const plan = action.kind === 'swap'
+  await checkTokens(gnoProvider, action, maxRuns, { chainId, owner });
+  const plan: RunPlan = action.kind === 'swap'
     ? await planSwap(gnoProvider, action, maxRuns, chainId, owner)
-    : await planMessages(gnoProvider, action, maxRuns, owner);
+    : { messages: action.messages };
   const limits = await limitsOf(signing, chainId, draft, plan);
   const limit = brokenLimit(draft, limits);
   if (limit) throw new AiScheduleError('limit', limit);
@@ -245,6 +276,8 @@ export const quoteSchedule = async (
   try {
     // Another window may have changed the account since the card was drawn.
     if (schedule.owner !== owner || schedule.chainId !== chainId) throw new AiScheduleError('refused');
+    // One may have been approved while this was quoted, which the approval does not notice.
+    await checkTokens(gnoProvider, action, maxRuns, schedule);
     const own = await readOwn(schedule);
     const leftovers = await findLeftovers(gnoProvider, own);
     const token = action.kind === 'swap' ? action.inputToken : undefined;
@@ -273,9 +306,9 @@ export const quoteSchedule = async (
       gnoProvider.getBalance(owner, DENOM),
     ]);
     const fee = { ...feeOf(gasUsed * GAS_MARGIN, gasPrice), rpcUrl: schedule.rpcUrl };
-    if (BigInt(balance) < totalUgnot(schedule) + BigInt(fee.gasFee) + BigInt(storageDeposit)) {
-      throw new AiScheduleError('balance');
-    }
+    const need = totalUgnot(schedule) + BigInt(fee.gasFee) + BigInt(storageDeposit);
+    if (BigInt(balance) < need) throw new AiScheduleError('balance');
+    if (BigInt(balance) < need + reservedUgnot(own)) throw new AiScheduleError('balance_reserved');
     return { schedule, messages, fee, storageDeposit, removed, allowances, quotedAt: schedule.createdAt, swap: plan.swap };
   }
   catch (error) {
