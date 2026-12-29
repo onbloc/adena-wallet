@@ -8,9 +8,11 @@ export interface AddressCandidate {
   sent: RecentRecipient | null;
 }
 
-const fold = (name: string): string => name.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+// A joiner can be typed or left out without a visible difference.
+const fold = (name: string): string =>
+  name.normalize('NFKC').toLowerCase().replace(/[\u200c\u200d]/g, '').replace(/\s+/g, ' ').trim();
 
-/** Whether this device has an entry of exactly this name, apart from case. */
+/** Whether this device has an entry of exactly this name, apart from case and joiners. */
 export const hasSavedName = (saved: readonly SavedAddress[], name: string): boolean =>
   saved.some(entry => fold(entry.name) === fold(name));
 

@@ -1,4 +1,4 @@
-import { asRecord, isLine } from '../guards';
+import { asRecord, isStrictLine } from '../guards';
 
 /** A token as the service describes it, for amounts in its base units. */
 export interface DisplayToken {
@@ -17,7 +17,7 @@ export const isTokenDecimals = (token: string, decimals: unknown): decimals is n
   typeof decimals === 'number' && Number.isInteger(decimals) && decimals >= 0 && decimals <= MAX_DECIMALS
   && (token !== NATIVE_DENOM || decimals === NATIVE_DECIMALS);
 
-export const isSymbol = (value: unknown): value is string => isLine(value, MAX_SYMBOL);
+export const isSymbol = (value: unknown): value is string => isStrictLine(value, MAX_SYMBOL);
 
 export const readDisplayToken = (input: unknown): DisplayToken | null => {
   const { path, symbol, decimals } = asRecord(input) ?? {};
