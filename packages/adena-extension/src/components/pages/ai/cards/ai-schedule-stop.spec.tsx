@@ -363,6 +363,7 @@ describe('stopping a schedule', () => {
       expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
       expect(screen.getByRole('button', { name: 'Remove permission' })).toBeEnabled();
       expect(screen.getByText(NOT_REMOVED)).toHaveAttribute('role', 'alert');
+      expect(screen.queryByText(/still on chain/)).toBeNull();
 
       vi.useRealTimers();
       fireEvent.click(screen.getByRole('button', { name: 'Remove permission' }));

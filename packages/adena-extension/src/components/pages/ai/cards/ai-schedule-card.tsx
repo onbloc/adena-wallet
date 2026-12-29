@@ -420,12 +420,14 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
   if (!present) return null;
   return (
     <>
-      <AiNote>
-        {schedule.action.kind === 'swap'
-          ? 'Its permission and what GnoSwap may still spend of your token are'
-          : 'Its permission is'}
-        {' still on chain. Adena deleted the key for it, and your next schedule removes it. You can also remove it now for a network fee.'}
-      </AiNote>
+      {!unconfirmed && (
+        <AiNote>
+          {schedule.action.kind === 'swap'
+            ? 'Its permission and what GnoSwap may still spend of your token are'
+            : 'Its permission is'}
+          {' still on chain. Adena deleted the key for it, and your next schedule removes it. You can also remove it now for a network fee.'}
+        </AiNote>
+      )}
       {approval.error && <Warning>{approval.error}</Warning>}
       {unconfirmed && <Warning>{REMOVAL_UNCONFIRMED_TEXT}</Warning>}
       {approval.quote?.keepsAllowance && (
