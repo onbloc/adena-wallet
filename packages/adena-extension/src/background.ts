@@ -16,13 +16,13 @@ import {
   syncAgentHostConnection,
 } from '@inject/agent-host/agent-host-bridge';
 import { initAiBackground, isAiBackgroundMessage } from '@inject/ai/ai-background';
+import { lockOnIdle } from '@inject/message/auto-lock';
 import { CommandHandler } from '@inject/message/command-handler';
 import {
   CommandMessage,
   CommandMessageData,
   isCommandMessageData,
 } from '@inject/message/command-message';
-import { clearInMemoryKey } from '@inject/message/commands/encrypt';
 import { keepSettledResultPopupOf } from '@inject/message/methods/common';
 import {
   handleFetchRealmDocument,
@@ -38,7 +38,6 @@ import {
   isTransactionNotification,
   parseTransactionScannerUrl,
 } from '@inject/message/methods/transaction-event';
-import { clearSessionStorageKeepingSettledPopups } from '@inject/message/settled-result-popups';
 
 import { initWalletEventNotifier } from './inject/events/wallet-event-notifier';
 import { InjectionMessage, MessageHandler } from './inject/message';
@@ -360,8 +359,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
     switch (alarm?.name) {
       case AlarmKey.AUTO_LOCK_TIMER:
-        await clearSessionStorageKeepingSettledPopups();
-        await clearInMemoryKey(inMemoryProvider);
+        await lockOnIdle(inMemoryProvider);
         // Tell any open UI surface that auto-lock just fired so it can
         // invalidate cached lock state and route to Login immediately.
         // The send rejects when no UI is listening — that's expected.
