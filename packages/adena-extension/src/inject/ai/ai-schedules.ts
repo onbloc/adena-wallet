@@ -67,6 +67,8 @@ export interface AiSchedulesOptions {
   hasAccount: (accountId: string) => Promise<boolean>;
   /** The AI features are on and the account agreed to them. */
   isAllowed: (owner: string) => Promise<boolean>;
+  /** The AI features are on, for any account. */
+  isEnabled: () => Promise<boolean>;
   chain: ScheduleChain;
   notify: (schedule: AiSchedule) => void;
   now?: () => number;
@@ -304,23 +306,30 @@ export class AiSchedules {
       }
       return;
     }
+    let isRefused = false;
     if (!isOver(schedule)) {
       // Null when it cannot be read: that ends nothing.
       const allowed = await this.options.isAllowed(schedule.owner).catch((error) => {
         console.warn(error);
         return null;
       });
-      if (allowed === false) {
+      isRefused = allowed === false;
+      if (isRefused && !(await this.options.isEnabled())) {
         await this.end(schedule, 'disabled');
         return;
       }
       // What was already sent is still looked for, and `mayRun` refuses any other send.
       if (allowed === null && schedule.state !== 'starting' && !schedule.pending) return;
     }
+    // Removing an account takes its consent too. Which of the two it is shows once unlocked.
     if (!(await this.options.getVaultKey())) return;
     if (!isOver(schedule) && !(await this.options.hasAccount(schedule.accountId))) {
       // It may just have been locked, which hides the accounts.
       if (await this.options.getVaultKey()) await this.end(schedule, 'account_removed');
+      return;
+    }
+    if (isRefused) {
+      await this.end(schedule, 'disabled');
       return;
     }
     if (schedule.state === 'starting') return this.start(schedule);

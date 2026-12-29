@@ -1,3 +1,4 @@
+import { pruneAiConsentsBeforeSave } from '@common/ai/prune-ai-consents';
 import {
   makeWalletExistsQueryKey,
   makeWalletLockedQueryKey,
@@ -206,9 +207,14 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
     return true;
   }
 
-  async function updateWallet(wallet: Wallet): Promise<boolean> {
-    setWallet(wallet);
-    await walletService.updateWallet(wallet);
+  async function updateWallet(next: Wallet): Promise<boolean> {
+    // Before anything is added, so no added account gets a consent that was left behind.
+    if (wallet) {
+      const prefix = chainRegistry.getChain('gno')?.bech32Prefix ?? 'g';
+      await pruneAiConsentsBeforeSave(wallet.accounts, next.accounts, prefix);
+    }
+    setWallet(next);
+    await walletService.updateWallet(next);
     return true;
   }
 

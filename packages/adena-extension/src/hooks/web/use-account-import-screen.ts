@@ -195,8 +195,7 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
 
         await waitForRun(async () => {
           const { account, keyring } = result;
-          const resultWallet = await addAccountWith(wallet.clone(), keyring, account);
-          await updateWallet(resultWallet);
+          await saveAndSwitch(addAccountWith(wallet.clone(), keyring, account), account);
           setInputValue('');
         }).then(() => navigate(RoutePath.WebAccountAddedComplete));
         return;
@@ -275,11 +274,11 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     return seedAccount.getAddress(chain.bech32Prefix);
   };
 
-  const addAccountWith = async (
+  const addAccountWith = (
     wallet: AdenaWallet,
     keyring: Keyring,
     account: Account,
-  ): Promise<AdenaWallet> => {
+  ): AdenaWallet => {
     const index = wallet.getNextAccountIndexBy(keyring);
     const accountNumber = wallet.getNextAccountNumberBy(keyring);
     const name = `Account ${accountNumber}`;
@@ -292,13 +291,16 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     clone.addAccount(account);
     clone.addKeyring(keyring);
 
-    const storedAccount = clone.accounts.find(storedAccount => storedAccount.id === account.id);
+    return clone;
+  };
 
+  // Switching after the save keeps the current account off an unsaved one.
+  const saveAndSwitch = async (wallet: AdenaWallet, account: Account): Promise<void> => {
+    await updateWallet(wallet);
+    const storedAccount = wallet.accounts.find(storedAccount => storedAccount.id === account.id);
     if (storedAccount) {
       await changeCurrentAccount(storedAccount);
     }
-
-    return clone;
   };
 
   // Adds the checkbox-selected accounts plus the optional derivation-path account,
@@ -349,21 +351,21 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     );
 
     const seen = new Set<string>(storedAddresses);
-    let addedCount = 0;
+    let lastAdded: Account | null = null;
     for (const { account, address } of withAddress) {
       if (seen.has(address)) {
         continue;
       }
       seen.add(address);
-      resultWallet = await addAccountWith(resultWallet, keyring, account);
-      addedCount += 1;
+      resultWallet = addAccountWith(resultWallet, keyring, account);
+      lastAdded = account;
     }
 
-    if (addedCount === 0) {
+    if (!lastAdded) {
       return;
     }
 
-    await updateWallet(resultWallet);
+    await saveAndSwitch(resultWallet, lastAdded);
     setInputValue('');
     navigate(RoutePath.WebAccountAddedComplete);
   };
