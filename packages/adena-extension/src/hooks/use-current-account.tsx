@@ -40,7 +40,10 @@ export const useCurrentAccount = (): {
     if (!wallet) {
       return false;
     }
-    await accountService.changeCurrentAccount(changedAccount);
+    // A removal elsewhere may have taken it meanwhile; the screen keeps what is stored.
+    if (!(await accountService.changeCurrentAccount(changedAccount))) {
+      return false;
+    }
     setCurrentAccount(changedAccount);
     return true;
   };

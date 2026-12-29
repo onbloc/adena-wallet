@@ -48,6 +48,8 @@ const CONSENT_ADDRESS_PREFIX = 'g';
 
 // The KDF salt each wallet instance was read with. A reset and a new setup change it.
 const walletSalts = new WeakMap<Wallet, Uint8Array>();
+// The stored vault each wallet instance was read from or written as.
+const walletVaults = new WeakMap<Wallet, string>();
 
 const isSameSalt = (a: Uint8Array, b: Uint8Array): boolean => Buffer.from(a).equals(Buffer.from(b));
 
@@ -279,7 +281,27 @@ export class WalletService {
       await this.walletRepository.createSerializedWallet(serializedWallet, salt);
       this.windowSalt = salt;
       walletSalts.set(wallet, salt);
+      walletVaults.set(wallet, serializedWallet);
     }));
+
+  /**
+   * Runs `write` (a switch of the current account) between wallet saves, while `accountId`
+   * is still stored. False when a save since removed it; nothing is written then.
+   */
+  public selectAccount = (accountId: string, write: () => Promise<void>): Promise<boolean> =>
+    withPasswordLock(async () => {
+      this.walletRepository.reload();
+      const stored = await this.walletRepository.getSerializedWallet().catch(() => null);
+      const shown = this.currentWalletResolver?.() ?? null;
+      // The list this window shows is the stored one, so it still has the account.
+      const isShownStored = !!shown && stored !== null && walletVaults.get(shown) === stored;
+      const accounts = isShownStored ? shown.accounts : (await this.loadWallet().catch(() => null))?.accounts;
+      if (!accounts?.some(({ id }) => id === accountId)) {
+        return false;
+      }
+      await write();
+      return true;
+    });
 
   /** Removes an account from the stored wallet. The only one is left for a reset to remove. */
   public removeAccount = (
@@ -458,6 +480,7 @@ export class WalletService {
         const serializedWallet = await wallet.serialize(password, salt);
         result.selected = await this.writeEditedWallet(serializedWallet, saved, wallet.accounts, result.selected);
         wallet.currentAccountId = result.selected?.id ?? wallet.currentAccountId;
+        walletVaults.set(wallet, serializedWallet);
       }
       catch (e) {
         await result.revert?.().catch(console.warn);
@@ -525,6 +548,7 @@ export class WalletService {
 
       const walletInstance = await AdenaWallet.deserialize(serializedWallet, password, salt);
       walletSalts.set(walletInstance, salt);
+      walletVaults.set(walletInstance, serializedWallet);
 
       return walletInstance;
     }

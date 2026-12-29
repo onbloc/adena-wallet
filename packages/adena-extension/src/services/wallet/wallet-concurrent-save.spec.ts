@@ -398,6 +398,43 @@ describe('removing an account from the stored wallet', () => {
     expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[1]);
   });
 
+  /** How another window switches accounts. */
+  const accountsOf = (window: TestWindow): WalletAccountService => new WalletAccountService(
+    new WalletAccountRepository(new StorageManager(new ChromeLocalStorage())),
+    null,
+    window.service,
+  );
+
+  it('does not select an account that a running removal takes away', async () => {
+    const { window, ids } = await openWithThree();
+    const other = await openWindow();
+    const { serialize } = AdenaWallet.prototype;
+    let switched: Promise<boolean> = Promise.resolve(true);
+    vi.spyOn(AdenaWallet.prototype, 'serialize').mockImplementationOnce(async function (
+      this: AdenaWallet,
+      password: string,
+      salt: Uint8Array,
+    ) {
+      switched = accountsOf(other).changeCurrentAccount({ id: ids[2] } as Account);
+      return serialize.call(this, password, salt);
+    });
+
+    await window.service.removeAccount(ids[2], false);
+
+    await expect(switched).resolves.toBe(false);
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[1]);
+  });
+
+  it('selects an account of the wallet the window shows without reading it again', async () => {
+    const { window, ids } = await openWithThree();
+    const deserialize = vi.spyOn(AdenaWallet, 'deserialize');
+
+    await expect(accountsOf(window).changeCurrentAccount({ id: ids[0] } as Account)).resolves.toBe(true);
+
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[0]);
+    expect(deserialize).not.toHaveBeenCalled();
+  });
+
   it('keeps the current account when the vault cannot be written', async () => {
     const { window, ids } = await openWithThree();
     const before = storedData().CURRENT_ACCOUNT_ID;

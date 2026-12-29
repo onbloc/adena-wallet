@@ -294,7 +294,9 @@ export const useNetwork = (): NetworkResponse => {
       return false;
     }
 
-    await accountService.changeCurrentAccount(nextAccount);
+    if (!(await accountService.changeCurrentAccount(nextAccount))) {
+      return false;
+    }
     setCurrentAccount(nextAccount);
     return true;
   }, [accountService, findSessionMasterAccount, setCurrentAccount]);
