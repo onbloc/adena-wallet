@@ -1,6 +1,9 @@
 import { LOGIN_PURPOSE, type LoginContent, type WalletIdentity } from '@adena-wallet/ai-sdk';
 import { Account } from 'adena-module';
 
+import { isAiAllowed } from './ai-settings';
+import { isWalletUnlocked } from './ai-token-store';
+
 /** Thrown instead of signing when a Ledger login was not started from its button. */
 export class DeviceLoginRequiredError extends Error {
   constructor() {
@@ -38,4 +41,27 @@ export const findSigningAccount = async (
     if (address === signer) return account;
   }
   throw new Error('No account in this wallet has the sign-in address');
+};
+
+/** What the wallet has selected, as stored for every window. */
+export interface SelectedWallet {
+  accountService: { getCurrentAccountId: () => Promise<string> };
+  chainService: { getCurrentNetwork: () => Promise<{ chainId: string }> };
+}
+
+/**
+ * Whether a login may be signed or sent now. AI settings are read first and the
+ * wallet last, so that the caller awaits nothing between that and what follows.
+ */
+export const mayLogin = async (
+  identity: WalletIdentity,
+  accountId: string,
+  { accountService, chainService }: SelectedWallet,
+): Promise<boolean> => {
+  if (!(await isAiAllowed(identity.owner))) return false;
+  const [selectedId, network] = await Promise.all([
+    accountService.getCurrentAccountId(),
+    chainService.getCurrentNetwork(),
+  ]);
+  return selectedId === accountId && network.chainId === identity.chainId && isWalletUnlocked();
 };

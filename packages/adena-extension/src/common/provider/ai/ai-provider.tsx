@@ -20,7 +20,7 @@ import {
 } from '@common/ai/ai-config';
 import { aiErrorText } from '@common/ai/ai-error-text';
 import { aiLastChatStore } from '@common/ai/ai-last-chat';
-import { assertLoginContent, DeviceLoginRequiredError, findSigningAccount } from '@common/ai/ai-login';
+import { assertLoginContent, DeviceLoginRequiredError, findSigningAccount, mayLogin } from '@common/ai/ai-login';
 import {
   addAiConsent,
   AiSettings,
@@ -192,17 +192,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     accountId: string,
     signal: AbortSignal,
   ): Promise<void> => {
-    // AI settings first, wallet last, so that nothing is awaited between that and what follows.
-    const mayLogin = async (): Promise<boolean> => {
-      if (!(await isAiAllowed(identity.owner))) return false;
-      const { accountService, chainService } = signerRef.current;
-      const [selectedId, network] = await Promise.all([
-        accountService.getCurrentAccountId(),
-        chainService.getCurrentNetwork(),
-      ]);
-      return selectedId === accountId && network.chainId === identity.chainId && isWalletUnlocked();
-    };
-    const read = withTimeout(mayLogin(), LOGIN_CHECK_TIMEOUT_MS);
+    const read = withTimeout(mayLogin(identity, accountId, signerRef.current), LOGIN_CHECK_TIMEOUT_MS);
     if (!(await unlessAborted(read, signal).catch(() => false))) {
       throw new AiServiceError('signed_out', 'The wallet may not sign in to the AI now');
     }
