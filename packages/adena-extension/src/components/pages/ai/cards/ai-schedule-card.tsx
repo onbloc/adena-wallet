@@ -356,6 +356,8 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
 const startedText = (schedule: AiSchedule): string => {
   if (schedule.state === 'failed') return failureText(schedule);
   if (schedule.pending && isOver(schedule)) return 'The last run was already on its way. Adena is looking for its result.';
+  // Only an approval that was never sent costs nothing.
+  if (schedule.state === 'stopped' && schedule.createCost === 0) return 'Nothing was started. Ask the AI for a new one.';
   if (schedule.unconfirmed) return 'The result of its last run was not found. It may have been made, so check it first.';
   if (schedule.state === 'done' && schedule.trigger.kind === 'price' && schedule.completed === 0) {
     return 'Its condition was not met while Adena was unlocked. Its key was deleted.';

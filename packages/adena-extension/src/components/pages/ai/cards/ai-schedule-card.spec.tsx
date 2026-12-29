@@ -432,6 +432,13 @@ describe('AiScheduleCard', () => {
     expect(mocks.stop).toHaveBeenCalledTimes(2);
   });
 
+  it('says that nothing was started when the approval was never sent', async () => {
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule({ state: 'stopped', completed: 0, nextSlot: 0, createCost: 0 })]);
+    showCard();
+    expect(await screen.findByText('Nothing was started. Ask the AI for a new one.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+  });
+
   it('cannot be approved again once it is over', async () => {
     mocks.present = true;
     areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule({ state: 'failed', reason: 'insufficient_funds' })]);
