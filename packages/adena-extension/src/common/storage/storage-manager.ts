@@ -59,6 +59,16 @@ export class StorageManager<T extends string = string> {
     await this.storage.set(valueType, value);
   };
 
+  /** Read-modify-write of a value, without losing a concurrent update from another page. */
+  update = async (valueType: T, updater: (value: string) => string): Promise<void> => {
+    const read = (value: unknown): string => (value === undefined || value === null ? '' : `${value}`);
+    if (this.storage.update) {
+      await this.storage.update(valueType, value => updater(read(value)));
+      return;
+    }
+    await this.storage.set(valueType, updater(read(await this.storage.get(valueType))));
+  };
+
   /** Read-modify-write that does not lose a concurrent update from another page. */
   updateObject = async <R extends objectType = objectType>(
     valueType: T,

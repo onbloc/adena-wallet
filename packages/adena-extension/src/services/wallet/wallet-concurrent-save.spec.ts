@@ -316,6 +316,41 @@ describe('removing an account from the stored wallet', () => {
     expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[0]);
   });
 
+  it('keeps an account another window selects while the vault is sealed', async () => {
+    const { window, ids } = await openWithThree();
+    const other = await openWindow();
+    const { serialize } = AdenaWallet.prototype;
+    vi.spyOn(AdenaWallet.prototype, 'serialize').mockImplementationOnce(async function (
+      this: AdenaWallet,
+      password: string,
+      salt: Uint8Array,
+    ) {
+      // Switching accounts does not wait for a save.
+      await other.repository.updateCurrentAccountId(ids[0]);
+      return serialize.call(this, password, salt);
+    });
+
+    const { selected } = await window.service.removeAccount(ids[2], false);
+
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[0]);
+    expect(selected?.id).toBe(ids[0]);
+    expect((await storedWallet()).accounts.map(({ id }) => id)).toEqual([ids[0], ids[1]]);
+  });
+
+  it('keeps an account another window selects before the vault fails to be written', async () => {
+    const { window, ids } = await openWithThree();
+    const other = await openWindow();
+    vi.spyOn(window.repository, 'updateSerializedWallet').mockImplementationOnce(async () => {
+      await other.repository.updateCurrentAccountId(ids[0]);
+      throw new Error('quota');
+    });
+
+    await expect(window.service.removeAccount(ids[2], false)).rejects.toThrow('quota');
+
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(ids[0]);
+    expect((await storedWallet()).accounts).toHaveLength(3);
+  });
+
   it('keeps the current account when the vault cannot be written', async () => {
     const { window, ids } = await openWithThree();
     const before = storedData().CURRENT_ACCOUNT_ID;

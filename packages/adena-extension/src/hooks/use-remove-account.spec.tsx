@@ -43,6 +43,7 @@ const createService = (): WalletService => {
     getKdfSalt: async () => new Uint8Array(16),
     getCurrentAccountId: async () => mocks.accounts[0]?.id ?? '',
     updateCurrentAccountId: async () => undefined,
+    replaceCurrentAccountId: async () => undefined,
     updateSerializedWallet: mocks.updateSerializedWallet,
   } as unknown as WalletRepository);
   const wallet = {

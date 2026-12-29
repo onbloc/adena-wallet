@@ -76,6 +76,11 @@ export class WalletRepository {
     await this.localStorage.set('CURRENT_ACCOUNT_ID', accountId);
   };
 
+  /** Decides the next id from the stored one in the same write, so no other write comes between. */
+  public replaceCurrentAccountId = async (next: (current: string) => string): Promise<void> => {
+    await this.localStorage.update('CURRENT_ACCOUNT_ID', next);
+  };
+
   /** A new vault and its salt in one write. */
   public createSerializedWallet = async (serializedWallet: string, salt: Uint8Array): Promise<void> => {
     await this.localStorage.setMany({

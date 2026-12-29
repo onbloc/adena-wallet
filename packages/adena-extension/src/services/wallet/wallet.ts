@@ -443,7 +443,9 @@ export class WalletService {
       try {
         // Before anything is added, so no added account gets a consent that was left behind.
         await pruneAiConsentsBeforeSave(saved, wallet.accounts, CONSENT_ADDRESS_PREFIX);
-        await this.writeEditedWallet(await wallet.serialize(password, salt), saved, result.selected);
+        const serializedWallet = await wallet.serialize(password, salt);
+        result.selected = await this.writeEditedWallet(serializedWallet, saved, wallet.accounts, result.selected);
+        wallet.currentAccountId = result.selected?.id ?? wallet.currentAccountId;
       }
       catch (e) {
         await result.revert?.().catch(console.warn);
@@ -455,26 +457,43 @@ export class WalletService {
     return { result, wallet };
   };
 
+  /** Writes the edited wallet; returns the account that is current once it is stored. */
   private writeEditedWallet = async (
     serializedWallet: string,
     saved: readonly Account[],
+    accounts: readonly Account[],
     selected: Account | undefined,
-  ): Promise<void> => {
+  ): Promise<Account | undefined> => {
     if (!selected) {
       await this.walletRepository.updateSerializedWallet(serializedWallet);
+      return undefined;
     }
-    else if (saved.some(({ id }) => id === selected.id)) {
-      // Switched before the vault drops an account, so sites can still be told what they saw.
-      const previousId = await this.walletRepository.getCurrentAccountId();
-      await this.walletRepository.updateCurrentAccountId(selected.id);
-      await this.walletRepository.updateSerializedWallet(serializedWallet).catch(async (error) => {
-        await this.walletRepository.updateCurrentAccountId(previousId).catch(console.warn);
-        throw error;
-      });
-    }
-    else {
+    if (!saved.some(({ id }) => id === selected.id)) {
       await this.walletRepository.updateSerializedWalletAndAccount(serializedWallet, selected.id);
+      return selected;
     }
+    // Switched before the vault drops an account, so sites can still be told what they saw.
+    // Switching accounts takes no lock, so a selection another window made meanwhile stays.
+    let currentId = selected.id;
+    let switched: { from: string; to: string } | null = null;
+    await this.walletRepository.replaceCurrentAccountId((stored) => {
+      switched = accounts.some(({ id }) => id === stored) ? null : { from: stored, to: selected.id };
+      currentId = switched ? selected.id : stored;
+      return currentId;
+    });
+    try {
+      await this.walletRepository.updateSerializedWallet(serializedWallet);
+    }
+    catch (error) {
+      const undo = switched as { from: string; to: string } | null;
+      if (undo) {
+        await this.walletRepository
+          .replaceCurrentAccountId(stored => (stored === undo.to ? undo.from : stored))
+          .catch(console.warn);
+      }
+      throw error;
+    }
+    return accounts.find(({ id }) => id === currentId) ?? selected;
   };
 
   /**
