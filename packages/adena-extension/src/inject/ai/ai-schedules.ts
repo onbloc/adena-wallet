@@ -58,6 +58,8 @@ export interface AiSchedulesOptions {
   hasAccount: (accountId: string) => Promise<boolean>;
   /** The AI features are on and the account agreed to them. */
   isAllowed: (owner: string) => Promise<boolean>;
+  /** The AI features are on, for any account. */
+  isEnabled: () => Promise<boolean>;
   chain: ScheduleChain;
   notify: (schedule: AiSchedule) => void;
   now?: () => number;
@@ -245,28 +247,26 @@ export class AiSchedules {
       }
       return;
     }
-    if (!isOver(schedule) && !(await this.options.isAllowed(schedule.owner))) {
-      // Removing an account takes its consent too, which is not turning the AI off.
-      const removed = await this.isRemoved(schedule).catch(() => false);
-      await this.end(schedule, removed ? 'account_removed' : 'disabled');
+    const isRefused = !isOver(schedule) && !(await this.options.isAllowed(schedule.owner));
+    if (isRefused && !(await this.options.isEnabled())) {
+      await this.end(schedule, 'disabled');
       return;
     }
+    // Removing an account takes its consent too. Which of the two it is shows once unlocked.
     if (!(await this.options.getVaultKey())) return;
     if (!isOver(schedule) && !(await this.options.hasAccount(schedule.accountId))) {
       // It may just have been locked, which hides the accounts.
       if (await this.options.getVaultKey()) await this.end(schedule, 'account_removed');
       return;
     }
+    if (isRefused) {
+      await this.end(schedule, 'disabled');
+      return;
+    }
     if (schedule.state === 'starting') return this.start(schedule);
     if (schedule.pending) return this.settle(schedule, schedule.pending);
     return this.act(schedule);
   };
-
-  /** False while locked, which hides the accounts. It may also lock while they are read. */
-  private isRemoved = async ({ accountId }: AiSchedule): Promise<boolean> =>
-    (await this.options.getVaultKey()) !== null
-    && !(await this.options.hasAccount(accountId))
-    && (await this.options.getVaultKey()) !== null;
 
   private start = async (schedule: AiSchedule): Promise<void> => {
     const { chain } = this.options;

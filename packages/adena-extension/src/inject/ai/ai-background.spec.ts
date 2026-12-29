@@ -19,6 +19,7 @@ const core = {
   getInMemoryKey: async (): Promise<null> => null,
   isLockedBy: async (): Promise<boolean> => false,
   getCurrentAccount: async (): Promise<unknown> => core.account,
+  getAccounts: async (): Promise<unknown[]> => [core.account],
   getCurrentNetwork: async () => ({ chainId: 'onyx-1', rpcUrl: 'https://rpc', addressPrefix: 'g' }),
   getAgentPolicyKey: async () => ({ password: 'pw', salt: new Uint8Array(16) }),
 };
@@ -216,7 +217,7 @@ describe('AI transactions in the background', () => {
   });
 
   it('ends the schedules as soon as the AI is turned off', async () => {
-    const schedule = { id: 's1', owner: OWNER, state: 'active', trigger: { kind: 'interval' }, action: { kind: 'messages', messages: [{ type: '/bank.MsgSend', value: { to_address: OWNER, amount: '1ugnot' } }] } };
+    const schedule = { id: 's1', accountId: 'a1', owner: OWNER, state: 'active', trigger: { kind: 'interval' }, action: { kind: 'messages', messages: [{ type: '/bank.MsgSend', value: { to_address: OWNER, amount: '1ugnot' } }] } };
     areas.local.set('ADENA_AI_SCHEDULES', [schedule]);
     await startWorker();
     await chrome.storage.local.set({ ADENA_AI_CONSENTS: [] });

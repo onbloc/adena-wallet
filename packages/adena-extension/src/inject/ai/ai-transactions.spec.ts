@@ -426,6 +426,27 @@ describe('AiTransactions', () => {
       expect(await record('p2')).toMatchObject({ threadId: 't2' });
     });
 
+    it('keeps a request that was still being checked from linking its record', async () => {
+      const { transactions } = startWorker();
+      const requested = transactions.request(requestOf(), OWNER, RPC, 't1');
+      await transactions.unlinkThread(chat, 't1');
+      expect(await requested).toMatchObject({ status: 'started' });
+      expect(await record()).toMatchObject({ state: 'reviewing' });
+      expect(await record()).not.toHaveProperty('threadId');
+    });
+
+    it('does not link a record to it either after a restart, until the wallet is reset', async () => {
+      await startWorker().transactions.unlinkThread(chat, 't1');
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC, 't1');
+      await transactions.request(requestOf({ proposalId: 'p2' }), OWNER, RPC, 't2');
+      expect(await record()).not.toHaveProperty('threadId');
+      expect(await record('p2')).toMatchObject({ threadId: 't2' });
+
+      await clearAiStorage();
+      expect(await chrome.storage.local.get(null)).toEqual({});
+    });
+
     it('goes on following a sent transaction and never sends it again', async () => {
       const { transactions } = startWorker();
       await transactions.request(requestOf(), OWNER, RPC, 't1');

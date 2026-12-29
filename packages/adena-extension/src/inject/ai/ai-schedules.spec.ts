@@ -33,6 +33,7 @@ describe('AiSchedules', () => {
   let locked: boolean;
   let rpcUrl: string;
   let allowed: boolean;
+  let enabled: boolean;
   let accounts: string[];
   /** Runs while a check waits for its last read, whose answer is already fixed. */
   let whileChecking: (() => unknown) | null;
@@ -108,6 +109,7 @@ describe('AiSchedules', () => {
     getUnlockCheck: async () => (locked ? null : () => !locked),
     hasAccount: async id => !locked && accounts.includes(id),
     isAllowed: async () => allowed,
+    isEnabled: async () => enabled,
     chain,
     notify,
     now: () => now,
@@ -134,6 +136,7 @@ describe('AiSchedules', () => {
     locked = false;
     rpcUrl = 'https://rpc';
     allowed = true;
+    enabled = true;
     accounts = ['a1'];
     whileChecking = null;
     vault = { password: 'pw', salt: new Uint8Array(16) };
@@ -833,26 +836,41 @@ describe('AiSchedules', () => {
     expect(chain.sign).toHaveBeenCalledOnce();
   });
 
-  it('still ends as turned off when the accounts cannot be read', async () => {
-    const schedules = worker();
-    await start(schedules);
-    allowed = false;
-    accounts = {
-      includes: (): boolean => {
-        throw new Error('unreadable');
-      },
-    } as unknown as string[];
-    await schedules.tick();
-    expect(await read()).toMatchObject({ state: 'failed', reason: 'disabled' });
-  });
+  const unreadableAccounts = {
+    includes: (): boolean => {
+      throw new Error('unreadable');
+    },
+  } as unknown as string[];
 
-  it('ends as turned off while locked, which hides the accounts', async () => {
+  // Removing an account takes its consent, and the wallet can be locked before the next tick.
+  it('waits without a run while locked to tell why only the consent is gone', async () => {
     const schedules = worker();
     await start(schedules);
+    accounts = [];
     allowed = false;
     locked = true;
+    now += MINUTE;
     await schedules.tick();
-    expect(await read()).toMatchObject({ state: 'failed', reason: 'disabled' });
+    expect(await read()).not.toMatchObject({ state: 'failed' });
+    expect(secrets()).toHaveLength(1);
+    expect(chain.broadcast).not.toHaveBeenCalled();
+
+    locked = false;
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'failed', reason: 'account_removed' });
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  });
+
+  it('waits without a run while the accounts cannot be read', async () => {
+    const schedules = worker();
+    await start(schedules);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    allowed = false;
+    accounts = unreadableAccounts;
+    await schedules.tick();
+    expect(await read()).not.toMatchObject({ state: 'failed' });
+    expect(chain.broadcast).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
   });
 
   it('looks again when AI is turned off during a tick', async () => {
@@ -894,6 +912,7 @@ describe('AiSchedules', () => {
     const schedules = worker();
     await start(schedules);
     locked = true;
+    enabled = false;
     allowed = false;
     await schedules.tick();
     expect(await read()).toMatchObject({ state: 'failed', reason: 'disabled' });

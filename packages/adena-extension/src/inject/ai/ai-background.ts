@@ -9,7 +9,7 @@ import {
   AiScheduleMessage,
 } from '@common/ai/ai-schedule-messages';
 import { scheduleNotice } from '@common/ai/ai-schedule-text';
-import { isAiAllowed, watchAiSettings } from '@common/ai/ai-settings';
+import { getAiSettings, isAiAllowed, watchAiSettings } from '@common/ai/ai-settings';
 import {
   AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
@@ -134,6 +134,7 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
       return accounts?.some(({ id }) => id === accountId) ?? false;
     },
     isAllowed,
+    isEnabled: async () => Boolean(serviceUrl) && (await getAiSettings()).labsEnabled,
     chain: createScheduleChain(new InjectCore(memory).walletService),
     notify: notifySchedule,
   });
