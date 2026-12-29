@@ -70,8 +70,11 @@ const AddAddress = (): JSX.Element => {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const mountedRef = useRef(true);
-  useEffect(() => (): void => {
-    mountedRef.current = false;
+  useEffect(() => {
+    mountedRef.current = true;
+    return (): void => {
+      mountedRef.current = false;
+    };
   }, []);
   const { addAddressBookItem, editAddressBookItem, removeAddressBookItem } = useAddressBook();
 
