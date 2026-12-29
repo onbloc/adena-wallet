@@ -52,6 +52,11 @@ vi.mock('@hooks/use-current-account', () => ({
     },
   }),
 }));
+// Read as having no schedule: the click is not held back for them here.
+vi.mock('@hooks/ai/use-leftover-schedules', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useLeftoverSchedules: (): unknown[] => [],
+}));
 vi.mock('@hooks/use-wallet', () => ({ useWallet: (): unknown => ({ existWallet: true }) }));
 vi.mock('@hooks/use-extension-window-manager', () => ({
   default: (): unknown => ({ closeAllExtensionWindows: async (): Promise<void> => undefined }),

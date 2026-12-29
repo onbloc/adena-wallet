@@ -1,6 +1,12 @@
 import removeIcon from '@assets/icon-remove-blur.svg';
+import { leftoverPermissionText, unreadLeftoverText } from '@common/ai/leftover-permissions';
 import { ErrorText, Text } from '@components/atoms';
 import { CancelAndConfirmButton } from '@components/molecules';
+import {
+  useAddressLosingSigner,
+  useLeftoverSchedules,
+  useWarningBeforeRead,
+} from '@hooks/ai/use-leftover-schedules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useClear } from '@hooks/use-clear';
 import { useWalletContext } from '@hooks/use-context';
@@ -40,6 +46,31 @@ export const RemoveAccount = (): JSX.Element => {
   const { isResetting, isResetFailed, errorText, cancel } = useResetScreen();
   // The checks before a reset are awaited, so a second click must not start over.
   const isRemovingRef = useRef(false);
+  const [isRemoving, setIsRemoving] = useState(false);
+  const schedules = useLeftoverSchedules();
+  // For the account this screen was opened for, also once the wallet is read again.
+  const losingSigner = useAddressLosingSigner(wallet, targetRef.current);
+  // A failed reset may have dropped the records and the wallet read here.
+  const [hasFailed, setHasFailed] = useState(false);
+  if (isResetFailed && !hasFailed) {
+    setHasFailed(true);
+  }
+  const isReset = hasFailed || (!!wallet && wallet.accounts.length <= 1);
+  const advice = isReset ? (hasFailed ? 'none' : 'reset') : 'removal';
+  // A reset forgets all of them, and without any the address does not matter.
+  const leftovers = isReset || !schedules?.length
+    ? schedules
+    : losingSigner === undefined ? undefined : schedules.filter(({ owner }) => owner === losingSigner);
+  const { text, holdsBack, keyProps } = useWarningBeforeRead(
+    leftovers && leftoverPermissionText(leftovers, advice),
+    unreadLeftoverText(advice),
+    isResetFailed,
+  );
+  // What it said at the click stays: the accounts change before the screen is left.
+  const [notice, setNotice] = useState(text);
+  if (!isRemoving && notice !== text) {
+    setNotice(text);
+  }
 
   // A reset that did not remove the wallet stays here.
   const resetWallet = (onlyAccountId?: string): Promise<void> =>
@@ -95,16 +126,18 @@ export const RemoveAccount = (): JSX.Element => {
     setErrorMessage(FAILURE_MESSAGES[result]);
   };
 
-  const removeButtonClick = async (): Promise<void> => {
-    if (isRemovingRef.current) {
+  const removeButtonClick = async (event: React.MouseEvent): Promise<void> => {
+    if (isRemovingRef.current || holdsBack(event)) {
       return;
     }
     isRemovingRef.current = true;
+    setIsRemoving(true);
     try {
       await remove();
     }
     finally {
       isRemovingRef.current = false;
+      setIsRemoving(false);
     }
   };
 
@@ -117,6 +150,11 @@ export const RemoveAccount = (): JSX.Element => {
       <Text type='body1Reg' color={theme.neutral.a} textAlign='center'>
         {content}
       </Text>
+      {notice && (
+        <Text role='note' type='captionReg' color={theme.neutral.a} textAlign='center' margin='12px 0px'>
+          {notice}
+        </Text>
+      )}
       {(isResetFailed || errorMessage) && <ErrorText text={isResetFailed ? errorText : errorMessage} />}
       <CancelAndConfirmButton
         cancelButtonProps={{ onClick: cancel, props: { disabled: isResetting } }}
@@ -124,7 +162,7 @@ export const RemoveAccount = (): JSX.Element => {
           onClick: removeButtonClick,
           text: 'Remove',
           hierarchy: 'danger',
-          props: { disabled: isResetting },
+          props: { disabled: isResetting, ...keyProps },
         }}
       />
     </Wrapper>

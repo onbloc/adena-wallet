@@ -133,6 +133,11 @@ vi.mock('@common/utils/side-panel', () => ({
 vi.mock('@common/ai/ai-tab', () => ({ isAiTab: (): boolean => false }));
 vi.mock('@common/utils/browser-utils', () => ({ isFirefox: (): boolean => false, isToolbarPanel: (): boolean => false }));
 vi.mock('@styles/global-style', () => ({ GlobalPopupStyle: (): null => null }));
+// These click as soon as a screen opens. The click held back until the schedules are read has tests of its own.
+vi.mock('@hooks/ai/use-leftover-schedules', async importOriginal => ({
+  ...await importOriginal<object>(),
+  useLeftoverSchedules: (): never[] => [],
+}));
 
 const button = (name: string): HTMLButtonElement => screen.getByRole('button', { name }) as HTMLButtonElement;
 const click = (name: string): void => {

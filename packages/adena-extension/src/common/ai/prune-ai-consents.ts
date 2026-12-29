@@ -4,7 +4,8 @@ import { Account } from 'adena-module';
 import { aiUnsupportedReason } from './ai-config';
 import { getAiSettings, keepAiConsents } from './ai-settings';
 
-const aiAddresses = (accounts: readonly Account[], addressPrefix: string): Promise<string[]> =>
+/** The addresses that an account which can use the AI has. */
+export const aiAddresses = (accounts: readonly Account[], addressPrefix: string): Promise<string[]> =>
   Promise.all(accounts
     .filter(account => aiUnsupportedReason(account) === null)
     .map(account => getWalletFundingAddress(account, addressPrefix)));
