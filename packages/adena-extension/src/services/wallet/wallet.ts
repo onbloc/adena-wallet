@@ -247,12 +247,6 @@ export class WalletService {
   };
 
   /**
-   * This function serializes the wallet with a password.
-   *
-   * @param wallet Wallet instance
-   * @param password wallet's password
-   */
-  /**
    * Saves a new wallet, after any reset or save running on another page.
    * A stored wallet is replaced only when asked.
    *
