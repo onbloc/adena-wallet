@@ -27,3 +27,14 @@ export const holdsSeedPhrase = (text: string): boolean => {
 /** 32 bytes in hex. A transaction hash looks the same. */
 export const holdsPrivateKey = (text: string): boolean =>
   /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/i.test(text);
+
+export type SecretKind = 'seed_phrase' | 'private_key';
+
+/**
+ * Why a message must not be sent as it is, or null. `unconfirmed` is what the user wrote of it: the
+ * wallet quotes transaction hashes itself, so 64 hex characters are held back only there.
+ */
+export const secretInMessage = (message: string, unconfirmed: string): SecretKind | null => {
+  if (holdsSeedPhrase(message)) return 'seed_phrase';
+  return holdsPrivateKey(unconfirmed) ? 'private_key' : null;
+};
