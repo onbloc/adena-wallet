@@ -34,6 +34,7 @@ import styled, { useTheme } from 'styled-components';
 
 const specialPatternCheck = /\W|\s/g;
 const ACCOUNT_NAME_LENGTH_LIMIT = 23;
+const SAVE_FAILED_MESSAGE = 'Could not update the address book';
 
 const AddAddress = (): JSX.Element => {
   const theme = useTheme();
@@ -66,6 +67,15 @@ const AddAddress = (): JSX.Element => {
   const [addressError, setAddressError] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return (): void => {
+      mountedRef.current = false;
+    };
+  }, []);
   const { addAddressBookItem, editAddressBookItem, removeAddressBookItem } = useAddressBook();
 
   const onChangeAddress = (e: React.ChangeEvent<HTMLTextAreaElement>): void => {
@@ -148,20 +158,33 @@ const AddAddress = (): JSX.Element => {
     }
   };
 
-  const addHandler = async (): Promise<void> => {
-    addAddressBookItem(name, address);
-    goBack();
+  // Leaves the form only once the change is stored.
+  const save = async (change: () => Promise<boolean>): Promise<void> => {
+    if (savingRef.current) {
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    const saved = await change();
+    savingRef.current = false;
+    // Left meanwhile with Back or Cancel.
+    if (!mountedRef.current) {
+      return;
+    }
+    setSaving(false);
+    if (saved) {
+      goBack();
+      return;
+    }
+    setErrorMsg(SAVE_FAILED_MESSAGE);
   };
 
-  const editHandler = async (): Promise<void> => {
-    editAddressBookItem(params.curr?.id || '', name, address);
-    goBack();
-  };
+  const addHandler = (): Promise<void> => save(() => addAddressBookItem(name, address));
 
-  const removeHandler = async (): Promise<void> => {
-    removeAddressBookItem(params.curr?.id || '');
-    goBack();
-  };
+  const editHandler = (): Promise<void> =>
+    save(() => editAddressBookItem(params.curr?.id || '', name, address));
+
+  const removeHandler = (): Promise<void> => save(() => removeAddressBookItem(params.curr?.id || ''));
 
   useEffect(() => nameInputRef.current?.focus(), [nameInputRef]);
 
@@ -198,7 +221,7 @@ const AddAddress = (): JSX.Element => {
           value={chainGroup}
           onChange={setChainGroup}
           options={chainOptions}
-          disabled={!isAdd}
+          disabled={!isAdd || saving}
         />
         <DefaultInput
           value={name}
@@ -206,6 +229,7 @@ const AddAddress = (): JSX.Element => {
           onChange={onChangeName}
           type='text'
           error={nameError}
+          readOnly={saving}
           ref={nameInputRef}
           margin='12px 0 0'
         />
@@ -217,6 +241,7 @@ const AddAddress = (): JSX.Element => {
           rows={1}
           maxLength={addressMaxLength}
           autoComplete='off'
+          readOnly={saving}
           error={addressError}
         />
         <ErrorText text={errorMsg} />
@@ -233,7 +258,7 @@ const AddAddress = (): JSX.Element => {
         confirmButtonProps={{
           onClick: saveButtonClick,
           text: 'Save',
-          props: { disabled: Boolean(!address || !name) },
+          props: { disabled: Boolean(!address || !name) || saving },
         }}
       />
     </Wrapper>

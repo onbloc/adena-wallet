@@ -1,6 +1,6 @@
 import type { AdenaAi, TransactionRequest, WalletIdentity } from '@adena-wallet/ai-sdk';
 import type { ChatSession } from '@common/ai/chat-session';
-import type { SavedAddress } from '@common/ai/saved-addresses';
+import type { SavedAddressList } from '@common/ai/saved-addresses';
 import type { AiTransactionFee } from '@common/ai/sign-ai-transaction';
 import { createContext } from 'react';
 
@@ -11,7 +11,7 @@ export interface AiAccount {
   ai: AdenaAi;
   session: ChatSession;
   /** Reads the names and addresses kept on this device. */
-  loadSavedAddresses: () => Promise<SavedAddress[]>;
+  loadSavedAddresses: () => Promise<SavedAddressList>;
 }
 
 export interface AiSendTransactionOptions {

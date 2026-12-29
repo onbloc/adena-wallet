@@ -26,6 +26,7 @@ export class WalletAddressBookService {
     return { password, salt };
   };
 
+  /** Throws `AddressBookUnreadableError` while the stored book does not open. */
   public getAddressBook = async (): Promise<AddressBookItem[]> => {
     const { password, salt } = await this.getPasswordAndSalt();
     const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
@@ -38,7 +39,8 @@ export class WalletAddressBookService {
   }): Promise<void> => {
     await withPasswordLock(async () => {
       const { password, salt } = await this.getPasswordAndSalt();
-      const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
+      // A book sealed under another key is kept aside and a new one starts.
+      const { items: addressBook, setAside } = await this.walletAddressRepository.getAddressBookForChange(password, salt);
       await this.walletAddressRepository.updateAddressBook(
         [
           ...addressBook,
@@ -51,6 +53,7 @@ export class WalletAddressBookService {
         ],
         password,
         salt,
+        setAside,
       );
     });
   };
@@ -62,6 +65,7 @@ export class WalletAddressBookService {
   }): Promise<void> => {
     await withPasswordLock(async () => {
       const { password, salt } = await this.getPasswordAndSalt();
+      // Throws for a book that does not open: what is changed or removed is in it.
       const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
       const changedAddressBook = addressBook.map((item) => {
         if (item.id === addressBookItem.id) {
@@ -83,8 +87,8 @@ export class WalletAddressBookService {
   ): Promise<void> => {
     await withPasswordLock(async () => {
       const { password, salt } = await this.getPasswordAndSalt();
+      // Throws for a book that does not open: what is changed or removed is in it.
       const addressBook = await this.walletAddressRepository.getAddressBook(password, salt);
-
       const changedAddressBook = addressBook.filter(
         (item: AddressBookItem) => item.id !== addressBookId,
       );

@@ -1,7 +1,7 @@
 import { getWalletFundingAddress } from '@common/utils/account-address';
 import { inferChainGroup } from '@common/utils/address-chain';
 import { formatAddress, formatNickname } from '@common/utils/client-utils';
-import { AddressBookItem } from '@repositories/wallet';
+import { AddressBookItem, AddressBookUnreadableError } from '@repositories/wallet';
 import { isSessionAccount, validateCosmosAddress } from 'adena-module';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -59,10 +59,36 @@ export const useAddressBookInput = (chainGroup = 'gno'): UseAddressBookInputHook
     }[]
   >([]);
 
+  const [bookUnreadable, setBookUnreadable] = useState(false);
+
+  // Without the book, own accounts and a typed address still work. Contacts of a book
+  // that no longer opens are not offered; on a passing failure the last read stays.
   const updateAddressBook = async (): Promise<void> => {
-    const addressBooks = await addressBookService.getAddressBook();
-    setAddressBooks(addressBooks);
+    const read = await addressBookService.getAddressBook().then(
+      items => ({ items, unreadable: false }),
+      (error) => {
+        console.warn(error);
+        return error instanceof AddressBookUnreadableError ? { items: [], unreadable: true } : null;
+      },
+    );
+    if (read) {
+      setAddressBooks(read.items);
+      setBookUnreadable(read.unreadable);
+    }
   };
+
+  // A selected contact of a book that no longer opens, also one restored after the read.
+  // The wallet's own accounts stay selectable.
+  const selectsLostContact = bookUnreadable && selected && selectedAddressBook !== null
+    && !(wallet?.accounts ?? []).some(account => account.id === selectedAddressBook.id);
+
+  useEffect(() => {
+    if (selectsLostContact) {
+      setSelected(false);
+      setSelectedAddressBook(null);
+      setAddress('');
+    }
+  }, [selectsLostContact]);
 
   const clearError = useCallback(() => {
     setHasError(false);
@@ -116,10 +142,10 @@ export const useAddressBookInput = (chainGroup = 'gno'): UseAddressBookInputHook
 
   const getResultAddress = useCallback(() => {
     if (selected) {
-      return selectedAddressBook?.address ?? '';
+      return selectsLostContact ? '' : selectedAddressBook?.address ?? '';
     }
     return address;
-  }, [selected, selectedAddressBook, address]);
+  }, [selected, selectedAddressBook, address, selectsLostContact]);
 
   const onClickInputIcon = useCallback(
     (selected: boolean) => {
@@ -191,7 +217,7 @@ export const useAddressBookInput = (chainGroup = 'gno'): UseAddressBookInputHook
     }
     clearError();
     return true;
-  }, [selected, selectedAddressBook, address, addressPrefix]);
+  }, [getResultAddress, addressPrefix]);
 
   const validateEqualAddress = useCallback(async () => {
     const address = getResultAddress();
@@ -209,7 +235,7 @@ export const useAddressBookInput = (chainGroup = 'gno'): UseAddressBookInputHook
     }
     clearError();
     return true;
-  }, [selected, selectedAddressBook, address, addressPrefix, currentAccount]);
+  }, [getResultAddress, addressPrefix, currentAccount]);
 
   useEffect(() => {
     getAddressBookInfos().then(setAddressBookInfos);

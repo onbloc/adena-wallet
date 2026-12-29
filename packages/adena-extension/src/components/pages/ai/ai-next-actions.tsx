@@ -5,6 +5,7 @@ import { isPreparation } from '@common/ai/signed-calls';
 import { shortenAddress, singleSend } from '@common/ai/transaction-text';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
+import { AddressBookUnreadableError } from '@repositories/wallet';
 import { RoutePath } from '@types';
 import React, { ReactElement, useContext, useEffect, useState } from 'react';
 import styled from 'styled-components';
@@ -80,8 +81,12 @@ export const AiNextActions = ({ activity, request, actions, recipient, awaited, 
   if (awaited && !overdue) return null;
 
   const saveContact = async (address: string): Promise<void> => {
-    // The full list, so the address book rejects what it already has.
-    const addressList = await addressBookService.getAddressBook();
+    // The full list, so the address book rejects what it already has. One that does not
+    // open has nothing to compare with; the form says when saving fails.
+    const addressList = await addressBookService.getAddressBook().catch((error) => {
+      if (error instanceof AddressBookUnreadableError) return [];
+      throw error;
+    });
     navigate<RoutePath.AddAddress>(RoutePath.AddAddress, {
       state: { status: 'add', curr: { id: '', name: '', address, createdAt: '' }, addressList },
     });
