@@ -1810,8 +1810,10 @@ describe('AI mode', () => {
     mocks.account = accountOf('LEDGER', OTHER);
     update();
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
-    await waitFor(() => expect(mocks.openLedger).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('button', { name: 'Waiting...' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Waiting...' })).toBeDisabled();
+    // Not opened again while the abandoned one holds it: a WebUSB open would reset the device.
+    await act(() => new Promise(resolve => setTimeout(resolve, 1_500)));
+    expect(mocks.openLedger).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('The sign-in was not confirmed on your Ledger.')).toBeNull();
 
     await act(async () => finishOpen());

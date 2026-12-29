@@ -63,7 +63,7 @@ const AI_QUERY_KEY = 'ai';
 // The SDK signs in again when less than this is left.
 const TOKEN_MARGIN_MS = 60_000;
 const LOGIN_CHECK_TIMEOUT_MS = 10_000;
-// How often and how long a sign-in waits for an abandoned prompt to leave the device.
+// How often and how long a sign-in waits for an abandoned one to release the device.
 // An unplugged device never answers it.
 const DEVICE_RETRY_MS = 1_000;
 const DEVICE_WAIT_MS = 60_000;
@@ -217,19 +217,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const openLoginDevice = useCallback(async (signal: AbortSignal) => {
     let over = false;
     const open = async (): ReturnType<typeof AdenaLedgerConnector.openConnected> => {
-      while (!over) {
-        // Read first: the other one can finish closing while this one fails to open.
-        const wasTaken = closingDevicesRef.current > 0;
-        try {
-          const transport = await AdenaLedgerConnector.openConnected();
-          if (transport || !wasTaken) return transport;
-        }
-        catch (error) {
-          if (!wasTaken) throw error;
-        }
+      // Not opened while an abandoned sign-in holds it: a WebUSB open resets the device.
+      while (closingDevicesRef.current > 0) {
+        if (over) return null;
         await new Promise(resolve => setTimeout(resolve, DEVICE_RETRY_MS));
       }
-      return null;
+      return over ? null : AdenaLedgerConnector.openConnected();
     };
     const opening = open();
     try {

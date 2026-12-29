@@ -57,10 +57,9 @@ export const readSelection = async ({
 }: SelectedWallet): Promise<{ accountId: string; network: { chainId: string; rpcUrl: string } }> => {
   // This window's copy lags another window's write until its change event arrives.
   walletService.reload();
-  const [accountId, network] = await Promise.all([
-    accountService.getCurrentAccountId(),
-    chainService.getCurrentNetwork(),
-  ]);
+  // The network first: it loads the network list, and the account is read right after.
+  const network = await chainService.getCurrentNetwork();
+  const accountId = await accountService.getCurrentAccountId();
   return { accountId, network };
 };
 

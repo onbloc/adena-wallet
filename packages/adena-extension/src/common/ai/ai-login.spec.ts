@@ -24,7 +24,7 @@ describe('AI sign-in check', () => {
   afterEach(removeFakeChrome);
 
   /** The services of one window, which holds a copy of what it wrote. */
-  const openWindow = async (): Promise<SelectedWallet> => {
+  const openWindow = async (whileCatalogLoads?: () => void): Promise<SelectedWallet> => {
     const storage = new StorageManager(new ChromeLocalStorage());
     await storage.setByObject('NETWORKS', [
       { id: 'onyx', chainId: 'onyx-1', default: false },
@@ -32,7 +32,12 @@ describe('AI sign-in check', () => {
     ]);
     await storage.set('CURRENT_NETWORK_ID', 'onyx');
     await storage.set('CURRENT_ACCOUNT_ID', 'a');
-    const network = { get: async (): Promise<{ data: unknown[] }> => ({ data: [] }) };
+    const network = {
+      get: async (): Promise<{ data: unknown[] }> => {
+        whileCatalogLoads?.();
+        return { data: [] };
+      },
+    };
     return {
       walletService: new WalletService(new WalletRepository(storage, storage)),
       accountService: new WalletAccountService(new WalletAccountRepository(storage), null as never),
@@ -58,6 +63,16 @@ describe('AI sign-in check', () => {
     await addAiConsent('g1a');
     const window = await openWindow();
     writeElsewhere(values);
+    await expect(mayLogin(identity, 'a', window)).resolves.toBe(false);
+  });
+
+  it('reads the account another window stores while the network list loads', async () => {
+    await addAiConsent('g1a');
+    let switched = false;
+    const window = await openWindow(() => {
+      if (switched) writeElsewhere({ CURRENT_ACCOUNT_ID: 'b' });
+    });
+    switched = true;
     await expect(mayLogin(identity, 'a', window)).resolves.toBe(false);
   });
 });
