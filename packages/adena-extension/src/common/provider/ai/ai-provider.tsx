@@ -5,6 +5,8 @@ import {
   createAdenaAi,
   FetchLike,
   identityKey,
+  LoginContent,
+  LoginProof,
   SignLogin,
   TransactionRequest,
   WalletActionHandlers,
@@ -45,7 +47,7 @@ import { useNetwork } from '@hooks/use-network';
 import type { TransactionService } from '@services/index';
 import { CommonState } from '@states';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AdenaLedgerConnector, isLedgerAccount } from 'adena-module';
+import { AdenaLedgerConnector, isLedgerAccount, LedgerAccount } from 'adena-module';
 import { useSetAtom } from 'jotai';
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -54,13 +56,21 @@ import { AiAccount, AiContext, AiContextProps, AiLoginState, AiSendTransactionOp
 const AI_QUERY_KEY = 'ai';
 // The SDK signs in again when less than this is left.
 const TOKEN_MARGIN_MS = 60_000;
-const PERMISSION_TIMEOUT_MS = 10_000;
+const LOGIN_CHECK_TIMEOUT_MS = 10_000;
+// How often a sign-in looks whether an abandoned prompt has left the device.
+const DEVICE_RETRY_MS = 1_000;
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
 
 interface AiApproval extends AiSendTransactionOptions {
   accountId: string;
   transactionService: TransactionService;
+}
+
+/** The Ledger sign-in that a click started, which only its account may use the device for. */
+interface DeviceLogin {
+  key: string;
+  controller: AbortController;
 }
 
 interface AiProviderProps {
@@ -97,8 +107,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   const [locked, setLocked] = useState<boolean | null>(null);
   // Whether the browser lets data leave (Firefox asks for it). Null until known.
   const [dataAllowed, setDataAllowed] = useState<boolean | null>(null);
-  const [deviceWaiting, setDeviceWaiting] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
+  const [deviceSignIn, setDeviceSignIn] = useState<{ key: string; waiting: boolean; error: string | null } | null>(null);
 
   const { labsEnabled, aiMode, consents } = settings ?? DEFAULT_AI_SETTINGS;
   const agreed = !!currentFundingAddress && consents.includes(currentFundingAddress);
@@ -173,9 +182,76 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   useEffect(() => {
     signerRef.current = signer;
   });
-  const deviceLoginRef = useRef(false);
+  const deviceLoginRef = useRef<DeviceLogin | null>(null);
+  // Transports of abandoned sign-ins, which stay open while the device shows their prompt.
+  const closingDevicesRef = useRef(0);
 
-  const signLoginContent = useCallback<SignLogin>(async (content, identity) => {
+  /** A login is signed and sent only while the AI is allowed and its account is the selected one. */
+  const assertMayLogin = useCallback(async (
+    identity: WalletIdentity,
+    accountId: string,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    // AI settings first, wallet last, so that nothing is awaited between that and what follows.
+    const mayLogin = async (): Promise<boolean> => {
+      if (!(await isAiAllowed(identity.owner))) return false;
+      const { accountService, chainService } = signerRef.current;
+      const [selectedId, network] = await Promise.all([
+        accountService.getCurrentAccountId(),
+        chainService.getCurrentNetwork(),
+      ]);
+      return selectedId === accountId && network.chainId === identity.chainId && isWalletUnlocked();
+    };
+    const read = withTimeout(mayLogin(), LOGIN_CHECK_TIMEOUT_MS);
+    if (!(await unlessAborted(read, signal).catch(() => false))) {
+      throw new AiServiceError('signed_out', 'The wallet may not sign in to the AI now');
+    }
+  }, []);
+
+  const signOnDevice = useCallback(async (
+    content: LoginContent,
+    identity: WalletIdentity,
+    account: LedgerAccount,
+    signal: AbortSignal,
+  ): Promise<LoginProof> => {
+    let transport;
+    for (;;) {
+      // Read first: the other one can finish closing while this one fails to open.
+      const wasTaken = closingDevicesRef.current > 0;
+      try {
+        transport = await AdenaLedgerConnector.openConnected();
+        break;
+      }
+      catch (error) {
+        if (!wasTaken) throw error;
+        await unlessAborted(new Promise(resolve => setTimeout(resolve, DEVICE_RETRY_MS)), signal);
+      }
+    }
+    if (!transport) throw new DeviceLoginRequiredError();
+    const opened = transport;
+    let closing: Promise<void> | undefined;
+    // Once only: a second close could take the device from a later sign-in.
+    const close = (): Promise<void> => (closing ??= opened.close().catch(() => undefined));
+    const abandon = (): void => {
+      closingDevicesRef.current++;
+      close().finally(() => closingDevicesRef.current--);
+    };
+    signal.addEventListener('abort', abandon, { once: true });
+    try {
+      await assertMayLogin(identity, account.id, signal);
+      return await signerRef.current.transactionService.signArbitraryDocWithLedger(
+        AdenaLedgerConnector.fromTransport(opened),
+        account,
+        content,
+      );
+    }
+    finally {
+      signal.removeEventListener('abort', abandon);
+      await close();
+    }
+  }, [assertMayLogin]);
+
+  const signLogin = useCallback<SignLogin>(async (content, identity, signal) => {
     assertLoginContent(content, identity, extensionOrigin());
     const signer = signerRef.current;
     const account = await findSigningAccount(
@@ -183,37 +259,35 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       signer.currentAccount,
       identity.signer,
     );
+    let proof: LoginProof;
     if (!isLedgerAccount(account)) {
-      return signer.transactionService.signArbitraryDoc(account.id, content);
+      await assertMayLogin(identity, account.id, signal);
+      proof = await signer.transactionService.signArbitraryDoc(account.id, content);
     }
-    if (!deviceLoginRef.current) {
-      // An expired or refused token is gone by now, so the sign-in button shows again.
-      queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, identityKey(identity), 'login'] });
-      throw new DeviceLoginRequiredError();
+    else {
+      const device = deviceLoginRef.current;
+      if (device?.key !== identityKey(identity)) {
+        // An expired or refused token is gone by now, so the sign-in button shows again.
+        queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, identityKey(identity), 'login'] });
+        throw new DeviceLoginRequiredError();
+      }
+      // Ends with the login or with the click that asked for it, whichever stops first.
+      const stopped = new AbortController();
+      const stop = (): void => stopped.abort();
+      const sources = [signal, device.controller.signal];
+      sources.forEach(source => source.addEventListener('abort', stop));
+      if (sources.some(source => source.aborted)) stop();
+      try {
+        proof = await unlessAborted(signOnDevice(content, identity, account, stopped.signal), stopped.signal);
+      }
+      finally {
+        sources.forEach(source => source.removeEventListener('abort', stop));
+      }
     }
-    const transport = await AdenaLedgerConnector.openConnected();
-    if (!transport) throw new DeviceLoginRequiredError();
-    try {
-      return await signer.transactionService.signArbitraryDocWithLedger(
-        AdenaLedgerConnector.fromTransport(transport),
-        account,
-        content,
-      );
-    }
-    finally {
-      await transport.close().catch(() => undefined);
-    }
-  }, [queryClient]);
-
-  const signLogin = useCallback<SignLogin>(async (content, identity, signal) => {
-    const proof = await signLoginContent(content, identity, signal);
     // The proof leaves as soon as this returns, and signing can take long.
-    const read = withTimeout(isAiAllowed(identity.owner), PERMISSION_TIMEOUT_MS);
-    if (!(await unlessAborted(read, signal).catch(() => false))) {
-      throw new AiServiceError('signed_out', 'The AI is not allowed to sign in');
-    }
+    await assertMayLogin(identity, account.id, signal);
     return proof;
-  }, [signLoginContent]);
+  }, [assertMayLogin, signOnDevice, queryClient]);
 
   const consentFetch = useMemo(
     () => withDataConsent(fetch ?? ((input, init): Promise<Response> => globalThis.fetch(input, init))),
@@ -326,8 +400,16 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     return { key, identity, ai, session, loadSavedAddresses: loadSaved };
   }, [ai, usable, currentAccount?.id, chainId, currentAddress, currentFundingAddress, locked, queryClient]);
 
-  useEffect(() => () => account?.session.dispose(), [account]);
-  useEffect(() => setLoginError(null), [account]);
+  useEffect(() => () => {
+    if (!account) return;
+    account.session.dispose();
+    // The Ledger sign-in of an account that is left ends here, and nothing of it is shown.
+    if (deviceLoginRef.current?.key === account.key) {
+      deviceLoginRef.current.controller.abort();
+      deviceLoginRef.current = null;
+    }
+    setDeviceSignIn(null);
+  }, [account]);
 
   const usesDevice = needsDeviceLogin(currentAccount);
   const { data: hasToken } = useQuery({
@@ -343,25 +425,27 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
 
   const connectDevice = useCallback(async (): Promise<void> => {
     if (!account || deviceLoginRef.current) return;
-    deviceLoginRef.current = true;
-    setDeviceWaiting(true);
-    setLoginError(null);
+    const { key, identity } = account;
+    const device: DeviceLogin = { key, controller: new AbortController() };
+    deviceLoginRef.current = device;
+    setDeviceSignIn({ key, waiting: true, error: null });
+    let error: string | null = null;
     try {
-      await account.ai.signIn(account.identity);
+      await account.ai.signIn(identity, device.controller.signal);
     }
-    catch (error) {
-      setLoginError(
-        error instanceof DeviceLoginRequiredError
-          ? 'Connect your Ledger, open its Gno or Cosmos app and try again.'
-          : error instanceof Error && error.name === 'AiServiceError'
-            ? aiErrorText(error)
-            : 'The sign-in was not confirmed on your Ledger.',
-      );
+    catch (e) {
+      error = e instanceof DeviceLoginRequiredError
+        ? 'Connect your Ledger, open its Gno or Cosmos app and try again.'
+        : e instanceof Error && e.name === 'AiServiceError'
+          ? aiErrorText(e)
+          : 'The sign-in was not confirmed on your Ledger.';
     }
     finally {
-      deviceLoginRef.current = false;
-      setDeviceWaiting(false);
-      await queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, account.key] });
+      if (deviceLoginRef.current === device) {
+        deviceLoginRef.current = null;
+        setDeviceSignIn({ key, waiting: false, error });
+      }
+      await queryClient.invalidateQueries({ queryKey: [AI_QUERY_KEY, key] });
     }
   }, [account, queryClient]);
 
@@ -416,6 +500,11 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     await checkDataConsent();
     setSettings(await getAiSettings());
   }, [currentFundingAddress, checkDataConsent]);
+
+  // Only what belongs to the selected account and network.
+  const ownSignIn = deviceSignIn?.key === account?.key ? deviceSignIn : null;
+  const deviceWaiting = ownSignIn?.waiting ?? false;
+  const loginError = ownSignIn?.error ?? null;
 
   const login: AiLoginState = !usesDevice || hasToken
     ? 'ready'

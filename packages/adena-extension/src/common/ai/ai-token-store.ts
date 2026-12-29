@@ -1,6 +1,8 @@
 import type { StoredToken, TokenStore } from '@adena-wallet/ai-sdk';
 import { runExclusive } from '@common/utils/web-lock';
 
+import { getAiSettings } from './ai-settings';
+
 const TOKEN_PREFIX = 'ADENA_AI_TOKEN:';
 // Set while the wallet is unlocked; see WalletRepository.
 const PASSWORD_KEY = 'ENCRYPTED_PASSWORD';
@@ -14,6 +16,13 @@ const isStoredToken = (value: unknown): value is StoredToken => {
 export const isWalletUnlocked = async (): Promise<boolean> =>
   Boolean((await chrome.storage.session.get(PASSWORD_KEY))[PASSWORD_KEY]);
 
+/** AI settings first, wallet last. `key` is an `identityKey`, which holds the owner second. */
+const mayKeepToken = async (key: string): Promise<boolean> => {
+  const owner = key.split('|')[1];
+  const { labsEnabled, consents } = await getAiSettings();
+  return labsEnabled && consents.includes(owner) && isWalletUnlocked();
+};
+
 /** Login tokens live in session storage only: never on disk, gone on lock. */
 export const aiTokenStore: TokenStore = {
   get: async (key) => {
@@ -21,8 +30,10 @@ export const aiTokenStore: TokenStore = {
     return isStoredToken(value) ? value : null;
   },
   set: async (key, token) => {
-    if (!(await isWalletUnlocked())) return;
+    if (!(await mayKeepToken(key))) return;
     await chrome.storage.session.set({ [TOKEN_PREFIX + key]: token });
+    // A lock or AI off can clear the tokens before this write lands. Both say so before clearing.
+    if (!(await mayKeepToken(key).catch(() => false))) await chrome.storage.session.remove(TOKEN_PREFIX + key);
   },
   delete: async (key) => {
     await chrome.storage.session.remove(TOKEN_PREFIX + key);

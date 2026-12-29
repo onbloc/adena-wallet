@@ -1,3 +1,5 @@
+import { identityKey } from '@adena-wallet/ai-sdk';
+
 import { aiLastChatStore } from './ai-last-chat';
 import { addAiConsent, getAiSettings, setAiLabsEnabled, setAiMode, watchAiSettings } from './ai-settings';
 import { aiTokenStore, clearAiTokens, watchWalletLock } from './ai-token-store';
@@ -5,6 +7,7 @@ import { clearAiStorage } from './clear-ai-storage';
 import { installFakeChrome, removeFakeChrome } from './testing/fake-chrome';
 
 const token = { accessToken: 'token', expiresAt: 1 };
+const keyOf = (owner: string): string => identityKey({ chainId: 'onyx-1', owner, signer: owner });
 
 describe('AI beta storage', () => {
   let areas: ReturnType<typeof installFakeChrome>;
@@ -61,17 +64,50 @@ describe('AI beta storage', () => {
   });
 
   it('keeps tokens in session storage and only while the wallet is unlocked', async () => {
-    await aiTokenStore.set('a', token);
-    expect(await aiTokenStore.get('a')).toBeNull();
+    const key = keyOf('g1a');
+    await addAiConsent('g1a');
+    await aiTokenStore.set(key, token);
+    expect(await aiTokenStore.get(key)).toBeNull();
 
     areas.session.set('ENCRYPTED_PASSWORD', 'x');
-    await aiTokenStore.set('a', token);
-    expect(await aiTokenStore.get('a')).toEqual(token);
-    expect(areas.local.size).toBe(0);
+    await aiTokenStore.set(key, token);
+    expect(await aiTokenStore.get(key)).toEqual(token);
+    expect(areas.local.size).toBe(1);
 
     await clearAiTokens();
-    expect(await aiTokenStore.get('a')).toBeNull();
+    expect(await aiTokenStore.get(key)).toBeNull();
     expect(areas.session.has('ENCRYPTED_PASSWORD')).toBe(true);
+  });
+
+  it.each([
+    ['the AI is off', (): Promise<void> => setAiLabsEnabled(false)],
+    ['its account has not agreed', async (): Promise<void> => undefined],
+  ])('stores no token while %s', async (_name, arrange) => {
+    areas.session.set('ENCRYPTED_PASSWORD', 'x');
+    await addAiConsent('g1b');
+    await arrange();
+    await aiTokenStore.set(keyOf('g1a'), token);
+    expect(await aiTokenStore.get(keyOf('g1a'))).toBeNull();
+  });
+
+  // What another page does between the check and the write, before this one hears of it.
+  it.each([
+    ['locks the wallet', (): void => void areas.session.delete('ENCRYPTED_PASSWORD')],
+    ['turns the AI off', (): void => void areas.local.set('ADENA_LABS_AI_ENABLED', false)],
+    ['turns the AI off and on again', (): void => void areas.local.set('ADENA_AI_CONSENTS', [])],
+  ])('leaves no token when another page %s right before the write', async (_name, change) => {
+    areas.session.set('ENCRYPTED_PASSWORD', 'x');
+    await addAiConsent('g1a');
+    const set = chrome.storage.session.set.bind(chrome.storage.session);
+    vi.spyOn(chrome.storage.session, 'set').mockImplementation(async (values) => {
+      change();
+      await clearAiTokens();
+      await set(values);
+    });
+
+    await aiTokenStore.set(keyOf('g1a'), token);
+
+    expect(await aiTokenStore.get(keyOf('g1a'))).toBeNull();
   });
 
   it('locks each token under its own Web Lock name', async () => {
@@ -105,7 +141,7 @@ describe('AI beta storage', () => {
     await setAiLabsEnabled(enabled);
     await setAiMode(true);
     await addAiConsent('g1a');
-    await aiTokenStore.set('a', token);
+    await aiTokenStore.set(keyOf('g1a'), token);
     await aiLastChatStore.setThread('a', 't');
     await aiLastChatStore.setRun('a', 't', 'r');
 
@@ -113,7 +149,7 @@ describe('AI beta storage', () => {
 
     expect(await getAiSettings()).toEqual({ labsEnabled: true, aiMode: false, consents: [] });
     expect(areas.local.has('ADENA_AI_CONSENTS')).toBe(false);
-    expect(await aiTokenStore.get('a')).toBeNull();
+    expect(await aiTokenStore.get(keyOf('g1a'))).toBeNull();
     expect(await aiLastChatStore.getThread('a')).toBeNull();
     expect(await aiLastChatStore.getRun('a', 't')).toBeNull();
     expect(areas.local.get('NETWORKS')).toBe('kept');
