@@ -63,6 +63,14 @@ const ROUTER_AMOUNTS = new Map<string, RouterAmounts>([
 const routerAmounts = ({ pkg_path, func }: SignedCall): RouterAmounts | null =>
   (pkg_path === ROUTER_PATH ? ROUTER_AMOUNTS.get(func) ?? null : null);
 
+/** A price limit lets a single-hop swap stop early, so its exact amount is only a limit. */
+const stopsAtPriceLimit = ({ func, args }: SignedCall): boolean =>
+  (func === 'ExactInSingleSwapRoute' || func === 'ExactOutSingleSwapRoute') && !/^0+$/.test(args?.[5] ?? '');
+
+/** False when a swap may give less than any amount it signs: a fixed output it can stop short of. */
+export const hasSignedMinimum = (call: SignedCall): boolean =>
+  call.func !== 'ExactOutSingleSwapRoute' || !stopsAtPriceLimit(call);
+
 /** Whether a call is a router swap that gives `token`, as it is signed. */
 export const isSwapOutput = (call: SignedCall, token: string): boolean => {
   const output = call.args?.[1];
@@ -158,7 +166,9 @@ export const describedCall = (
   const wrapped = messages.slice(0, index)
     .reduce((sum, earlier) => sum + BigInt(wrappedUgnot(earlier) ?? 0), BigInt(0));
   const isSigned = ({ role, token }: CallDisplay['args'][number], raw: string): boolean => {
-    if (!token || args.includes(token.path) || token.path.startsWith(`${pkg_path}.`)) return true;
+    if (!token) return true;
+    if (pkg_path === NFT_COLLECTION) return false;
+    if (args.includes(token.path) || token.path.startsWith(`${pkg_path}.`)) return true;
     if (token.path !== GNOT_TOKEN.denom || role === 'receive_min' || !isAmount(raw)) return false;
     return send === `${raw}${GNOT_TOKEN.denom}` || (args.includes(WRAPPED_GNOT) && BigInt(raw) === wrapped);
   };
@@ -208,7 +218,9 @@ export const compareApproval = (
   const most = pays.length > 0
     ? pays.reduce((sum, { raw }) => sum + raw, BigInt(0))
     : paid.reduce((least, { raw }) => (raw < least ? raw : least), paid[0].raw);
-  return BigInt(approval.amount) > most ? 'more' : 'covered';
+  if (BigInt(approval.amount) > most) return 'more';
+  // The router takes only what a swap needs, so short of a limit the rest stays approved.
+  return pays.length > 0 && !stopsAtPriceLimit(main) ? 'covered' : 'unknown';
 };
 
 /** The denom or the token realm of a transaction that is exactly one transfer. */

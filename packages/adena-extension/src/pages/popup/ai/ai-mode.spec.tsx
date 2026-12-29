@@ -1633,6 +1633,7 @@ describe('AI mode', () => {
       mocks.networkFee = {
         isLoading: false,
         isSimulateError: false,
+        simulationPassed: true,
         networkFee: { amount: '0.012', denom: 'GNOT' },
         currentGasInfo: { gasWanted: 700, gasFee: 12_000 },
         currentGasFeeRawAmount: 12_000,

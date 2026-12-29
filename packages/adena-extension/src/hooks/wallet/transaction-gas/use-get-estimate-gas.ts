@@ -43,6 +43,8 @@ export interface EstimateGasResult {
   storageDeposits: StorageDeposits;
   hasError: boolean;
   simulateErrorMessage: string | null;
+  /** The latest run passed; a kept earlier result can give the fee although it did not. */
+  simulationPassed: boolean;
 }
 
 const ERROR_ESTIMATE_GAS_RESULT: EstimateGasResult = {
@@ -50,6 +52,7 @@ const ERROR_ESTIMATE_GAS_RESULT: EstimateGasResult = {
   storageDeposits: EMPTY_STORAGE_DEPOSITS,
   hasError: true,
   simulateErrorMessage: '',
+  simulationPassed: false,
 };
 
 function makeGasInfoBy(
@@ -197,6 +200,7 @@ export const useGetEstimateGas = (
           storageDeposits: EMPTY_STORAGE_DEPOSITS,
           hasError: false,
           simulateErrorMessage: null,
+          simulationPassed: false,
         };
       }
 
@@ -221,6 +225,7 @@ export const useGetEstimateGas = (
             storageDeposits: parseStorageDeposits(simulateResult.response_base?.events ?? []),
             hasError: false,
             simulateErrorMessage: null,
+            simulationPassed: true,
           };
         })
         .catch((e: Error): EstimateGasResult => {
@@ -236,7 +241,7 @@ export const useGetEstimateGas = (
       // failure never lowers a previously observed good estimate.
       const previous = queryClient.getQueryData<EstimateGasResult | null>(queryKey);
       if (previous && !previous.hasError && previous.gasUsed >= nextResult.gasUsed) {
-        return previous;
+        return { ...previous, simulationPassed: nextResult.simulationPassed };
       }
 
       return nextResult;

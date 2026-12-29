@@ -1,6 +1,6 @@
 import type { TransactionMessage } from '@adena-wallet/ai-sdk';
 
-import { ROUTER_ADDRESS, WRAPPED_GNOT } from './schedule-swap';
+import { ROUTER_ADDRESS, ROUTER_PATH, WRAPPED_GNOT } from './schedule-swap';
 import {
   CallDisplay,
   compareApproval,
@@ -14,6 +14,7 @@ const OWNER = `g1${'q'.repeat(38)}`;
 const TO = `g1${'p'.repeat(38)}`;
 const FOO = 'gno.land/r/demo/foo';
 const STAKER = 'gno.land/r/gnoswap/staker';
+const NFT = 'gno.land/r/gnoswap/gnft';
 
 const call = (path: string, func: string, args: string[]): { type: '/vm.m_call'; value: SignedCall } => ({
   type: '/vm.m_call',
@@ -81,6 +82,17 @@ describe('describedCall', () => {
     expect(namesOf(described(call(STAKER, 'CollectReward', ['1', '2']), forged))).toEqual(['Arg 1', 'refund']);
   });
 
+  it.each([
+    ['Approve', [ROUTER_ADDRESS, '7']],
+    ['TransferFrom', [OWNER, TO, '7']],
+  ])('reads no token amount in the %s of the NFT collection, whatever the service says', (func, args) => {
+    const item = token(`${NFT}.GNFT`);
+    const display = { app: null, args: args.map((_, index) => ({ name: `arg${index}`, role: null, token: item })) };
+    const result = described(call(NFT, func, args), display);
+    expect(result?.args.map(arg => arg.token)).toEqual(args.map(() => null));
+    expect(result?.complete).toBe(false);
+  });
+
   it('takes only the router to say what a call receives', () => {
     expect(described(call(STAKER, 'CollectReward', ['1', '2']), forged)?.args.map(({ role }) => role))
       .toEqual([null, 'pay']);
@@ -91,6 +103,31 @@ describe('compareApproval', () => {
   it.each(['Transfer', 'Approve', 'Withdraw'])('cannot tell what a %s takes of an approval', (func) => {
     const message = call(FOO, func, [TO, '1000']);
     expect(compareApproval({ realm: FOO, amount: '1000' }, message.value)).toBe('unknown');
+  });
+});
+
+describe('compareApproval with a swap of the router', () => {
+  const GNS = 'gno.land/r/gnoswap/gns.GNS';
+  const WUGNOT = 'gno.land/r/gnoland/wugnot';
+  const swapOf = (func: string, args: string[]): SignedCall => call(ROUTER_PATH, func, [WRAPPED_GNOT, GNS, ...args]).value;
+  const compare = (amount: string, main: SignedCall): string => compareApproval({ realm: WUGNOT, amount }, main);
+  const limit = '79228162514264337593543950336';
+
+  it.each([
+    ['ExactInSwapRoute', ['100', 'route', '100', '47', '1', '']],
+    ['ExactInSingleSwapRoute', ['100', 'route', '47', '0', '1', '']],
+  ])('knows that %s takes all it is told to pay', (func, args) => {
+    expect(compare('100', swapOf(func, args))).toBe('covered');
+    expect(compare('101', swapOf(func, args))).toBe('more');
+  });
+
+  it.each([
+    ['ExactOutSwapRoute', ['47', 'route', '100', '100', '1', '']],
+    ['ExactOutSingleSwapRoute', ['47', 'route', '100', '0', '1', '']],
+    ['ExactInSingleSwapRoute', ['100', 'route', '47', limit, '1', '']],
+  ])('cannot tell what is left of an approval when %s only limits what it takes', (func, args) => {
+    expect(compare('100', swapOf(func, args))).toBe('unknown');
+    expect(compare('101', swapOf(func, args))).toBe('more');
   });
 });
 

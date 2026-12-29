@@ -45,6 +45,7 @@ const estimateOf = (patch: Partial<AiEstimate> = {}): AiEstimate => ({
   error: null,
   usesDevice: false,
   gnotPrice: null,
+  simulationPassed: true,
   ...patch,
 });
 
@@ -223,6 +224,15 @@ describe('the open proposal card', () => {
     expect(screen.queryByText('You pay')).toBeNull();
     expect(screen.getByText('amountOutMin')).toBeInTheDocument();
     expect(screen.getByText('0')).toBeInTheDocument();
+  });
+
+  it('reads no token amount in the number of an NFT approval', () => {
+    const NFT = 'gno.land/r/gnoswap/gnft';
+    const item = { path: `${NFT}.GNFT`, symbol: 'GNFT', decimals: 0 };
+    const calls = [{ app: null, args: [unnamed('spender'), { name: 'tokenID', role: null, token: item }] }];
+    render(card({ request: requestOf(callMessage(NFT, 'Approve', [ROUTER_ADDRESS, '7'])), recipients: [], display: { calls } }));
+    expect(screen.getByText('tokenID').parentElement?.textContent).toBe('tokenID7');
+    expect(screen.getByRole('note')).toHaveTextContent(/can take what is approved here later/);
   });
 
   it('names the path of a minimum the wallet cannot scale', () => {
@@ -484,7 +494,7 @@ describe('the open proposal card', () => {
       expect(within(screen.getByRole('region', { name: 'Realm' })).getByText(ROUTER)).toBeInTheDocument();
       expect(screen.getByText('GnoSwap · function ExactInSwapRoute · used 14 times')).toBeInTheDocument();
       expect(screen.getByText('You pay').parentElement).toHaveTextContent('100 GNOT');
-      expect(screen.getByText('You receive').parentElement).toHaveTextContent('est.48.25 GNSmin 47 GNS');
+      expect(screen.getByText('You receive').parentElement).toHaveTextContent('at least 47 GNSest. 48.25 GNS');
       expect(screen.getByText('Network fee')).toBeInTheDocument();
       expect(others().getByText('Wrap GNOT').parentElement).toHaveTextContent(`100 GNOT${WUGNOT} · Deposit`);
       expect(others().getByText('Approve spending').parentElement).toHaveTextContent(`up to100 wugnot${WUGNOT} · Approve`);
@@ -645,7 +655,30 @@ describe('the open proposal card', () => {
       show([wrap, approve(), message], { calls: [calls[0], wrappedToken, exactOut], estimatedOutput: undefined });
       expect(screen.getByText('amountInMax').parentElement).toHaveTextContent('100 GNOT');
       expect(screen.getByText('amountOut').parentElement).toHaveTextContent('47 GNS');
-      expect(others().queryByRole('note')).toBeNull();
+      // The router takes only what it needs, so the rest of this approval stays.
+      expect(others().getByRole('note')).toHaveTextContent(/can take what is approved here later/);
+    });
+
+    it('leads with the signed minimum and puts the estimate of the service under it', () => {
+      show([wrap, approve(), exactIn()]);
+      const row = screen.getByText('You receive').nextElementSibling;
+      expect(row?.firstChild?.textContent).toBe('at least 47 GNS');
+      expect(row?.querySelector('small')?.textContent).toBe('est. 48.25 GNS');
+      review();
+      expect(row?.querySelector('small')?.textContent).toBe(`est. 48.25 GNS · ${GNS}`);
+    });
+
+    it.each([
+      ['0', true],
+      ['79228162514264337593543950336', false],
+    ])('says there is a minimum only when a single-hop swap for a fixed output with price limit %s has one', (limit, signed) => {
+      const message = callOf('ExactOutSingleSwapRoute', [
+        `${WUGNOT}.wugnot`, GNS, '47000000', 'route', '100000000', limit, '1799999999', '',
+      ], '', '', ROUTER);
+      show([wrap, approve(), message], { calls: undefined });
+      expect(screen.queryByText('You receive')).toBeNull();
+      expect(screen.getByText('You get (estimate)').parentElement).toHaveTextContent('48.25 GNS');
+      expect(screen.getByText(/The amount can change\./).textContent?.includes('minimum')).toBe(signed);
     });
 
     it('takes no word for the arguments of a single-hop swap either', () => {
@@ -654,7 +687,7 @@ describe('the open proposal card', () => {
       const [input, output, amountIn, route, , min] = swapCall.args;
       const right = [input, output, amountIn, route, min, named('sqrtPriceLimitX96'), named('deadline'), named('referrer')];
       show([wrap, approve(), message], { calls: [calls[0], wrappedToken, { app: 'GnoSwap', args: right }] });
-      expect(screen.getByText('You receive').parentElement).toHaveTextContent('min 0 GNS');
+      expect(screen.getByText('You receive').parentElement).toHaveTextContent('at least 0 GNS');
       cleanup();
       const swapped = right.map((arg, index) => (index === 6 ? min : index === 4 ? named('shares') : arg));
       show([wrap, approve(), message], { calls: [calls[0], wrappedToken, { app: 'GnoSwap', args: swapped }] });

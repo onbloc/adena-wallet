@@ -11,6 +11,7 @@ import {
   compareApproval,
   describedCall,
   grantsSpending,
+  hasSignedMinimum,
   isAddressText,
   isAmount,
   isSwapOutput,
@@ -65,6 +66,8 @@ export interface AiEstimate {
   storageDeposit: number;
   storageRefund: number;
   error: string | null;
+  /** The latest simulation passed; the fee may be an earlier one's. */
+  simulationPassed: boolean;
   usesDevice: boolean;
   /** USD for one GNOT, when the wallet has its own price. */
   gnotPrice: number | null;
@@ -368,8 +371,8 @@ const OpenProposal = ({
   const fees = feeRows(request, shown);
   // Not so for an account that has sent nothing, until the user goes on to sign.
   const simulated = estimate !== null && Boolean(estimate.loading || estimate.fee || estimate.error);
-  // Green is the wallet's own simulation only; before it, the check is named as the service's.
-  const passed = Boolean(shown?.fee);
+  // Green is the wallet's latest simulation only; otherwise the check is named as the service's.
+  const passed = Boolean(shown?.fee && shown.simulationPassed);
   const badgeText = passed
     ? 'Simulation passed in Adena'
     : verification && `Checked by the AI service · block ${formatBlock(verification.blockHeight)}`;
@@ -474,7 +477,7 @@ const OpenProposal = ({
         <AiNote>{`The AI service simulated it at block ${formatBlock(verification.blockHeight)}.`}</AiNote>
       )}
       {estimatedOutput && !swap && call && isSwapOutput(call, estimatedOutput.token) && (
-        <EstimatedOutput output={estimatedOutput} tokens={lookup} />
+        <EstimatedOutput output={estimatedOutput} tokens={lookup} minimum={hasSignedMinimum(call)} />
       )}
       {shown?.error && !sending && (
         <AiWarning role='alert'>
@@ -700,16 +703,12 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
           if (isAddressText(raw) && raw !== owner) return <AiLongRow key={index} name={label} value={raw} />;
           return full ? <Argument key={index} name={label} value={raw} row={AiValueRow} /> : null;
         })}
-        {estimated
-          ? (
-              <AiValueRow
-                name='You receive'
-                prefix='est.'
-                value={estimated.text}
-                sub={[`min ${minimum.text}`, minimumPath].filter(Boolean).join(' · ')}
-              />
-            )
-          : <AiValueRow name='You receive' value={`at least ${minimum.text}`} sub={minimumPath} />}
+        {/* The signed minimum leads; the service's estimate only stands under it. */}
+        <AiValueRow
+          name='You receive'
+          value={`at least ${minimum.text}`}
+          sub={[estimated && `est. ${estimated.text}`, minimumPath].filter(Boolean).join(' · ')}
+        />
         {full && maxDeposit}
       </>
     );
@@ -837,9 +836,11 @@ const AllArguments = ({ request }: { request: TransactionRequest }): ReactElemen
   </Details>
 );
 
-const EstimatedOutput = ({ output: { token, amount, decimals }, tokens }: {
+const EstimatedOutput = ({ output: { token, amount, decimals }, tokens, minimum }: {
   output: NonNullable<ProposalDisplay['estimatedOutput']>;
   tokens: TokenLookup;
+  /** The signed transaction has one. */
+  minimum: boolean;
 }): ReactElement => {
   const { text, known } = formatTokenAmount(amount, { path: token, decimals }, tokens);
   // Nothing here is signed, so without its own metadata the wallet scales it as the service says.
@@ -850,7 +851,7 @@ const EstimatedOutput = ({ output: { token, amount, decimals }, tokens }: {
         <AiFactRow name='You get (estimate)' value={value} />
         {token !== GNOT_TOKEN.denom && <AiLongRow name='Token' value={token} />}
       </AiFacts>
-      <AiNote>The amount can change. The minimum is in the transaction above.</AiNote>
+      <AiNote>{`The amount can change.${minimum ? ' The minimum is in the transaction above.' : ''}`}</AiNote>
     </>
   );
 };
