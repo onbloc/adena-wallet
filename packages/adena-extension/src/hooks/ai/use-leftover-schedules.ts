@@ -1,7 +1,7 @@
-import { aiUnsupportedReason } from '@common/ai/ai-config';
 import type { AiSchedule } from '@common/ai/ai-schedule';
 import { readSchedules } from '@common/ai/ai-schedule-store';
 import { mayLeavePermission } from '@common/ai/leftover-permissions';
+import { aiAddresses } from '@common/ai/prune-ai-consents';
 import type { Account, Wallet } from 'adena-module';
 import { useEffect, useState } from 'react';
 
@@ -22,11 +22,11 @@ export const useAddressLosingSigner = (wallet: Wallet | null, account: Account |
   useEffect(() => {
     if (!wallet || !account) return;
     let isCurrent = true;
+    // Owners are Gno addresses. Only accounts that can use the AI count, as for its consent.
     const read = async (): Promise<string | null> => {
-      if (aiUnsupportedReason(account)) return null;
-      const others = wallet.accounts.filter(item => item.id !== account.id && !aiUnsupportedReason(item));
-      const [own, ...kept] = await Promise.all([account, ...others].map(item => item.getAddress('g')));
-      return kept.includes(own) ? null : own;
+      const [own] = await aiAddresses([account], 'g');
+      const kept = await aiAddresses(wallet.accounts.filter(item => item.id !== account.id), 'g');
+      return own && !kept.includes(own) ? own : null;
     };
     read()
       .then(address => isCurrent && setFound({ account, address }))
