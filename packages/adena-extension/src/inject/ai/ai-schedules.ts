@@ -196,8 +196,8 @@ export class AiSchedules {
 
   /**
    * Ended ones whose creation failed, or can no longer get on chain as the account has used its
-   * sequence, and whose open removals are past or have no session left. Asked only when records
-   * are about to be dropped. A read that fails settles nothing.
+   * sequence, and whose open removals the account has passed. Asked only when records are about
+   * to be dropped. A read that fails settles nothing.
    */
   private settledCreations = async (): Promise<Settled> => {
     const { chain } = this.options;
@@ -212,10 +212,9 @@ export class AiSchedules {
       sequences.set(account, sequence);
       const isCreationSettled = !hasOpenCreation(item) || await sequence > createSequence
         || await chain.lookup(item, createHash).catch(() => 'not_found') === 'failed';
+      // Not a missing session: an error of the node reads the same.
       const isRemovalSettled = !hasOpenRemoval(item)
-        || await sequence > Math.max(...openRemovals.map(removal => removal.sequence))
-        // No session left: nothing is left to remove.
-        || await chain.sequence(item).then(session => session === null, () => false);
+        || await sequence > Math.max(...openRemovals.map(removal => removal.sequence));
       return isCreationSettled && isRemovalSettled ? [[id, new Set(openRemovals.map(removal => removal.id))] as const] : [];
     }));
     return new Map(settled.flat());

@@ -505,6 +505,7 @@ describe('starting a schedule', () => {
 
   it('does not wait for good for a removal, and still tells why one was refused', async () => {
     const over = { ...schedule, ...draft, state: 'done' } as AiSchedule;
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
     const made = await quoteRevoke(signing, over);
     const revoke = (): Promise<unknown> => revokeSession(signing, made, new AbortController().signal);
     mocks.broadcast.mockImplementation(sentThen(() => new Promise(() => undefined)));
@@ -658,6 +659,7 @@ describe('starting a schedule', () => {
     /** Made on another node, by an account that was added again since. */
     const removal = async (): Promise<() => Promise<unknown>> => {
       const over = { ...schedule, ...draft, state: 'done', rpcUrl: 'https://old', accountId: 'gone' } as AiSchedule;
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
       const made = await quoteRevoke(signing, over);
       return () => revokeSession(signing, made, new AbortController().signal);
     };
@@ -775,6 +777,18 @@ describe('starting a schedule', () => {
         await expect(revoke()).rejects.toMatchObject({ reason: 'refused' });
         expect(stored()).toEqual(before);
       });
+
+    it('sends nothing when the record was dropped while the removal was signed', async () => {
+      const revoke = await kept();
+      const signed = await mocks.sign.getMockImplementation()?.();
+      mocks.sign.mockImplementationOnce(async () => {
+        areas.local.set(AI_SCHEDULE_STORAGE_KEY, []);
+        return signed;
+      });
+      answering(accepts);
+      await expect(revoke()).rejects.toMatchObject({ reason: 'refused' });
+      expect(requests).toBe(0);
+    });
 
     it('keeps a later removal without an answer when an earlier one with the same sequence is refused', async () => {
       const revoke = await kept();

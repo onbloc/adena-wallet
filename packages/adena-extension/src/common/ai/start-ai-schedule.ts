@@ -518,17 +518,23 @@ export const quoteRevoke = async (signing: AiScheduleWallet, schedule: AiSchedul
 
 type OpenRemoval = NonNullable<AiSchedule['openRemovals']>[number];
 
-/** Keeps on the record which removals may still be taken. Not a change of the schedule itself. */
+/**
+ * Keeps on the record which removals may still be taken. Not a change of the schedule itself.
+ * False when the record is gone.
+ */
 const noteRemovals = (id: string, next: (open: OpenRemoval[]) => OpenRemoval[]): Promise<boolean> =>
-  updateSchedules(({ schedules, secrets }) => ({
-    schedules: schedules.map((item) => {
-      if (item.id !== id) return item;
-      const { openRemovals = [], ...rest } = item;
-      const left = next(openRemovals);
-      return left.length > 0 ? { ...rest, openRemovals: left } : rest;
-    }),
-    secrets,
-  }));
+  updateSchedules(({ schedules, secrets }) => {
+    if (!schedules.some(item => item.id === id)) return null;
+    return {
+      schedules: schedules.map((item) => {
+        if (item.id !== id) return item;
+        const { openRemovals = [], ...rest } = item;
+        const left = next(openRemovals);
+        return left.length > 0 ? { ...rest, openRemovals: left } : rest;
+      }),
+      secrets,
+    };
+  });
 
 /**
  * Takes the permission off the chain. The key is gone since the schedule ended. Returns once it was
@@ -551,7 +557,8 @@ export const revokeSession = async (
     // Before anything is sent, so that closing the view or the window does not forget it. Another
     // window may sign the same transaction, so each attempt counts on its own.
     const attempt: OpenRemoval = { id: crypto.randomUUID(), sequence: signed.sequence };
-    await noteRemovals(schedule.id, open => [...open, attempt]);
+    // Without the record, a removal without an answer could not be told later.
+    if (!(await noteRemovals(schedule.id, open => [...open, attempt]))) throw new AiScheduleError('refused');
     // Not the AI settings, as turning the AI off must not keep a permission on chain.
     const selected = { accountId: signing.currentAccount?.id, chainId: schedule.chainId, rpcUrl: signing.rpcUrl };
     const gate = sendGate(

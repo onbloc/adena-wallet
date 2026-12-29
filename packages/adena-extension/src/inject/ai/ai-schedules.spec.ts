@@ -832,7 +832,6 @@ describe('AiSchedules', () => {
 
       it('keeps it while the chain cannot be read', async () => {
         chain.accountSequence.mockRejectedValue(new Error('No node'));
-        chain.sequence.mockRejectedValueOnce(new Error('No node'));
         expect(await keeps(removing)).toBe(true);
       });
 
@@ -852,9 +851,9 @@ describe('AiSchedules', () => {
         expect(await keeps(removing)).toBe(true);
       });
 
-      it('drops it once its session is gone', async () => {
+      it('keeps it when its session is not found, which an error of the node also says', async () => {
         sessions.delete('leftover');
-        expect(await keeps(removing)).toBe(false);
+        expect(await keeps(removing)).toBe(true);
       });
     });
 
