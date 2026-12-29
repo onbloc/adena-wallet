@@ -18,7 +18,7 @@ describe('signAiTransaction', () => {
   const close = vi.fn(async () => undefined);
   const service = {
     createDocument: vi.fn(async () => ({ sequence: '7' })),
-    createTransaction: vi.fn(async () => ({ signed: 'signed' })),
+    createTransaction: vi.fn(async () => ({ signed: 'signed', sequence: '8' })),
     createTransactionWithLedger: vi.fn(),
     createHash: (): string => 'hash',
     encodeTransaction: (signed: string): string => `encoded ${signed}`,
@@ -39,7 +39,7 @@ describe('signAiTransaction', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.clearAllMocks();
     openConnected.mockReset().mockResolvedValue({ close });
-    service.createTransactionWithLedger.mockReset().mockResolvedValue({ signed: 'signed' });
+    service.createTransactionWithLedger.mockReset().mockResolvedValue({ signed: 'signed', sequence: '8' });
   });
 
   afterEach(() => {
@@ -52,7 +52,8 @@ describe('signAiTransaction', () => {
     expect(service.createDocument).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ type }), 'onyx-1', request.messages, 'g', FEE.gasWanted, FEE.gasFee,
     );
-    expect(signed.sequence).toBe(7);
+    // The account moved on after the document was made; what counts is what was signed.
+    expect(signed.sequence).toBe(8);
     expect(sendTransactionCommit).not.toHaveBeenCalled();
     await signed.broadcast();
     expect(sendTransactionCommit).toHaveBeenCalledExactlyOnceWith('encoded signed');
