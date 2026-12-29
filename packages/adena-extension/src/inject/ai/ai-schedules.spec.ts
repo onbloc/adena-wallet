@@ -296,11 +296,42 @@ describe('AiSchedules', () => {
       expect(await approve(schedules, two)).toBe(false);
     });
 
+    it('refuses one for a run of a schedule that was stopped since, before and after it is found', async () => {
+      const schedules = worker();
+      const [one, two] = [await prepare(schedules), await prepare(schedules, { id: 'd2' })];
+      now += 1;
+      expect(await approve(schedules, two)).toBe(true);
+      sessions.set(two.sessionAddress, 0);
+      chain.broadcast.mockReset().mockResolvedValue(undefined);
+      await schedules.tick();
+      await schedules.stop(two.id);
+      expect(await approve(schedules, one)).toBe(false);
+
+      land('h1', 'confirmed', two.sessionAddress);
+      await schedules.tick();
+      expect((await readSchedules()).find(({ id }) => id === two.id)).toMatchObject({ state: 'stopped', completed: 1 });
+      expect(await approve(schedules, one)).toBe(false);
+    });
+
+    it.each<[string, Partial<AiSchedule>]>([
+      ['done after its runs', { state: 'done', completed: 1, lastHash: 'h1' }],
+      ['failed on a run', { state: 'failed', reason: 'run_failed', lastHash: 'h1' }],
+    ])('refuses one for a schedule %s', async (_, change) => {
+      const schedules = worker();
+      const [one, two] = [await prepare(schedules), await prepare(schedules, { id: 'd2' })];
+      now += 1;
+      expect(await approve(schedules, one)).toBe(true);
+      const stored = areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[];
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, stored.map(item => (item.id === one.id ? { ...item, ...change } : item)));
+      expect(await approve(schedules, two)).toBe(false);
+    });
+
     it.each<[string, (two: AiSchedule) => Partial<AiSchedule>]>([
       ['approved before', two => ({ approvedAt: two.createdAt - 1 })],
-      ['done since', () => ({ state: 'done' })],
-      ['stopped since', () => ({ state: 'stopped' })],
-      ['failed since', () => ({ state: 'failed' })],
+      ['approved before that has run', two => ({ approvedAt: two.createdAt - 1, state: 'done', lastHash: 'h1' })],
+      ['done since without a run', () => ({ state: 'done' })],
+      ['stopped since without a run', () => ({ state: 'stopped' })],
+      ['failed since without a run', () => ({ state: 'failed' })],
       ['of another account', () => ({ owner: TO })],
       ['of another chain', () => ({ chainId: 'other-1' })],
     ])('does not refuse for one %s', async (_, change) => {
