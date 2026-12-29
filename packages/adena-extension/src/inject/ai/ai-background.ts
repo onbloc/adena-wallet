@@ -9,7 +9,7 @@ import {
   AiScheduleMessage,
 } from '@common/ai/ai-schedule-messages';
 import { scheduleNotice } from '@common/ai/ai-schedule-text';
-import { getAiSettings, watchAiSettings } from '@common/ai/ai-settings';
+import { isAiAllowed, watchAiSettings } from '@common/ai/ai-settings';
 import {
   AI_ACTIVITY_CLEAR,
   AI_ACTIVITY_REFRESH,
@@ -108,9 +108,11 @@ export interface AiBackground {
 }
 
 export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE_URL): AiBackground => {
+  const isAllowed = async (owner: unknown): Promise<boolean> => Boolean(serviceUrl) && isAiAllowed(owner);
   const transactions = new AiTransactions({
     getContext: () => getContext(memory),
     getSelection: () => getSelection(memory),
+    isAllowed,
     lookup: lookupTransaction,
     createKey: () => KEY_PREFIX + crypto.randomUUID(),
   });
@@ -120,10 +122,6 @@ export const initAiBackground = (memory: MemoryProvider, serviceUrl = AI_SERVICE
 
   if (serviceUrl) reconcile();
 
-  const isAllowed = async (owner: unknown): Promise<boolean> => {
-    const { labsEnabled, consents } = await getAiSettings();
-    return Boolean(serviceUrl) && labsEnabled && consents.some(address => address === owner);
-  };
   const schedules = new AiSchedules({
     getContext: () => getScheduleContext(memory),
     getSelection: () => getSelection(memory),
