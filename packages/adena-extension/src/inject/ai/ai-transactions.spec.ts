@@ -1,5 +1,6 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 import { aiActivityId, deviceActivitySource } from '@common/ai/ai-activity';
+import { isAiAllowed, setAiLabsEnabled } from '@common/ai/ai-settings';
 import type { TransactionAnswer } from '@common/ai/ai-transaction-messages';
 import { clearAiStorage } from '@common/ai/clear-ai-storage';
 import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
@@ -31,6 +32,9 @@ describe('AiTransactions', () => {
   let locked: boolean;
   let keys: number;
   const lookup = vi.fn<AiTransactionsOptions['lookup']>();
+  const isAllowed = vi.fn(isAiAllowed);
+  const consent = (...addresses: string[]): Promise<void> =>
+    chrome.storage.local.set({ ADENA_AI_CONSENTS: addresses });
 
   // Each call is a background worker of its own on the same storage.
   const startWorker = (): { transactions: AiTransactions } => {
@@ -38,6 +42,7 @@ describe('AiTransactions', () => {
       getContext: async () => context,
       getSelection: async () => ({ ...(context ?? wallet), locked }),
       lookup,
+      isAllowed,
       createKey: () => `key-${++keys}`,
       now: () => now,
       lookupIntervalMs: 0,
@@ -49,8 +54,10 @@ describe('AiTransactions', () => {
   const stateBecomes = (state: string | undefined): Promise<void> =>
     vi.waitFor(async () => expect((await record())?.state).toBe(state));
 
-  beforeEach(() => {
+  beforeEach(async () => {
     installFakeChrome();
+    await consent(OWNER, OTHER);
+    isAllowed.mockReset().mockImplementation(isAiAllowed);
     now = NOW;
     context = wallet;
     locked = false;
@@ -107,10 +114,13 @@ describe('AiTransactions', () => {
       ['the account changed', () => (context = { ...wallet, accountId: 'a2' })],
       ['the network changed', () => (context = { ...wallet, chainId: 'gnoland-1' })],
       ['the node changed', () => (context = { ...wallet, rpcUrl: 'https://evil' })],
+      ['the AI was turned off', () => setAiLabsEnabled(false)],
+      ['the consent of the owner was removed', () => consent(OTHER)],
+      ['the AI settings cannot be read', () => isAllowed.mockRejectedValue(new Error('no'))],
     ])('stays closed when %s meanwhile', async (_name, change) => {
       const { transactions } = startWorker();
       await transactions.request(requestOf(), OWNER, RPC);
-      change();
+      await change();
       expect(await transactions.markSubmitted(`key-${keys}`, HASH)).toBe(false);
       expect((await record())?.state).toBe('reviewing');
     });
@@ -119,19 +129,43 @@ describe('AiTransactions', () => {
       ['the wallet is locked', () => (locked = true)],
       ['the account changes', () => (context = { ...wallet, accountId: 'a2' })],
       ['the node changes', () => (context = { ...wallet, rpcUrl: 'https://other' })],
+      ['the AI is turned off', () => setAiLabsEnabled(false)],
+      ['the consent of the owner is removed', () => consent(OTHER)],
+      ['the AI settings cannot be read', () => isAllowed.mockRejectedValue(new Error('no'))],
     ])('closes again when %s while the hash is written', async (_name, change) => {
       const { transactions } = startWorker();
       await transactions.request(requestOf(), OWNER, RPC);
       const set = chrome.storage.local.set.bind(chrome.storage.local);
       vi.spyOn(chrome.storage.local, 'set').mockImplementationOnce(async (items: object) => {
         await set(items);
-        change();
+        await change();
       });
       expect(await transactions.markSubmitted('key-1', HASH)).toBe(false);
       expect(await record()).toMatchObject({ state: 'reviewing' });
       expect(await record()).not.toHaveProperty('hash');
       await transactions.answer('key-1', { outcome: 'failure', notSent: true });
       expect((await record())?.state).toBe('rejected');
+    });
+
+    it('can be opened again once the AI is allowed again', async () => {
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC);
+      await consent();
+      expect(await transactions.markSubmitted('key-1', HASH)).toBe(false);
+      await transactions.answer('key-1', { outcome: 'failure', notSent: true });
+      expect(await record()).toMatchObject({ state: 'rejected' });
+      expect((await record())?.hash).toBeUndefined();
+
+      await consent(OWNER);
+      expect(await transactions.request(requestOf(), OWNER, RPC)).toMatchObject({ status: 'started' });
+      expect(await transactions.markSubmitted('key-2', HASH)).toBe(true);
+    });
+
+    it('does not mind a consent removed for another address', async () => {
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC);
+      await consent(OWNER);
+      expect(await transactions.markSubmitted('key-1', HASH)).toBe(true);
     });
 
     it('does not bring back records that were removed while the hash was written', async () => {
@@ -234,6 +268,33 @@ describe('AiTransactions', () => {
       lookup.mockRejectedValue(new Error('offline'));
       await send({ outcome: 'failure' });
       await stateBecomes('unknown');
+    });
+  });
+
+  describe('after the AI was turned off', () => {
+    const submit = async (): Promise<AiTransactions> => {
+      const { transactions } = startWorker();
+      await transactions.request(requestOf(), OWNER, RPC);
+      await transactions.markSubmitted('key-1', HASH);
+      await setAiLabsEnabled(false);
+      return transactions;
+    };
+
+    it('still settles a sent transaction from its page', async () => {
+      lookup.mockResolvedValue('confirmed');
+      const transactions = await submit();
+      await transactions.answer('key-1', { outcome: 'failure' });
+      expect((await record())?.state).toBe('confirmed');
+    });
+
+    it('still settles and reports one that a stopped worker left behind', async () => {
+      lookup.mockResolvedValue('failed');
+      await submit();
+      const { transactions } = startWorker();
+      await transactions.reconcile();
+      await stateBecomes('failed');
+      await transactions.markReported(aiActivityId(wallet, 'p1'), 'failed');
+      expect(await record()).toMatchObject({ reported: 'failed' });
     });
   });
 

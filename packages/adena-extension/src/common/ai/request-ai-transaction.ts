@@ -1,5 +1,6 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 
+import { isAiAllowed } from './ai-settings';
 import {
   AI_ACTIVITY_REFRESH,
   AI_SEND_PORT,
@@ -18,6 +19,7 @@ const SUBMIT_TIMEOUT_MS = 10_000;
 const SELECTION_TIMEOUT_MS = 5_000;
 // After this the background looks for the transaction instead.
 const BROADCAST_TIMEOUT_MS = 60_000;
+const MAX_LAST_READS = 3;
 
 export interface SignedAiTransaction {
   hash: string;
@@ -78,6 +80,16 @@ const signUnlessAborted = async (
   }
 };
 
+/** Notes any storage change from now on: the lock, the selection and the AI settings are all in storage. */
+const watchStorage = (): { changed: boolean; stop: () => void } => {
+  const onChanged = (): void => {
+    watch.changed = true;
+  };
+  const watch = { changed: false, stop: (): void => chrome.storage.onChanged.removeListener(onChanged) };
+  chrome.storage.onChanged.addListener(onChanged);
+  return watch;
+};
+
 /** The background's last check. Only its yes allows the broadcast. */
 const submit = async (requestKey: string, hash: string): Promise<boolean> => {
   const message: AiTransactionSubmitMessage = { type: AI_TRANSACTION_SUBMIT, requestKey, hash };
@@ -119,10 +131,26 @@ export const requestAiTransaction = async (
       const accepted = await submit(reply.requestKey, signed.hash);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!accepted) throw new AiTransactionError('refused');
-      // The wallet can change while the yes is on its way. Nothing may be awaited after this read.
-      const selected = await withTimeout(isStillSelected(), SELECTION_TIMEOUT_MS).catch(() => false);
+      // The wallet or the AI settings can change while the yes is on its way. The wallet is read last and
+      // nothing is awaited after it. A change reported meanwhile reads both again, within one deadline.
+      const deadline = Date.now() + SELECTION_TIMEOUT_MS;
+      const storage = watchStorage();
+      let maySend = false;
+      try {
+        for (let attempt = 0; attempt < MAX_LAST_READS && !maySend; attempt++) {
+          storage.changed = false;
+          const allowed = await withTimeout(isAiAllowed(request.owner), deadline - Date.now()).catch(() => false);
+          if (!allowed) break;
+          const selected = await withTimeout(isStillSelected(), deadline - Date.now()).catch(() => false);
+          if (!selected) break;
+          maySend = !storage.changed;
+        }
+      }
+      finally {
+        storage.stop();
+      }
       if (signal.aborted) throw new AiTransactionError('cancelled');
-      if (!selected) throw new AiTransactionError('refused');
+      if (!maySend) throw new AiTransactionError('refused');
       if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');
       answer = { outcome: 'failure' };
       try {
