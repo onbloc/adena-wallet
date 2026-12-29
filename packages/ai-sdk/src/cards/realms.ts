@@ -1,4 +1,4 @@
-import { asRecord, isLabel, isLine } from '../guards';
+import { asRecord, isLabel, isLine, isStrictLine } from '../guards';
 import { httpsUrl } from './exchanges';
 import { CardParser } from './parser';
 
@@ -35,8 +35,8 @@ const STATUSES = ['verified', 'look_alike', null] as const;
 
 const parseLinks = (input: unknown): RealmsCard['links'] => {
   const record = asRecord(input);
-  const website = isLine(record?.website) ? httpsUrl(record?.website) : null;
-  const docs = isLine(record?.docs) ? httpsUrl(record?.docs) : null;
+  const website = isStrictLine(record?.website) ? httpsUrl(record?.website) : null;
+  const docs = isStrictLine(record?.docs) ? httpsUrl(record?.docs) : null;
   return website || docs ? { ...(website && { website }), ...(docs && { docs }) } : undefined;
 };
 

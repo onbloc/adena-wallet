@@ -1,4 +1,4 @@
-import { asRecord, isLabel, isLine } from '../guards';
+import { asRecord, isLabel, isStrictLine } from '../guards';
 import { CardParser } from './parser';
 
 export interface ExchangesCard {
@@ -30,7 +30,7 @@ export const parseExchanges: CardParser<ExchangesCard> = ({ source_chain: source
     const { name, url: rawUrl, pair } = asRecord(item) ?? {};
     const url = httpsUrl(rawUrl);
     if (!isLabel(name) || !url) return null;
-    items.push({ name, url, ...(isLine(pair, MAX_PAIR_LENGTH) && { pair }) });
+    items.push({ name, url, ...(isStrictLine(pair, MAX_PAIR_LENGTH) && { pair }) });
   }
   return { kind: 'exchanges', sourceChain, items };
 };
