@@ -20,8 +20,8 @@ export const state = atom<StateType>('NONE');
 /** A wallet reset in this page. Kept in memory only. */
 export const resetStatus = atom<'NONE' | 'PENDING' | 'FAILED'>('NONE');
 
-/** Whether the reset that failed had already removed the wallet. */
-export const resetRemovedWallet = atom(false);
+/** KDF salt of the wallet the last reset set out to remove, which tells it from a later one. */
+export const resetWalletSalt = atom<string | null>(null);
 
 export const currentAccount = atomWithReset<Account | null>(null);
 

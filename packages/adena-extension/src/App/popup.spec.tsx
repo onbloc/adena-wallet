@@ -47,7 +47,7 @@ vi.mock('@hooks/use-context', () => {
       id: 'wallet',
       clear: (): unknown => mocks.walletClear(),
       existsWallet: async (): Promise<boolean> => mocks.exists,
-      getStoredWalletParts: async (): Promise<object> => ({ vault: mocks.exists, salt: mocks.exists }),
+      getStoredWalletParts: async (): Promise<object> => ({ vault: mocks.exists, salt: mocks.exists ? 'salt' : null }),
       isLocked: async (): Promise<boolean> => mocks.locked,
     },
     accountService: { clear: step, deleteAccountNames: step },

@@ -292,6 +292,44 @@ describe('wallet reset', () => {
     expect(blob().KDF_SALT).toBeTruthy();
   });
 
+  it('keeps a new wallet when the failed reset could not read what was left', async () => {
+    seed();
+    const clear = renderClear();
+    const { tokenService } = mocks.context as { tokenService: TokenService };
+    const clearTokens = tokenService.clear;
+    const { getKdfSalt } = repository;
+    tokenService.clear = async (): Promise<boolean> => {
+      repository.getKdfSalt = async (): Promise<Uint8Array | null> => {
+        throw new Error('unreadable');
+      };
+      throw new Error('stuck');
+    };
+    await expect(clear()).rejects.toThrow('stuck');
+    tokenService.clear = clearTokens;
+    repository.getKdfSalt = getKdfSalt;
+    await walletService().saveNewWallet(newWallet, 'New-password-1!');
+
+    await clear();
+
+    expect(blob().SERIALIZED).toBe('new-vault');
+  });
+
+  it('keeps a new wallet when the failed reset could not remove the salt', async () => {
+    seed();
+    const clear = renderClear();
+    const { deleteKdfSalt } = repository;
+    repository.deleteKdfSalt = async (): Promise<boolean> => {
+      throw new Error('stuck');
+    };
+    await expect(clear()).rejects.toThrow('stuck');
+    repository.deleteKdfSalt = deleteKdfSalt;
+    await walletService().saveNewWallet(newWallet, 'New-password-1!');
+
+    await clear();
+
+    expect(blob().SERIALIZED).toBe('new-vault');
+  });
+
   it('removes a vault an open page wrote back after a failed reset', async () => {
     seed();
     const clear = renderClear();

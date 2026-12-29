@@ -61,7 +61,7 @@ export class WalletService {
   };
 
   /** What is stored of a wallet; setup saves a vault and a salt. Rejects when unreadable. */
-  public getStoredWalletParts = async (): Promise<{ vault: boolean; salt: boolean }> => {
+  public getStoredWalletParts = async (): Promise<{ vault: boolean; salt: string | null }> => {
     // Decides whether to remove it, and another page may have saved.
     this.walletRepository.reload();
     const vault = await this.walletRepository.getSerializedWallet().then(
@@ -74,7 +74,7 @@ export class WalletService {
       },
     );
     const salt = await this.walletRepository.getKdfSalt();
-    return { vault, salt: !!salt };
+    return { vault, salt: salt?.join(',') ?? null };
   };
 
   /**
@@ -225,10 +225,14 @@ export class WalletService {
 
   /** Saves a wallet where there was none, after any reset running on another page. */
   public saveNewWallet = (wallet: Wallet, password: string): Promise<void> =>
-    runExclusive(WALLET_RESET_LOCK, () => {
+    runExclusive(WALLET_RESET_LOCK, async () => {
       // A reset may have removed the salt this page still holds.
       this.walletRepository.reload();
-      return this.saveWallet(wallet, password);
+      // A new wallet never takes over the salt of a removed one; a reset tells them apart by it.
+      if (!(await this.existsWallet())) {
+        await this.walletRepository.deleteKdfSalt();
+      }
+      await this.saveWallet(wallet, password);
     });
 
   public updateWallet = async (wallet: Wallet): Promise<void> => {

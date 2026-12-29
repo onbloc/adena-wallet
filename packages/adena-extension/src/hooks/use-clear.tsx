@@ -72,15 +72,6 @@ export const useClear = (): UseClearReturn => {
       await withPasswordLock(() => runAllSteps([...steps, ...steps]));
       succeeded = true;
     }
-    catch (error) {
-      // A wallet that cannot be read may still be there.
-      const isRemoved = await walletService.getStoredWalletParts().then(
-        ({ vault, salt }) => !vault && !salt,
-        () => false,
-      );
-      store.set(WalletState.resetRemovedWallet, isRemoved);
-      throw error;
-    }
     finally {
       queryClient.clear();
       store.set(WalletState.resetStatus, succeeded ? 'NONE' : 'FAILED');
@@ -88,19 +79,26 @@ export const useClear = (): UseClearReturn => {
     return true;
   };
 
-  // A late account update from an open page restores the vault only, never its salt.
-  const hasNewWallet = (): Promise<boolean> =>
-    walletService.getStoredWalletParts().then(({ vault, salt }) => vault && salt);
+  // Setup stores a vault with a salt of its own. A late write from an open page restores
+  // the removed vault without one, or with the one it had.
+  const hasNewWallet = async (): Promise<boolean> => {
+    const { vault, salt } = await walletService.getStoredWalletParts();
+    return vault && salt !== null && salt !== store.get(WalletState.resetWalletSalt);
+  };
 
   const clear = async (): Promise<boolean> => {
-    const retryWithoutWallet = store.get(WalletState.resetStatus) === 'FAILED'
-      && store.get(WalletState.resetRemovedWallet);
+    const isRetry = store.get(WalletState.resetStatus) === 'FAILED';
     store.set(WalletState.resetStatus, 'PENDING');
     // Held across both passes, so a wallet set up on another page is saved after them.
     return runExclusive(WALLET_RESET_LOCK, async () => {
-      // A wallet set up since the failed reset removed the last one is not the one to reset.
+      if (!isRetry) {
+        // A wallet that cannot be read can still be reset.
+        const parts = await walletService.getStoredWalletParts().catch(() => null);
+        store.set(WalletState.resetWalletSalt, parts?.salt ?? null);
+      }
+      // A wallet set up since the failed reset is not the one to reset.
       // Nothing is removed while that cannot be read.
-      if (retryWithoutWallet && (await hasNewWallet())) {
+      else if (await hasNewWallet()) {
         // The failed reset had cleared this page; a failed reload must not keep its screen.
         await initWallet().catch(console.warn);
         await initNetworkMetainfos().catch(console.warn);
