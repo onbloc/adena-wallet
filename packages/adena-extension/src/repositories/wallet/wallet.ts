@@ -5,6 +5,7 @@ import { runAllSteps } from '@common/utils/run-all-steps';
 
 type LocalValueType
   = | 'SERIALIZED'
+    | 'CURRENT_ACCOUNT_ID'
     | 'ADDRESS_BOOK'
     | 'QUESTIONNAIRE_EXPIRED_DATE'
     | 'WALLET_CREATION_GUIDE_CONFIRM_DATE'
@@ -54,6 +55,30 @@ export class WalletRepository {
     }
 
     return true;
+  };
+
+  /** Stores a wallet and the account it switches to in one write. */
+  public updateSerializedWalletAndAccount = async (
+    serializedWallet: string,
+    currentAccountId: string,
+  ): Promise<void> => {
+    await this.localStorage.setMany({
+      SERIALIZED: serializedWallet,
+      CURRENT_ACCOUNT_ID: currentAccountId,
+    });
+  };
+
+  public getCurrentAccountId = async (): Promise<string> => {
+    return this.localStorage.get('CURRENT_ACCOUNT_ID');
+  };
+
+  public updateCurrentAccountId = async (accountId: string): Promise<void> => {
+    await this.localStorage.set('CURRENT_ACCOUNT_ID', accountId);
+  };
+
+  /** Decides the next id from the stored one in the same write, so no other write comes between. */
+  public replaceCurrentAccountId = async (next: (current: string) => string): Promise<void> => {
+    await this.localStorage.update('CURRENT_ACCOUNT_ID', next);
   };
 
   /** A new vault and its salt in one write. */
@@ -225,7 +250,7 @@ export class WalletRepository {
     const salt = Uint8Array.from(Buffer.from(saltB64, 'base64'));
     // Argon2id requires exactly 16-byte salts. Treat any other length
     // (including corrupted base64 like the literal "undefined" string)
-    // as missing so saveWallet generates a fresh salt.
+    // as missing.
     if (salt.length !== 16) {
       return null;
     }

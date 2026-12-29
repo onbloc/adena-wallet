@@ -27,7 +27,7 @@ import { useLocation, useNavigate } from 'react-router';
 const CreateMultisigAccountContainer: React.FC = () => {
   const normalNavigate = useNavigate();
   const { walletService, multisigService } = useAdenaContext();
-  const { currentAccount, changeCurrentAccount } = useCurrentAccount();
+  const { currentAccount, showCurrentAccount } = useCurrentAccount();
   const chain = useChain();
   const location = useLocation();
 
@@ -129,7 +129,7 @@ const CreateMultisigAccountContainer: React.FC = () => {
         signerPublicKeys,
       );
 
-      await changeCurrentAccount(multisigAccount);
+      showCurrentAccount(multisigAccount);
 
       setResponse(
         InjectionMessageInstance.success(

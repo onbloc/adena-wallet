@@ -18,6 +18,7 @@ const ERROR_MESSAGES: Record<SessionImportErrorReason, string> = {
   session_pubkey_mismatch: 'This private key doesn\'t match the Session Account',
   network_changed: 'Network changed. Please fetch sessions again.',
   wallet_locked: 'Wallet is locked. Unlock it and try again.',
+  wallet_changed: 'The wallet has changed. Please reload this page.',
   network_error: 'Failed to query the chain.',
 };
 

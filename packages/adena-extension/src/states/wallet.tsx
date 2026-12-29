@@ -26,6 +26,9 @@ export const resetStatus = atom<'NONE' | 'PENDING' | 'FAILED'>('NONE');
  */
 export const resetTarget = atom<{ salt: string | null } | null>(null);
 
+/** The account whose removal asked for the last reset. Null when the reset is unconditional. */
+export const resetOnlyAccountId = atom<string | null>(null);
+
 /** Whether only a reset started over can remove the wallet the failed one left. */
 export const resetMustRestart = atom(false);
 

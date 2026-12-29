@@ -3,7 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { AdenaWallet, SingleAccount, Web3AuthKeyring } from 'adena-module';
 import type { Mock } from 'vitest';
 
-import useSocialLoginAccount from './use-social-login-account';
+import useSocialLoginAccount, { toSocialLoginFailType } from './use-social-login-account';
 
 // Stub out the SDK to avoid pulling in @web3auth's native crypto at test time.
 vi.mock('@adena-wallet/sdk', () => ({}));
@@ -25,9 +25,8 @@ vi.mock('@services/wallet/pending-wallet-store', () => ({
 
 const mockNavigate = vi.fn();
 const mockExistsWallet = vi.fn();
-const mockLoadWallet = vi.fn();
-const mockUpdateWallet = vi.fn();
-const mockChangeCurrentAccount = vi.fn();
+const mockMutateWallet = vi.fn();
+const mockShowCurrentAccount = vi.fn();
 
 vi.mock('@hooks/use-app-navigate', () => ({
   __esModule: true,
@@ -36,13 +35,12 @@ vi.mock('@hooks/use-app-navigate', () => ({
 
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({
-    walletService: { existsWallet: mockExistsWallet, loadWallet: mockLoadWallet },
+    walletService: { existsWallet: mockExistsWallet, mutateWallet: mockMutateWallet },
   }),
-  useWalletContext: (): unknown => ({ updateWallet: mockUpdateWallet }),
 }));
 
 vi.mock('@hooks/use-current-account', () => ({
-  useCurrentAccount: (): unknown => ({ changeCurrentAccount: mockChangeCurrentAccount }),
+  useCurrentAccount: (): unknown => ({ showCurrentAccount: mockShowCurrentAccount }),
 }));
 
 const createByWeb3AuthMock = AdenaWallet.createByWeb3Auth as Mock;
@@ -110,7 +108,9 @@ describe('useSocialLoginAccount cancellation', () => {
 describe('useSocialLoginAccount cancellation on the existing-wallet path', () => {
   const account = { id: 'new-account', publicKey: new Uint8Array(33), index: 0 };
 
-  const makeClone = (): Record<string, unknown> => {
+  type Edit = (latest: unknown) => { rejected?: string; selected?: unknown };
+
+  const makeLatest = (): Record<string, unknown> => {
     const accounts: unknown[] = [];
     return {
       accounts,
@@ -129,12 +129,16 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
   });
 
   it('does not write to the wallet when the request is abandoned mid-flight', async () => {
-    let releaseLoadWallet!: (wallet: unknown) => void;
-    mockLoadWallet.mockReturnValue(
-      new Promise((resolve) => {
-        releaseLoadWallet = resolve;
-      }),
-    );
+    let releaseLock!: () => void;
+    const lock = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    let decided: { rejected?: string } | undefined;
+    mockMutateWallet.mockImplementation(async (edit: Edit) => {
+      await lock;
+      decided = edit(makeLatest());
+      return decided;
+    });
 
     const { result } = renderHook(() => useSocialLoginAccount());
 
@@ -145,26 +149,26 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
       () => isCurrent,
     );
 
-    await waitFor(() => expect(mockLoadWallet).toHaveBeenCalled());
+    await waitFor(() => expect(mockMutateWallet).toHaveBeenCalled());
     isCurrent = false;
-    releaseLoadWallet({ clone: makeClone });
+    releaseLock();
     await connecting;
 
-    expect(mockUpdateWallet).not.toHaveBeenCalled();
-    expect(mockChangeCurrentAccount).not.toHaveBeenCalled();
+    expect(decided).toEqual({ rejected: 'canceled' });
+    expect(mockShowCurrentAccount).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('does not navigate when the request is abandoned while the switch is pending', async () => {
-    mockLoadWallet.mockResolvedValue({ clone: makeClone });
-    mockUpdateWallet.mockResolvedValue(undefined);
-
-    let releaseSwitch!: () => void;
-    mockChangeCurrentAccount.mockReturnValue(
-      new Promise<void>((resolve) => {
-        releaseSwitch = resolve;
-      }),
-    );
+  it('does not navigate when the request is abandoned while the save is pending', async () => {
+    let finishSave!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    mockMutateWallet.mockImplementation(async (edit: Edit) => {
+      const decided = edit(makeLatest());
+      await saving;
+      return decided;
+    });
 
     const { result } = renderHook(() => useSocialLoginAccount());
 
@@ -175,9 +179,9 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
       () => isCurrent,
     );
 
-    await waitFor(() => expect(mockChangeCurrentAccount).toHaveBeenCalled());
+    await waitFor(() => expect(mockMutateWallet).toHaveBeenCalled());
     isCurrent = false;
-    releaseSwitch();
+    finishSave();
     await connecting;
 
     // The wallet was already saved by this point, but a canceled login must not
@@ -185,14 +189,15 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('saves the wallet before switching the current account', async () => {
+  it('saves the wallet before switching the screen to the account', async () => {
     const order: string[] = [];
-    mockLoadWallet.mockResolvedValue({ clone: makeClone });
-    mockUpdateWallet.mockImplementation(async () => {
-      order.push('updateWallet');
+    mockMutateWallet.mockImplementation(async (edit: Edit) => {
+      const decided = edit(makeLatest());
+      order.push('saved');
+      return decided;
     });
-    mockChangeCurrentAccount.mockImplementation(async () => {
-      order.push('changeCurrentAccount');
+    mockShowCurrentAccount.mockImplementation(() => {
+      order.push('shown');
     });
 
     const { result } = renderHook(() => useSocialLoginAccount());
@@ -203,9 +208,29 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
       () => true,
     );
 
-    // Switching first would leave the current account pointing at one the
-    // wallet has not stored yet.
-    expect(order).toEqual(['updateWallet', 'changeCurrentAccount']);
+    // Showing it first would show an account the wallet has not stored yet.
+    expect(order).toEqual(['saved', 'shown']);
     expect(mockNavigate).toHaveBeenCalled();
+  });
+});
+
+describe('a social login into a wallet set up again elsewhere', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockExistsWallet.mockResolvedValue(true);
+    (SingleAccount.createBy as Mock).mockResolvedValue({ id: 'new-account', publicKey: new Uint8Array(33) });
+    (Web3AuthKeyring.fromPrivateKeyStr as Mock).mockResolvedValue({ id: 'keyring' });
+  });
+
+  it('ends on the reload instruction', async () => {
+    mockMutateWallet.mockResolvedValue({ rejected: 'wallet-replaced' });
+    const { result } = renderHook(() => useSocialLoginAccount());
+
+    const error = await result.current
+      .connectWithProvider(makeProvider() as never, 'WEB3_AUTH_EMAIL', () => true)
+      .catch((e: unknown) => e);
+
+    expect(toSocialLoginFailType(error)).toBe('WALLET_REPLACED');
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

@@ -2,9 +2,10 @@ import { GnoSocialWalletProvider } from '@adena-wallet/sdk';
 import { withPopupWindowGuard } from '@common/utils/popup-window-guard';
 import { requestSocialPrivateKey } from '@common/utils/social-login';
 import useAppNavigate from '@hooks/use-app-navigate';
-import { useAdenaContext, useWalletContext } from '@hooks/use-context';
+import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { pendingWalletStore } from '@services/wallet/pending-wallet-store';
+import { WALLET_REPLACED_MESSAGE } from '@services/wallet/wallet';
 import { RoutePath } from '@types';
 import {
   AdenaWallet,
@@ -19,7 +20,7 @@ import { useCallback } from 'react';
 export type IsCurrentRequest = () => boolean;
 
 /** Why a social login ended on the failure step. */
-export type SocialLoginFailType = 'DEFAULT' | 'DUPLICATE_ACCOUNT';
+export type SocialLoginFailType = 'DEFAULT' | 'DUPLICATE_ACCOUNT' | 'WALLET_REPLACED';
 
 export class DuplicateSocialAccountError extends Error {
   constructor() {
@@ -28,8 +29,17 @@ export class DuplicateSocialAccountError extends Error {
   }
 }
 
+/** The wallet this page holds was reset and set up again elsewhere; only a reload helps. */
+export class WalletReplacedError extends Error {
+  constructor() {
+    super(WALLET_REPLACED_MESSAGE);
+    this.name = 'WalletReplacedError';
+  }
+}
+
 export function toSocialLoginFailType(error: unknown): SocialLoginFailType {
-  return error instanceof DuplicateSocialAccountError ? 'DUPLICATE_ACCOUNT' : 'DEFAULT';
+  if (error instanceof DuplicateSocialAccountError) return 'DUPLICATE_ACCOUNT';
+  return error instanceof WalletReplacedError ? 'WALLET_REPLACED' : 'DEFAULT';
 }
 
 export type UseSocialLoginAccountReturn = {
@@ -45,8 +55,7 @@ export type UseSocialLoginAccountReturn = {
 const useSocialLoginAccount = (): UseSocialLoginAccountReturn => {
   const { walletService } = useAdenaContext();
   const { navigate } = useAppNavigate();
-  const { updateWallet } = useWalletContext();
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { showCurrentAccount } = useCurrentAccount();
 
   const addAccount = useCallback(
     async (
@@ -54,49 +63,53 @@ const useSocialLoginAccount = (): UseSocialLoginAccountReturn => {
       keyringType: Web3AuthKeyringType,
       isCurrentRequest: IsCurrentRequest,
     ) => {
-      const wallet = await walletService.loadWallet();
-      if (!isCurrentRequest()) {
-        return;
-      }
-
-      const clone = wallet.clone();
       const web3AuthKeyring = await Web3AuthKeyring.fromPrivateKeyStr(privateKey, keyringType);
-      const account = await SingleAccount.createBy(web3AuthKeyring, clone.nextAccountName);
+      const account = await SingleAccount.createBy(web3AuthKeyring, 'Account');
       if (!isCurrentRequest()) {
         return;
       }
 
-      // The same social account always derives the same key.
-      const publicKey = arrayToHex(account.publicKey);
-      const alreadyAdded = clone.accounts.some(
-        storedAccount => arrayToHex(storedAccount.publicKey) === publicKey,
-      );
-      if (alreadyAdded) {
+      type Rejection = 'canceled' | 'duplicate';
+      const { rejected, selected } = await walletService.mutateWallet<Rejection>((latest) => {
+        // Last point where nothing has been written yet.
+        if (!isCurrentRequest()) {
+          return { rejected: 'canceled' };
+        }
+
+        // The same social account always derives the same key.
+        const publicKey = arrayToHex(account.publicKey);
+        const alreadyAdded = latest.accounts.some(
+          storedAccount => arrayToHex(storedAccount.publicKey) === publicKey,
+        );
+        if (alreadyAdded) {
+          return { rejected: 'duplicate' };
+        }
+
+        account.index = latest.lastAccountIndex + 1;
+        account.name = latest.nextAccountName;
+        latest.addAccount(account);
+        latest.addKeyring(web3AuthKeyring);
+        return { selected: account };
+      });
+      if (rejected === 'duplicate') {
         throw new DuplicateSocialAccountError();
       }
-
-      account.index = clone.lastAccountIndex + 1;
-      clone.addAccount(account);
-      clone.addKeyring(web3AuthKeyring);
-
-      // Last point where nothing has been written yet.
-      if (!isCurrentRequest()) {
+      if (rejected === 'wallet-replaced') {
+        throw new WalletReplacedError();
+      }
+      if (!selected) {
         return;
       }
-      await updateWallet(clone);
 
-      // Switching after the save keeps the current account off an unsaved one.
-      const storedAccount = clone.accounts.find(storedAccount => storedAccount.id === account.id);
-      if (storedAccount) {
-        await changeCurrentAccount(storedAccount);
-      }
+      // Only after the save, which stored it as the current account.
+      showCurrentAccount(selected);
       if (!isCurrentRequest()) {
         return;
       }
 
       navigate(RoutePath.WebAccountAddedComplete);
     },
-    [navigate, walletService, changeCurrentAccount, updateWallet],
+    [navigate, walletService, showCurrentAccount],
   );
 
   const createWallet = useCallback(

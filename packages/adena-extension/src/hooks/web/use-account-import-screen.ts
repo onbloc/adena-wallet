@@ -1,12 +1,13 @@
 import { waitForRun } from '@common/utils/timeout-utils';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useChain } from '@hooks/use-chain';
-import { useWalletContext } from '@hooks/use-context';
+import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useWallet } from '@hooks/use-wallet';
 import useIndicatorStep, {
   UseIndicatorStepReturn,
 } from '@hooks/wallet/broadcast-transaction/use-indicator-step';
+import { WALLET_REPLACED_MESSAGE } from '@services/wallet/wallet';
 import { ImportWalletType, RoutePath } from '@types';
 import {
   Account,
@@ -22,9 +23,13 @@ import {
   SingleAccount,
   Wallet,
 } from 'adena-module';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import useQuestionnaire from './use-questionnaire';
+
+// As the derivation path says it.
+const ACCOUNT_EXISTS_MESSAGE = 'Account already exists';
+const IMPORT_FAILED_MESSAGE = 'Failed to import the account.';
 
 export type UseAccountImportReturn = {
   indicatorInfo: UseIndicatorStepReturn;
@@ -68,8 +73,9 @@ export type AccountImportStateType = 'INIT' | 'SET_MNEMONIC' | 'LOADING' | 'SELE
 const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImportReturn => {
   const { navigate, params } = useAppNavigate<RoutePath.WebAccountImport>();
   const { ableToSkipQuestionnaire } = useQuestionnaire();
-  const { updateWallet } = useWalletContext();
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { walletService } = useAdenaContext();
+  const isImportingRef = useRef(false);
+  const { showCurrentAccount } = useCurrentAccount();
   const { hasHDWallet } = useWallet();
   const chain = useChain();
 
@@ -187,17 +193,16 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     }
     else if (step === 'SET_MNEMONIC') {
       if (inputType === 'pKey') {
-        const result = await makePrivateKeyAccountAndKeyring();
-        if (!result) {
+        if (isImportingRef.current) {
           return;
         }
-        setStep('LOADING');
-
-        await waitForRun(async () => {
-          const { account, keyring } = result;
-          await saveAndSwitch(addAccountWith(wallet.clone(), keyring, account), account);
-          setInputValue('');
-        }).then(() => navigate(RoutePath.WebAccountAddedComplete));
+        isImportingRef.current = true;
+        try {
+          await importPrivateKey();
+        }
+        finally {
+          isImportingRef.current = false;
+        }
         return;
       }
       else {
@@ -226,6 +231,53 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     ableToSkipQuestionnaire,
     makePrivateKeyAccountAndKeyring,
   ]);
+
+  // Stays on the input with the reason when nothing was saved.
+  const showImportFailure = (message: string): void => {
+    setStep('SET_MNEMONIC');
+    setErrMsg(message);
+  };
+
+  const importPrivateKey = async (): Promise<void> => {
+    const result = await makePrivateKeyAccountAndKeyring();
+    if (!result) {
+      return;
+    }
+    setStep('LOADING');
+
+    const failure = await waitForRun(async () => savePrivateKeyAccount(result.account, result.keyring))
+      .catch(() => IMPORT_FAILED_MESSAGE);
+    if (failure) {
+      showImportFailure(failure);
+      return;
+    }
+    setInputValue('');
+    navigate(RoutePath.WebAccountAddedComplete);
+  };
+
+  /** Returns why the account was not saved, or an empty string. */
+  const savePrivateKeyAccount = async (account: Account, keyring: Keyring): Promise<string> => {
+    const address = await account.getAddress(chain.bech32Prefix);
+    const { rejected, selected } = await walletService.mutateWallet<'duplicate'>(async (latest) => {
+      const storedAddresses = await Promise.all(
+        latest.accounts
+          .filter(stored => !isAirgapAccount(stored))
+          .map(stored => stored.getAddress(chain.bech32Prefix)),
+      );
+      if (storedAddresses.includes(address)) {
+        return { rejected: 'duplicate' };
+      }
+      addAccountWith(latest, keyring, account);
+      return { selected: account };
+    });
+    if (rejected) {
+      return rejected === 'duplicate' ? 'Private key already registered' : WALLET_REPLACED_MESSAGE;
+    }
+    if (selected) {
+      showCurrentAccount(selected);
+    }
+    return '';
+  };
 
   const loadAccounts = async (): Promise<void> => {
     if (!generatedKeyring) {
@@ -274,11 +326,7 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     return seedAccount.getAddress(chain.bech32Prefix);
   };
 
-  const addAccountWith = (
-    wallet: AdenaWallet,
-    keyring: Keyring,
-    account: Account,
-  ): AdenaWallet => {
+  const addAccountWith = (wallet: AdenaWallet, keyring: Keyring, account: Account): void => {
     const index = wallet.getNextAccountIndexBy(keyring);
     const accountNumber = wallet.getNextAccountNumberBy(keyring);
     const name = `Account ${accountNumber}`;
@@ -287,20 +335,8 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     account.name = name;
     account.keyringId = keyring.id;
 
-    const clone = wallet.clone();
-    clone.addAccount(account);
-    clone.addKeyring(keyring);
-
-    return clone;
-  };
-
-  // Switching after the save keeps the current account off an unsaved one.
-  const saveAndSwitch = async (wallet: AdenaWallet, account: Account): Promise<void> => {
-    await updateWallet(wallet);
-    const storedAccount = wallet.accounts.find(storedAccount => storedAccount.id === account.id);
-    if (storedAccount) {
-      await changeCurrentAccount(storedAccount);
-    }
+    wallet.addAccount(account);
+    wallet.addKeyring(keyring);
   };
 
   // Adds the checkbox-selected accounts plus the optional derivation-path account,
@@ -309,11 +345,7 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     derivationPath: { account: number; change: number; addressIndex: number } | null,
   ): Promise<void> => {
     const entropy = mnemonicToEntropy(inputValue);
-    let resultWallet = wallet.clone();
-    const storedKeyring = resultWallet.keyrings
-      .filter(isHDWalletKeyring)
-      .find(keyring => arrayContentEquals(keyring.mnemonicEntropy, entropy));
-    const keyring = storedKeyring || (await HDWalletKeyring.fromMnemonic(inputValue));
+    const newKeyring = await HDWalletKeyring.fromMnemonic(inputValue);
 
     const candidates: SeedAccount[] = [];
     for (const account of loadedAccounts) {
@@ -327,15 +359,9 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
     }
     if (derivationPath) {
       candidates.push(
-        await SeedAccount.createBy(keyring, 'Account', derivationPath, derivationPath.addressIndex),
+        await SeedAccount.createBy(newKeyring, 'Account', derivationPath, derivationPath.addressIndex),
       );
     }
-
-    // Addresses already registered — never add a duplicate even if a stale
-    // selection or path slips through the UI guard.
-    const storedAddresses = await Promise.all(
-      wallet.accounts.map(account => account.getAddress(chain.bech32Prefix)),
-    );
 
     const withAddress = await Promise.all(
       candidates.map(async account => ({
@@ -350,22 +376,49 @@ const useAccountImportScreen = ({ wallet }: { wallet: Wallet }): UseAccountImpor
         || a.account.hdPath - b.account.hdPath,
     );
 
-    const seen = new Set<string>(storedAddresses);
-    let lastAdded: Account | null = null;
-    for (const { account, address } of withAddress) {
-      if (seen.has(address)) {
-        continue;
-      }
-      seen.add(address);
-      resultWallet = addAccountWith(resultWallet, keyring, account);
-      lastAdded = account;
-    }
+    try {
+      const { rejected, selected } = await walletService.mutateWallet<'nothing-new'>(async (latest) => {
+        const keyring = latest.keyrings
+          .filter(isHDWalletKeyring)
+          .find(stored => arrayContentEquals(stored.mnemonicEntropy, entropy)) ?? newKeyring;
 
-    if (!lastAdded) {
+        // Addresses already registered — never add a duplicate even if a stale
+        // selection or path slips through the UI guard.
+        const seen = new Set<string>(
+          await Promise.all(latest.accounts.map(account => account.getAddress(chain.bech32Prefix))),
+        );
+        let last: Account | undefined;
+        for (const { account, address } of withAddress) {
+          if (seen.has(address)) {
+            continue;
+          }
+          seen.add(address);
+          addAccountWith(latest, keyring, account);
+          last = account;
+        }
+        return last ? { selected: last } : { rejected: 'nothing-new' };
+      });
+
+      if (rejected === 'wallet-replaced') {
+        showImportFailure(WALLET_REPLACED_MESSAGE);
+        return;
+      }
+      // Another window added them all.
+      if (rejected === 'nothing-new') {
+        setSelectedAddresses([]);
+        showImportFailure(ACCOUNT_EXISTS_MESSAGE);
+        return;
+      }
+      if (!selected) {
+        return;
+      }
+      showCurrentAccount(selected);
+    }
+    catch (error) {
+      console.error(error);
+      showImportFailure(IMPORT_FAILED_MESSAGE);
       return;
     }
-
-    await saveAndSwitch(resultWallet, lastAdded);
     setInputValue('');
     navigate(RoutePath.WebAccountAddedComplete);
   };

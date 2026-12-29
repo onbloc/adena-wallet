@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   existWallet: true,
   params: null as { from: string } | null,
   clear: vi.fn(async (): Promise<boolean> => true),
-  removeAccount: vi.fn(async (): Promise<boolean> => true),
+  removeAccount: vi.fn(async (): Promise<string> => 'removed'),
   navigate: vi.fn(),
 }));
 
@@ -35,10 +35,7 @@ vi.mock('@hooks/use-current-account', () => ({
   useCurrentAccount: (): unknown => ({ currentAccount: mocks.currentAccount }),
 }));
 vi.mock('@hooks/use-remove-account', () => ({
-  useRemoveAccount: (): unknown => ({
-    availRemoveAccount: async () => (mocks.wallet?.accounts.length ?? 0) > 1,
-    removeAccount: mocks.removeAccount,
-  }),
+  useRemoveAccount: (): unknown => ({ removeAccount: mocks.removeAccount }),
 }));
 vi.mock('@hooks/use-wallet', () => ({ useWallet: (): unknown => ({ existWallet: mocks.existWallet }) }));
 vi.mock('@hooks/use-app-navigate', () => ({
@@ -153,7 +150,9 @@ describe('leftover schedule permissions on the screens that forget them', () => 
     mocks.existWallet = true;
     mocks.params = null;
     mocks.clear.mockReset().mockResolvedValue(true);
-    mocks.removeAccount.mockReset().mockResolvedValue(true);
+    // The only account is left for a reset to remove.
+    mocks.removeAccount.mockReset().mockImplementation(async () =>
+      ((mocks.wallet?.accounts.length ?? 0) > 1 ? 'removed' : 'last'));
     mocks.navigate.mockReset();
   });
 
@@ -546,8 +545,8 @@ describe('leftover schedule permissions on the screens that forget them', () => 
     it('keeps the text while the account is being removed', async () => {
       seed(schedule(), schedule({ id: 'theirs', owner: 'g1other' }));
       const rerender = await open(RemoveAccount);
-      let finish: (isDone: boolean) => void = () => undefined;
-      mocks.removeAccount.mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+      let finish: (result: string) => void = () => undefined;
+      mocks.removeAccount.mockImplementationOnce(() => new Promise<string>((resolve) => {
         finish = resolve;
       }));
       await click('Remove');
@@ -557,7 +556,54 @@ describe('leftover schedule permissions on the screens that forget them', () => 
       mocks.currentAccount = other;
       await rerender();
       expect(notice()).toBe(ACCOUNT_NOTICE);
-      await act(async () => finish(true));
+      await act(async () => finish('removed'));
+    });
+  });
+
+  describe('Remove Account after another window changed the accounts', () => {
+    const own = account('1', 'g1owner');
+    const other = account('2', 'g1other');
+    const LIST_CHANGED = 'The account list has changed. Please try again.';
+
+    /** The removal finds `accounts` stored instead, and the screen reads them again. */
+    const changeTo = (accounts: TestAccount[], current: TestAccount): void => {
+      mocks.removeAccount.mockImplementationOnce(async () => {
+        mocks.wallet = { accounts };
+        mocks.currentAccount = current;
+        return 'list-changed';
+      });
+    };
+
+    it('tells about a removal of the account it was opened for once there are others', async () => {
+      seed(schedule());
+      const rerender = await open(RemoveAccount);
+      expect(notice()).toBe(RESET_NOTICE);
+      // Reading the wallet again selects the stored current account.
+      changeTo([own, other], other);
+
+      await click('Remove');
+      await rerender();
+
+      expect(notice()).toBe(ACCOUNT_NOTICE);
+      expect(screen.getByText(LIST_CHANGED)).toBeTruthy();
+      expect(mocks.clear).not.toHaveBeenCalled();
+    });
+
+    it('tells about a reset once it is the last account', async () => {
+      mocks.wallet = { accounts: [own, other] };
+      mocks.currentAccount = own;
+      seed(schedule());
+      const rerender = await open(RemoveAccount);
+      expect(notice()).toBe(ACCOUNT_NOTICE);
+      changeTo([own], own);
+
+      await click('Remove');
+      await rerender();
+
+      expect(notice()).toBe(RESET_NOTICE);
+      expect(screen.getByText(LIST_CHANGED)).toBeTruthy();
+      await click('Remove');
+      expect(mocks.clear).toHaveBeenCalledTimes(1);
     });
   });
 });

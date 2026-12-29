@@ -11,8 +11,15 @@ import { clearTokenOrderCache } from './helpers/token-order-cache';
 import { useAdenaContext, useWalletContext } from './use-context';
 import useExtensionWindowManager from './use-extension-window-manager';
 
+export type ClearOptions = {
+  /** Reset only while this is still the wallet's only account. */
+  onlyAccountId?: string;
+  /** The wallet has other accounts by now, so nothing was removed. */
+  onKept?: () => void;
+};
+
 export type UseClearReturn = {
-  clear: () => Promise<boolean>;
+  clear: (options?: ClearOptions) => Promise<boolean>;
 };
 
 export const useClear = (): UseClearReturn => {
@@ -45,6 +52,13 @@ export const useClear = (): UseClearReturn => {
   const hasOtherWallet = async (): Promise<boolean> => {
     const { vault, salt } = await walletService.getStoredWalletParts();
     return vault && salt !== null && salt !== store.get(WalletState.resetTarget)?.salt;
+  };
+
+  // With the target unknown a retry leaves a stored wallet alone, so say what does work.
+  const noteWalletKept = async (): Promise<void> => {
+    const isWalletKept = store.get(WalletState.resetTarget) === null
+      && (await hasOtherWallet().catch(() => false));
+    store.set(WalletState.resetMustRestart, isWalletKept);
   };
 
   const removeAll = async (): Promise<boolean> => {
@@ -80,10 +94,7 @@ export const useClear = (): UseClearReturn => {
       succeeded = true;
     }
     catch (error) {
-      // With the target unknown a retry leaves a stored wallet alone, so say what does work.
-      const isWalletKept = store.get(WalletState.resetTarget) === null
-        && (await hasOtherWallet().catch(() => false));
-      store.set(WalletState.resetMustRestart, isWalletKept);
+      await noteWalletKept();
       throw error;
     }
     finally {
@@ -93,7 +104,14 @@ export const useClear = (): UseClearReturn => {
     return true;
   };
 
-  const clear = async (): Promise<boolean> => {
+  // This page shows what is stored again; a failed reload must not keep the reset screen.
+  const reload = async (): Promise<void> => {
+    await initWallet().catch(console.warn);
+    await initNetworkMetainfos().catch(console.warn);
+    store.set(WalletState.resetStatus, 'NONE');
+  };
+
+  const clear = async (options?: ClearOptions): Promise<boolean> => {
     const isRetry = store.get(WalletState.resetStatus) === 'FAILED';
     store.set(WalletState.resetStatus, 'PENDING');
     store.set(WalletState.resetMustRestart, false);
@@ -103,6 +121,7 @@ export const useClear = (): UseClearReturn => {
         // A wallet that cannot be read can still be reset.
         const parts = await walletService.getStoredWalletParts().catch(() => null);
         store.set(WalletState.resetTarget, parts && { salt: parts.salt });
+        store.set(WalletState.resetOnlyAccountId, options?.onlyAccountId ?? null);
       }
       // A retry leaves any other wallet alone. Nothing is removed while that cannot be read.
       else if (await hasOtherWallet()) {
@@ -113,11 +132,22 @@ export const useClear = (): UseClearReturn => {
           store.set(WalletState.resetStatus, 'FAILED');
           return false;
         }
-        // The failed reset had cleared this page; a failed reload must not keep its screen.
-        await initWallet().catch(console.warn);
-        await initNetworkMetainfos().catch(console.warn);
-        store.set(WalletState.resetStatus, 'NONE');
+        // The failed reset had cleared this page.
+        await reload();
         return true;
+      }
+      // Checked again where the wallet is removed, so no account added meanwhile goes with it.
+      const onlyAccountId = store.get(WalletState.resetOnlyAccountId);
+      if (onlyAccountId) {
+        const isRemoved = await walletService.clearIfOnlyAccount(onlyAccountId).catch(async (error) => {
+          await noteWalletKept();
+          throw error;
+        });
+        if (!isRemoved) {
+          await reload();
+          options?.onKept?.();
+          return false;
+        }
       }
       return removeAll();
     }).catch((error) => {

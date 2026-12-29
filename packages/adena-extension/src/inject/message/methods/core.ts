@@ -77,7 +77,7 @@ export class InjectCore {
 
   public walletService = new WalletService(this.walletRepository);
 
-  public accountService = new WalletAccountService(this.accountRepository, this.gnoProvider);
+  public accountService = new WalletAccountService(this.accountRepository, this.gnoProvider, this.walletService);
 
   public addressBookService = new WalletAddressBookService(
     this.walletRepository,

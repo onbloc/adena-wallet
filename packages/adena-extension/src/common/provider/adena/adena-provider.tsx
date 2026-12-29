@@ -198,10 +198,10 @@ export const AdenaProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chil
     return service;
   }, [gnoProvider, currentGnoNetwork?.chainId]);
 
-  const accountService = useMemo(() => new WalletAccountService(accountRepository, gnoProvider), [
-    accountRepository,
-    gnoProvider,
-  ]);
+  const accountService = useMemo(
+    () => new WalletAccountService(accountRepository, gnoProvider, walletService),
+    [accountRepository, gnoProvider, walletService],
+  );
 
   const addressBookService = useMemo(
     () => new WalletAddressBookService(walletRepository, addressBookRepository),
