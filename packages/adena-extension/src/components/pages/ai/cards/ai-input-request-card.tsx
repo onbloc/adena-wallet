@@ -48,7 +48,9 @@ const isSplitSeedPhrase = (fields: InputField[], answers: string[]): boolean =>
 
 /** Answering only sends a message; a transaction it leads to is still reviewed and signed. */
 export const AiInputRequestCard = (
-  { card, latest, canAsk, onAsk, wallet, question: asked, fee }: AiCardProps<InputRequestCard> & {
+  { card, latest, canAsk, onAsk, wallet, question: asked, fee }: Omit<AiCardProps<InputRequestCard>, 'onAsk'> & {
+    /** Returns false when the chat refused the message. */
+    onAsk: (message: string) => unknown;
     wallet?: AddressWallet;
     /** The estimated network fee of the known amount, in GNOT. */
     fee?: string;
@@ -82,8 +84,8 @@ export const AiInputRequestCard = (
   const send = (values: string[]): void => {
     const checked = toMessage(values);
     if (!canAsk || !checked || sentRef.current) return;
-    sentRef.current = true;
-    onAsk(checked);
+    // A refused reply leaves the form open to another tap.
+    sentRef.current = onAsk(checked) !== false;
   };
   const onSubmit = (event: FormEvent): void => {
     event.preventDefault();

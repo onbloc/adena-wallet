@@ -23,6 +23,7 @@ import {
   AiSettings,
   DEFAULT_AI_SETTINGS,
   getAiSettings,
+  isAiAllowed,
   setAiLabsEnabled,
   setAiMode,
   watchAiSettings,
@@ -40,8 +41,10 @@ import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
 import type { TransactionService } from '@services/index';
+import { CommonState } from '@states';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AdenaLedgerConnector, isLedgerAccount } from 'adena-module';
+import { useSetAtom } from 'jotai';
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AiAccount, AiContext, AiContextProps, AiLoginState, AiSendTransactionOptions } from './ai-context';
@@ -80,6 +83,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
   fetch,
 }) => {
   const queryClient = useQueryClient();
+  const showToast = useSetAtom(CommonState.toastMessage);
   const { accountService, addressBookService, chainService, transactionService } = useAdenaContext();
   const { wallet } = useWalletContext();
   const { currentAccount, currentAddress, currentFundingAddress } = useCurrentAccount();
@@ -358,12 +362,14 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     }
     catch (error) {
       account.session.dropResult(request.proposalId);
+      // Turning the AI off leaves the chat, so the card cannot say this.
+      if (!(await isAiAllowed(request.owner).catch(() => true))) showToast('Nothing was sent. AI mode was turned off.');
       throw error;
     }
     finally {
       approvals.delete(request.proposalId);
     }
-  }, [account]);
+  }, [account, showToast]);
 
   const setLabsEnabled = useCallback(async (enabled: boolean): Promise<void> => {
     await setAiLabsEnabled(enabled);
