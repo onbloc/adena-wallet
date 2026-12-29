@@ -4,10 +4,11 @@ import { toHexHash } from '@common/utils/hash-utils';
 import { TransactionInfo } from '@types';
 
 import type { AiActivity } from './ai-activity';
+import { transferRecipient } from './signed-calls';
 
 export interface RecipientCheck {
   address: string;
-  /** Earlier GNOT sends that were found. */
+  /** Earlier sends that were found: of GNOT, and for a token recipient also of tokens. */
   sentCount: number;
   /** The whole history was read, so no send found means there was none. */
   complete: boolean;
@@ -15,6 +16,8 @@ export interface RecipientCheck {
   lookAlike: string | null;
   /** Sent to, but so was another address that looks the same when shortened. */
   sharesEdges?: true;
+  /** Gets a token. Token sends are not all seen: no exact count, and only GNOT sends can be ruled out. */
+  token?: true;
 }
 
 // The part a shortened address shows.
@@ -27,8 +30,9 @@ export interface RecipientHistory {
 }
 
 /**
- * Only the account's own successful GNOT sends count. Token transfers come from
- * events any realm can emit, so they could plant a look-alike address here.
+ * Of the history only the account's own successful GNOT sends count. Token transfers
+ * come from events any realm can emit, so they could plant a look-alike address here.
+ * Token sends are taken from this device's records alone, which hold what was signed.
  */
 const countGnotSends = (
   transactions: TransactionInfo[],
@@ -57,6 +61,7 @@ export const checkRecipients = (
   activities: readonly AiActivity[] = [],
 ): RecipientCheck[] => {
   const { counts, counted } = countGnotSends(history.transactions, owner);
+  const tokenCounts = new Map<string, number>();
   for (const { state, hash, items } of activities) {
     // A row that names no recipient, e.g. of several messages, leaves the record to count it.
     if (state !== 'confirmed' || !hash || counted.has(toHexHash(hash))) continue;
@@ -64,22 +69,33 @@ export const checkRecipients = (
       if (item.kind === 'send' && item.to !== owner && /(^|,)[1-9]\d*ugnot(,|$)/.test(item.amount)) {
         counts.set(item.to, (counts.get(item.to) ?? 0) + 1);
       }
+      else if (item.kind === 'call' && item.to && item.to !== owner) {
+        tokenCounts.set(item.to, (tokenCounts.get(item.to) ?? 0) + 1);
+      }
     }
   }
   // A transaction with several messages does not say who each one paid.
   const complete = history.complete
     && !history.transactions.some(({ type }) => type === 'MULTI_CONTRACT_CALL');
-  const recipients = new Set(messages.flatMap(({ type, value }) =>
-    type === '/bank.MsgSend' && value.to_address !== owner ? [value.to_address] : []));
-  return [...recipients].map(address => ({
-    address,
-    sentCount: counts.get(address) ?? 0,
-    complete,
-    lookAlike: counts.has(address)
-      ? null
-      : [...counts.keys()].find(known => edges(known) === edges(address)) ?? null,
-    ...(counts.has(address) && [...counts.keys()].some(known => known !== address && edges(known) === edges(address))
-      ? { sharesEdges: true as const }
-      : {}),
+  const known = new Set([...counts.keys(), ...tokenCounts.keys()]);
+  const tokenRecipients = new Set(messages.map(transferRecipient));
+  const gnotRecipients = new Set(messages.map(message => (message.type === '/bank.MsgSend' ? message.value.to_address : null)));
+  const recipients = new Set(messages.flatMap((message) => {
+    const to = message.type === '/bank.MsgSend' ? message.value.to_address : transferRecipient(message);
+    return to !== null && to !== owner ? [to] : [];
   }));
+  return [...recipients].map((address) => {
+    const token = tokenRecipients.has(address);
+    // An earlier token send never vouches for a recipient of GNOT.
+    const sentCount = (counts.get(address) ?? 0) + (gnotRecipients.has(address) ? 0 : tokenCounts.get(address) ?? 0);
+    const alike = [...known].find(other => other !== address && edges(other) === edges(address));
+    return {
+      address,
+      sentCount,
+      complete,
+      lookAlike: sentCount > 0 ? null : alike ?? null,
+      ...(sentCount > 0 && alike ? { sharesEdges: true as const } : {}),
+      ...(token ? { token: true as const } : {}),
+    };
+  });
 };

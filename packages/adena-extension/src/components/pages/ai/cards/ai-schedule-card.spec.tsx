@@ -1,10 +1,13 @@
-import type { ScheduleCard } from '@adena-wallet/ai-sdk';
+import type { ScheduleCard, TransactionRequest } from '@adena-wallet/ai-sdk';
+import { AiActivity, toActivityItems } from '@common/ai/ai-activity';
 import { AiSchedule, aiScheduleId } from '@common/ai/ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from '@common/ai/ai-schedule-store';
+import { checkRecipients } from '@common/ai/recipient-check';
 import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
 import theme from '@styles/theme';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { TransactionInfo } from '@types';
 import React from 'react';
 import { ThemeProvider } from 'styled-components';
 
@@ -26,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   revoke: vi.fn(),
   present: false,
   sentBefore: 0,
+  check: null as null | ((request: { messages: unknown[] }) => unknown),
 }));
 vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -45,8 +49,8 @@ vi.mock('@hooks/ai/use-ai', () => ({
 }));
 vi.mock('@hooks/ai/use-ai-activities', () => ({ useAiActivities: (): unknown => [] }));
 vi.mock('@hooks/ai/use-recipient-check', () => ({
-  useRecipientCheck: () => ({ messages }: { messages: unknown[] }): unknown =>
-    messages.length === 0 ? [] : [{ address: TO, sentCount: mocks.sentBefore, complete: true, lookAlike: null }],
+  useRecipientCheck: () => (request: { messages: unknown[] }): unknown => mocks.check?.(request)
+    ?? (request.messages.length === 0 ? [] : [{ address: TO, sentCount: mocks.sentBefore, complete: true, lookAlike: null }]),
 }));
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({ transactionService: {}, transactionGasService: {} }),
@@ -123,6 +127,7 @@ describe('AiScheduleCard', () => {
     vi.clearAllMocks();
     mocks.present = false;
     mocks.sentBefore = 2;
+    mocks.check = null;
     mocks.quote.mockResolvedValue({ schedule: schedule({ state: 'preparing' }), messages: [], fee: { gasWanted: 1, gasFee: 3000 }, storageDeposit: 0, removed: 1 });
     mocks.approve.mockResolvedValue(undefined);
     mocks.discard.mockResolvedValue(undefined);
@@ -235,6 +240,88 @@ describe('AiScheduleCard', () => {
     expect(button).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox'));
     expect(button).toBeEnabled();
+  });
+
+  describe('with a token transfer', () => {
+    const FOO = 'gno.land/r/demo/foo20';
+    /** Shortens to the same text as TO. */
+    const ALIKE = `g1pp${'z'.repeat(32)}pppp`;
+    const transfer = (to: string): TransactionRequest['messages'][number] => ({
+      type: '/vm.m_call',
+      value: { caller: OWNER, pkg_path: FOO, func: 'Transfer', args: [to, '5'], send: '', max_deposit: '' },
+    });
+    const sentTo = (to: string): AiActivity => ({
+      id: 'a',
+      proposalId: 'earlier',
+      chainId: 'onyx-1',
+      owner: OWNER,
+      state: 'confirmed',
+      items: toActivityItems([transfer(to)]),
+      hash: 'ab'.repeat(32),
+      expiresAt: 0,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    const showTransfers = (
+      recipients: string[],
+      activities: AiActivity[] = [],
+      transactions: TransactionInfo[] = [],
+    ): void => {
+      mocks.check = (request): unknown => checkRecipients(
+        { owner: OWNER, messages: request.messages as TransactionRequest['messages'] },
+        { transactions, complete: true },
+        activities,
+      );
+      showCard({ action: { kind: 'messages', messages: recipients.map(transfer) } });
+    };
+    const button = (): Promise<HTMLElement> => screen.findByRole('button', { name: 'Review and sign' });
+
+    it('has an unknown recipient checked before it is approved', async () => {
+      showTransfers([TO]);
+      expect(await screen.findByText('You have never sent GNOT to this address.')).toBeInTheDocument();
+      expect(screen.getByText('New address')).toBeInTheDocument();
+      expect(screen.getByText(TO)).toBeInTheDocument();
+      expect(await button()).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox'));
+      expect(await button()).toBeEnabled();
+    });
+
+    it('tags a known recipient', async () => {
+      showTransfers([TO], [sentTo(TO)]);
+      expect(await screen.findByText('Sent before')).toBeInTheDocument();
+      expect(screen.queryByText('New address')).toBeNull();
+      expect(await button()).toBeEnabled();
+    });
+
+    it('warns of a recipient that looks like a known one', async () => {
+      showTransfers([ALIKE], [sentTo(TO)]);
+      expect(await screen.findByText(/It starts and ends like an address you have sent to/)).toBeInTheDocument();
+      expect(await button()).toBeDisabled();
+    });
+
+    it('has every unknown recipient of several messages checked', async () => {
+      showTransfers([TO, `g1${'r'.repeat(38)}`]);
+      expect(await screen.findByText('You have never sent GNOT to some of these addresses.')).toBeInTheDocument();
+      expect(await button()).toBeDisabled();
+    });
+
+    it('is not made known by a transfer event in the history', async () => {
+      showTransfers([TO], [], [{
+        hash: 'cd'.repeat(32),
+        logo: '',
+        type: 'TRANSFER',
+        typeName: 'Send',
+        title: 'Send',
+        status: 'SUCCESS',
+        amount: { value: '1', denom: `${FOO}.FOO` },
+        valueType: 'DEFAULT',
+        date: '',
+        originFrom: OWNER,
+        originTo: TO,
+      }]);
+      expect(await screen.findByText('New address')).toBeInTheDocument();
+      expect(await button()).toBeDisabled();
+    });
   });
 
   it('drops the key when it is cancelled, refused or left', async () => {

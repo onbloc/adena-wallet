@@ -17,6 +17,7 @@ import {
   mainCallIndex,
   SignedCall,
   SignedCallDisplay,
+  transferRecipient,
   withWrappedGnot,
   wrappedUgnot,
 } from '@common/ai/signed-calls';
@@ -416,6 +417,7 @@ const OpenProposal = ({
                   tokens={lookup}
                   full={open}
                   gnotPrice={shown?.gnotPrice ?? null}
+                  recipients={recipients}
                 />
                 {fees}
               </AiValueRows>
@@ -615,7 +617,7 @@ const realmSummary = (func: string, app: string | null, use: RealmUse | undefine
   ].filter(Boolean).join(' · ');
 
 /** The values are the signed ones; the service only names them. */
-const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, full }: {
+const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, full, recipients }: {
   call: SignedCall;
   owner: string;
   display: SignedCallDisplay | null;
@@ -624,8 +626,10 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
   gnotPrice: number | null;
   /** The user is about to sign, so nothing signed is left out. */
   full: boolean;
+  recipients: RecipientCheck[] | undefined;
 }): ReactElement => {
   const args = call.args ?? [];
+  const paid = transferRecipient({ type: '/vm.m_call', value: call });
   const swap = swapArguments(args, display);
   const maxDeposit = (
     <AiValueRow name='Max deposit' value={call.max_deposit ? formatCoins(call.max_deposit) : 'Not set'} />
@@ -688,6 +692,7 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
       {args.map((raw, index) => {
         const { name, token } = display?.args[index] ?? {};
         const label = name ?? `Arg ${index + 1}`;
+        if (index === 0 && paid) return <RecipientRow key={index} name={label} address={paid} recipients={recipients} />;
         if (token && isAmount(raw)) {
           const { text, known } = formatTokenAmount(raw, token, tokens);
           return <AiValueRow key={index} name={label} value={text} sub={pathOf(token.path, known)} />;
@@ -815,15 +820,18 @@ const EstimatedOutput = ({ output: { token, amount, decimals }, tokens }: {
 export const newRecipientTitle = (recipients: RecipientCheck[]): string => {
   const plural = recipients.length > 1;
   if (!recipients.every(({ complete }) => complete)) {
-    return plural ? 'Some addresses are not in your recent sends.' : 'This address is not in your recent sends.';
+    // A token may have been sent from another screen.
+    const sends = recipients.some(({ token }) => token) ? 'GNOT sends' : 'sends';
+    return plural ? `Some addresses are not in your recent ${sends}.` : `This address is not in your recent ${sends}.`;
   }
   return plural ? 'You have never sent GNOT to some of these addresses.' : 'You have never sent GNOT to this address.';
 };
 
-export const sentText = (check: RecipientCheck | undefined): string | null =>
-  check && check.sentCount > 0
-    ? `Sent ${check.sentCount === 1 ? 'once' : `${check.sentCount} times`}${check.complete ? '' : ' recently'}`
-    : null;
+export const sentText = (check: RecipientCheck | undefined): string | null => {
+  if (!check || check.sentCount === 0) return null;
+  if (check.token) return 'Sent before';
+  return `Sent ${check.sentCount === 1 ? 'once' : `${check.sentCount} times`}${check.complete ? '' : ' recently'}`;
+};
 
 /** Folded: the result above says what it did. */
 const SignedDetails = ({ request }: { request: TransactionRequest }): ReactElement => (
@@ -848,32 +856,44 @@ export const AiMessages = ({
 );
 
 const Message = ({
-  message: { type, value },
+  message,
   recipients,
 }: {
   message: TransactionMessage;
   recipients?: RecipientCheck[];
-}): ReactElement =>
-  type === '/bank.MsgSend'
-    ? (
-        <>
-          <AiLongRow
-            name='To'
-            tag={sentText(recipients?.find(({ address }) => address === value.to_address))}
-            value={value.to_address}
-          />
-          <AiFactRow name='Amount' value={formatCoins(value.amount)} />
-        </>
-      )
-    : (
-        <>
-          <AiLongRow name='Realm' value={value.pkg_path} />
-          <AiFactRow name='Function' value={value.func} />
-          {(value.args ?? []).map((arg, index) => <Argument key={index} name={`Arg ${index + 1}`} value={arg} />)}
-          {value.send && <AiFactRow name='Send' value={formatCoins(value.send)} />}
-          <AiFactRow name='Max deposit' value={value.max_deposit ? formatCoins(value.max_deposit) : 'Not set'} />
-        </>
-      );
+}): ReactElement => {
+  if (message.type === '/bank.MsgSend') {
+    const { to_address, amount } = message.value;
+    return (
+      <>
+        <RecipientRow name='To' address={to_address} recipients={recipients} />
+        <AiFactRow name='Amount' value={formatCoins(amount)} />
+      </>
+    );
+  }
+  const { pkg_path, func, args, send, max_deposit } = message.value;
+  const paid = transferRecipient(message);
+  return (
+    <>
+      <AiLongRow name='Realm' value={pkg_path} />
+      <AiFactRow name='Function' value={func} />
+      {(args ?? []).map((arg, index) => (index === 0 && paid
+        ? <RecipientRow key={index} name='Arg 1' address={paid} recipients={recipients} />
+        : <Argument key={index} name={`Arg ${index + 1}`} value={arg} />))}
+      {send && <AiFactRow name='Send' value={formatCoins(send)} />}
+      <AiFactRow name='Max deposit' value={max_deposit ? formatCoins(max_deposit) : 'Not set'} />
+    </>
+  );
+};
+
+/** Who gets paid, in full, with how often it was before. */
+const RecipientRow = ({ name, address, recipients }: {
+  name: string;
+  address: string;
+  recipients: RecipientCheck[] | undefined;
+}): ReactElement => (
+  <AiLongRow name={name} tag={sentText(recipients?.find(check => check.address === address))} value={address} />
+);
 
 const Argument = ({ name, value, row: Row = AiFactRow }: {
   name: string;

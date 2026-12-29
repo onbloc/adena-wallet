@@ -1,9 +1,12 @@
 import '@testing-library/jest-dom/vitest';
 
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
+import { AiActivity, toActivityItems } from '@common/ai/ai-activity';
+import { checkRecipients, RecipientHistory } from '@common/ai/recipient-check';
 import { ROUTER_ADDRESS } from '@common/ai/schedule-swap';
 import theme from '@styles/theme';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { TransactionInfo } from '@types';
 import React, { ComponentProps, ReactElement } from 'react';
 import { ThemeProvider } from 'styled-components';
 
@@ -584,5 +587,116 @@ describe('the open proposal card', () => {
     rerender(card({ stopped: <p>Stopped here</p>, activity: { state: 'submitted' } as Props['activity'] }));
     expect(screen.queryByText('Stopped here')).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent('Sent, waiting for the result');
+  });
+});
+
+describe('a token transfer on the proposal card', () => {
+  const FOO = 'gno.land/r/demo/foo20';
+  /** Shortens to the same text as TO. */
+  const ALIKE = `g1pp${'z'.repeat(32)}pppp`;
+  const transfer = (to: string, amount = '5'): TransactionRequest['messages'][number] => ({
+    type: '/vm.m_call',
+    value: { caller: OWNER, pkg_path: FOO, func: 'Transfer', args: [to, amount], send: '', max_deposit: '' },
+  });
+  const sentTo = (to: string): AiActivity => ({
+    id: 'a',
+    proposalId: 'earlier',
+    chainId: 'onyx-1',
+    owner: OWNER,
+    state: 'confirmed',
+    items: toActivityItems([transfer(to)]),
+    hash: 'ab'.repeat(32),
+    expiresAt: 0,
+    createdAt: 0,
+    updatedAt: 0,
+  });
+  const none: RecipientHistory = { transactions: [], complete: true };
+  const show = (
+    messages: TransactionRequest['messages'],
+    activities: AiActivity[] = [],
+    history: RecipientHistory = none,
+    props: Props = {},
+  ): void => {
+    const request = requestOf(...messages);
+    render(card({ request, recipients: checkRecipients(request, history, activities), ...props }));
+  };
+  const verification = { checkedAt: 0, blockHeight: 1, gasUsed: 1 };
+  const button = (): HTMLElement => screen.getByRole('button', { name: 'Review and sign' });
+
+  it('has an unknown recipient checked before it is signed', () => {
+    show([transfer(TO)], [], none, { display: { verification } });
+    expect(screen.getByText('New address')).toBeInTheDocument();
+    expect(screen.getByText('You have never sent GNOT to this address.')).toBeInTheDocument();
+    expect(screen.queryByText(/Verified on-chain/)).toBeNull();
+    expect(screen.getByText(TO)).toBeInTheDocument();
+    expect(button()).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I checked the full address' }));
+    expect(button()).toBeEnabled();
+  });
+
+  it('speaks only of GNOT sends when not all of the history was read', () => {
+    show([transfer(TO)], [], { transactions: [], complete: false });
+    expect(screen.getByText('This address is not in your recent GNOT sends.')).toBeInTheDocument();
+  });
+
+  it('tags a known recipient and keeps the badge', () => {
+    show([transfer(TO)], [sentTo(TO)], none, { display: { verification } });
+    expect(screen.queryByText('New address')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByText(/Verified on-chain/)).toBeInTheDocument();
+    expect(screen.getByText('Sent before')).toBeInTheDocument();
+    expect(button()).toBeEnabled();
+  });
+
+  it('warns of a recipient that looks like a known one', () => {
+    show([transfer(ALIKE)], [sentTo(TO)]);
+    expect(screen.getByText(/It starts and ends like an address you have sent to/)).toBeInTheDocument();
+    expect(screen.getByText(ALIKE)).toBeInTheDocument();
+    expect(button()).toBeDisabled();
+  });
+
+  it('has every unknown recipient of several messages checked', () => {
+    show([send('2000000ugnot'), transfer(ALIKE), transfer(`g1${'r'.repeat(38)}`)]);
+    expect(screen.getByText('You have never sent GNOT to some of these addresses.')).toBeInTheDocument();
+    expect(screen.getByText(ALIKE)).toBeInTheDocument();
+    expect(button()).toBeDisabled();
+  });
+
+  it('checks a transfer made beside the main call', () => {
+    show([transfer(TO), swap([GNS, '100000000', '47000000'])], [], none, {
+      display: {
+        calls: [null, {
+          app: 'GnoSwap',
+          args: [
+            { name: 'outputToken', role: null, token: null },
+            { name: 'amountIn', role: 'pay', token: { path: 'ugnot', symbol: 'GNOT', decimals: 6 } },
+            { name: 'amountOutMin', role: 'receive_min', token: { path: GNS, symbol: 'GNS', decimals: 6 } },
+          ],
+        }],
+      },
+    });
+    expect(within(screen.getByRole('region', { name: 'Also in this transaction' })).getByText(TO)).toBeInTheDocument();
+    expect(button()).toBeDisabled();
+  });
+
+  it('is not made known by a transfer event in the history', () => {
+    const planted: TransactionInfo = {
+      hash: 'cd'.repeat(32),
+      logo: '',
+      type: 'TRANSFER',
+      typeName: 'Send',
+      isTokenTransfer: true,
+      title: 'Send',
+      status: 'SUCCESS',
+      amount: { value: '1', denom: 'ugnot' },
+      valueType: 'DEFAULT',
+      date: '',
+      originFrom: OWNER,
+      originTo: TO,
+    };
+    show([transfer(TO)], [], { transactions: [planted], complete: true }, { display: { verification } });
+    expect(screen.getByText('New address')).toBeInTheDocument();
+    expect(screen.queryByText(/Verified on-chain/)).toBeNull();
+    expect(button()).toBeDisabled();
   });
 });
