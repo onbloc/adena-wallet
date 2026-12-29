@@ -588,13 +588,14 @@ describe('starting a schedule', () => {
     });
 
     it('reads again when Firefox takes a consent back during the reads', async () => {
-      const listeners = new Set<() => void>();
+      type Removed = (removed: { data_collection: string[] }) => void;
+      const listeners = new Set<Removed>();
       vi.stubGlobal('browser', {
         permissions: {
           getAll: async () => ({}),
           onRemoved: {
-            addListener: (listener: () => void) => listeners.add(listener),
-            removeListener: (listener: () => void) => listeners.delete(listener),
+            addListener: (listener: Removed) => listeners.add(listener),
+            removeListener: (listener: Removed) => listeners.delete(listener),
           },
         },
       });
@@ -602,7 +603,7 @@ describe('starting a schedule', () => {
       let reads = 0;
       readingNetwork = () => {
         reads += 1;
-        if (reads === 1) listeners.forEach(listener => listener());
+        if (reads === 1) listeners.forEach(listener => listener({ data_collection: ['locationInfo'] }));
       };
       await approveSchedule(signing, made, new AbortController().signal);
       expect(reads).toBe(2);
