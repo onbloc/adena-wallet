@@ -12,9 +12,9 @@ export interface RecipientCheck {
   sentCount: number;
   /** The whole history was read, so no send found means there was none. */
   complete: boolean;
-  /** An earlier recipient with the same first and last characters. */
+  /** An address from a previous transaction with the same first and last characters. */
   lookAlike: string | null;
-  /** Sent to, but so was another address that looks the same when shortened. */
+  /** Sent to, but another address from before looks the same when shortened. */
   sharesEdges?: true;
   /** Gets a token. Token sends are not counted, so neither a count nor their absence covers them. */
   token?: true;

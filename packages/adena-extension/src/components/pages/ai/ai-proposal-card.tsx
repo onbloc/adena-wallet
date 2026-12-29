@@ -397,7 +397,7 @@ const OpenProposal = ({
       {newRecipients.some(({ lookAlike }) => lookAlike) && (
         <AiWarning role='alert'>
           <AiIcon name='warning' />
-          It starts and ends like an address you have sent to, but it is a different one.
+          It starts and ends like an address from a previous transaction, but it is a different one.
         </AiWarning>
       )}
       {call

@@ -315,7 +315,7 @@ describe('AiScheduleCard', () => {
 
     it('warns of a recipient that looks like one of an earlier token call', async () => {
       showTransfers([ALIKE], [sentTo(TO)]);
-      expect(await screen.findByText(/It starts and ends like an address you have sent to/)).toBeInTheDocument();
+      expect(await screen.findByText(/It starts and ends like an address from a previous transaction/)).toBeInTheDocument();
       expect(await button()).toBeDisabled();
     });
 

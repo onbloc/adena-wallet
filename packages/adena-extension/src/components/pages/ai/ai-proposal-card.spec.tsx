@@ -670,7 +670,7 @@ describe('a token transfer on the proposal card', () => {
 
   it('warns of a recipient that looks like one of an earlier token call', () => {
     show([transfer(ALIKE)], [sentTo(TO)]);
-    expect(screen.getByText(/It starts and ends like an address you have sent to/)).toBeInTheDocument();
+    expect(screen.getByText(/It starts and ends like an address from a previous transaction/)).toBeInTheDocument();
     expect(screen.getByText(ALIKE)).toBeInTheDocument();
     expect(button()).toBeDisabled();
   });
