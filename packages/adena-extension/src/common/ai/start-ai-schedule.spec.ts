@@ -1,5 +1,6 @@
 import type { ScheduleDraft } from '@adena-wallet/ai-sdk';
 import { SimulationRefusedError } from '@common/provider/gno/gno-provider';
+import { TM2Error } from '@gnolang/tm2-js-client';
 
 import { AiSchedule, totalUgnot } from './ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from './ai-schedule-store';
@@ -59,7 +60,10 @@ const schedule = {
   sessionAddress: 'session',
   sessionPublicKey: `02${'11'.repeat(32)}`,
   sessionExpiresAt: 1_900_000_000,
+  accountId: 'a1',
+  rpcUrl: 'https://rpc',
   createdAt: Date.now(),
+  approveBy: Date.now() + 600_000,
   state: 'preparing',
   completed: 0,
   nextSlot: 0,
@@ -76,7 +80,18 @@ describe('starting a schedule', () => {
   let present: string[];
   let balanceOf: string;
   let accountSequence: number;
+  let selected: { accountId: string; chainId: string; rpcUrl: string };
+  let readingNetwork: (() => unknown) | null;
   const signing = {
+    currentAccount: { id: 'a1' },
+    rpcUrl: 'https://rpc',
+    accountService: { getCurrentAccountId: async () => selected.accountId },
+    chainService: {
+      getCurrentNetwork: async () => {
+        await readingNetwork?.();
+        return selected;
+      },
+    },
     transactionService: { createDocument: async (_: unknown, chainId: string, msgs: unknown[]) => ({ chainId, msgs }) },
     transactionGasService: { simulateTx: async () => ({ gas_used: gas() }) },
     gnoProvider: {
@@ -92,6 +107,16 @@ describe('starting a schedule', () => {
   const quote = (input = draft) => quoteSchedule(signing, input, { chainId: 'onyx-1', owner: OWNER });
   const types = (): string[] => posted.map(({ type }) => type.replace('ADENA_AI_SCHEDULE_', ''));
 
+  const store = async (state: AiSchedule['state'], record: object): Promise<void> => {
+    const others = (areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[] ?? []).filter(({ id }) => id !== 's1');
+    await chrome.storage.local.set({ [AI_SCHEDULE_STORAGE_KEY]: [...others, { ...record, state }] });
+  };
+  /** A broadcast that was let through to a node, and what came of it. */
+  const sentThen = (result: () => Promise<unknown>) => async (maySend: () => Promise<boolean>): Promise<unknown> => {
+    if (!(await maySend())) throw new Error('held back');
+    return result();
+  };
+
   beforeEach(() => {
     areas = installFakeChrome();
     areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
@@ -102,16 +127,26 @@ describe('starting a schedule', () => {
     present = [];
     balanceOf = '9000';
     accountSequence = 7;
+    selected = { accountId: 'a1', chainId: 'onyx-1', rpcUrl: 'https://rpc' };
+    readingNetwork = null;
+    areas.local.set('ADENA_AI_CONSENTS', [OWNER]);
+    areas.session.set('ENCRYPTED_PASSWORD', 'sealed');
+    let prepared: object = schedule;
     chrome.runtime.sendMessage = (async (message: { type: string }) => {
       posted.push(message);
       if (message.type.endsWith('PREPARE')) {
         const { draft: terms, limits } = message as unknown as { draft: object; limits: object };
-        return { ok: true, schedule: { ...schedule, ...terms, ...limits, id: 's1' } };
+        prepared = { ...schedule, ...terms, ...limits, id: 's1' };
+        return { ok: true, schedule: prepared };
+      }
+      if (message.type.endsWith('APPROVE') && accepted === true) {
+        const { hash: createHash } = message as unknown as { hash: string };
+        await store('starting', { ...prepared, createHash });
       }
       return message.type.endsWith('APPROVE') ? { accepted } : undefined;
     }) as typeof chrome.runtime.sendMessage;
     mocks.sign.mockReset().mockResolvedValue({ hash: 'h', sequence: 7, broadcast: mocks.broadcast, release: mocks.release });
-    mocks.broadcast.mockReset().mockResolvedValue({});
+    mocks.broadcast.mockReset().mockImplementation(sentThen(async () => ({})));
     mocks.release.mockReset();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
@@ -370,6 +405,8 @@ describe('starting a schedule', () => {
     ['the permissions cannot be read', () => stubPermissions(() => Promise.reject(new Error('no')))],
   ])('sends nothing when %s before the yes of the background arrives', async (_, change) => {
     const made = await quote();
+    const reached = vi.fn(async () => ({}));
+    mocks.broadcast.mockImplementation(sentThen(reached));
     const send = chrome.runtime.sendMessage as unknown as (message: { type: string }) => Promise<unknown>;
     chrome.runtime.sendMessage = (async (message: { type: string }) => {
       if (message.type.endsWith('APPROVE')) change();
@@ -380,7 +417,7 @@ describe('starting a schedule', () => {
       .rejects.toMatchObject({ reason: 'refused' });
     expect(types().slice(-2)).toEqual(['APPROVE', 'UNSENT']);
     expect(onSending).not.toHaveBeenCalled();
-    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(reached).not.toHaveBeenCalled();
     expect(mocks.release).toHaveBeenCalledOnce();
   });
 
@@ -437,7 +474,7 @@ describe('starting a schedule', () => {
 
   it('leaves a broadcast that never answers to the background', async () => {
     const made = await quote();
-    mocks.broadcast.mockReturnValue(new Promise(() => undefined));
+    mocks.broadcast.mockImplementation(sentThen(() => new Promise(() => undefined)));
     vi.useFakeTimers();
     const approved = approveSchedule(signing, made, new AbortController().signal);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -468,19 +505,324 @@ describe('starting a schedule', () => {
 
   it('does not wait for good for a removal, and still tells why one was refused', async () => {
     const over = { ...schedule, ...draft, state: 'done' } as AiSchedule;
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
     const made = await quoteRevoke(signing, over);
     const revoke = (): Promise<unknown> => revokeSession(signing, made, new AbortController().signal);
-    mocks.broadcast.mockReturnValue(new Promise(() => undefined));
+    mocks.broadcast.mockImplementation(sentThen(() => new Promise(() => undefined)));
     await afterAMinute(revoke);
-    mocks.broadcast.mockRejectedValue(new Error('insufficient fee'));
-    await expect(revoke()).rejects.toThrow('insufficient fee');
+    mocks.broadcast.mockImplementation(sentThen(() => Promise.reject(new TM2Error('insufficient fee error'))));
+    await expect(revoke()).rejects.toMatchObject({ reason: 'removal_rejected' });
   }, 1_000);
 
   it('leaves a broadcast without an answer to the background', async () => {
-    mocks.broadcast.mockRejectedValue(new Error('timeout'));
+    mocks.broadcast.mockImplementation(sentThen(() => Promise.reject(new Error('timeout'))));
     await approveSchedule(signing, await quote(), new AbortController().signal);
     expect(types().slice(-2)).toEqual(['APPROVE', 'TICK']);
     expect(types()).not.toContain('UNSENT');
+  });
+
+  it('signs it for no longer than it can be approved', async () => {
+    const made = await quote();
+    await approveSchedule(signing, made, new AbortController().signal);
+    expect(mocks.sign.mock.calls[0][1]).toMatchObject({ expiresAt: schedule.approveBy });
+  });
+
+  describe('the last check before each request', () => {
+    let requests: number;
+    /** Two nodes, of which the first does not answer. `change` comes before the request to `node`. */
+    const changingBefore = (node: number, change: () => unknown): void => {
+      mocks.broadcast.mockImplementation(async (maySend: () => Promise<boolean>) => {
+        for (let at = 0; at < 2; at += 1) {
+          if (at === node) await change();
+          if (!(await maySend())) throw new Error('held back');
+          requests += 1;
+        }
+        return {};
+      });
+    };
+    const lock = (): Promise<void> => chrome.storage.session.remove('ENCRYPTED_PASSWORD');
+    const stop = (): Promise<void> => store('stopped', schedule);
+    const turnOff = (): Promise<void> => chrome.storage.local.set({ ADENA_AI_CONSENTS: [] });
+    const account = (): void => {
+      selected.accountId = 'a2';
+    };
+    const node = (): void => {
+      selected.rpcUrl = 'https://other';
+    };
+    const chain = (): void => {
+      selected.chainId = 'other-1';
+    };
+    const expire = (): void => {
+      vi.spyOn(Date, 'now').mockReturnValue(schedule.approveBy ?? 0);
+    };
+    const walletChanges: [string, () => unknown][] = [
+      ['the wallet is locked', lock],
+      ['another account is selected', account],
+      ['another node is selected', node],
+      ['another network is selected', chain],
+    ];
+    const startChanges: [string, () => unknown][] = [
+      ...walletChanges,
+      ['it is stopped', stop],
+      ['the AI is turned off', turnOff],
+      ['the deadline passes', expire],
+    ];
+
+    beforeEach(() => {
+      requests = 0;
+    });
+
+    it.each(startChanges)('creates nothing when %s after the yes', async (_, change) => {
+      const made = await quote();
+      const onSending = vi.fn();
+      changingBefore(0, change);
+      await expect(approveSchedule(signing, made, new AbortController().signal, onSending))
+        .rejects.toMatchObject({ reason: 'refused' });
+      expect(requests).toBe(0);
+      expect(onSending).not.toHaveBeenCalled();
+      expect(posted).toContainEqual({ type: 'ADENA_AI_SCHEDULE_UNSENT', id: 's1', hash: 'h' });
+      expect(mocks.release).toHaveBeenCalledOnce();
+    });
+
+    it.each(startChanges)('does not try the second node when %s, and leaves the first to the background', async (_, change) => {
+      const made = await quote();
+      changingBefore(1, change);
+      await approveSchedule(signing, made, new AbortController().signal);
+      expect(requests).toBe(1);
+      expect(types()).not.toContain('UNSENT');
+      expect(types().slice(-1)).toEqual(['TICK']);
+    });
+
+    it('creates nothing when it is cancelled during the last check', async () => {
+      const made = await quote();
+      const controller = new AbortController();
+      const cancel = vi.fn(async () => undefined);
+      changingBefore(0, () => controller.abort());
+      await expect(approveSchedule(signing, made, controller.signal, undefined, cancel))
+        .rejects.toMatchObject({ reason: 'cancelled' });
+      expect(requests).toBe(0);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(types()).toContain('UNSENT');
+    });
+
+    it('reads again what changed while the wallet was read', async () => {
+      const made = await quote();
+      changingBefore(0, () => {
+        readingNetwork = () => {
+          readingNetwork = null;
+          return stop();
+        };
+      });
+      await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toMatchObject({ reason: 'refused' });
+      expect(requests).toBe(0);
+    });
+
+    const revokeDataConsent = (): void => {
+      vi.stubGlobal('browser', { permissions: { getAll: async () => ({ data_collection: [] }) } });
+    };
+
+    it('creates nothing when Firefox took a consent back, also while the setting still says yes', async () => {
+      const made = await quote();
+      const reached = vi.fn(async () => ({}));
+      mocks.broadcast.mockImplementation(sentThen(reached));
+      revokeDataConsent();
+      await expect(approveSchedule(signing, made, new AbortController().signal)).rejects.toMatchObject({ reason: 'refused' });
+      expect(reached).not.toHaveBeenCalled();
+      expect(areas.local.get('ADENA_AI_CONSENTS')).toEqual([OWNER]);
+      vi.unstubAllGlobals();
+    });
+
+    it('reads again when Firefox takes a consent back during the reads', async () => {
+      type Removed = (removed: { data_collection: string[] }) => void;
+      const listeners = new Set<Removed>();
+      vi.stubGlobal('browser', {
+        permissions: {
+          getAll: async () => ({}),
+          onRemoved: {
+            addListener: (listener: Removed) => listeners.add(listener),
+            removeListener: (listener: Removed) => listeners.delete(listener),
+          },
+        },
+      });
+      const made = await quote();
+      let reads = 0;
+      readingNetwork = () => {
+        reads += 1;
+        if (reads === 1) listeners.forEach(listener => listener({ data_collection: ['locationInfo'] }));
+      };
+      await approveSchedule(signing, made, new AbortController().signal);
+      expect(reads).toBe(2);
+      expect(listeners.size).toBe(0);
+      vi.unstubAllGlobals();
+    });
+
+    /** Made on another node, by an account that was added again since. */
+    const removal = async (): Promise<() => Promise<unknown>> => {
+      const over = { ...schedule, ...draft, state: 'done', rpcUrl: 'https://old', accountId: 'gone' } as AiSchedule;
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
+      const made = await quoteRevoke(signing, over);
+      return () => revokeSession(signing, made, new AbortController().signal);
+    };
+
+    it.each(walletChanges)('removes nothing when %s before it is sent', async (_, change) => {
+      const revoke = await removal();
+      changingBefore(0, change);
+      await expect(revoke()).rejects.toMatchObject({ reason: 'refused' });
+      expect(requests).toBe(0);
+    });
+
+    it.each(walletChanges)('does not try the second node for a removal when %s', async (_, change) => {
+      const revoke = await removal();
+      changingBefore(1, change);
+      await revoke();
+      expect(requests).toBe(1);
+    });
+
+    /** One node for each answer. A lost one leads on to the next, as the provider does. */
+    const answering = (...answers: (() => Promise<unknown>)[]): void => {
+      mocks.broadcast.mockImplementation(async (maySend: () => Promise<boolean>) => {
+        let lostAnswer: unknown;
+        for (const answer of answers) {
+          if (!(await maySend())) throw new Error('held back');
+          requests += 1;
+          try {
+            return await answer();
+          }
+          catch (error) {
+            if ((error as Error).message !== 'Failed to fetch') throw error;
+            lostAnswer = error;
+          }
+        }
+        throw lostAnswer;
+      });
+    };
+    const accepts = (): Promise<unknown> => Promise.resolve({});
+    const loses = (): Promise<never> => Promise.reject(new Error('Failed to fetch'));
+    const refuses = (): Promise<never> => Promise.reject(new TM2Error('invalid sequence error'));
+    /** Such as a full or repeating mempool, or a wait for the block that took too long. */
+    const fails = (): Promise<never> => Promise.reject(new Error('Tx already exists in cache'));
+
+    it('confirms a removal that the node took', async () => {
+      const revoke = await removal();
+      answering(accepts);
+      await expect(revoke()).resolves.toBeUndefined();
+    });
+
+    it.each<[string, (() => Promise<unknown>)[]]>([
+      ['the answer is lost', [loses]],
+      ['the first node lost the answer and the second one refuses', [loses, refuses]],
+      ['the node answers with an error that is no verdict', [fails]],
+    ])('leaves a removal unconfirmed when %s', async (_, answers) => {
+      const revoke = await removal();
+      answering(...answers);
+      await expect(revoke()).resolves.toBeUndefined();
+      expect(requests).toBe(answers.length);
+    });
+
+    it('reports a removal that the only node asked refused', async () => {
+      const revoke = await removal();
+      answering(refuses);
+      await expect(revoke()).rejects.toMatchObject({ reason: 'removal_rejected', byChain: true });
+    });
+
+    it('leaves a creation to the background when the second node refuses what the first lost', async () => {
+      const made = await quote();
+      answering(loses, refuses);
+      await approveSchedule(signing, made, new AbortController().signal);
+      expect(types().slice(-1)).toEqual(['TICK']);
+      expect(types()).not.toContain('UNSENT');
+    });
+
+    /** The sequences of the removals that are still open, in the order they were made. */
+    const stored = (): number[] =>
+      ((areas.local.get(AI_SCHEDULE_STORAGE_KEY) as AiSchedule[])[0].openRemovals ?? []).map(({ sequence }) => sequence);
+    const open = (...sequences: number[]): Partial<AiSchedule> =>
+      ({ openRemovals: sequences.map((sequence, index) => ({ id: `earlier-${index}`, sequence })) });
+    /** A removal of an ended schedule whose record is kept, signed with sequence 7. */
+    const kept = async (change: Partial<AiSchedule> = {}): Promise<() => Promise<unknown>> => {
+      const over = { ...schedule, ...draft, state: 'done', ...change } as AiSchedule;
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [over]);
+      const made = await quoteRevoke(signing, over);
+      return () => revokeSession(signing, made, new AbortController().signal);
+    };
+
+    it('records the removal before its request', async () => {
+      const revoke = await kept();
+      let during: number[] = [];
+      answering(async () => {
+        during = stored();
+      });
+      await revoke();
+      expect(during).toEqual([7]);
+    });
+
+    it.each<[string, (() => Promise<unknown>)[], number[], number[]]>([
+      ['the node took it', [accepts], [], []],
+      ['the node took a retry of an open one', [accepts], [7], [7]],
+      ['the only node refused it', [refuses], [], []],
+      ['a retry of an open one is refused', [refuses], [7], [7]],
+      ['its answer is lost', [loses], [], [7]],
+      ['the answer of a retry is lost', [loses], [9], [9, 7]],
+    ])('keeps what is still open after %s', async (_, answers, before, after) => {
+      const revoke = await kept(open(...before));
+      answering(...answers);
+      await revoke().catch(() => undefined);
+      expect(stored()).toEqual(after);
+    });
+
+    it.each<[string, number[]]>([['a first removal', []], ['a retry of an open one', [7]]])(
+      'keeps only what was open when %s is never sent', async (_, before) => {
+        const revoke = await kept(open(...before));
+        changingBefore(0, lock);
+        await expect(revoke()).rejects.toMatchObject({ reason: 'refused' });
+        expect(stored()).toEqual(before);
+      });
+
+    it('sends nothing when the record was dropped while the removal was signed', async () => {
+      const revoke = await kept();
+      const signed = await mocks.sign.getMockImplementation()?.();
+      mocks.sign.mockImplementationOnce(async () => {
+        areas.local.set(AI_SCHEDULE_STORAGE_KEY, []);
+        return signed;
+      });
+      answering(accepts);
+      await expect(revoke()).rejects.toMatchObject({ reason: 'refused' });
+      expect(requests).toBe(0);
+    });
+
+    it('keeps a later removal without an answer when an earlier one with the same sequence is refused', async () => {
+      const revoke = await kept();
+      let refuse = (): void => undefined;
+      const refusal = new Promise<void>((resolve) => {
+        refuse = resolve;
+      });
+      let onAsked = (): void => undefined;
+      const asked = new Promise<void>((resolve) => {
+        onAsked = resolve;
+      });
+      mocks.broadcast
+        .mockImplementationOnce(async (maySend: () => Promise<boolean>) => {
+          if (!(await maySend())) throw new Error('held back');
+          onAsked();
+          await refusal;
+          throw new TM2Error('invalid sequence error');
+        })
+        .mockImplementationOnce(sentThen(() => Promise.reject(new Error('Failed to fetch'))));
+      const first = revoke().catch(error => error);
+      await asked;
+      await revoke();
+      expect(stored()).toEqual([7, 7]);
+      refuse();
+      expect(await first).toMatchObject({ reason: 'removal_rejected' });
+      expect(stored()).toEqual([7]);
+    });
+
+    it.each([0, 1])('removes a permission with the AI turned off before request %i', async (at) => {
+      const revoke = await removal();
+      changingBefore(at, turnOff);
+      await revoke();
+      expect(requests).toBe(2);
+    });
   });
 
   describe('beside other schedules', () => {

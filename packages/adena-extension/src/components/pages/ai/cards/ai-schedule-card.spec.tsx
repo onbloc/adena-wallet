@@ -22,7 +22,10 @@ const WUGNOT = 'gno.land/r/gnoland/wugnot.wugnot';
 const identity = { chainId: 'onyx-1', owner: OWNER, signer: OWNER };
 
 const mocks = vi.hoisted(() => ({
-  gnoProvider: { evaluateFunction: async (): Promise<unknown> => ({ value: '6', rest: '' }) },
+  gnoProvider: {
+    evaluateFunction: async (): Promise<unknown> => ({ value: '6', rest: '' }),
+    getAccountSequence: async (): Promise<number> => 0,
+  },
   quote: vi.fn(),
   approve: vi.fn(),
   discard: vi.fn(),
@@ -387,6 +390,67 @@ describe('AiScheduleCard', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  describe('once the deadline of the quoted one passes', () => {
+    const quoteUntil = (approveBy: number): void => {
+      mocks.quote.mockResolvedValue({
+        schedule: schedule({ state: 'preparing', approveBy }), messages: [], fee: { gasWanted: 1, gasFee: 3000 }, storageDeposit: 0, removed: 0,
+      });
+    };
+    const review = async (change?: Partial<ScheduleCard>): Promise<void> => {
+      showCard(change);
+      fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
+    };
+
+    /** Once the review is up, so that no machine is too slow for the deadline. */
+    const passDeadline = (deadline: number): void => {
+      vi.spyOn(Date, 'now').mockReturnValue(deadline);
+    };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('shows it as expired and drops what was quoted', async () => {
+      const expiresAt = Date.now() + 600_000;
+      quoteUntil(expiresAt);
+      await review({ expiresAt });
+      const approve = await screen.findByRole('button', { name: 'Approve' });
+      passDeadline(expiresAt);
+      expect(await screen.findByText(/out of date/, {}, { timeout: 4_000 })).toBeInTheDocument();
+      expect(approve).not.toBeInTheDocument();
+      expect(mocks.discard).toHaveBeenCalledOnce();
+      expect(mocks.approve).not.toHaveBeenCalled();
+    });
+
+    it('says that only the review expired while the proposal is still valid', async () => {
+      const approveBy = Date.now() + 60_000;
+      quoteUntil(approveBy);
+      await review();
+      await screen.findByRole('button', { name: 'Approve' });
+      passDeadline(approveBy);
+      expect(await screen.findByText(/review expired/, {}, { timeout: 4_000 })).toBeInTheDocument();
+      expect(screen.queryByText(/out of date/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(mocks.discard).toHaveBeenCalledOnce();
+
+      quoteUntil(Date.now() + 600_000);
+      fireEvent.click(screen.getByRole('button', { name: 'Review and sign' }));
+      expect(screen.queryByText(/review expired/)).toBeNull();
+    });
+
+    it('keeps the review of one that is being sent', async () => {
+      const approveBy = Date.now() + 60_000;
+      quoteUntil(approveBy);
+      mocks.approve.mockReturnValue(new Promise(() => undefined));
+      await review();
+      fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+      passDeadline(approveBy + 1);
+      await act(() => new Promise(resolve => setTimeout(resolve, 2_200)));
+      expect(screen.queryByText(/out of date/)).toBeNull();
+      expect(mocks.discard).not.toHaveBeenCalled();
+    });
+  });
+
   it('shows its progress and stops, also from the home', async () => {
     areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule()]);
     showCard();
@@ -396,6 +460,13 @@ describe('AiScheduleCard', () => {
     show(<AiRunningSchedules />);
     fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
     expect(mocks.stop).toHaveBeenCalledTimes(2);
+  });
+
+  it('says that nothing was started when the approval was never sent', async () => {
+    areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule({ state: 'stopped', completed: 0, nextSlot: 0, createCost: 0 })]);
+    showCard();
+    expect(await screen.findByText('Nothing was started. Ask the AI for a new one.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
   });
 
   it('cannot be approved again once it is over', async () => {

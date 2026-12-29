@@ -8,6 +8,7 @@ import {
   AiScheduleWait,
   brokenLimit,
   isAllowanceStale,
+  isApprovalOver,
   isOver,
   isRunning,
   MAX_RUNNING_SCHEDULES,
@@ -32,6 +33,8 @@ export interface ScheduleChain {
   createKey(): Promise<{ privateKey: string; publicKey: string; address: string }>;
   /** How many transactions of the session got on chain, or null without the session. */
   sequence(schedule: AiSchedule): Promise<number | null>;
+  /** Of the account itself, which signs what creates a session. A failed read is 0 or a rejection. */
+  accountSequence(schedule: AiSchedule): Promise<number>;
   check(terms: AiScheduleTerms, now: number): Promise<TriggerCheck>;
   /**
    * Builds, signs and simulates one run with exactly this sequence. Throws a ScheduleRunError
@@ -84,7 +87,30 @@ const HASH = /^[0-9a-f]{64}$/i;
 
 type Change = Partial<AiSchedule>;
 
-/** The only writer of schedules apart from a password change, and the only signer for them. */
+/** The transaction that creates it may still be taken, as far as this record tells. */
+const hasOpenCreation = ({ createCost, startAt }: AiSchedule): boolean => Boolean(createCost && !startAt);
+
+/** A removal of its session may still be taken, and the card shows that only from this record. */
+const hasOpenRemoval = ({ openRemovals }: AiSchedule): boolean => Boolean(openRemovals?.length);
+
+/** Settled ones, with the removals that were checked. Another window may add one after the check. */
+type Settled = Map<string, Set<string>>;
+
+const isSettled = ({ id, openRemovals = [] }: AiSchedule, settled: Settled): boolean => {
+  const checked = settled.get(id);
+  return Boolean(checked && openRemovals.every(removal => checked.has(removal.id)));
+};
+
+/** Whether an ended one still counts, so that it is not dropped as an old record. */
+const isStillNeeded = (schedule: AiSchedule, now: number, settled: Settled): boolean => {
+  const { pending, approvedAt = 0 } = schedule;
+  // Its result is still looked for, or a transaction that creates or removes its session may still be taken.
+  return Boolean(pending || ((hasOpenCreation(schedule) || hasOpenRemoval(schedule)) && !isSettled(schedule, settled)))
+    // `approve` refuses what was prepared before this was approved.
+    || now - approvedAt < APPROVAL_SECONDS * 1000;
+};
+
+/** Writes schedules, as do only a password change and the note of a removal. The only signer for them. */
 export class AiSchedules {
   private ticking: Promise<void> | null = null;
   private isStale = false;
@@ -112,6 +138,8 @@ export class AiSchedules {
     ) {
       return { ok: false, reason: 'limit' };
     }
+    // Read before the write, which must not wait for a node.
+    const settled = await this.settledCreations();
     const now = this.now();
     if (now >= draft.expiresAt) return { ok: false, reason: 'expired' };
 
@@ -145,6 +173,7 @@ export class AiSchedules {
       attempts: 0,
       createdAt: now,
       updatedAt: now,
+      approveBy: Math.min(draft.expiresAt, now + APPROVAL_SECONDS * 1000),
     };
     let refusal: 'already_started' | 'too_many' | 'wallet_locked' | undefined;
     await updateSchedules(async ({ schedules, secrets }) => {
@@ -158,11 +187,37 @@ export class AiSchedules {
       const sealed = await sealSecret({ id, privateKey, terms }, vaultKey);
       return {
         schedules: [schedule, ...schedules.filter(item => item !== previous)]
-          .filter((item, index) => index < MAX_RECORDS || !isOver(item)),
+          .filter((item, index) => index < MAX_RECORDS || !isOver(item) || isStillNeeded(item, now, settled)),
         secrets: { ...secrets, [id]: sealed },
       };
     });
     return refusal ? { ok: false, reason: refusal } : { ok: true, schedule };
+  };
+
+  /**
+   * Ended ones whose creation failed, or can no longer get on chain as the account has used its
+   * sequence, and whose open removals the account has passed. Asked only when records are about
+   * to be dropped. A read that fails settles nothing.
+   */
+  private settledCreations = async (): Promise<Settled> => {
+    const { chain } = this.options;
+    const schedules = await readSchedules();
+    if (schedules.length < MAX_RECORDS) return new Map();
+    const sequences = new Map<string, Promise<number>>();
+    const open = schedules.filter(item => isOver(item) && (hasOpenCreation(item) || hasOpenRemoval(item)));
+    const settled = await Promise.all(open.map(async (item) => {
+      const { id, owner, rpcUrl, createHash = '', createSequence = 0, openRemovals = [] } = item;
+      const account = `${owner} ${rpcUrl}`;
+      const sequence = sequences.get(account) ?? chain.accountSequence(item).catch(() => 0);
+      sequences.set(account, sequence);
+      const isCreationSettled = !hasOpenCreation(item) || await sequence > createSequence
+        || await chain.lookup(item, createHash).catch(() => 'not_found') === 'failed';
+      // Not a missing session: an error of the node reads the same.
+      const isRemovalSettled = !hasOpenRemoval(item)
+        || await sequence > Math.max(...openRemovals.map(removal => removal.sequence));
+      return isCreationSettled && isRemovalSettled ? [[id, new Set(openRemovals.map(removal => removal.id))] as const] : [];
+    }));
+    return new Map(settled.flat());
   };
 
   /**
@@ -182,7 +237,7 @@ export class AiSchedules {
       const tokens = schedule.action.kind === 'swap' ? [...allowances, schedule.action.inputToken] : allowances;
       return schedule.state === 'preparing'
         && schedule.sessionAddress === sessionAddress
-        && this.now() < schedule.createdAt + APPROVAL_SECONDS * 1000
+        && !isApprovalOver(schedule, this.now())
         && all.filter(isRunning).length < MAX_RUNNING_SCHEDULES
         && allowed
         && !selection.locked
@@ -262,7 +317,7 @@ export class AiSchedules {
 
   private advance = async (schedule: AiSchedule): Promise<void> => {
     if (schedule.state === 'preparing') {
-      if (this.now() >= schedule.createdAt + APPROVAL_SECONDS * 1000) {
+      if (isApprovalOver(schedule, this.now())) {
         await this.discard(schedule.id, schedule.sessionAddress);
       }
       return;

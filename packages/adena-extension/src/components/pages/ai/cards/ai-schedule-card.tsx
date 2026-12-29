@@ -1,5 +1,6 @@
 import type { ScheduleCard, ScheduleDraft as Draft } from '@adena-wallet/ai-sdk';
 import { AiSchedule, aiScheduleId, brokenLimit, isOver, totalUgnot } from '@common/ai/ai-schedule';
+import { readSchedules } from '@common/ai/ai-schedule-store';
 import {
   assetText,
   checkText,
@@ -13,6 +14,7 @@ import {
   REMOVAL_UNCONFIRMED_TEXT,
   routeText,
 } from '@common/ai/ai-schedule-text';
+import { isAiAllowed } from '@common/ai/ai-settings';
 import type { RecipientCheck } from '@common/ai/recipient-check';
 import { withTimeout } from '@common/ai/request-ai-transaction';
 import { PRICED_CHAIN_ID } from '@common/ai/schedule-price';
@@ -42,7 +44,7 @@ import useLink from '@hooks/use-link';
 import { useQuery } from '@tanstack/react-query';
 import { isLedgerAccount } from 'adena-module';
 import BigNumber from 'bignumber.js';
-import React, { ReactElement, useState } from 'react';
+import React, { ReactElement, useEffect, useState } from 'react';
 
 import { AiButton, AiButtonRow } from '../ai-button';
 import { AiIcon } from '../ai-icons';
@@ -66,6 +68,8 @@ import { AiCardProps } from './card-context';
 
 /** How long the review waits for the node after a removal. */
 const REFRESH_TIMEOUT_MS = 10_000;
+/** Well below the one above, so that it does not take the read of the permission with it. */
+const SEQUENCE_TIMEOUT_MS = 3_000;
 
 const gnot = (amount: string | bigint): string => formatCoins(`${amount}${GNOT_TOKEN.denom}`);
 
@@ -256,16 +260,23 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
   approval: ScheduleApproval;
 }): ReactElement => {
   const checkRecipients = useRecipientCheck(useAiActivities(identity));
-  const now = useNow(card.expiresAt);
   const [checked, setChecked] = useState(false);
-  const { open, quote, error, start } = approval;
-  // What is signed once quoted. Only the expiry is the draft's own.
+  const { open, quote, sending, error, start, expire } = approval;
+  // Once quoted, the review ends at the deadline that the background and the signing go by.
+  const deadline = quote?.schedule.approveBy ?? card.expiresAt;
+  const now = useNow(deadline);
+  // What is signed once quoted.
   const terms = quote?.schedule ?? card;
   const chainId = quote?.schedule.chainId ?? identity.chainId;
   const { trigger, action } = terms;
 
-  const expired = now >= card.expiresAt && !open;
+  const expired = now >= card.expiresAt && !sending;
   const limit = brokenLimit(terms);
+  // A review that expired cannot be approved, so what was quoted for it is dropped.
+  const isStale = open && !sending && now >= deadline;
+  useEffect(() => {
+    if (isStale) expire('The review expired. Nothing was started. Review it again to sign.');
+  }, [isStale]);
   if (expired || limit) {
     return (
       <AiSection aria-label='Proposed schedule'>
@@ -349,6 +360,8 @@ const ScheduleDraft = ({ card, account: { identity }, approval }: {
 const startedText = (schedule: AiSchedule): string => {
   if (schedule.state === 'failed') return failureText(schedule);
   if (schedule.pending && isOver(schedule)) return 'The last run was already on its way. Adena is looking for its result.';
+  // Only an approval that was never sent costs nothing.
+  if (schedule.state === 'stopped' && schedule.createCost === 0) return 'Nothing was started. Ask the AI for a new one.';
   if (schedule.unconfirmed) return 'The result of its last run was not found. It may have been made, so check it first.';
   if (schedule.state === 'done' && schedule.trigger.kind === 'price' && schedule.completed === 0) {
     return 'Its condition was not met while Adena was unlocked. Its key was deleted.';
@@ -399,24 +412,38 @@ const StartedSchedule = ({ schedule, stopper: { stopping, failed, stop } }: {
 /** The key is gone already; this frees the place its session takes on the account. */
 const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElement | null => {
   const { gnoProvider } = useWalletContext();
-  const { data: present, dataUpdatedAt, refetch } = useQuery({
+  const { data, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['ai', 'schedule-session', schedule.id],
-    queryFn: () => gnoProvider ? hasSession(gnoProvider, schedule) : false,
+    queryFn: async () => {
+      if (!gnoProvider) return { present: false, sequence: 0 };
+      // Read here: what is drawn may be older than the removal this has to settle.
+      const isOpen = Boolean((await readSchedules()).find(item => item.id === schedule.id)?.openRemovals?.length);
+      // The sequence first: a removal that lands between the reads must not look like a failed one.
+      const sequence = !isOpen
+        ? 0
+        : await withTimeout(gnoProvider.getAccountSequence(schedule.owner), SEQUENCE_TIMEOUT_MS).catch(() => 0);
+      return { present: await hasSession(gnoProvider, schedule), sequence };
+    },
     enabled: !!gnoProvider,
     staleTime: 0,
   });
   // When the read after a removal failed. Only a newer read settles what happened.
   const [unreadSince, setUnreadSince] = useState(0);
-  const unconfirmed = dataUpdatedAt <= unreadSince;
+  // Only the account passing its sequence settles a removal without an answer. A lookup that
+  // fails, or an error of the node that reads as no session, does not.
+  const isRemovalOpen = (schedule.openRemovals ?? []).some(({ sequence }) => (data?.sequence ?? 0) <= sequence);
+  const unconfirmed = dataUpdatedAt <= unreadSince || isRemovalOpen;
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
-    approve: async (signing, quote, signal, onSending) => {
-      await revokeSession(signing, quote, signal, onSending);
+    approve: async (signing, quote, signal, onSending, leaving) => {
+      await revokeSession(signing, quote, signal, onSending, leaving);
       const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
       if (!read || read.isError) setUnreadSince(Date.now());
     },
+    // Turning the AI off takes this card away, and must not keep the permission on chain.
+    goesOnWithoutView: async () => !(await isAiAllowed(schedule.owner)),
   });
-  if (!present) return null;
+  if (!data?.present && !isRemovalOpen) return null;
   return (
     <>
       {!unconfirmed && (
@@ -428,16 +455,18 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
         </AiNote>
       )}
       {approval.error && <Warning>{approval.error}</Warning>}
-      {unconfirmed && <Warning>{REMOVAL_UNCONFIRMED_TEXT}</Warning>}
+      {unconfirmed && !approval.sending && <Warning>{REMOVAL_UNCONFIRMED_TEXT}</Warning>}
       {approval.quote?.keepsAllowance && (
         <Warning>
           The token refuses to change what GnoSwap may still spend, so only the permission is removed. That allowance
           stays, and Adena does not show it again.
         </Warning>
       )}
-      {approval.open
-        ? <Review approval={approval} />
-        : <AiButtonRow><AiButton $height={38} onClick={approval.start}>Remove permission</AiButton></AiButtonRow>}
+      {approval.open && <Review approval={approval} />}
+      {/* Only for a permission that was found: there is nothing else to remove. */}
+      {!approval.open && data?.present && (
+        <AiButtonRow><AiButton $height={38} onClick={approval.start}>Remove permission</AiButton></AiButtonRow>
+      )}
     </>
   );
 };
