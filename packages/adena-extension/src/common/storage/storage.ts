@@ -13,6 +13,8 @@ export interface Storage {
   set: (key: string, value: any) => Promise<void>;
   /** Writes several values at once: all of them are stored, or none. */
   setMany?: (values: Record<string, unknown>) => Promise<void>;
+  /** Drops a cached copy, so the next read comes from storage. */
+  invalidate?: () => void;
   /** Replaces a value from its latest stored state, exclusive of other documents' updates. */
   update?: (key: string, updater: (value: unknown) => unknown) => Promise<void>;
   remove: (key: string) => Promise<void>;

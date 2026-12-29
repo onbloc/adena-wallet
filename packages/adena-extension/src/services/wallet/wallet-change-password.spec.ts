@@ -433,6 +433,64 @@ describe('a browser closed during a password change', () => {
   });
 });
 
+describe('a window whose copy of the storage is behind', () => {
+  const addressBookOf = (repository: WalletRepository): WalletAddressBookService =>
+    new WalletAddressBookService(
+      repository,
+      new WalletAddressRepository(new StorageManager(new ChromeLocalStorage())),
+    );
+
+  /** A window that has read the storage and does not yet hear of later writes. */
+  const createStaleWindow = async (): Promise<{ service: WalletService; book: WalletAddressBookService }> => {
+    vi.spyOn(chrome.storage.onChanged, 'addListener').mockImplementation(() => undefined);
+    const repository = new WalletRepository(
+      new StorageManager(new ChromeLocalStorage()),
+      new StorageManager(new ChromeSessionStorage()),
+    );
+    const bookStorage = new StorageManager(new ChromeLocalStorage());
+    const service = new WalletService(repository);
+    const book = new WalletAddressBookService(repository, new WalletAddressRepository(bookStorage));
+    // Reading through an unlock leaves a copy in both.
+    await service.equalsPassword(OLD);
+    await bookStorage.updatePassword(OLD);
+    vi.mocked(chrome.storage.onChanged.addListener).mockRestore();
+    return { service, book };
+  };
+
+  it('keeps a contact and a wallet change saved by another window', async () => {
+    const stale = await createStaleWindow();
+    const other = createService();
+    await addressBookOf(other.repository).addAddressBookItem({ name: 'later', address: 'g1later' });
+    const wallet = await other.service.loadWallet();
+    wallet.accounts[0].name = 'renamed';
+    await other.service.updateWallet(wallet);
+
+    await expect(stale.service.changePassword(NEW)).resolves.toBe(true);
+
+    expect(await addressBookNames(NEW)).toEqual(['friend', 'later']);
+    const stored = await AdenaWallet.deserialize(storedData().SERIALIZED, NEW, salt);
+    expect(stored.accounts[0].name).toBe('renamed');
+  });
+
+  it('adds a contact to the address book another window sealed again', async () => {
+    const stale = await createStaleWindow();
+    await expect(createService().service.changePassword(NEW)).resolves.toBe(true);
+
+    await stale.book.addAddressBookItem({ name: 'later', address: 'g1later' });
+
+    expect(await addressBookNames(NEW)).toEqual(['friend', 'later']);
+  });
+
+  it('does not lock over a password changed by another window', async () => {
+    const stale = await createStaleWindow();
+    await expect(createService().service.changePassword(NEW)).resolves.toBe(true);
+
+    await expect(stale.service.loadWalletOrLock()).resolves.not.toBeNull();
+
+    await expect(stale.service.isLocked()).resolves.toBe(false);
+  });
+});
+
 /** Asks for a lock at the nth write of the session key, and gives it time to finish first. */
 const lockAtSessionWrite = (nth: number, lock: () => Promise<void>): (() => Promise<void>) => {
   const set = chrome.storage.session.set.bind(chrome.storage.session);

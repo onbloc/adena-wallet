@@ -22,6 +22,11 @@ export class StorageManager<T extends string = string> {
     await this.storage.set(valueType, `${value}`);
   };
 
+  /** The next read sees what other documents have stored. */
+  invalidate = (): void => {
+    this.storage.invalidate?.();
+  };
+
   /** All of the values are stored, or none. */
   setMany = async (values: Partial<Record<T, string>>): Promise<void> => {
     if (!this.storage.setMany) {

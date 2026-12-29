@@ -42,6 +42,11 @@ export class WalletAddressRepository {
     this.localStorage = localStorage;
   }
 
+  /** For a read that decides what is written next: another window may have saved. */
+  public reload = (): void => {
+    this.localStorage.invalidate();
+  };
+
   public getAddressBook = async (
     password: string,
     salt: Uint8Array,

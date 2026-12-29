@@ -16,6 +16,8 @@ export class WalletAddressBookService {
   }
 
   private getPasswordAndSalt = async (): Promise<{ password: string; salt: Uint8Array }> => {
+    // A change is written over what is read, so another window's save must be seen.
+    this.walletAddressRepository.reload();
     const password = await this.walletRepository.getWalletPassword();
     const salt = await this.walletRepository.getKdfSalt();
     if (!salt) {

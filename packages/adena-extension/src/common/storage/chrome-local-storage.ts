@@ -115,6 +115,11 @@ export class ChromeLocalStorage implements Storage {
     return data?.data?.[key];
   };
 
+  /** Makes the next read come from storage, without waiting for a change event. */
+  public invalidate = (): void => {
+    this.current = null;
+  };
+
   public set = async (key: string, value: any): Promise<void> => {
     await this.setStorageData({ [key]: () => value });
   };

@@ -359,16 +359,21 @@ export class WalletService {
    * @returns the wallet when it opens now, after any change still running
    */
   public loadWalletOrLock = async (): Promise<AdenaWallet | null> => {
-    return withPasswordLock(() => this.loadWallet().catch(async (e) => {
-      console.error(e);
-      await this.lockWallet();
-      return null;
-    }));
+    return withPasswordLock(() => {
+      this.walletRepository.reload();
+      return this.loadWallet().catch(async (e) => {
+        console.error(e);
+        await this.lockWallet();
+        return null;
+      });
+    });
   };
 
   // Writing the wallet is the commit point: a failure before it keeps the previous
   // password, and nothing after it may throw or report a failure.
   private replacePassword = async (password: string): Promise<boolean> => {
+    // The wallet and address book are written back from what is read here.
+    this.walletRepository.reload();
     const previous = await this.currentAgentPolicyKey();
     if (!previous) {
       return false;

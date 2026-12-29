@@ -34,6 +34,11 @@ export class WalletRepository {
     return serializedWallet;
   };
 
+  /** For a read that decides what is written next: another window may have saved. */
+  public reload = (): void => {
+    this.localStorage.invalidate();
+  };
+
   /** The address book is written here only to change both in one write. */
   public updateSerializedWallet = async (
     serializedWallet: string,
