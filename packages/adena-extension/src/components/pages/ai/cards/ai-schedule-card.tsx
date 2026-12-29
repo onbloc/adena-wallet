@@ -429,9 +429,10 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
   });
   // When the read after a removal failed. Only a newer read settles what happened.
   const [unreadSince, setUnreadSince] = useState(0);
-  // Finding the permission settles a removal without an answer only past its sequence.
-  const unconfirmed = dataUpdatedAt <= unreadSince
-    || (schedule.openRemovals ?? []).some(({ sequence }) => (data?.sequence ?? 0) <= sequence);
+  // Only the account passing its sequence settles a removal without an answer. A lookup that
+  // fails, or an error of the node that reads as no session, does not.
+  const isRemovalOpen = (schedule.openRemovals ?? []).some(({ sequence }) => (data?.sequence ?? 0) <= sequence);
+  const unconfirmed = dataUpdatedAt <= unreadSince || isRemovalOpen;
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
     approve: async (signing, quote, signal, onSending, leaving) => {
@@ -442,7 +443,7 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
     // Turning the AI off takes this card away, and must not keep the permission on chain.
     goesOnWithoutView: async () => !(await isAiAllowed(schedule.owner)),
   });
-  if (!data?.present) return null;
+  if (!data?.present && !isRemovalOpen) return null;
   return (
     <>
       {!unconfirmed && (
@@ -461,9 +462,11 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
           stays, and Adena does not show it again.
         </Warning>
       )}
-      {approval.open
-        ? <Review approval={approval} />
-        : <AiButtonRow><AiButton $height={38} onClick={approval.start}>Remove permission</AiButton></AiButtonRow>}
+      {approval.open && <Review approval={approval} />}
+      {/* Only for a permission that was found: there is nothing else to remove. */}
+      {!approval.open && data?.present && (
+        <AiButtonRow><AiButton $height={38} onClick={approval.start}>Remove permission</AiButton></AiButtonRow>
+      )}
     </>
   );
 };

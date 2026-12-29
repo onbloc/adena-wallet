@@ -469,6 +469,49 @@ describe('stopping a schedule', () => {
       expect(screen.getByText(NOT_REMOVED)).toBeInTheDocument();
     });
 
+    it.each<[string, () => Promise<boolean>]>([
+      ['fails', () => Promise.reject(new Error('No node'))],
+      ['says no session, as an error of the node also does', async () => false],
+    ])('keeps the warning of an open removal when the chat is opened again and the permission lookup %s', async (_, lookup) => {
+      stopped({ openRemovals: [{ id: 'earlier', sequence: 7 }] });
+      mocks.hasSession.mockImplementation(lookup);
+      cleanup();
+      show(element);
+      await staysUnconfirmed();
+    });
+
+    it('offers no removal while the lookup finds no permission for an open one', async () => {
+      stopped({ openRemovals: [{ id: 'earlier', sequence: 7 }] });
+      mocks.hasSession.mockResolvedValue(false);
+      cleanup();
+      show(element);
+      await staysUnconfirmed();
+      expect(screen.queryByRole('button', { name: 'Remove permission' })).toBeNull();
+    });
+
+    it('keeps the warning until a lookup answers, also when the account has passed the open removal', async () => {
+      mocks.accountSequence.mockResolvedValue(8);
+      mocks.hasSession.mockRejectedValue(new Error('No node'));
+      stopped({ openRemovals: [{ id: 'earlier', sequence: 7 }] });
+      await staysUnconfirmed();
+
+      mocks.hasSession.mockResolvedValue(true);
+      await readAgain();
+      expect(await screen.findByText(/still on chain/)).toBeInTheDocument();
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
+    });
+
+    it('drops the card once the account has passed an open removal and the permission is gone', async () => {
+      mocks.accountSequence.mockResolvedValue(8);
+      mocks.hasSession.mockResolvedValue(false);
+      areas.local.set(AI_SCHEDULE_STORAGE_KEY, [schedule({ state: 'stopped', openRemovals: [{ id: 'earlier', sequence: 7 }] })]);
+      show(element);
+      await waitFor(() => expect(mocks.hasSession).toHaveBeenCalled());
+      await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Remove permission' })).toBeNull();
+    });
+
     it('tells that it is still on chain once the account has passed an open removal', async () => {
       mocks.accountSequence.mockResolvedValue(8);
       stopped({ openRemovals: [{ id: 'earlier', sequence: 7 }] });
@@ -476,11 +519,15 @@ describe('stopping a schedule', () => {
       expect(screen.queryByText(NOT_REMOVED)).toBeNull();
     });
 
-    it('drops the removal when its answer is lost but the permission is gone', async () => {
+    it('drops the removal when its answer is lost, once the account has passed it and the permission is gone', async () => {
       await remove(() => {
         mocks.hasSession.mockResolvedValue(false);
         return Promise.reject(new Error('Failed to fetch'));
       });
+      // Not found alone proves nothing, as an error of the node reads the same.
+      expect(await screen.findByText(NOT_REMOVED)).toBeInTheDocument();
+      mocks.accountSequence.mockResolvedValue(8);
+      await readAgain();
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove permission' })).toBeNull());
       expect(screen.queryByText(NOT_REMOVED)).toBeNull();
     });
