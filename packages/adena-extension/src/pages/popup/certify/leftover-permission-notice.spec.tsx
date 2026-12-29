@@ -321,6 +321,23 @@ describe('leftover schedule permissions on the screens that forget them', () => 
         expect(mocks.clear).toHaveBeenCalledTimes(1);
       });
 
+      it('confirms nothing when Shift is let go while Enter of a Shift+Enter stays down', async () => {
+        deferRead();
+        await open(Screen);
+        const confirm = (): HTMLElement => screen.getByRole('button', { name: button });
+        const fire = (event: () => void): Promise<void> => act(async () => event());
+
+        await fire(() => fireEvent.keyDown(confirm(), { key: 'Shift' }));
+        await fire(() => fireEvent.keyDown(confirm(), { key: 'Enter', shiftKey: true }));
+        await fire(() => fireEvent.click(confirm(), { detail: 0 }));
+        expect(notice()).toBe(UNREAD_NOTICE);
+        await fire(() => fireEvent.keyUp(confirm(), { key: 'Shift' }));
+        await fire(() => fireEvent.keyDown(confirm(), { key: 'Enter', repeat: true }));
+        await fire(() => fireEvent.click(confirm(), { detail: 0 }));
+        await settle();
+        expect(mocks.clear).not.toHaveBeenCalled();
+      });
+
       it('takes a click without a key, such as from assistive software, as a fresh press', async () => {
         deferRead();
         await open(Screen);
