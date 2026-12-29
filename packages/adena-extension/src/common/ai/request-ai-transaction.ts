@@ -1,5 +1,6 @@
 import type { TransactionRequest } from '@adena-wallet/ai-sdk';
 
+import { isAiAllowed } from './ai-settings';
 import {
   AI_ACTIVITY_REFRESH,
   AI_SEND_PORT,
@@ -117,10 +118,14 @@ export const requestAiTransaction = async (
       const accepted = await submit(reply.requestKey, signed.hash);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!accepted) throw new AiTransactionError('refused');
-      // The wallet can change while the yes is on its way. Nothing may be awaited after this read.
-      const selected = await withTimeout(isStillSelected(), SELECTION_TIMEOUT_MS).catch(() => false);
+      // The wallet or the AI settings can change while the yes is on its way.
+      // Nothing may be awaited after these reads.
+      const maySend = await withTimeout(
+        Promise.all([isStillSelected(), isAiAllowed(request.owner)]).then(checks => checks.every(Boolean)),
+        SELECTION_TIMEOUT_MS,
+      ).catch(() => false);
       if (signal.aborted) throw new AiTransactionError('cancelled');
-      if (!selected) throw new AiTransactionError('refused');
+      if (!maySend) throw new AiTransactionError('refused');
       if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');
       answer = { outcome: 'failure' };
       try {

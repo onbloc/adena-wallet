@@ -42,6 +42,8 @@ export interface AiTransactionsOptions {
   /** Null while locked. Throws an AiTransactionError for an account that cannot use it. */
   getContext: () => Promise<AiWalletContext | null>;
   getSelection: () => Promise<AiWalletSelection>;
+  /** Whether the AI is still on and allowed for this address. */
+  isAllowed: (owner: string) => Promise<boolean>;
   lookup: TransactionLookup;
   createKey: () => string;
   now?: () => number;
@@ -148,14 +150,14 @@ export class AiTransactions {
         !record
         || record.state !== 'reviewing'
         || now >= record.expiresAt
-        || !(await this.isStillSelected(record))
+        || !(await this.maySend(record))
       ) {
         return false;
       }
       await this.write(records.map(item =>
         item === record ? { ...item, state: 'submitted', hash, updatedAt: now } : item));
-      // The write takes time, so the wallet may have changed during it.
-      if (await this.isStillSelected(record).catch(() => false)) return true;
+      // The write takes time, so the wallet or the AI settings may have changed during it.
+      if (await this.maySend(record)) return true;
       // Read again: a wallet reset may have removed the records meanwhile.
       const current = await readAiActivities<TransactionRecord>();
       await this.write(current.map(item => (item.requestKey === requestKey ? record : item)));
@@ -163,12 +165,22 @@ export class AiTransactions {
     });
   };
 
-  private isStillSelected = async (record: TransactionRecord): Promise<boolean> => {
-    const { locked, accountId, chainId, rpcUrl } = await this.options.getSelection();
-    return !locked
-      && accountId === record.accountId
-      && chainId === record.chainId
-      && rpcUrl === record.rpcUrl;
+  /** A check that cannot be made is a no. */
+  private maySend = async (record: TransactionRecord): Promise<boolean> => {
+    try {
+      const [allowed, { locked, accountId, chainId, rpcUrl }] = await Promise.all([
+        this.options.isAllowed(record.owner),
+        this.options.getSelection(),
+      ]);
+      return allowed
+        && !locked
+        && accountId === record.accountId
+        && chainId === record.chainId
+        && rpcUrl === record.rpcUrl;
+    }
+    catch {
+      return false;
+    }
   };
 
   /** What an answer means depends on how far the transaction got, not on its type. */
