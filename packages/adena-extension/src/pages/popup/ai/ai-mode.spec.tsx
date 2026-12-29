@@ -114,12 +114,14 @@ vi.mock('adena-module', async importOriginal => ({
 }));
 
 import { aiActivityId } from '@common/ai/ai-activity';
+import { setAiLabsEnabled } from '@common/ai/ai-settings';
 import type { AiSendPortMessage, AiTransactionReply } from '@common/ai/ai-transaction-messages';
 import { installFakeChrome, removeFakeChrome, TEST_ORIGIN } from '@common/ai/testing/fake-chrome';
 import { AiProvider } from '@common/provider/ai/ai-provider';
 import { getTokenPriceKeyOf } from '@common/utils/price-utils';
 import { AiModeButton } from '@components/pages/ai/ai-mode-button';
 import { Labs } from '@pages/popup/certify/labs';
+import ToastContainer from '@router/popup/toast-container';
 import theme from '@styles/theme';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -201,6 +203,7 @@ describe('AI mode', () => {
                 <Route path={RoutePath.SettingLabs} element={<Labs />} />
                 <Route path='*' element={<p>Other screen</p>} />
               </Routes>
+              <ToastContainer />
             </AiProvider>
           </MemoryRouter>
         </ThemeProvider>
@@ -1801,6 +1804,39 @@ describe('AI mode', () => {
         gasFee: 12_000,
       });
       expect(path).toBe('/ai/chat/t1');
+    });
+
+    it.each([
+      ['the background refuses', false],
+      ['the background already said yes', true],
+    ])('says nothing was sent when the AI is turned off before the broadcast and %s', async (_name, yes) => {
+      await openChat();
+      sendMessage.mockImplementation(async ({ type }) => {
+        if (type !== 'ADENA_AI_TRANSACTION_SUBMIT') return undefined;
+        await setAiLabsEnabled(false);
+        return { accepted: yes };
+      });
+      fireEvent.click(reviewButton());
+      await approve();
+      expect(await screen.findByText('Nothing was sent. AI mode was turned off.')).toBeInTheDocument();
+      await waitFor(() => expect(path).toBe('/wallet'));
+      expect(mocks.steps).toEqual(['sign', 'answer failure not sent']);
+    });
+
+    it('does not say the AI was turned off when the user cancels', async () => {
+      await openChat();
+      let answer = (_reply: object): void => undefined;
+      sendMessage.mockImplementation(({ type }) => type === 'ADENA_AI_TRANSACTION_SUBMIT'
+        ? new Promise(resolve => (answer = resolve))
+        : Promise.resolve());
+      fireEvent.click(reviewButton());
+      await approve();
+      await waitFor(() => expect(sendMessage).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      answer({ accepted: true });
+      await waitFor(() => expect(mocks.steps).toContain('answer failure not sent'));
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      expect(screen.queryByText(/AI mode was turned off/)).toBeNull();
     });
 
     it('leaves an older proposal unsimulated until the user reviews it', async () => {
