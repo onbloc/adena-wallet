@@ -1,13 +1,17 @@
-import type { ScheduleCard } from '@adena-wallet/ai-sdk';
+import type { ChatMessage, ScheduleCard, TransactionRequest } from '@adena-wallet/ai-sdk';
+import { AiActivity, toActivityItems } from '@common/ai/ai-activity';
 import { AiSchedule, aiScheduleId } from '@common/ai/ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from '@common/ai/ai-schedule-store';
+import { checkRecipients } from '@common/ai/recipient-check';
 import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
 import theme from '@styles/theme';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { TransactionInfo } from '@types';
 import React from 'react';
 import { ThemeProvider } from 'styled-components';
 
+import { AiTurn } from '../ai-messages';
 import { AiRunningSchedules } from '../ai-running-schedules';
 import { AiScheduleCard } from './ai-schedule-card';
 
@@ -26,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   revoke: vi.fn(),
   present: false,
   sentBefore: 0,
+  check: null as null | ((request: { messages: unknown[] }) => unknown),
 }));
 vi.mock('@common/ai/start-ai-schedule', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -45,8 +50,8 @@ vi.mock('@hooks/ai/use-ai', () => ({
 }));
 vi.mock('@hooks/ai/use-ai-activities', () => ({ useAiActivities: (): unknown => [] }));
 vi.mock('@hooks/ai/use-recipient-check', () => ({
-  useRecipientCheck: () => ({ messages }: { messages: unknown[] }): unknown =>
-    messages.length === 0 ? [] : [{ address: TO, sentCount: mocks.sentBefore, complete: true, lookAlike: null }],
+  useRecipientCheck: () => (request: { messages: unknown[] }): unknown => mocks.check?.(request)
+    ?? (request.messages.length === 0 ? [] : [{ address: TO, sentCount: mocks.sentBefore, complete: true, lookAlike: null }]),
 }));
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({ transactionService: {}, transactionGasService: {} }),
@@ -123,6 +128,7 @@ describe('AiScheduleCard', () => {
     vi.clearAllMocks();
     mocks.present = false;
     mocks.sentBefore = 2;
+    mocks.check = null;
     mocks.quote.mockResolvedValue({ schedule: schedule({ state: 'preparing' }), messages: [], fee: { gasWanted: 1, gasFee: 3000 }, storageDeposit: 0, removed: 1 });
     mocks.approve.mockResolvedValue(undefined);
     mocks.discard.mockResolvedValue(undefined);
@@ -237,6 +243,107 @@ describe('AiScheduleCard', () => {
     expect(button).toBeEnabled();
   });
 
+  describe('with a token transfer', () => {
+    const FOO = 'gno.land/r/demo/foo20';
+    /** Shortens to the same text as TO. */
+    const ALIKE = `g1pp${'z'.repeat(32)}pppp`;
+    const transfer = (to: string): TransactionRequest['messages'][number] => ({
+      type: '/vm.m_call',
+      value: { caller: OWNER, pkg_path: FOO, func: 'Transfer', args: [to, '5'], send: '', max_deposit: '' },
+    });
+    const sentTo = (to: string): AiActivity => ({
+      id: 'a',
+      proposalId: 'earlier',
+      chainId: 'onyx-1',
+      owner: OWNER,
+      state: 'confirmed',
+      items: toActivityItems([transfer(to)]),
+      hash: 'ab'.repeat(32),
+      expiresAt: 0,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    const showTransfers = (
+      recipients: string[],
+      activities: AiActivity[] = [],
+      transactions: TransactionInfo[] = [],
+    ): void => {
+      mocks.check = (request): unknown => checkRecipients(
+        { owner: OWNER, messages: request.messages as TransactionRequest['messages'] },
+        { transactions, complete: true },
+        activities,
+      );
+      showCard({ action: { kind: 'messages', messages: recipients.map(transfer) } });
+    };
+    const button = (): Promise<HTMLElement> => screen.findByRole('button', { name: 'Review and sign' });
+
+    it('has an unknown recipient checked before it is approved', async () => {
+      showTransfers([TO]);
+      expect(await screen.findByText('You have never sent GNOT to this address.')).toBeInTheDocument();
+      expect(screen.getByText('New address')).toBeInTheDocument();
+      expect(screen.getByText(TO)).toBeInTheDocument();
+      expect(await button()).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox'));
+      expect(await button()).toBeEnabled();
+    });
+
+    it('keeps asking after a token call to it that succeeded', async () => {
+      showTransfers([TO], [sentTo(TO)]);
+      expect(await screen.findByText('New address')).toBeInTheDocument();
+      expect(screen.queryByText('Sent before')).toBeNull();
+      expect(await button()).toBeDisabled();
+    });
+
+    it('tags a known recipient', async () => {
+      showTransfers([TO], [], [{
+        hash: 'cd'.repeat(32),
+        logo: '',
+        type: 'TRANSFER',
+        typeName: 'Send',
+        title: 'Send',
+        status: 'SUCCESS',
+        amount: { value: '1', denom: 'ugnot' },
+        valueType: 'DEFAULT',
+        date: '',
+        originFrom: OWNER,
+        originTo: TO,
+      }]);
+      expect(await screen.findByText('Sent before')).toBeInTheDocument();
+      expect(screen.queryByText('New address')).toBeNull();
+      expect(await button()).toBeEnabled();
+    });
+
+    it('warns of a recipient that looks like one of an earlier token call', async () => {
+      showTransfers([ALIKE], [sentTo(TO)]);
+      expect(await screen.findByText(/It starts and ends like an address from a previous transaction/)).toBeInTheDocument();
+      expect(await button()).toBeDisabled();
+    });
+
+    it('has every unknown recipient of several messages checked', async () => {
+      showTransfers([TO, `g1${'r'.repeat(38)}`]);
+      expect(await screen.findByText('You have never sent GNOT to some of these addresses.')).toBeInTheDocument();
+      expect(await button()).toBeDisabled();
+    });
+
+    it('is not made known by a transfer event in the history', async () => {
+      showTransfers([TO], [], [{
+        hash: 'cd'.repeat(32),
+        logo: '',
+        type: 'TRANSFER',
+        typeName: 'Send',
+        title: 'Send',
+        status: 'SUCCESS',
+        amount: { value: '1', denom: `${FOO}.FOO` },
+        valueType: 'DEFAULT',
+        date: '',
+        originFrom: OWNER,
+        originTo: TO,
+      }]);
+      expect(await screen.findByText('New address')).toBeInTheDocument();
+      expect(await button()).toBeDisabled();
+    });
+  });
+
   it('drops the key when it is cancelled, refused or left', async () => {
     const review = async (): Promise<void> => {
       fireEvent.click(await screen.findByRole('button', { name: 'Review and sign' }));
@@ -308,5 +415,157 @@ describe('AiScheduleCard', () => {
     showCard(watch);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove permission' }));
     expect(await screen.findByText(/only the permission is removed/)).toBeInTheDocument();
+  });
+
+  describe('a card that changes under the same id', () => {
+    const value = { caller: OWNER, pkg_path: 'gno.land/r/demo/x', func: 'Tick', args: null, send: '', max_deposit: '' };
+    const first = card();
+    const other: ScheduleCard = {
+      ...first,
+      action: {
+        kind: 'messages',
+        messages: [
+          { type: '/bank.MsgSend', value: { from_address: OWNER, to_address: TO, amount: '1500000ugnot' } },
+          { type: '/vm.m_call', value },
+        ],
+      },
+    };
+    const element = (shown: ScheduleCard): React.ReactElement =>
+      <AiScheduleCard card={shown} chainId='onyx-1' latest canAsk onAsk={vi.fn()} onOpenLink={vi.fn()} />;
+    /** As the chat shows it, where the message keeps its id. */
+    const inChat = (shown: ScheduleCard): React.ReactElement => (
+      <AiTurn
+        messages={[{ kind: 'card', id: 'm1', card: shown } satisfies ChatMessage]}
+        renderProposal={() => null}
+        renderCard={held => element(held as ScheduleCard)}
+      />
+    );
+    const showSwappable = (shown: React.ReactElement): ((next: React.ReactElement) => void) => {
+      const client = new QueryClient();
+      const wrap = (child: React.ReactElement): React.ReactElement => (
+        <QueryClientProvider client={client}><ThemeProvider theme={theme}>{child}</ThemeProvider></QueryClientProvider>
+      );
+      const { rerender } = render(wrap(shown));
+      return next => rerender(wrap(next));
+    };
+    const quoteOf = (terms: Partial<AiSchedule> = {}): unknown => ({
+      schedule: schedule({ ...first, id: aiScheduleId(identity, 'd1'), state: 'preparing', ...terms } as Partial<AiSchedule>),
+      messages: [],
+      fee: { gasWanted: 1, gasFee: 3000 },
+      storageDeposit: 0,
+      removed: 0,
+    });
+    const holdQuote = (): ((quote: unknown) => Promise<void>) => {
+      let finish: (quote: unknown) => void = () => undefined;
+      mocks.quote.mockReturnValue(new Promise((resolve) => {
+        finish = resolve;
+      }));
+      return async quote => act(async () => finish(quote));
+    };
+    const check = async (): Promise<void> => {
+      fireEvent.click(await screen.findByRole('checkbox'));
+      fireEvent.click(screen.getByRole('button', { name: 'Review and sign' }));
+    };
+    const expectStartedAnew = async (): Promise<void> => {
+      expect(await screen.findByText('1.5 GNOT')).toBeInTheDocument();
+      expect(screen.getByRole('checkbox')).not.toBeChecked();
+      expect(screen.getByRole('button', { name: 'Review and sign' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+      expect(screen.queryByLabelText('Limits')).toBeNull();
+    };
+
+    beforeEach(() => {
+      mocks.sentBefore = 0;
+      mocks.quote.mockResolvedValue(quoteOf());
+    });
+
+    it('starts anew before the quote arrived, and drops it when it does', async () => {
+      const finish = holdQuote();
+      const swap = showSwappable(inChat(first));
+      await check();
+      swap(inChat(other));
+      await expectStartedAnew();
+      await finish(quoteOf());
+      expect(mocks.discard).toHaveBeenCalledOnce();
+      expect(screen.queryByLabelText('Limits')).toBeNull();
+    });
+
+    it('starts anew after the quote arrived, and drops it', async () => {
+      const swap = showSwappable(inChat(first));
+      await check();
+      await screen.findByText('60.12 GNOT');
+      swap(inChat(other));
+      await expectStartedAnew();
+      expect(mocks.discard).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the review of an equal card', async () => {
+      const swap = showSwappable(inChat(first));
+      await check();
+      await screen.findByText('60.12 GNOT');
+      swap(inChat(JSON.parse(JSON.stringify(first))));
+      expect(screen.getByRole('checkbox')).toBeChecked();
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+      expect(screen.getByText('60.12 GNOT')).toBeInTheDocument();
+      expect(mocks.quote).toHaveBeenCalledOnce();
+      expect(mocks.discard).not.toHaveBeenCalled();
+    });
+
+    it('shows the terms that are quoted, also before the quote arrived', async () => {
+      const finish = holdQuote();
+      const swap = showSwappable(element(first));
+      await check();
+      swap(element(other));
+      const expectFirst = (): void => {
+        expect(screen.getByText('1 GNOT')).toBeInTheDocument();
+        expect(screen.queryByText('1.5 GNOT')).toBeNull();
+        expect(screen.queryByText(/may call any function/)).toBeNull();
+      };
+      expectFirst();
+      await finish(quoteOf());
+      expectFirst();
+    });
+
+    it('draws the terms of the quote, not of a card that cannot run', async () => {
+      mocks.quote.mockResolvedValue(quoteOf({ intervalSeconds: 120 }));
+      const swap = showSwappable(element(first));
+      await check();
+      expect(await screen.findByText('Every 2 minutes')).toBeInTheDocument();
+      swap(element({ ...other, intervalSeconds: 10 }));
+      expect(screen.getByText('Every 2 minutes')).toBeInTheDocument();
+      expect(screen.getByText('1 GNOT')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    });
+
+    const approveFirst = async (): Promise<(next: React.ReactElement) => void> => {
+      const swap = showSwappable(inChat(first));
+      await check();
+      await screen.findByText('60.12 GNOT');
+      fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+      return swap;
+    };
+
+    it('stops an approval that is not sent yet, and drops its key', async () => {
+      // Like `approveSchedule`, which throws once aborted and before anything is sent.
+      mocks.approve.mockImplementation((_: unknown, __: unknown, signal: AbortSignal) =>
+        new Promise<void>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('cancelled')));
+        }));
+      const swap = await approveFirst();
+      await act(async () => swap(inChat(other)));
+      await expectStartedAnew();
+      expect(mocks.discard).toHaveBeenCalledOnce();
+    });
+
+    it('shows the schedule of an approval that was sent before the card changed', async () => {
+      mocks.approve.mockImplementation(async () => {
+        await chrome.storage.local.set({ [AI_SCHEDULE_STORAGE_KEY]: [schedule({ state: 'starting' })] });
+        await new Promise<void>(() => undefined);
+      });
+      const swap = await approveFirst();
+      swap(inChat(other));
+      expect(await screen.findByText(/Waiting for the permission/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Review and sign' })).toBeNull();
+    });
   });
 });

@@ -1,5 +1,6 @@
 import samples from '../testing/answer-cards.json';
 import { toolMessage } from '../testing/fixtures';
+import { HIDDEN_JOINER_TEXTS, VISIBLE_JOINER_TEXTS } from '../testing/joiners';
 import { InputRequestCard, inputRequestMessage, readAmountAnswer } from './input-request';
 import { ANSWER_CARD_KINDS, readAnswerCard } from './registry';
 
@@ -198,6 +199,33 @@ describe('exchange pairs', () => {
     expect(read({ ...exchanges, items })).toStrictEqual({
       kind: 'exchanges', sourceChain: 'gnoland-1', items: [{ ...first, pair: 'GNOT / USDT' }, second, first, first],
     });
+  });
+});
+
+describe('joiners in a card', () => {
+  it.each(VISIBLE_JOINER_TEXTS)('keeps the pending request of a realm card: %j', (request) => {
+    expect(read({ ...realms, request })).toMatchObject({ request });
+  });
+
+  it.each(HIDDEN_JOINER_TEXTS)('leaves out a pending request with a hidden joiner: %j', (request) => {
+    expect(read({ ...realms, request })).not.toHaveProperty('request');
+  });
+
+  it.each(VISIBLE_JOINER_TEXTS)('keeps a next step, a price source and a recipient name: %j', (text) => {
+    const next = [{ title: text, reason: text, prompt: text }];
+    expect(read({ ...realms, next })).toMatchObject({ next });
+    const at = ['2026-12-22T00:00:00Z', '2026-12-23T00:00:00Z'];
+    const history = { days: 1, source: text, points: at.map(time => ({ at: time, price: '1' })) };
+    expect(read({ ...price, history })).toMatchObject({ history: { source: text } });
+    const fields = [{ type: 'address', label: 'To', unit: null, options: [], name: text }];
+    expect(read({ ...form, fields })).toMatchObject({ fields: [{ name: text }] });
+  });
+
+  it.each(VISIBLE_JOINER_TEXTS)('leaves out a link or a pair with any joiner: %j', (text) => {
+    const [first] = exchanges.items;
+    const url = `https://a.example/${text}`;
+    expect(read({ ...realms, links: { website: url, docs: url } })).not.toHaveProperty('links');
+    expect(read({ ...exchanges, items: [{ ...first, pair: text }] })).not.toHaveProperty('items.0.pair');
   });
 });
 
