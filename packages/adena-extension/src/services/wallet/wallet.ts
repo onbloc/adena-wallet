@@ -13,6 +13,7 @@ import { CommandMessage } from '@inject/message/command-message';
 import { WalletRepository } from '@repositories/wallet';
 import { reencryptAddressBook } from '@repositories/wallet/wallet-address';
 import {
+  Account,
   AdenaWallet,
   generateKdfSalt,
   MultisigAccount,
@@ -24,10 +25,30 @@ import {
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 
+export const WALLET_REPLACED_MESSAGE = 'The wallet has changed. Please reload this page.';
+
+/** What a change to the latest stored wallet decided. */
+export interface WalletEdit<R extends string = never> {
+  /** Why nothing is to be written. The wallet must not have been changed. */
+  rejected?: R;
+  /** Stored as the current account in the same write as the wallet. */
+  selected?: Account;
+  /** Undoes what the edit stored elsewhere when the wallet cannot be written. */
+  revert?: () => Promise<void>;
+}
+
+// The KDF salt each wallet instance was read with. A reset and a new setup change it.
+const walletSalts = new WeakMap<Wallet, Uint8Array>();
+
+const isSameSalt = (a: Uint8Array, b: Uint8Array): boolean => Buffer.from(a).equals(Buffer.from(b));
+
 export class WalletService {
   private _id: string;
   private walletRepository: WalletRepository;
   private currentWalletResolver: (() => Wallet | null) | null = null;
+  // Of the wallet this window shows. Kept across a lock, which drops the resolver.
+  private windowSalt: Uint8Array | null = null;
+  private walletListener: ((wallet: Wallet) => void) | null = null;
 
   constructor(walletRepository: WalletRepository) {
     this._id = uuidv4();
@@ -48,6 +69,19 @@ export class WalletService {
    */
   public setCurrentWalletResolver = (resolver: (() => Wallet | null) | null): void => {
     this.currentWalletResolver = resolver;
+
+    const wallet = resolver?.();
+    if (wallet) {
+      this.windowSalt = walletSalts.get(wallet) ?? this.windowSalt;
+    }
+  };
+
+  /**
+   * `listener` gets the latest wallet after `mutateWallet`, with no lock held. It
+   * must only keep it: loading or locking from there could wait on itself.
+   */
+  public setWalletListener = (listener: ((wallet: Wallet) => void) | null): void => {
+    this.walletListener = listener;
   };
 
   public existsWallet = (): Promise<boolean> => {
@@ -102,10 +136,9 @@ export class WalletService {
    * Argon2id KDF every time (~160ms), which signing paths and pollers were
    * paying on every single call.
    *
-   * Keep using `loadWallet` where the authoritative on-disk state is the point:
-   * initializing a context, and any read-modify-write of the wallet — a
-   * service-level `updateWallet` does not refresh the instance a UI context
-   * holds, so a second modification would be built on a pre-write snapshot.
+   * Keep using `loadWallet` where the authoritative on-disk state is the point,
+   * such as initializing a context. Changes to the wallet go through
+   * `mutateWallet`.
    *
    * @returns Wallet
    */
@@ -234,15 +267,6 @@ export class WalletService {
     signerPublicKeys: SignerPublicKeyInfo[],
   ): Promise<MultisigAccount> => {
     try {
-      const wallet = await this.loadWallet();
-
-      // Check for duplicate address
-      const isDuplicate = await wallet.hasAddress(multisigAddress);
-      if (isDuplicate) {
-        throw new Error(`Multisig account already exists: ${multisigAddress}`);
-      }
-
-      // Create multisig keyring
       const multisigKeyring = new MultisigKeyring({
         type: 'MULTISIG',
         addressBytes: Array.from(addressBytes),
@@ -251,33 +275,101 @@ export class WalletService {
         signerPublicKeys,
       });
 
-      // Get account index and name
-      const addedIndex = wallet.lastAccountIndex + 1;
-      const multisigName = wallet.nextMultisigAccountName;
+      const { rejected, selected } = await this.mutateWallet<'duplicate'>(async (wallet) => {
+        if (await wallet.hasAddress(multisigAddress)) {
+          return { rejected: 'duplicate' };
+        }
 
-      // Create multisig account with publicKey
-      const multisigAccount = await MultisigAccount.createBy(
-        multisigKeyring,
-        multisigName,
-        addedIndex,
-      );
+        const addedIndex = wallet.lastAccountIndex + 1;
+        const multisigName = wallet.nextMultisigAccountName;
+        const multisigAccount = await MultisigAccount.createBy(
+          multisigKeyring,
+          multisigName,
+          addedIndex,
+        );
+        multisigAccount.index = addedIndex;
+        multisigAccount.name = multisigName;
 
-      multisigAccount.index = addedIndex;
-      multisigAccount.name = multisigName;
+        wallet.addKeyring(multisigKeyring);
+        wallet.addAccount(multisigAccount);
+        return { selected: multisigAccount };
+      });
 
-      // Add to wallet
-      const clonedWallet = wallet.clone();
-      clonedWallet.addKeyring(multisigKeyring);
-      clonedWallet.addAccount(multisigAccount);
-
-      await this.updateWallet(clonedWallet);
-
-      return multisigAccount;
+      if (rejected === 'duplicate') {
+        throw new Error(`Multisig account already exists: ${multisigAddress}`);
+      }
+      if (rejected) {
+        throw new Error(WALLET_REPLACED_MESSAGE);
+      }
+      return selected as MultisigAccount;
     }
     catch (error) {
       console.error('Failed to add multisig account:', error);
       throw error;
     }
+  };
+
+  /**
+   * The way to change the stored wallet: `edit` gets the wallet as stored now, and
+   * no other window saves until the result is written. It runs under the password
+   * lock, so it must not take that lock again or wait for the user.
+   */
+  public mutateWallet = async <R extends string = never>(
+    edit: (wallet: AdenaWallet) => WalletEdit<R> | Promise<WalletEdit<R>>,
+  ): Promise<WalletEdit<R | 'wallet-replaced'>> => {
+    const { result, wallet } = await withPasswordLock(() => this.applyWalletEdit(edit));
+
+    // A wallet locked in the meantime must not come back into the window.
+    if (wallet && !(await this.isLocked())) {
+      this.walletListener?.(wallet);
+    }
+    return result;
+  };
+
+  /** Runs `task` on the stored wallet while no window can save it. */
+  public withLatestWallet = <T>(task: (wallet: AdenaWallet) => Promise<T>): Promise<T> =>
+    withPasswordLock(async () => {
+      this.walletRepository.reload();
+      return task(await this.loadWallet());
+    });
+
+  private applyWalletEdit = async <R extends string>(
+    edit: (wallet: AdenaWallet) => WalletEdit<R> | Promise<WalletEdit<R>>,
+  ): Promise<{ result: WalletEdit<R | 'wallet-replaced'>; wallet: AdenaWallet | null }> => {
+    this.walletRepository.reload();
+    const password = await this.walletRepository.getWalletPassword();
+    const salt = await this.walletRepository.getKdfSalt();
+    if (!salt) {
+      throw new WalletError('FAILED_TO_LOAD');
+    }
+    // What this window chose to add must not go into a wallet set up since.
+    if (this.windowSalt && !isSameSalt(this.windowSalt, salt)) {
+      return { result: { rejected: 'wallet-replaced' }, wallet: null };
+    }
+
+    const wallet = await this.deserializeWallet(password);
+    const storedAccountId = await this.walletRepository.getCurrentAccountId();
+    const result = await edit(wallet);
+
+    const current = wallet.accounts.find(account => account.id === storedAccountId) ?? wallet.accounts[0];
+    wallet.currentAccountId = result.selected?.id ?? current?.id ?? '';
+
+    if (!result.rejected) {
+      try {
+        const serializedWallet = await wallet.serialize(password, salt);
+        if (result.selected) {
+          await this.walletRepository.updateSerializedWalletAndAccount(serializedWallet, result.selected.id);
+        }
+        else {
+          await this.walletRepository.updateSerializedWallet(serializedWallet);
+        }
+      }
+      catch (e) {
+        await result.revert?.().catch(console.warn);
+        throw e;
+      }
+    }
+    return { result, wallet };
   };
 
   /**
@@ -295,6 +387,7 @@ export class WalletService {
       }
 
       const walletInstance = await AdenaWallet.deserialize(serializedWallet, password, salt);
+      walletSalts.set(walletInstance, salt);
 
       return walletInstance;
     }

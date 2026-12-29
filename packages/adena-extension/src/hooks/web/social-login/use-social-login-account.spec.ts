@@ -25,8 +25,7 @@ vi.mock('@services/wallet/pending-wallet-store', () => ({
 
 const mockNavigate = vi.fn();
 const mockExistsWallet = vi.fn();
-const mockLoadWallet = vi.fn();
-const mockUpdateWallet = vi.fn();
+const mockMutateWallet = vi.fn();
 const mockChangeCurrentAccount = vi.fn();
 
 vi.mock('@hooks/use-app-navigate', () => ({
@@ -36,9 +35,8 @@ vi.mock('@hooks/use-app-navigate', () => ({
 
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({
-    walletService: { existsWallet: mockExistsWallet, loadWallet: mockLoadWallet },
+    walletService: { existsWallet: mockExistsWallet, mutateWallet: mockMutateWallet },
   }),
-  useWalletContext: (): unknown => ({ updateWallet: mockUpdateWallet }),
 }));
 
 vi.mock('@hooks/use-current-account', () => ({
@@ -110,7 +108,9 @@ describe('useSocialLoginAccount cancellation', () => {
 describe('useSocialLoginAccount cancellation on the existing-wallet path', () => {
   const account = { id: 'new-account', publicKey: new Uint8Array(33), index: 0 };
 
-  const makeClone = (): Record<string, unknown> => {
+  type Edit = (latest: unknown) => { rejected?: string; selected?: unknown };
+
+  const makeLatest = (): Record<string, unknown> => {
     const accounts: unknown[] = [];
     return {
       accounts,
@@ -129,12 +129,16 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
   });
 
   it('does not write to the wallet when the request is abandoned mid-flight', async () => {
-    let releaseLoadWallet!: (wallet: unknown) => void;
-    mockLoadWallet.mockReturnValue(
-      new Promise((resolve) => {
-        releaseLoadWallet = resolve;
-      }),
-    );
+    let releaseLock!: () => void;
+    const lock = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    let decided: { rejected?: string } | undefined;
+    mockMutateWallet.mockImplementation(async (edit: Edit) => {
+      await lock;
+      decided = edit(makeLatest());
+      return decided;
+    });
 
     const { result } = renderHook(() => useSocialLoginAccount());
 
@@ -145,19 +149,18 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
       () => isCurrent,
     );
 
-    await waitFor(() => expect(mockLoadWallet).toHaveBeenCalled());
+    await waitFor(() => expect(mockMutateWallet).toHaveBeenCalled());
     isCurrent = false;
-    releaseLoadWallet({ clone: makeClone });
+    releaseLock();
     await connecting;
 
-    expect(mockUpdateWallet).not.toHaveBeenCalled();
+    expect(decided).toEqual({ rejected: 'canceled' });
     expect(mockChangeCurrentAccount).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('does not navigate when the request is abandoned while the switch is pending', async () => {
-    mockLoadWallet.mockResolvedValue({ clone: makeClone });
-    mockUpdateWallet.mockResolvedValue(undefined);
+    mockMutateWallet.mockImplementation(async (edit: Edit) => edit(makeLatest()));
 
     let releaseSwitch!: () => void;
     mockChangeCurrentAccount.mockReturnValue(
@@ -187,9 +190,10 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
 
   it('saves the wallet before switching the current account', async () => {
     const order: string[] = [];
-    mockLoadWallet.mockResolvedValue({ clone: makeClone });
-    mockUpdateWallet.mockImplementation(async () => {
-      order.push('updateWallet');
+    mockMutateWallet.mockImplementation(async (edit: Edit) => {
+      const decided = edit(makeLatest());
+      order.push('saved');
+      return decided;
     });
     mockChangeCurrentAccount.mockImplementation(async () => {
       order.push('changeCurrentAccount');
@@ -205,7 +209,7 @@ describe('useSocialLoginAccount cancellation on the existing-wallet path', () =>
 
     // Switching first would leave the current account pointing at one the
     // wallet has not stored yet.
-    expect(order).toEqual(['updateWallet', 'changeCurrentAccount']);
+    expect(order).toEqual(['saved', 'changeCurrentAccount']);
     expect(mockNavigate).toHaveBeenCalled();
   });
 });

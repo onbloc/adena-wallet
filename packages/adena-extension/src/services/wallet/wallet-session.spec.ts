@@ -11,7 +11,7 @@ import {
 } from 'adena-module';
 import type { Mock } from 'vitest';
 
-import { WalletService } from './wallet';
+import { WalletEdit, WalletService } from './wallet';
 import {
   SessionImportError,
   SessionImportPreview,
@@ -81,7 +81,7 @@ function makeSessionRepository(): SessionRepository & {
 
 function makeWalletService(wallet: AdenaWallet): WalletService & {
   savedWallet: AdenaWallet | null;
-  updateWallet: Mock;
+  writeWallet: Mock;
 } {
   // Held outside the object literal: reading it back through `service` inside
   // `loadWallet` would make the literal's type depend on itself.
@@ -93,18 +93,29 @@ function makeWalletService(wallet: AdenaWallet): WalletService & {
     // Authoritative read: reflects whatever was persisted last, the way storage
     // does.
     loadWallet: vi.fn(async () => persisted ?? wallet),
-    // The instance a mounted document holds. A service-level `updateWallet`
-    // never refreshes it, so it stays at the state the document mounted with —
+    // The instance a mounted document holds. A save
+    // made through the service never refreshes it, so it stays at the state the document mounted with —
     // which is exactly why a read-modify-write must not use it.
     getCurrentWallet: vi.fn(async () => wallet),
-    updateWallet: vi.fn(async (nextWallet: AdenaWallet) => {
+    writeWallet: vi.fn(async (nextWallet: AdenaWallet) => {
       persisted = nextWallet;
       service.savedWallet = nextWallet;
     }),
+    mutateWallet: vi.fn(async (edit: (latest: AdenaWallet) => Promise<WalletEdit>) => {
+      const latest = (persisted ?? wallet).clone();
+      const result = await edit(latest);
+      if (!result.rejected) {
+        await service.writeWallet(latest);
+      }
+      return result;
+    }),
+    withLatestWallet: vi.fn(async (task: (latest: AdenaWallet) => Promise<unknown>) =>
+      task(persisted ?? wallet),
+    ),
   };
   return service as unknown as WalletService & {
     savedWallet: AdenaWallet | null;
-    updateWallet: Mock;
+    writeWallet: Mock;
   };
 }
 
@@ -225,7 +236,7 @@ describe('WalletSessionService bulk import', () => {
     expect(preview.metadata.status).toBe('EXPIRED');
     expect(accounts).toHaveLength(1);
     expect(repository.sessions[session.sessionAddr]?.status).toBe('EXPIRED');
-    expect(walletService.updateWallet).toHaveBeenCalledTimes(1);
+    expect(walletService.writeWallet).toHaveBeenCalledTimes(1);
   });
 
   it('does not mark stale session metadata as imported when the wallet lacks the account', async () => {
@@ -337,7 +348,7 @@ describe('WalletSessionService bulk import', () => {
     expect(accounts).toHaveLength(2);
     expect(repository.sessions[first.sessionAddr]).toBeDefined();
     expect(repository.sessions[second.sessionAddr]).toBeDefined();
-    expect(walletService.updateWallet).toHaveBeenCalledTimes(1);
+    expect(walletService.writeWallet).toHaveBeenCalledTimes(1);
     expect(walletService.savedWallet?.accounts).toHaveLength(2);
     expect(accounts.map(account => account.name)).toEqual(['Session 1', 'Session 2']);
     expect(walletService.savedWallet?.accounts.map(account => account.name)).toEqual([
@@ -462,6 +473,6 @@ describe('WalletSessionService bulk import', () => {
       reason: 'session_pubkey_mismatch',
     } satisfies Partial<SessionImportError>);
     expect(repository.sessions).toEqual({});
-    expect(walletService.updateWallet).not.toHaveBeenCalled();
+    expect(walletService.writeWallet).not.toHaveBeenCalled();
   });
 });

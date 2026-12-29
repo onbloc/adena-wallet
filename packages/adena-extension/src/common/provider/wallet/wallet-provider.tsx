@@ -89,6 +89,15 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
     };
   }, [walletService, wallet]);
 
+  // A save builds on the stored wallet, so this window takes the result of it.
+  useEffect(() => {
+    walletService.setWalletListener(setWallet);
+
+    return () => {
+      walletService.setWalletListener(null);
+    };
+  }, [walletService, setWallet]);
+
   // Pull every persisted AtomOne network (defaults + user-added customs) into
   // the recoil atom plus chainRegistry/tokenRegistry. Returns the hydrated
   // list so the caller can pick the active one once the mode is resolved.

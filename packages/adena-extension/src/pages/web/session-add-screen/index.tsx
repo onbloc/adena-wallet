@@ -168,6 +168,10 @@ const formatExpiryLabel = (days: number): string => {
 
 type Tab = 'create' | 'import';
 
+// The key exists only on this screen, so it is copied before anything else.
+const SESSION_NOT_SAVED_MESSAGE
+  = 'The session was created but not saved. Copy the session private key first, then reload this page and import it.';
+
 const generateSessionPrivateKeyHex = (): string => {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
@@ -498,9 +502,9 @@ const CreateTab = ({
   currentChainId,
   onComplete,
 }: CreateTabProps): ReactElement => {
-  const { sessionRepository, accountService, transactionService, transactionGasService }
+  const { walletService, sessionRepository, accountService, transactionService, transactionGasService }
     = useAdenaContext();
-  const { wallet, updateWallet, gnoProvider } = useWalletContext();
+  const { wallet, gnoProvider } = useWalletContext();
   const { changeCurrentAccount } = useCurrentAccount();
   const { currentNetwork } = useNetwork();
   const [sessionPrivKey] = useState<string>(generateSessionPrivateKeyHex);
@@ -937,16 +941,7 @@ const CreateTab = ({
         spendLimit: spendLimitCoin,
         spendPeriod: spendPeriodSec,
       };
-      const nextSessionAccountIndex = wallet.lastSessionAccountIndex + 1;
-      const sessionAccount = SessionAccount.createBy(
-        sessionKeyring,
-        wallet.nextSessionAccountName,
-        sessionConfig,
-      );
-      // createBy defaults index to 0; assign the real index so the next created
-      // session increments its "Session N" number (lastSessionAccountIndex reads
-      // account.index). Mirrors commitSessionImports in wallet-session.ts.
-      sessionAccount.index = nextSessionAccountIndex;
+      const sessionAccount = SessionAccount.createBy(sessionKeyring, '', sessionConfig);
       const sessionMetadata = {
         masterAddress,
         chainId: currentChainId,
@@ -958,17 +953,30 @@ const CreateTab = ({
         createdAt: Math.floor(Date.now() / 1000),
         txHash: popupResult.hash,
       };
-      const cloned = wallet.clone();
-      cloned.addKeyring(sessionKeyring);
-      cloned.addAccount(sessionAccount);
-      cloned.currentAccountId = sessionAccount.id;
-      await sessionRepository.set(sessionAddr, sessionMetadata);
-      try {
-        await updateWallet(cloned);
-      }
-      catch (e) {
-        await sessionRepository.remove(sessionAddr).catch(() => undefined);
-        throw e;
+      const isSaved = await walletService
+        .mutateWallet(async (latest) => {
+          // createBy leaves the index at 0; the next "Session N" reads it.
+          sessionAccount.name = latest.nextSessionAccountName;
+          sessionAccount.index = latest.lastSessionAccountIndex + 1;
+          latest.addKeyring(sessionKeyring);
+          latest.addAccount(sessionAccount);
+          await sessionRepository.set(sessionAddr, sessionMetadata);
+          return {
+            selected: sessionAccount,
+            revert: async (): Promise<void> => {
+              await sessionRepository.remove(sessionAddr).catch(() => undefined);
+            },
+          };
+        })
+        .then(
+          ({ rejected }) => !rejected,
+          (e) => {
+            console.error(e);
+            return false;
+          },
+        );
+      if (!isSaved) {
+        throw new Error(SESSION_NOT_SAVED_MESSAGE);
       }
       await changeCurrentAccount(sessionAccount);
 
@@ -991,7 +999,7 @@ const CreateTab = ({
     }
   }, [
     wallet,
-    updateWallet,
+    walletService,
     accountService,
     sessionRepository,
     transactionService,

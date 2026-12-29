@@ -1,7 +1,7 @@
 import { waitForRun } from '@common/utils/timeout-utils';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useChain } from '@hooks/use-chain';
-import { useAdenaContext, useWalletContext } from '@hooks/use-context';
+import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useLoadAccounts } from '@hooks/use-load-accounts';
 import { useWallet } from '@hooks/use-wallet';
@@ -9,6 +9,7 @@ import useIndicatorStep, {
   UseIndicatorStepReturn,
 } from '@hooks/wallet/broadcast-transaction/use-indicator-step';
 import { pendingWalletStore } from '@services/wallet/pending-wallet-store';
+import { WALLET_REPLACED_MESSAGE } from '@services/wallet/wallet';
 import { RoutePath } from '@types';
 import {
   AddressKeyring,
@@ -49,7 +50,6 @@ const setupAirgapStepNo = {
 
 const useSetupAirgapScreen = (): UseSetupAirgapScreenReturn => {
   const { navigate } = useAppNavigate();
-  const { updateWallet } = useWalletContext();
   const { walletService } = useAdenaContext();
   const chain = useChain();
   const { accounts } = useLoadAccounts();
@@ -109,25 +109,37 @@ const useSetupAirgapScreen = (): UseSetupAirgapScreenReturn => {
     setSetupAirgapState('COMPLETE');
   }, [_validateAddress]);
 
-  const _addAddressAccount = useCallback(async () => {
-    const wallet = await walletService.loadWallet();
+  /** Returns why the account was not saved, or an empty string. */
+  const _addAddressAccount = useCallback(async (): Promise<string> => {
     const addressKeyring = await AddressKeyring.fromAddress(address);
     const account = await AirgapAccount.createBy(addressKeyring, 'Account');
 
-    const addedIndex = wallet.lastAccountIndex + 1;
-    account.index = addedIndex;
-    account.name = `Account ${addedIndex}`;
+    const { rejected, selected } = await walletService.mutateWallet<'duplicate'>(async (latest) => {
+      const stored = await Promise.all(
+        latest.accounts
+          .filter(isAirgapAccount)
+          .map(airgap => airgap.getAddress(chain.bech32Prefix)),
+      );
+      if (stored.includes(address)) {
+        return { rejected: 'duplicate' };
+      }
 
-    const clone = wallet.clone();
-    clone.addKeyring(addressKeyring);
-    clone.addAccount(account);
-    clone.addKeyring(addressKeyring);
-    const storedAccount = clone.accounts.find(storedAccount => storedAccount.id === account.id);
-    if (storedAccount) {
-      await changeCurrentAccount(storedAccount);
+      const addedIndex = latest.lastAccountIndex + 1;
+      account.index = addedIndex;
+      account.name = `Account ${addedIndex}`;
+
+      latest.addKeyring(addressKeyring);
+      latest.addAccount(account);
+      return { selected: account };
+    });
+    if (rejected) {
+      return rejected === 'duplicate' ? 'Address already synced' : WALLET_REPLACED_MESSAGE;
     }
-    await updateWallet(clone);
-  }, [address, walletService]);
+    if (selected) {
+      await changeCurrentAccount(selected);
+    }
+    return '';
+  }, [address, walletService, chain.bech32Prefix, changeCurrentAccount]);
 
   const _createAddressAccount = useCallback(async () => {
     return AdenaWallet.createByAddress(address);
@@ -140,8 +152,15 @@ const useSetupAirgapScreen = (): UseSetupAirgapScreenReturn => {
     setBlockedEvent(true);
     if (existWallet) {
       setSetupAirgapState('LOADING');
-      await waitForRun<void>(_addAddressAccount);
-      navigate(RoutePath.WebAccountAddedComplete);
+      const failure = await waitForRun<string>(_addAddressAccount)
+        .catch(() => 'Failed to add the account.');
+      if (failure) {
+        setErrorMessage(failure);
+        setSetupAirgapState('ENTER_ADDRESS');
+      }
+      else {
+        navigate(RoutePath.WebAccountAddedComplete);
+      }
     }
     else {
       setSetupAirgapState('LOADING');

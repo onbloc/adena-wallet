@@ -4,6 +4,7 @@ import { clearInMemoryKey, decryptPassword, encryptPassword } from '@common/util
 
 type LocalValueType
   = | 'SERIALIZED'
+    | 'CURRENT_ACCOUNT_ID'
     | 'ADDRESS_BOOK'
     | 'QUESTIONNAIRE_EXPIRED_DATE'
     | 'WALLET_CREATION_GUIDE_CONFIRM_DATE'
@@ -52,6 +53,21 @@ export class WalletRepository {
     }
 
     return true;
+  };
+
+  /** Stores a wallet and the account it switches to in one write. */
+  public updateSerializedWalletAndAccount = async (
+    serializedWallet: string,
+    currentAccountId: string,
+  ): Promise<void> => {
+    await this.localStorage.setMany({
+      SERIALIZED: serializedWallet,
+      CURRENT_ACCOUNT_ID: currentAccountId,
+    });
+  };
+
+  public getCurrentAccountId = async (): Promise<string> => {
+    return this.localStorage.get('CURRENT_ACCOUNT_ID');
   };
 
   public getEncryptedAddressBook = async (): Promise<string> => {

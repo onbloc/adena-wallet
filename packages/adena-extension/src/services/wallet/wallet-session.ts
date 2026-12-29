@@ -33,6 +33,7 @@ export type SessionImportErrorReason
     | 'session_pubkey_mismatch'
     | 'network_changed'
     | 'wallet_locked'
+    | 'wallet_changed'
     | 'network_error';
 
 export class SessionImportError extends Error {
@@ -201,35 +202,16 @@ export class WalletSessionService {
       throw new SessionImportError('network_error', 'Gno provider not initialized');
     }
 
-    // Read-modify-write: the clone below is persisted through the service-level
-    // `updateWallet`, which does not refresh the instance the web document holds.
-    // Reusing that instance would make a second import in the same mounted
-    // document clone a pre-import snapshot and overwrite the first import, so
-    // this one read has to be authoritative even though it costs a KDF.
-    const wallet = await this.walletService.loadWallet();
-    const existingWalletSessionAddrs = await this.getWalletSessionAddresses(
-      wallet,
-      currentNetwork.addressPrefix,
-    );
     const seenSessionAddrs = new Set<string>();
-    const cloned = wallet.clone();
-    const accounts: SessionAccount[] = [];
+    const artifacts: { sessionAddr: string; keyring: SessionKeyring; account: SessionAccount }[] = [];
     const entries: SessionPostSaveMetadata[] = [];
 
+    // The chain is asked before the wallet is locked for writing.
     for (const preview of previews) {
       if (seenSessionAddrs.has(preview.sessionAddr)) {
         throw new SessionImportError('session_already_imported');
       }
       seenSessionAddrs.add(preview.sessionAddr);
-
-      if (existingWalletSessionAddrs.has(preview.sessionAddr)) {
-        throw new SessionImportError('session_already_imported');
-      }
-
-      const sessionInStorage = await this.sessionRepository.get(preview.sessionAddr);
-      if (sessionInStorage) {
-        await this.sessionRepository.remove(preview.sessionAddr).catch(() => undefined);
-      }
 
       let recheck: GnoSessionAccountResponse | null;
       try {
@@ -245,39 +227,60 @@ export class WalletSessionService {
         throw new SessionImportError('session_not_found');
       }
 
+      // Named and numbered below, against the wallet they are added to.
       const artifact = await this.createSessionArtifact(
         preview,
         currentNetwork,
         privKeyBySessionAddr[preview.sessionAddr] ?? '',
-        cloned.nextSessionAccountName,
-        cloned.lastSessionAccountIndex + 1,
+        '',
+        0,
       );
       this.assertPublicKeyMatchesRecord(artifact.publicKey, recheck);
 
-      cloned.addKeyring(artifact.keyring);
-      cloned.addAccount(artifact.account);
-      accounts.push(artifact.account);
+      artifacts.push({
+        sessionAddr: preview.sessionAddr,
+        keyring: artifact.keyring,
+        account: artifact.account,
+      });
       entries.push({
         sessionAddr: preview.sessionAddr,
         metadata: preview.metadata,
       });
     }
 
-    await this.sessionRepository.setMany(entries);
+    const { rejected } = await this.walletService.mutateWallet<'duplicate'>(async (wallet) => {
+      const existingAddrs = await this.getWalletSessionAddresses(wallet, currentNetwork.addressPrefix);
+      if (artifacts.some(artifact => existingAddrs.has(artifact.sessionAddr))) {
+        return { rejected: 'duplicate' };
+      }
 
-    try {
-      await this.walletService.updateWallet(cloned);
+      for (const { keyring, account } of artifacts) {
+        account.name = wallet.nextSessionAccountName;
+        account.index = wallet.lastSessionAccountIndex + 1;
+        wallet.addKeyring(keyring);
+        wallet.addAccount(account);
+      }
+
+      await this.sessionRepository.setMany(entries);
+      return {
+        revert: async (): Promise<void> => {
+          await Promise.all(
+            entries.map(entry =>
+              this.sessionRepository.remove(entry.sessionAddr).catch(() => undefined),
+            ),
+          );
+        },
+      };
+    });
+
+    if (rejected === 'duplicate') {
+      throw new SessionImportError('session_already_imported');
     }
-    catch (e) {
-      await Promise.all(
-        entries.map(entry =>
-          this.sessionRepository.remove(entry.sessionAddr).catch(() => undefined),
-        ),
-      );
-      throw e;
+    if (rejected) {
+      throw new SessionImportError('wallet_changed');
     }
 
-    return accounts;
+    return artifacts.map(artifact => artifact.account);
   };
 
   // Fresh-install path. Caller (session-add-screen Import tab) hits this
@@ -433,14 +436,13 @@ export class WalletSessionService {
 
     const existingMetadata = await this.sessionRepository.get(sessionAddr);
     if (existingMetadata) {
-      const existsInWallet = await this.sessionExistsInCurrentWallet(
+      const removed = await this.removeSessionMetadataNotInWallet(
         sessionAddr,
         currentNetwork.addressPrefix,
       );
-      if (existsInWallet !== false) {
+      if (!removed) {
         throw new SessionImportError('session_already_imported');
       }
-      await this.sessionRepository.remove(sessionAddr).catch(() => undefined);
     }
 
     if (!this.gnoProvider) {
@@ -610,15 +612,33 @@ export class WalletSessionService {
     }
   };
 
-  private sessionExistsInCurrentWallet = async (
+  // Another window may be importing this session, so the wallet is read and the
+  // metadata removed while none can save. False when the wallet has it, or is locked.
+  private removeSessionMetadataNotInWallet = async (
     sessionAddr: string,
     addressPrefix: string,
-  ): Promise<boolean | null> => {
-    const sessionAddrs = await this.getCurrentWalletSessionAddresses(addressPrefix);
-    if (!sessionAddrs) {
-      return null;
+  ): Promise<boolean> => {
+    const remove = (): Promise<void> =>
+      this.sessionRepository.remove(sessionAddr).catch(() => undefined);
+
+    const existsWallet = await this.walletService.existsWallet().catch(() => false);
+    if (!existsWallet) {
+      await remove();
+      return true;
     }
-    return sessionAddrs.has(sessionAddr);
+    if (await this.walletService.isLocked().catch(() => true)) {
+      return false;
+    }
+    return this.walletService
+      .withLatestWallet(async (wallet) => {
+        const addrs = await this.getWalletSessionAddresses(wallet, addressPrefix);
+        if (addrs.has(sessionAddr)) {
+          return false;
+        }
+        await remove();
+        return true;
+      })
+      .catch(() => false);
   };
 
   private deriveSessionIdentity = async (

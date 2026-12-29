@@ -9,6 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { RoutePath } from '@types';
 import {
   Account,
+  AccountInfo,
   AdenaLedgerConnector,
   AdenaWallet,
   deserializeAccount,
@@ -42,8 +43,8 @@ export type useSelectAccountScreenReturn = {
 };
 
 const useSelectAccountScreen = (): useSelectAccountScreenReturn => {
-  const { wallet, updateWallet } = useWalletContext();
-  const { accountService } = useAdenaContext();
+  const { wallet } = useWalletContext();
+  const { walletService } = useAdenaContext();
   const chain = useChain();
   const { params, navigate } = useAppNavigate<RoutePath.WebConnectLedgerSelectAccount>();
   const [selectAccountAddresses, setSelectAccountAddresses] = useState<Array<string>>([]);
@@ -187,55 +188,65 @@ const useSelectAccountScreen = (): useSelectAccountScreenReturn => {
         || a.account.hdPath - b.account.hdPath,
     );
 
-    // Skip addresses already registered in the wallet (defense in depth against a
-    // stale UI selection/path), then dedup while preserving the sorted order. Each
-    // account's data is rebuilt under the single keyring id.
-    const storedAddresses = await Promise.all(
-      (wallet?.accounts ?? []).map(account => account.getAddress(addressPrefix)),
-    );
-    const seen = new Set<string>(storedAddresses);
-    const orderedData = [];
-    for (const { account, address } of withAddress) {
-      if (seen.has(address)) {
-        continue;
+    // Skips addresses already registered in the given wallet (defense in depth
+    // against a stale UI selection/path), then dedups while preserving the sorted
+    // order. Each account's data is rebuilt under the single keyring id.
+    const dataNotStoredIn = async (accounts: Account[]): Promise<AccountInfo[]> => {
+      const seen = new Set<string>(
+        await Promise.all(accounts.map(account => account.getAddress(addressPrefix))),
+      );
+      const orderedData: AccountInfo[] = [];
+      for (const { account, address } of withAddress) {
+        if (seen.has(address)) {
+          continue;
+        }
+        seen.add(address);
+        orderedData.push({ ...account.toData(), keyringId: keyring.id });
       }
-      seen.add(address);
-      orderedData.push({ ...account.toData(), keyringId: keyring.id });
-    }
-
-    if (orderedData.length === 0) {
-      return;
-    }
+      return orderedData;
+    };
 
     if (wallet) {
-      const cloneWallet = wallet.clone();
-      cloneWallet.addKeyring(keyring);
-      // Continue the wallet's Ledger numbering so names/indices stay unique
-      // regardless of each account's derivation path.
-      let nextIndex = cloneWallet.lastLedgerAccountIndex;
-      let currentAccount = null;
-      orderedData.forEach((data) => {
-        nextIndex += 1;
-        const account = LedgerAccount.fromData({
-          ...data,
-          index: nextIndex,
-          name: `Ledger ${nextIndex}`,
+      const result = await walletService
+        .mutateWallet<'nothing-new'>(async (latest) => {
+          const orderedData = await dataNotStoredIn(latest.accounts);
+          if (orderedData.length === 0) {
+            return { rejected: 'nothing-new' };
+          }
+          latest.addKeyring(keyring);
+          // Continue the wallet's Ledger numbering so names/indices stay unique
+          // regardless of each account's derivation path.
+          let nextIndex = latest.lastLedgerAccountIndex;
+          const added = orderedData.map((data) => {
+            nextIndex += 1;
+            const account = LedgerAccount.fromData({
+              ...data,
+              index: nextIndex,
+              name: `Ledger ${nextIndex}`,
+            });
+            latest.addAccount(account);
+            return account;
+          });
+          return { selected: added[added.length - 1] };
+        })
+        .catch((error) => {
+          console.error(error);
+          return null;
         });
-        cloneWallet.addAccount(account);
-        currentAccount = account;
-      });
-      if (currentAccount) {
-        await accountService.changeCurrentAccount(currentAccount);
+      if (result?.rejected === 'nothing-new') {
+        return;
       }
-      await updateWallet(cloneWallet);
-      navigate(RoutePath.WebAccountAddedComplete);
+      navigate(result && !result.rejected ? RoutePath.WebAccountAddedComplete : RoutePath.WebNotFound);
     }
     else {
-      const namedAccounts = orderedData.map((data, index) => ({
+      const namedAccounts = (await dataNotStoredIn([])).map((data, index) => ({
         ...data,
         index: index + 1,
         name: `Ledger ${index + 1}`,
       }));
+      if (namedAccounts.length === 0) {
+        return;
+      }
       const newWallet = new AdenaWallet({
         accounts: namedAccounts,
         keyrings: [keyring.toData()],
