@@ -44,6 +44,10 @@ export const durationText = (seconds: number): string => {
 
 export const intervalText = (seconds: number): string => `Every ${durationText(seconds).replace(/^1 (\w+)$/, '$1')}`;
 
+export const NOT_STOPPED_TEXT = 'Adena could not confirm that this schedule stopped, so it may still run. Try again.';
+
+export const REMOVAL_UNCONFIRMED_TEXT = 'Adena could not confirm that the permission was removed.';
+
 export const failureText = (schedule: Pick<AiSchedule, 'reason'>): string =>
   schedule.reason ? FAILURE_TEXT[schedule.reason] : 'It was stopped.';
 

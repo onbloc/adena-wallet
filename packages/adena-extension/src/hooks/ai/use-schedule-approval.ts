@@ -6,7 +6,10 @@ import { useEffect, useRef, useState } from 'react';
 
 export interface ScheduleApprovalSteps {
   quote: (signing: AiScheduleWallet) => Promise<AiScheduleQuote>;
-  approve: (signing: AiScheduleWallet, quote: AiScheduleQuote, signal: AbortSignal) => Promise<void>;
+  /** Calls `onSending` once it is being sent. */
+  approve: (
+    signing: AiScheduleWallet, quote: AiScheduleQuote, signal: AbortSignal, onSending: () => void,
+  ) => Promise<void>;
   /** The quote was not used. */
   discard?: (quote: AiScheduleQuote) => Promise<void>;
 }
@@ -16,6 +19,8 @@ export interface ScheduleApproval {
   open: boolean;
   quote: AiScheduleQuote | null;
   sending: boolean;
+  /** It is on its way, so it cannot be cancelled any more. */
+  sent: boolean;
   error: string | null;
   start: () => void;
   approve: () => void;
@@ -30,6 +35,7 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
   const [open, setOpen] = useState(false);
   const [quote, setQuote] = useState<AiScheduleQuote | null>(null);
   const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Belongs to the open review. An aborted one must not change the state any more.
   const controllerRef = useRef<AbortController | null>(null);
@@ -63,6 +69,7 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
     controllerRef.current = null;
     setOpen(false);
     setSending(false);
+    setSent(false);
     setQuote(null);
     setError(message);
   };
@@ -96,7 +103,9 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
     if (!taken) return;
     setSending(true);
     try {
-      await steps.approve(signing, taken, controller.signal);
+      await steps.approve(signing, taken, controller.signal, () => {
+        if (controllerRef.current === controller) setSent(true);
+      });
       if (controllerRef.current === controller) reset(null);
     }
     catch (reason) {
@@ -109,6 +118,7 @@ export const useScheduleApproval = (steps: ScheduleApprovalSteps): ScheduleAppro
     open,
     quote,
     sending,
+    sent,
     error,
     start: () => {
       start().catch(console.warn);
