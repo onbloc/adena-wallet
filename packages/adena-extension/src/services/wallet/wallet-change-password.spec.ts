@@ -215,6 +215,38 @@ describe('WalletService.changePassword', () => {
     await expect(service.equalsPassword(OLD)).resolves.toBe(true);
   });
 
+  it('does not unlock again when the wallet is locked while the change is prepared', async () => {
+    const { service } = createService();
+    const { serialize } = AdenaWallet.prototype;
+    vi.spyOn(AdenaWallet.prototype, 'serialize').mockImplementationOnce(async function (
+      this: AdenaWallet,
+      ...args: Parameters<typeof serialize>
+    ) {
+      session.clear();
+      return serialize.apply(this, args);
+    });
+
+    await expect(service.changePassword(NEW)).resolves.toBe(false);
+
+    expect(await state()).toEqual({ ...UNCHANGED, session: 'none' });
+  });
+
+  it('does not unlock again when the wallet is locked during a write that fails', async () => {
+    const { service } = createService();
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, 'set').mockImplementation(async (values: object) => {
+      if (VAULT in values) {
+        session.clear();
+        throw new Error('cannot write');
+      }
+      await set(values as Record<string, unknown>);
+    });
+
+    await expect(service.changePassword(NEW)).resolves.toBe(false);
+
+    expect(await state()).toEqual({ ...UNCHANGED, session: 'none' });
+  });
+
   it('reports success and drops the agent data that could not be sealed again', async () => {
     const { service } = createService();
     failSet('local', POLICY);

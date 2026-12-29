@@ -382,6 +382,11 @@ export class WalletService {
       next,
     );
 
+    // A lock made since the change began must not be undone by writing the session.
+    if ((await this.walletRepository.getWalletPassword()) !== previous.password) {
+      return false;
+    }
+
     // The session goes first, so that whoever sees the new wallet can open it.
     try {
       if (!(await this.walletRepository.updateWalletPassword(password))) {
@@ -394,9 +399,8 @@ export class WalletService {
       throw e;
     }
 
-    // The agent data and schedule keys are encrypted with the password too. What
-    // cannot be sealed again is removed. A page closed in between leaves them under
-    // the old password: they read as the default, and schedules end as `key_lost`.
+    // Agent data and schedule keys that cannot be sealed again are removed. A page
+    // closed here leaves them unreadable: defaults apply and schedules end as `key_lost`.
     await reencryptAgentStorage(previous, next).catch(async (e) => {
       console.warn(e);
       await clearAgentStorage().catch(console.warn);
@@ -409,6 +413,11 @@ export class WalletService {
   };
 
   private restoreSessionPassword = async (password: string): Promise<void> => {
+    // Nothing stored means the wallet was locked meanwhile, and it stays locked.
+    const { iv, encryptedPassword } = await this.walletRepository.getSessionCryptPasswords();
+    if (!iv || !encryptedPassword) {
+      return;
+    }
     if (!(await this.walletRepository.updateWalletPassword(password))) {
       await this.lockWallet().catch(console.warn);
     }
