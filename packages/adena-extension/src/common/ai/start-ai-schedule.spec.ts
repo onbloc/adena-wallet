@@ -1,5 +1,6 @@
 import type { ScheduleDraft } from '@adena-wallet/ai-sdk';
 import { SimulationRefusedError } from '@common/provider/gno/gno-provider';
+import { TM2Error } from '@gnolang/tm2-js-client';
 
 import { AiSchedule, totalUgnot } from './ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from './ai-schedule-store';
@@ -480,8 +481,8 @@ describe('starting a schedule', () => {
     const revoke = (): Promise<unknown> => revokeSession(signing, made, new AbortController().signal);
     mocks.broadcast.mockImplementation(sentThen(() => new Promise(() => undefined)));
     await afterAMinute(revoke);
-    mocks.broadcast.mockImplementation(sentThen(() => Promise.reject(new Error('insufficient fee'))));
-    await expect(revoke()).rejects.toThrow('insufficient fee');
+    mocks.broadcast.mockImplementation(sentThen(() => Promise.reject(new TM2Error('insufficient fee error'))));
+    await expect(revoke()).rejects.toMatchObject({ reason: 'removal_rejected' });
   }, 1_000);
 
   it('leaves a broadcast without an answer to the background', async () => {
@@ -645,6 +646,61 @@ describe('starting a schedule', () => {
       changingBefore(1, change);
       await revoke();
       expect(requests).toBe(1);
+    });
+
+    /** One node for each answer. A lost one leads on to the next, as the provider does. */
+    const answering = (...answers: (() => Promise<unknown>)[]): void => {
+      mocks.broadcast.mockImplementation(async (maySend: () => Promise<boolean>) => {
+        let lostAnswer: unknown;
+        for (const answer of answers) {
+          if (!(await maySend())) throw new Error('held back');
+          requests += 1;
+          try {
+            return await answer();
+          }
+          catch (error) {
+            if ((error as Error).message !== 'Failed to fetch') throw error;
+            lostAnswer = error;
+          }
+        }
+        throw lostAnswer;
+      });
+    };
+    const accepts = (): Promise<unknown> => Promise.resolve({});
+    const loses = (): Promise<never> => Promise.reject(new Error('Failed to fetch'));
+    const refuses = (): Promise<never> => Promise.reject(new TM2Error('invalid sequence error'));
+    /** Such as a full or repeating mempool, or a wait for the block that took too long. */
+    const fails = (): Promise<never> => Promise.reject(new Error('Tx already exists in cache'));
+
+    it('confirms a removal that the node took', async () => {
+      const revoke = await removal();
+      answering(accepts);
+      await expect(revoke()).resolves.toBe(true);
+    });
+
+    it.each<[string, (() => Promise<unknown>)[]]>([
+      ['the answer is lost', [loses]],
+      ['the first node lost the answer and the second one refuses', [loses, refuses]],
+      ['the node answers with an error that is no verdict', [fails]],
+    ])('leaves a removal unconfirmed when %s', async (_, answers) => {
+      const revoke = await removal();
+      answering(...answers);
+      await expect(revoke()).resolves.toBe(false);
+      expect(requests).toBe(answers.length);
+    });
+
+    it('reports a removal that the only node asked refused', async () => {
+      const revoke = await removal();
+      answering(refuses);
+      await expect(revoke()).rejects.toMatchObject({ reason: 'removal_rejected', byChain: true });
+    });
+
+    it('leaves a creation to the background when the second node refuses what the first lost', async () => {
+      const made = await quote();
+      answering(loses, refuses);
+      await approveSchedule(signing, made, new AbortController().signal);
+      expect(types().slice(-1)).toEqual(['TICK']);
+      expect(types()).not.toContain('UNSENT');
     });
 
     it.each([0, 1])('removes a permission with the AI turned off before request %i', async (at) => {

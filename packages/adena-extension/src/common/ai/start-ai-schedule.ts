@@ -3,6 +3,7 @@ import { MINIMUM_GAS_PRICE } from '@common/constants/gas.constant';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { parseStorageDeposits } from '@common/provider/gno/event-parser';
 import { GnoProvider, SimulationRefusedError } from '@common/provider/gno/gno-provider';
+import { TM2Error } from '@gnolang/tm2-js-client';
 import type { ChainService, TransactionService, WalletAccountService } from '@services/index';
 import { createMessageOfCreateSession, createMessageOfRevokeSession } from '@services/transaction/message/auth/auth';
 import type { TransactionGasService } from '@services/transaction/transaction-gas';
@@ -75,7 +76,7 @@ export class AiScheduleError extends Error {
   constructor(
     public readonly reason:
       | AiScheduleRefusal | 'fee' | 'balance' | 'balance_reserved' | 'token_balance' | 'token_reserved'
-      | 'swap_quote' | 'swap_rate' | 'refused',
+      | 'swap_quote' | 'swap_rate' | 'refused' | 'removal_rejected',
     public readonly limit?: AiScheduleLimit,
     /** The chain said no, unlike a lost connection. */
     public readonly byChain = false,
@@ -408,9 +409,10 @@ const sendGate = (
   { signal, expiresAt, onSending, leaving = () => null }: {
     signal: AbortSignal; expiresAt: number; onSending?: () => void; leaving?: Leaving;
   },
-): { sent: boolean; held: boolean; maySend: () => Promise<boolean> } => {
+): { sent: boolean; held: boolean; requests: number; maySend: () => Promise<boolean> } => {
   const gate = {
     sent: false,
+    requests: 0,
     held: false,
     maySend: async (): Promise<boolean> => {
       if (!(await holdsOnceDecided(holds, leaving)) || Date.now() >= expiresAt || (!gate.sent && signal.aborted)) {
@@ -421,6 +423,7 @@ const sendGate = (
         gate.sent = true;
         onSending?.();
       }
+      gate.requests += 1;
       return true;
     },
   };
@@ -513,7 +516,10 @@ export const quoteRevoke = async (signing: AiScheduleWallet, schedule: AiSchedul
   };
 };
 
-/** Takes the permission off the chain. The key is gone since the schedule ended. */
+/**
+ * Takes the permission off the chain. The key is gone since the schedule ended. False when it was
+ * sent without the node confirming it, so that only the chain can tell. Throws otherwise.
+ */
 export const revokeSession = async (
   signing: AiScheduleWallet,
   { schedule, messages, fee, allowances, quotedAt }: AiScheduleQuote,
@@ -521,7 +527,7 @@ export const revokeSession = async (
   /** Called once nothing can refuse it any more, right before it is sent. */
   onSending?: () => void,
   leaving?: Leaving,
-): Promise<void> => {
+): Promise<boolean> => {
   const request = { chainId: schedule.chainId, messages, expiresAt: Date.now() + REMOVAL_APPROVAL_MS };
   const signed = await signAiTransaction(signing, request, signing.signer, fee, signal);
   try {
@@ -534,12 +540,21 @@ export const revokeSession = async (
       () => stillHolds([() => isStillSelected(signing, selected)]),
       { signal, expiresAt: request.expiresAt, onSending, leaving },
     );
+    let confirmed = true;
     await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).catch((error) => {
-      if (gate.held && !gate.sent) return;
-      // It may still get into a block, also when only a retry was held back. The card asks the chain again.
-      if (!(error instanceof TimeoutError) && !gate.held) throw error;
+      if (!gate.sent) {
+        // Told below as refused or cancelled.
+        if (gate.held || error instanceof TimeoutError) return;
+        throw error;
+      }
+      // Only a verdict of the one node asked proves that it failed: one asked before may have taken it.
+      if (gate.requests === 1 && error instanceof TM2Error) {
+        throw new AiScheduleError('removal_rejected', undefined, true);
+      }
+      confirmed = false;
     });
     if (!gate.sent) throw signal.aborted ? new AiTransactionError('cancelled') : new AiScheduleError('refused');
+    return confirmed;
   }
   finally {
     await signed.release?.();

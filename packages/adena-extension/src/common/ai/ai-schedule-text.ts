@@ -86,7 +86,7 @@ export const refusalText = (reason: AiScheduleRefusal): string => {
   }
 };
 
-/** For the approval: nothing was started. */
+/** For an approval or a removal that did not happen. */
 export const scheduleErrorText = (error: unknown): string => {
   if (!(error instanceof AiScheduleError)) return transactionErrorText(error);
   switch (error.reason) {
@@ -106,6 +106,9 @@ export const scheduleErrorText = (error: unknown): string => {
       return `The swap is more than ${MAX_RATE_LOSS_PERCENT}% below the market price now, or that price is unknown.`;
     case 'refused':
       return 'Nothing was sent. The approval expired, or the account, network, lock state or another schedule changed. Try again.';
+    case 'removal_rejected':
+      // It may have failed inside a block, which costs the fee.
+      return 'The network refused the removal. A network fee may have been charged.';
     case 'limit':
       return error.limit ? LIMIT_TEXT[error.limit] : refusalText('limit');
     default:

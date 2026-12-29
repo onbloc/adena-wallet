@@ -1,4 +1,4 @@
-import { Any, ResponseDeliverTx, stringToBase64, Tx, uint8ArrayToBase64 } from '@gnolang/tm2-js-client';
+import { Any, ResponseDeliverTx, stringToBase64, TM2Error, Tx, uint8ArrayToBase64 } from '@gnolang/tm2-js-client';
 import { HttpClient } from '@gnolang/tm2-rpc';
 import axios from 'axios';
 import type { Mock } from 'vitest';
@@ -55,6 +55,31 @@ describe('GnoProvider', () => {
 
       expect(maySend).toHaveBeenCalledTimes(2);
       expect(requests).toHaveBeenCalledOnce();
+    });
+
+    it('tells a verdict on the transaction from another error of the node', async () => {
+      const send = (): Promise<unknown> => provider().sendTransactionCommit('dHg=', async () => true).catch(error => error);
+      const response = (check: object): object => ({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          check_tx: { ResponseBase: check, GasWanted: '1', GasUsed: '1' },
+          deliver_tx: { ResponseBase: { Error: null, Data: null, Events: null, Log: '', Info: '' }, GasWanted: '0', GasUsed: '0' },
+          hash: 'dHg=',
+          height: '1',
+        },
+      });
+      const requests = vi.spyOn(HttpClient.prototype, 'execute') as unknown as Mock;
+
+      requests.mockResolvedValueOnce(response({
+        Error: { '@type': '/std.InvalidSequenceError' }, Data: null, Events: null, Log: 'sequence', Info: '',
+      }));
+      expect(await send()).toBeInstanceOf(TM2Error);
+
+      requests.mockRejectedValueOnce(new Error(JSON.stringify({ code: -32603, message: 'Internal error', data: 'Tx already exists in cache' })));
+      const other = await send();
+      expect(other).toBeInstanceOf(Error);
+      expect(other).not.toBeInstanceOf(TM2Error);
     });
 
     it('goes on to the fallback while it may', async () => {

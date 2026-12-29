@@ -415,15 +415,16 @@ const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElemen
     enabled: !!gnoProvider,
     staleTime: 0,
   });
-  // When the read after a removal failed. Only a newer read settles what happened.
-  const [unreadSince, setUnreadSince] = useState(0);
-  const unconfirmed = dataUpdatedAt <= unreadSince;
+  // When a removal was left unsettled. Only a newer read settles what happened.
+  const [unsettledSince, setUnsettledSince] = useState(0);
+  const unconfirmed = dataUpdatedAt <= unsettledSince;
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
     approve: async (signing, quote, signal, onSending, leaving) => {
-      await revokeSession(signing, quote, signal, onSending, leaving);
+      const confirmed = await revokeSession(signing, quote, signal, onSending, leaving);
       const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
-      if (!read || read.isError) setUnreadSince(Date.now());
+      // Unconfirmed, it may still be taken, so finding the permission settles nothing.
+      if (!read || read.isError || (!confirmed && read.data)) setUnsettledSince(Date.now());
     },
     // Turning the AI off takes this card away, and must not keep the permission on chain.
     goesOnWithoutView: async () => !(await isAiAllowed(schedule.owner)),

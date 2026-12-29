@@ -2,6 +2,7 @@ import type { ScheduleCard } from '@adena-wallet/ai-sdk';
 import { AiSchedule, aiScheduleId } from '@common/ai/ai-schedule';
 import { AI_SCHEDULE_STORAGE_KEY } from '@common/ai/ai-schedule-store';
 import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
+import { TM2Error } from '@gnolang/tm2-js-client';
 import theme from '@styles/theme';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -344,7 +345,7 @@ describe('stopping a schedule', () => {
     });
 
     /** Approves the removal of the permission left by a stopped schedule, up to its broadcast. */
-    const remove = async (): Promise<() => Promise<void>> => {
+    const remove = async (answer?: () => Promise<unknown>): Promise<() => Promise<void>> => {
       const over = schedule({ state: 'stopped' });
       const sent = deferred<unknown>();
       mocks.hasSession.mockResolvedValue(true);
@@ -353,15 +354,42 @@ describe('stopping a schedule', () => {
         schedule: over, messages: [], fee, storageDeposit: 0, removed: 1, allowances: [], quotedAt: Date.now(),
       });
       mocks.sign.mockReset().mockResolvedValue({ hash: 'h', broadcast: mocks.broadcast });
-      mocks.broadcast.mockReset().mockImplementation(sentOnce(sent.promise));
+      mocks.broadcast.mockReset().mockImplementation(async (maySend: () => Promise<boolean>) => {
+        await maySend();
+        return answer ? answer() : sent.promise;
+      });
       show(element);
       fireEvent.click(await screen.findByRole('button', { name: 'Remove permission' }));
       await screen.findByText('0.003 GNOT');
       fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+      if (answer) return async () => undefined;
       await waitFor(() => expect(cancelButton()).toBeDisabled());
       expect(mocks.broadcast).toHaveBeenCalledOnce();
       return async () => act(async () => sent.resolve({}));
     };
+
+    it('says that the removal is unconfirmed when its answer is lost and the permission is still found', async () => {
+      await remove(() => Promise.reject(new Error('Failed to fetch')));
+      expect(await screen.findByText(NOT_REMOVED)).toHaveAttribute('role', 'alert');
+      expect(screen.queryByText(/Nothing was sent/)).toBeNull();
+      expect(screen.queryByText(/still on chain/)).toBeNull();
+    });
+
+    it('drops the removal when its answer is lost but the permission is gone', async () => {
+      await remove(() => {
+        mocks.hasSession.mockResolvedValue(false);
+        return Promise.reject(new Error('Failed to fetch'));
+      });
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove permission' })).toBeNull());
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
+    });
+
+    it('says that the network refused the removal when the node does', async () => {
+      await remove(() => Promise.reject(new TM2Error('invalid sequence error')));
+      expect(await screen.findByText(/network refused the removal/)).toHaveAttribute('role', 'alert');
+      expect(screen.queryByText(/Nothing was sent/)).toBeNull();
+      expect(screen.queryByText(NOT_REMOVED)).toBeNull();
+    });
 
     describe('when the view is left while the device signs', () => {
       /** Presses Approve, leaves and then signs. Returns what the node was told on asking. */
