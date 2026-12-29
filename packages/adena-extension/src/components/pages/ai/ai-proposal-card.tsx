@@ -721,20 +721,17 @@ const CallRows = ({ call, owner, display, estimatedOutput, tokens, gnotPrice, fu
       </>
     );
   }
-  // The service left the swap undescribed: its estimate still goes under the signed minimum,
-  // both scaled only by the wallet's own metadata.
-  const least = estimatedOutput && isSwapOutput(call, estimatedOutput.token) ? signedMinimum(call) : null;
+  // Also of a swap the service left undescribed: the minimum is signed, and an estimate only
+  // goes under it, both scaled by the wallet's own metadata.
+  const least = signedMinimum(call);
   let receive: ReactElement | null = null;
-  if (estimatedOutput && least) {
+  if (least) {
     const token = { path: least.path, decimals: tokens(least.path)?.decimals ?? 0 };
     const minimum = formatTokenAmount(least.raw, token, tokens);
-    receive = (
-      <ReceiveRow
-        minimum={minimum.text}
-        estimated={formatTokenAmount(estimatedOutput.amount, token, tokens).text}
-        path={pathOf(least.path, minimum.known)}
-      />
-    );
+    const estimated = estimatedOutput && isSwapOutput(call, estimatedOutput.token)
+      ? formatTokenAmount(estimatedOutput.amount, token, tokens).text
+      : null;
+    receive = <ReceiveRow minimum={minimum.text} estimated={estimated} path={pathOf(least.path, minimum.known)} />;
   }
   return (
     <>

@@ -683,6 +683,22 @@ describe('the open proposal card', () => {
       expect(screen.getByText('Arg 6').parentElement).toHaveTextContent('47000000');
     });
 
+    it.each([
+      ['no estimate', undefined],
+      ['an estimate of another token', { token: `${WUGNOT}.wugnot`, amount: '999000000', decimals: 6 }],
+    ])('reads the signed minimum of an undescribed swap with %s', (_, estimatedOutput) => {
+      show([wrap, approve(), exactIn()], { calls: undefined, estimatedOutput });
+      expect(received()).toEqual({ first: 'at least 47 GNS', under: undefined });
+      expect(screen.queryByText(/999,000,000|est\./)).toBeNull();
+    });
+
+    it('reads a signed minimum of zero also without an estimate', () => {
+      const message = exactIn();
+      if (message.type === '/vm.m_call') message.value.args?.splice(5, 1, '0');
+      show([wrap, approve(), message], { calls: undefined, estimatedOutput: undefined });
+      expect(received()).toEqual({ first: 'at least 0 GNS', under: undefined });
+    });
+
     it('shows a signed minimum of zero as large as any other', () => {
       const message = exactIn();
       if (message.type === '/vm.m_call') message.value.args?.splice(5, 1, '0');
