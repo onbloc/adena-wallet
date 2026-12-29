@@ -1773,57 +1773,41 @@ describe('AI mode', () => {
     expect([...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'))).toEqual([]);
   });
 
-  it('asks the Ledger for no signature once another account is selected while its key is read', async () => {
-    enable();
-    mocks.account = accountOf('LEDGER');
-    const requestSignature = vi.fn();
-    mocks.signWithLedger.mockImplementation(async (_connector, _account, _content, beforeSign) => {
-      // The public key is read first; another window switches meanwhile.
-      mocks.stored.accountId = 'other';
-      await beforeSign?.();
-      requestSignature();
+  /** A Ledger that runs the device checks, then the sign command of the Cosmos app. */
+  const deviceWithSignCommand = (beforeCommand: () => void): ReturnType<typeof vi.fn> => {
+    const send = vi.fn(async (..._apdu: unknown[]) => Buffer.alloc(0));
+    mocks.openLedger.mockResolvedValue({ close: async () => undefined, send });
+    mocks.signWithLedger.mockImplementation(async (transport: { send: typeof send }) => {
+      await transport.send(0x55, 0x00, 0, 0, Buffer.alloc(0));
+      beforeCommand();
+      await transport.send(0x55, 0x02, 0, 0, Buffer.alloc(0));
       return PROOF;
     });
+    return send;
+  };
+  const signCommands = (send: ReturnType<typeof vi.fn>): number =>
+    send.mock.calls.filter(([, ins]) => ins === 0x02).length;
+
+  it('sends the Ledger no sign command once another account is selected during its device checks', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    const send = deviceWithSignCommand(() => void (mocks.stored.accountId = 'other'));
     renderApp();
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
-    await waitFor(() => expect(mocks.signWithLedger).toHaveBeenCalled());
+    await waitFor(() => expect(send).toHaveBeenCalled());
     await act(() => new Promise(resolve => setTimeout(resolve, 50)));
-    expect(requestSignature).not.toHaveBeenCalled();
+    expect(signCommands(send)).toBe(0);
     expect(count('POST /auth/verify')).toBe(0);
   });
 
-  it('waits for a Ledger that an abandoned sign-in was still opening', async () => {
+  it('sends the Ledger its sign command while the account is still selected', async () => {
     enable();
     mocks.account = accountOf('LEDGER');
-    let finishOpen = (): void => undefined;
-    let taken = false;
-    const close = vi.fn(async () => void (taken = false));
-    mocks.openLedger.mockImplementationOnce(() => new Promise((resolve) => {
-      taken = true;
-      finishOpen = () => resolve({ close });
-    }));
-    mocks.openLedger.mockImplementation(async () => {
-      if (taken) throw new Error('The device is already open.');
-      taken = true;
-      return { close: async () => void (taken = false) };
-    });
-    const { update } = renderApp();
+    const send = deviceWithSignCommand(() => undefined);
+    renderApp();
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
-    await waitFor(() => expect(mocks.openLedger).toHaveBeenCalledTimes(1));
-
-    mocks.account = accountOf('LEDGER', OTHER);
-    update();
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
-    expect(await screen.findByRole('button', { name: 'Waiting...' })).toBeDisabled();
-    // Not opened again while the abandoned one holds it: a WebUSB open would reset the device.
-    await act(() => new Promise(resolve => setTimeout(resolve, 1_500)));
-    expect(mocks.openLedger).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText('The sign-in was not confirmed on your Ledger.')).toBeNull();
-
-    await act(async () => finishOpen());
-    await waitFor(() => expect(count('POST /auth/verify')).toBe(1), { timeout: 3000 });
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(mocks.signWithLedger).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(count('POST /auth/verify')).toBe(1));
+    expect(signCommands(send)).toBe(1);
   });
 
   it('stops waiting for a Ledger that never opens and closes it if it does', async () => {

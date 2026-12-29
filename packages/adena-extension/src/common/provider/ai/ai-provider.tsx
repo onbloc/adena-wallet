@@ -50,6 +50,7 @@ import { useAiThreadResults } from '@hooks/ai/use-ai-thread-results';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
+import type Transport from '@ledgerhq/hw-transport';
 import type { TransactionService } from '@services/index';
 import { CommonState } from '@states';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -67,6 +68,20 @@ const LOGIN_CHECK_TIMEOUT_MS = 10_000;
 // An unplugged device never answers it.
 const DEVICE_RETRY_MS = 1_000;
 const DEVICE_WAIT_MS = 60_000;
+
+// The sign command of the Ledger Cosmos app, whose first chunk starts a prompt on the device.
+const COSMOS_APP_CLA = 0x55;
+const SIGN_COMMAND = 0x02;
+const FIRST_CHUNK = 0x00;
+
+/** Runs `check` right before the sign command, after every device check the connector makes. */
+const checkBeforeSignCommand = (transport: Transport, check: () => Promise<void>): void => {
+  const send = transport.send;
+  transport.send = async (cla, ins, p1, ...rest) => {
+    if (cla === COSMOS_APP_CLA && ins === SIGN_COMMAND && p1 === FIRST_CHUNK) await check();
+    return send.call(transport, cla, ins, p1, ...rest);
+  };
+};
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
 
@@ -257,12 +272,12 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       close().finally(() => closingDevicesRef.current--);
     };
     signal.addEventListener('abort', abandon, { once: true });
+    checkBeforeSignCommand(opened, () => assertMayLogin(identity, account.id, signal));
     try {
       return await signerRef.current.transactionService.signArbitraryDocWithLedger(
         AdenaLedgerConnector.fromTransport(opened),
         account,
         content,
-        () => assertMayLogin(identity, account.id, signal),
       );
     }
     finally {
