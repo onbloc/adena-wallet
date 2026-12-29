@@ -8,10 +8,13 @@ import {
   failureText,
   intervalText,
   LIMIT_TEXT,
+  NOT_STOPPED_TEXT,
   progressText,
+  REMOVAL_UNCONFIRMED_TEXT,
   routeText,
 } from '@common/ai/ai-schedule-text';
 import type { RecipientCheck } from '@common/ai/recipient-check';
+import { withTimeout } from '@common/ai/request-ai-transaction';
 import { PRICED_CHAIN_ID } from '@common/ai/schedule-price';
 import { MAX_RATE_LOSS_PERCENT, readDecimals, SwapAction, tokenSymbol, WRAPPED_GNOT } from '@common/ai/schedule-swap';
 import {
@@ -22,7 +25,6 @@ import {
   quoteRevoke,
   quoteSchedule,
   revokeSession,
-  stopSchedule,
 } from '@common/ai/start-ai-schedule';
 import { markThreadActed } from '@common/ai/thread-results';
 import { formatCoins } from '@common/ai/transaction-text';
@@ -33,6 +35,7 @@ import { useAiActivities } from '@hooks/ai/use-ai-activities';
 import { useAiSchedules } from '@hooks/ai/use-ai-schedules';
 import { useRecipientCheck } from '@hooks/ai/use-recipient-check';
 import { ScheduleApproval, useScheduleApproval } from '@hooks/ai/use-schedule-approval';
+import { ScheduleStop, useStopSchedule } from '@hooks/ai/use-stop-schedule';
 import { useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import useLink from '@hooks/use-link';
@@ -61,6 +64,9 @@ import {
 import { AiReviewPanel } from '../ai-transaction-review';
 import { AiCardProps } from './card-context';
 
+/** How long the review waits for the node after a removal. */
+const REFRESH_TIMEOUT_MS = 10_000;
+
 const gnot = (amount: string | bigint): string => formatCoins(`${amount}${GNOT_TOKEN.denom}`);
 
 export const AiScheduleCard = ({ card }: AiCardProps<ScheduleCard>): ReactElement | null => {
@@ -80,21 +86,27 @@ const KnownSchedule = ({ card, account, schedule }: {
 }): ReactElement => {
   // The card the open review was started from, which is what its quote is made of.
   const [reviewed, setReviewed] = useState(card);
+  // Also above both views, as a late cancel stops it while the draft gives way to the schedule.
+  const stopper = useStopSchedule();
   // Kept above both views: the record changes while the approval is still sent.
   const approval = useScheduleApproval({
     quote: (signing) => {
       setReviewed(card);
       return quoteSchedule(signing, card, account.identity);
     },
-    approve: async (signing, quote, signal) => {
+    approve: async (signing, quote, signal, onSending) => {
       const { threadId } = account.session.getSnapshot();
-      // Noted as it is sent: a refused approval did nothing, and this window can close after it.
-      await approveSchedule(signing, quote, signal, () => void markThreadActed(account.key, threadId));
+      const noteSent = (): void => {
+        onSending();
+        // Noted as it is sent: a refused approval did nothing, and this window can close after it.
+        void markThreadActed(account.key, threadId);
+      };
+      await approveSchedule(signing, quote, signal, noteSent, stopper.stop);
     },
     discard: ({ schedule: unused }) => discardSchedule(unused),
   });
   return schedule && schedule.state !== 'preparing' && !approval.sending
-    ? <StartedSchedule schedule={schedule} />
+    ? <StartedSchedule schedule={schedule} stopper={stopper} />
     : <ScheduleDraft card={approval.open ? reviewed : card} account={account} approval={approval} />;
 };
 
@@ -219,7 +231,7 @@ const Permission = ({ action }: { action: Draft['action'] }): ReactElement | nul
   );
 };
 
-const Review = ({ approval: { quote, sending, approve, cancel } }: { approval: ScheduleApproval }): ReactElement => {
+const Review = ({ approval: { quote, sending, sent, approve, cancel } }: { approval: ScheduleApproval }): ReactElement => {
   const { currentAccount } = useCurrentAccount();
   return (
     <AiReviewPanel
@@ -229,6 +241,7 @@ const Review = ({ approval: { quote, sending, approve, cancel } }: { approval: S
       storageRefund={0}
       error={null}
       sending={sending}
+      sent={sent}
       usesDevice={currentAccount !== null && isLedgerAccount(currentAccount)}
       onApprove={approve}
       onCancel={cancel}
@@ -345,7 +358,10 @@ const startedText = (schedule: AiSchedule): string => {
   return checkText(schedule) ?? 'Adena is waiting for its condition.';
 };
 
-const StartedSchedule = ({ schedule }: { schedule: AiSchedule }): ReactElement => {
+const StartedSchedule = ({ schedule, stopper: { stopping, failed, stop } }: {
+  schedule: AiSchedule;
+  stopper: ScheduleStop;
+}): ReactElement => {
   const { openScannerLink } = useLink();
   const { state, lastHash } = schedule;
   const over = isOver(schedule);
@@ -358,16 +374,11 @@ const StartedSchedule = ({ schedule }: { schedule: AiSchedule }): ReactElement =
       {state === 'failed' && <AiBadge icon='warning' tone='warn'>Stopped by Adena</AiBadge>}
       <AiLead title={progressText(schedule)} text={startedText(schedule)} />
       <Terms terms={schedule} chainId={schedule.chainId} />
+      {failed && !over && <Warning>{NOT_STOPPED_TEXT}</Warning>}
       <AiButtonRow>
         {!over && (
-          <AiButton
-            $fill
-            $height={38}
-            onClick={(): void => {
-              stopSchedule(schedule).catch(console.warn);
-            }}
-          >
-            Stop
+          <AiButton $fill $height={38} disabled={stopping} onClick={(): void => void stop(schedule)}>
+            {stopping ? 'Stopping...' : 'Stop'}
           </AiButton>
         )}
         {lastHash && (
@@ -388,29 +399,36 @@ const StartedSchedule = ({ schedule }: { schedule: AiSchedule }): ReactElement =
 /** The key is gone already; this frees the place its session takes on the account. */
 const LeftoverPermission = ({ schedule }: { schedule: AiSchedule }): ReactElement | null => {
   const { gnoProvider } = useWalletContext();
-  const { data: present, refetch } = useQuery({
+  const { data: present, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['ai', 'schedule-session', schedule.id],
     queryFn: () => gnoProvider ? hasSession(gnoProvider, schedule) : false,
     enabled: !!gnoProvider,
     staleTime: 0,
   });
+  // When the read after a removal failed. Only a newer read settles what happened.
+  const [unreadSince, setUnreadSince] = useState(0);
+  const unconfirmed = dataUpdatedAt <= unreadSince;
   const approval = useScheduleApproval({
     quote: signing => quoteRevoke(signing, schedule),
-    approve: async (signing, quote, signal) => {
-      await revokeSession(signing, quote, signal);
-      await refetch();
+    approve: async (signing, quote, signal, onSending) => {
+      await revokeSession(signing, quote, signal, onSending);
+      const read = await withTimeout(refetch(), REFRESH_TIMEOUT_MS).catch(() => null);
+      if (!read || read.isError) setUnreadSince(Date.now());
     },
   });
   if (!present) return null;
   return (
     <>
-      <AiNote>
-        {schedule.action.kind === 'swap'
-          ? 'Its permission and what GnoSwap may still spend of your token are'
-          : 'Its permission is'}
-        {' still on chain. Adena deleted the key for it, and your next schedule removes it. You can also remove it now for a network fee.'}
-      </AiNote>
+      {!unconfirmed && (
+        <AiNote>
+          {schedule.action.kind === 'swap'
+            ? 'Its permission and what GnoSwap may still spend of your token are'
+            : 'Its permission is'}
+          {' still on chain. Adena deleted the key for it, and your next schedule removes it. You can also remove it now for a network fee.'}
+        </AiNote>
+      )}
       {approval.error && <Warning>{approval.error}</Warning>}
+      {unconfirmed && <Warning>{REMOVAL_UNCONFIRMED_TEXT}</Warning>}
       {approval.quote?.keepsAllowance && (
         <Warning>
           The token refuses to change what GnoSwap may still spend, so only the permission is removed. That allowance
