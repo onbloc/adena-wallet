@@ -9,7 +9,6 @@ import sodium from 'libsodium-wrappers-sumo';
 import { v4 as uuidv4 } from 'uuid';
 
 import { Document } from './../..';
-import { hexToArray } from './../../utils/data';
 import {
   isWeb3AuthKeyringType,
   Keyring,
@@ -20,6 +19,7 @@ import {
 import { signGnoDocument } from './sign-gno-document';
 import { signRawWithPrivateKey } from './sign-raw-util';
 
+/** Social login is gone; this only restores accounts it created earlier. */
 export class Web3AuthKeyring implements Keyring {
   public readonly id: string;
   public readonly type: Web3AuthKeyringType;
@@ -71,32 +71,5 @@ export class Web3AuthKeyring implements Keyring {
     const wallet = await Tm2Wallet.fromPrivateKey(this.privateKey);
     wallet.connect(provider);
     return wallet.sendTransaction(signedTx, TransactionEndpoint.BROADCAST_TX_COMMIT);
-  }
-
-  public static async fromPrivateKey(
-    privateKey: Uint8Array,
-    type: Web3AuthKeyringType = 'WEB3_AUTH',
-  ) {
-    const tm2Wallet = await Tm2Wallet.fromPrivateKey(privateKey);
-    const publicKey = await tm2Wallet.getSigner().getPublicKey();
-    return new Web3AuthKeyring({
-      type,
-      publicKey: Array.from(publicKey),
-      privateKey: Array.from(privateKey),
-    });
-  }
-
-  public static async fromPrivateKeyStr(
-    privateKeyStr: string,
-    type: Web3AuthKeyringType = 'WEB3_AUTH',
-  ) {
-    const privateKey = hexToArray(privateKeyStr);
-    const tm2Wallet = await Tm2Wallet.fromPrivateKey(privateKey);
-    const publicKey = await tm2Wallet.getSigner().getPublicKey();
-    return new Web3AuthKeyring({
-      type,
-      publicKey: Array.from(publicKey),
-      privateKey: Array.from(privateKey),
-    });
   }
 }

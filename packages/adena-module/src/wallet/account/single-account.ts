@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 
 import { publicKeyToAddress } from '../../utils/address';
-import { isPrivateKeyKeyring, isWeb3AuthKeyring, Keyring, KeyringType } from '../keyring';
+import { isPrivateKeyKeyring, Keyring, KeyringType } from '../keyring';
 import { Account, AccountInfo } from './account';
 
 export class SingleAccount implements Account {
@@ -59,7 +59,7 @@ export class SingleAccount implements Account {
   }
 
   public static async createBy(keyring: Keyring, name: string) {
-    if (!isPrivateKeyKeyring(keyring) && !isWeb3AuthKeyring(keyring)) {
+    if (!isPrivateKeyKeyring(keyring)) {
       throw new Error('Invalid account type');
     }
 
