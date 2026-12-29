@@ -106,7 +106,12 @@ vi.mock('@hooks/wallet/use-main-portfolio', () => ({
   }),
 }));
 vi.mock('@pages/popup/wallet/wallet-main', () => ({
-  WalletMain: (): React.ReactElement => <p>Wallet home</p>,
+  WalletMain: ({ notice }: { notice?: React.ReactNode }): React.ReactElement => (
+    <>
+      {notice}
+      <p>Wallet home</p>
+    </>
+  ),
 }));
 vi.mock('adena-module', async importOriginal => ({
   ...(await importOriginal<object>()),
