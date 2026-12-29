@@ -820,6 +820,33 @@ describe('AiSchedules', () => {
       expect(await keeps(open)).toBe(true);
     });
 
+    describe('with a removal of its session that no node confirmed', () => {
+      const removing: Partial<AiSchedule> = { state: 'stopped', sessionAddress: 'leftover', openRemovals: [{ id: 'a', sequence: 7 }] };
+      beforeEach(() => {
+        sessions.set('leftover', 0);
+      });
+
+      it('keeps it while the account has not passed its sequence', async () => {
+        expect(await keeps(removing)).toBe(true);
+      });
+
+      it('keeps it while the chain cannot be read', async () => {
+        chain.accountSequence.mockRejectedValue(new Error('No node'));
+        chain.sequence.mockRejectedValueOnce(new Error('No node'));
+        expect(await keeps(removing)).toBe(true);
+      });
+
+      it('drops it once the account has passed its sequence', async () => {
+        chain.accountSequence.mockResolvedValue(8);
+        expect(await keeps(removing)).toBe(false);
+      });
+
+      it('drops it once its session is gone', async () => {
+        sessions.delete('leftover');
+        expect(await keeps(removing)).toBe(false);
+      });
+    });
+
     it('asks no node while no record is about to be dropped', async () => {
       areas.local.set(AI_SCHEDULE_STORAGE_KEY, [{ ...open, id: 'last', owner: OWNER, chainId: 'onyx-1' }]);
       await prepare(worker());
