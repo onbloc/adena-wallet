@@ -26,7 +26,6 @@ import {
   AiSettings,
   DEFAULT_AI_SETTINGS,
   getAiSettings,
-  isAiAllowed,
   isAiEnabled,
   setAiLabsEnabled,
   setAiMode,
@@ -58,8 +57,10 @@ const AI_QUERY_KEY = 'ai';
 // The SDK signs in again when less than this is left.
 const TOKEN_MARGIN_MS = 60_000;
 const LOGIN_CHECK_TIMEOUT_MS = 10_000;
-// How often a sign-in looks whether an abandoned prompt has left the device.
+// How often and how long a sign-in waits for an abandoned prompt to leave the device.
+// An unplugged device never answers it.
 const DEVICE_RETRY_MS = 1_000;
+const DEVICE_WAIT_MS = 60_000;
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
 
@@ -205,6 +206,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     account: LedgerAccount,
     signal: AbortSignal,
   ): Promise<LoginProof> => {
+    const deadline = Date.now() + DEVICE_WAIT_MS;
     let transport;
     for (;;) {
       // Read first: the other one can finish closing while this one fails to open.
@@ -214,7 +216,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
         break;
       }
       catch (error) {
-        if (!wasTaken) throw error;
+        if (!wasTaken || Date.now() >= deadline) throw error;
         await unlessAborted(new Promise(resolve => setTimeout(resolve, DEVICE_RETRY_MS)), signal);
       }
     }

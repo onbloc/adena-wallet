@@ -1828,6 +1828,25 @@ describe('AI mode', () => {
     expect(mocks.signWithLedger.mock.calls[1][1]).toBe(mocks.account);
   });
 
+  it('stops waiting for a device that an abandoned sign-in never releases', async () => {
+    enable();
+    mocks.account = accountOf('LEDGER');
+    holdDevice();
+    const { update } = await startDeviceSignIn();
+    mocks.account = accountOf('LEDGER', OTHER);
+    update();
+    const button = await screen.findByRole('button', { name: 'Sign in with Ledger' });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(button);
+    // Unplugged: the earlier prompt is never answered, so the device is never freed.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+
+    expect(await screen.findByText('The sign-in was not confirmed on your Ledger.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with Ledger' })).toBeEnabled();
+    vi.useRealTimers();
+  });
+
   it('shows no error of a Ledger sign-in that ends after its account was left', async () => {
     enable();
     mocks.account = accountOf('LEDGER');
