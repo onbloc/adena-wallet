@@ -1,5 +1,7 @@
 import type { TransactionMessage } from '@adena-wallet/ai-sdk';
 
+import { transferRecipient } from './signed-calls';
+
 /**
  * - reviewing: a chat signs it right now.
  * - rejected: ended before anything was sent; the proposal can be signed again.
@@ -8,10 +10,10 @@ import type { TransactionMessage } from '@adena-wallet/ai-sdk';
  */
 export type AiActivityState = 'reviewing' | 'rejected' | 'submitted' | 'confirmed' | 'failed' | 'unknown';
 
-/** What a message does, without its arguments. */
+/** What a message does; of its arguments only who a token transfer call names. */
 export type AiActivityItem
   = { kind: 'send'; to: string; amount: string }
-    | { kind: 'call'; realm: string; func: string; amount: string };
+    | { kind: 'call'; realm: string; func: string; amount: string; to?: string };
 
 export interface AiActivity {
   /** `aiActivityId` of the proposal: one proposal has one record. */
@@ -46,10 +48,15 @@ export interface AiActivitySource {
 }
 
 export const toActivityItems = (messages: readonly TransactionMessage[]): AiActivityItem[] =>
-  messages.map(({ type, value }) =>
-    type === '/bank.MsgSend'
-      ? { kind: 'send', to: value.to_address, amount: value.amount }
-      : { kind: 'call', realm: value.pkg_path, func: value.func, amount: value.send });
+  messages.map((message) => {
+    if (message.type === '/bank.MsgSend') {
+      return { kind: 'send', to: message.value.to_address, amount: message.value.amount };
+    }
+    const { pkg_path, func, send, args } = message.value;
+    // A transfer of nothing is not a send.
+    const to = /^[1-9]\d*$/.test(args?.[1] ?? '') ? transferRecipient(message) : null;
+    return { kind: 'call', realm: pkg_path, func, amount: send, ...(to ? { to } : {}) };
+  });
 
 export const AI_ACTIVITY_STORAGE_KEY = 'ADENA_AI_ACTIVITY';
 

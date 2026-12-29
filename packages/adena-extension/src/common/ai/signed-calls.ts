@@ -33,6 +33,12 @@ export const approvalOf = ({ type, value }: TransactionMessage): { spender: stri
   return isAddressText(spender) && isAmount(amount) ? { spender, amount } : null;
 };
 
+/** Who a GRC20 `Transfer(to, amount)` pays, whatever it sends along; null for any other message. */
+export const transferRecipient = ({ type, value }: TransactionMessage): string | null =>
+  type === '/vm.m_call' && value.func === 'Transfer' && value.args?.length === 2 && isAddressText(value.args[0])
+    ? value.args[0]
+    : null;
+
 type Role = CallDisplay['args'][number]['role'];
 
 type RouterAmounts = Record<number, { role: Role; token: number } | undefined>;

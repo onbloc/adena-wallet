@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { HIDDEN_JOINER_TEXTS, VISIBLE_JOINER_TEXTS } from '../testing/joiners';
 import { ProgressTracker, readProgress } from './progress';
 
 const step = { id: 'recipient', title: 'Found g1jg8...sqf5', status: 'done' };
@@ -20,6 +21,15 @@ describe('readProgress', () => {
     ['too long a text', 'a'.repeat(201)],
     ['no text', 5],
   ])('leaves out a field with %s and keeps the steps', (_, value) => {
+    expect(readProgress(state({ understood: value, steps: [{ ...step, detail: value }] }))).toEqual({ steps: [step] });
+  });
+
+  it.each(VISIBLE_JOINER_TEXTS)('keeps a field with a visible joiner: %j', (value) => {
+    expect(readProgress(state({ understood: value, steps: [{ ...step, detail: value }] })))
+      .toEqual({ steps: [{ ...step, detail: value }], understood: value });
+  });
+
+  it.each(HIDDEN_JOINER_TEXTS)('leaves out a field with a hidden joiner: %j', (value) => {
     expect(readProgress(state({ understood: value, steps: [{ ...step, detail: value }] }))).toEqual({ steps: [step] });
   });
 
