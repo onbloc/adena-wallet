@@ -58,6 +58,21 @@ export class WalletService {
       .catch(() => false);
   };
 
+  /** What is stored of a wallet; setup saves a vault and a salt. Rejects when unreadable. */
+  public getStoredWalletParts = async (): Promise<{ vault: boolean; salt: boolean }> => {
+    const vault = await this.walletRepository.getSerializedWallet().then(
+      () => true,
+      (error) => {
+        if (error instanceof WalletError) {
+          return false;
+        }
+        throw error;
+      },
+    );
+    const salt = await this.walletRepository.getKdfSalt();
+    return { vault, salt: !!salt };
+  };
+
   /**
    * This function creates a wallet instance.
    *

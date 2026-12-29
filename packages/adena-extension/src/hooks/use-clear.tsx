@@ -7,7 +7,7 @@ import { useSetAtom, useStore } from 'jotai';
 import { useResetAtom } from 'jotai/utils';
 
 import { clearTokenOrderCache } from './helpers/token-order-cache';
-import { useAdenaContext } from './use-context';
+import { useAdenaContext, useWalletContext } from './use-context';
 import useExtensionWindowManager from './use-extension-window-manager';
 
 export type UseClearReturn = {
@@ -25,6 +25,7 @@ export const useClear = (): UseClearReturn => {
     sessionRepository,
     tokenService,
   } = useAdenaContext();
+  const { initWallet, initNetworkMetainfos } = useWalletContext();
   const queryClient = useQueryClient();
   const clearCurrentAccount = useResetAtom(WalletState.currentAccount);
   const setWalletState = useSetAtom(WalletState.state);
@@ -71,7 +72,12 @@ export const useClear = (): UseClearReturn => {
       succeeded = true;
     }
     catch (error) {
-      store.set(WalletState.resetRemovedWallet, !(await walletService.existsWallet()));
+      // A wallet that cannot be read may still be there.
+      const isRemoved = await walletService.getStoredWalletParts().then(
+        ({ vault, salt }) => !vault && !salt,
+        () => false,
+      );
+      store.set(WalletState.resetRemovedWallet, isRemoved);
       throw error;
     }
     finally {
@@ -81,6 +87,13 @@ export const useClear = (): UseClearReturn => {
     return true;
   };
 
+  // A late account update from an open page restores the vault only, never its salt.
+  const hasNewWallet = (): Promise<boolean> =>
+    walletService.getStoredWalletParts().then(
+      ({ vault, salt }) => vault && salt,
+      () => false,
+    );
+
   const clear = async (): Promise<boolean> => {
     const retryWithoutWallet = store.get(WalletState.resetStatus) === 'FAILED'
       && store.get(WalletState.resetRemovedWallet);
@@ -88,7 +101,10 @@ export const useClear = (): UseClearReturn => {
     // Held across both passes, so a wallet set up on another page is saved after them.
     return runExclusive(WALLET_RESET_LOCK, async () => {
       // A wallet set up since the failed reset removed the last one is not the one to reset.
-      if (retryWithoutWallet && (await walletService.existsWallet())) {
+      if (retryWithoutWallet && (await hasNewWallet())) {
+        // The failed reset had cleared this page.
+        await initWallet();
+        await initNetworkMetainfos();
         store.set(WalletState.resetStatus, 'NONE');
         return true;
       }

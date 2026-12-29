@@ -28,9 +28,19 @@ import React from 'react';
 
 import { useClear } from './use-clear';
 
-const mocks = vi.hoisted(() => ({ context: {} as Record<string, unknown> }));
+const mocks = vi.hoisted(() => ({
+  context: {} as Record<string, unknown>,
+  initWallet: vi.fn(async () => true),
+  initNetworkMetainfos: vi.fn(async () => true),
+}));
 
-vi.mock('./use-context', () => ({ useAdenaContext: (): unknown => mocks.context }));
+vi.mock('./use-context', () => ({
+  useAdenaContext: (): unknown => mocks.context,
+  useWalletContext: (): unknown => ({
+    initWallet: mocks.initWallet,
+    initNetworkMetainfos: mocks.initNetworkMetainfos,
+  }),
+}));
 // The password is encrypted by the background worker, which is not here.
 vi.mock('@common/utils/crypto-utils', () => ({
   clearInMemoryKey: async (): Promise<void> => undefined,
@@ -65,6 +75,7 @@ describe('wallet reset', () => {
   let windows: { id: number; type: string }[];
   const removeWindow = vi.fn(async (_id: number) => undefined);
   let jotai = createStore();
+  let repository: WalletRepository;
 
   const blob = (): Record<string, unknown> => JSON.parse(areas.local.get('ADENA_DATA') as string).data;
 
@@ -123,6 +134,9 @@ describe('wallet reset', () => {
     const session = new StorageManager(new ChromeSessionStorage());
     const chainRegistry = {} as never;
     const walletRepository = new WalletRepository(local, session);
+    repository = walletRepository;
+    mocks.initWallet.mockClear();
+    mocks.initNetworkMetainfos.mockClear();
     mocks.context = {
       walletService: new WalletService(walletRepository),
       accountService: new WalletAccountService(new WalletAccountRepository(local), null),
@@ -192,6 +206,56 @@ describe('wallet reset', () => {
     await expect(clear()).resolves.toBe(true);
 
     expect(blob().SERIALIZED).toBe('new-vault');
+    // The failed reset had cleared this page, which now shows the new wallet.
+    expect(mocks.initWallet).toHaveBeenCalled();
+    expect(mocks.initNetworkMetainfos).toHaveBeenCalled();
+  });
+
+  /** A reset in which the step run after the wallet fails. */
+  const failAfterWallet = async (clear: () => Promise<boolean>): Promise<void> => {
+    const { tokenService } = mocks.context as { tokenService: TokenService };
+    const clearTokens = tokenService.clear;
+    tokenService.clear = async (): Promise<boolean> => {
+      throw new Error('stuck');
+    };
+    await expect(clear()).rejects.toThrow('stuck');
+    tokenService.clear = clearTokens;
+  };
+
+  it('removes a vault an open page wrote back after a failed reset', async () => {
+    seed();
+    const clear = renderClear();
+    await failAfterWallet(clear);
+    // A late account update restores the vault, never the salt setup saves with it.
+    await new ChromeLocalStorage().set('SERIALIZED', 'late-vault');
+
+    await clear();
+
+    expectNoWalletData();
+  });
+
+  it('resets again when the failed reset could not read what was left', async () => {
+    seed();
+    const clear = renderClear();
+    const service = walletService();
+    const clearWallet = service.clear;
+    const { getSerializedWallet, getKdfSalt } = repository;
+    service.clear = async (): Promise<boolean> => {
+      repository.getSerializedWallet = async (): Promise<string> => {
+        throw new Error('unreadable');
+      };
+      repository.getKdfSalt = async (): Promise<Uint8Array | null> => {
+        throw new Error('unreadable');
+      };
+      throw new Error('stuck');
+    };
+    await expect(clear()).rejects.toThrow('stuck');
+    service.clear = clearWallet;
+    Object.assign(repository, { getSerializedWallet, getKdfSalt });
+
+    await clear();
+
+    expectNoWalletData();
   });
 
   it('resets again when the failed reset left the wallet', async () => {
