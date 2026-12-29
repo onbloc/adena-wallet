@@ -83,7 +83,13 @@ describe('AI sign-in check', () => {
       return get(keys);
     }) as never);
     await readSelection(window);
-    // One for the network list, one for both selected ids.
-    expect(reads).toBe(2);
+    expect(reads).toBe(1);
+  });
+
+  it('lets nobody sign in for a selected network it cannot find', async () => {
+    await addAiConsent('g1a');
+    const window = await openWindow();
+    writeElsewhere({ CURRENT_NETWORK_ID: 'gone' });
+    await expect(mayLogin(identity, 'a', window)).resolves.toBe(false);
   });
 });

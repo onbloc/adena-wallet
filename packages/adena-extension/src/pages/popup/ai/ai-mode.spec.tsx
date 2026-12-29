@@ -1773,22 +1773,49 @@ describe('AI mode', () => {
     expect([...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'))).toEqual([]);
   });
 
+  it('sends no proof when another account is selected while Firefox permissions are read for it', async () => {
+    enable();
+    let signed = false;
+    let readsAfterSigning = 0;
+    const granted = { data_collection: ['financialAndPaymentInfo', 'personalCommunications', 'locationInfo'] };
+    vi.stubGlobal('browser', {
+      permissions: {
+        getAll: async () => {
+          // The second read after signing is the one made for the proof request.
+          if (signed && ++readsAfterSigning === 2) mocks.stored.accountId = 'other';
+          return granted;
+        },
+      },
+    });
+    mocks.sign.mockImplementation(async () => {
+      signed = true;
+      return PROOF;
+    });
+    renderApp();
+    await waitFor(() => expect(mocks.sign).toHaveBeenCalled());
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(count('POST /auth/verify')).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
   /** A Ledger that runs the device checks, then the sign command of the Cosmos app. */
   const deviceWithSignCommand = (beforeCommand: () => void): ReturnType<typeof vi.fn> => {
     const send = vi.fn(async (..._apdu: unknown[]) => Buffer.alloc(0));
     mocks.openLedger.mockResolvedValue({ close: async () => undefined, send });
     mocks.signWithLedger.mockImplementation(async (transport: { send: typeof send }) => {
       await transport.send(0x55, 0x00, 0, 0, Buffer.alloc(0));
-      beforeCommand();
+      // The first chunk only loads the path; the prompt comes with the last one.
       await transport.send(0x55, 0x02, 0, 0, Buffer.alloc(0));
+      beforeCommand();
+      await transport.send(0x55, 0x02, 2, 0, Buffer.alloc(0));
       return PROOF;
     });
     return send;
   };
-  const signCommands = (send: ReturnType<typeof vi.fn>): number =>
-    send.mock.calls.filter(([, ins]) => ins === 0x02).length;
+  const lastSignChunks = (send: ReturnType<typeof vi.fn>): number =>
+    send.mock.calls.filter(([, ins, p1]) => ins === 0x02 && p1 === 2).length;
 
-  it('sends the Ledger no sign command once another account is selected during its device checks', async () => {
+  it('sends the Ledger no last sign chunk once another account is selected while it signs', async () => {
     enable();
     mocks.account = accountOf('LEDGER');
     const send = deviceWithSignCommand(() => void (mocks.stored.accountId = 'other'));
@@ -1796,7 +1823,7 @@ describe('AI mode', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
     await waitFor(() => expect(send).toHaveBeenCalled());
     await act(() => new Promise(resolve => setTimeout(resolve, 50)));
-    expect(signCommands(send)).toBe(0);
+    expect(lastSignChunks(send)).toBe(0);
     expect(count('POST /auth/verify')).toBe(0);
   });
 
@@ -1807,7 +1834,7 @@ describe('AI mode', () => {
     renderApp();
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Ledger' }));
     await waitFor(() => expect(count('POST /auth/verify')).toBe(1));
-    expect(signCommands(send)).toBe(1);
+    expect(lastSignChunks(send)).toBe(1);
   });
 
   it('stops waiting for a Ledger that never opens and closes it if it does', async () => {

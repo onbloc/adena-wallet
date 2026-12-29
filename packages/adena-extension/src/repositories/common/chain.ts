@@ -19,6 +19,34 @@ type LocalValueType
 
 export type NetworkModeValue = 'mainnet' | 'testnet';
 
+/**
+ * Prefers the locally stored entry when it shares an id with a fetched default so user
+ * edits and the deleted flag survive a restart. Falls back to fetched when no local copy
+ * exists (newly introduced defaults).
+ */
+const mergeNetworks = (
+  fetchedNetworks: NetworkMetainfo[],
+  networks: NetworkMetainfo[],
+): NetworkMetainfo[] => {
+  const localById = new Map(networks.map(network => [network.id, network]));
+  const fetchedIds = new Set(fetchedNetworks.map(network => network.id));
+  const defaultNetworks = fetchedNetworks.map((fetched) => {
+    const local = localById.get(fetched.id);
+    if (!local) {
+      return fetched;
+    }
+
+    // fallbackRPCUrl is bundled config, not a user field, and only applies
+    // while the stored rpcUrl still matches the bundled one.
+    const fallbackRPCUrl = local.rpcUrl === fetched.rpcUrl ? fetched.fallbackRPCUrl : undefined;
+    return { ...local, fallbackRPCUrl };
+  });
+  const customNetworks = networks.filter(
+    network => network.default === false && !fetchedIds.has(network.id),
+  );
+  return [...defaultNetworks, ...customNetworks];
+};
+
 export class ChainRepository {
   private static CHAIN_URI = '/resources/chains/chains.json';
   private static ATOMONE_CHAIN_URI = '/resources/chains/atomone-chains.json';
@@ -43,33 +71,12 @@ export class ChainRepository {
     const fetchedNetworks = await this.fetchNetworkMetainfos();
     const networks = await this.localStorage
       .getToObject<Array<NetworkMetainfo>>('NETWORKS')
-      .then(networks => (Array.isArray(networks) ? networks : []))
       .catch(() => []);
-    if (networks.length === 0) {
+    if (!Array.isArray(networks) || networks.length === 0) {
       await this.updateNetworks(fetchedNetworks);
       return fetchedNetworks;
     }
-
-    // Prefer the locally stored entry when it shares an id with a fetched default
-    // so user edits and the deleted flag survive a restart. Fall back to fetched
-    // when no local copy exists (newly introduced defaults).
-    const localById = new Map(networks.map(network => [network.id, network]));
-    const fetchedIds = new Set(fetchedNetworks.map(network => network.id));
-    const defaultNetworks = fetchedNetworks.map((fetched) => {
-      const local = localById.get(fetched.id);
-      if (!local) {
-        return fetched;
-      }
-
-      // fallbackRPCUrl is bundled config, not a user field, and only applies
-      // while the stored rpcUrl still matches the bundled one.
-      const fallbackRPCUrl = local.rpcUrl === fetched.rpcUrl ? fetched.fallbackRPCUrl : undefined;
-      return { ...local, fallbackRPCUrl };
-    });
-    const customNetworks = networks.filter(
-      network => network.default === false && !fetchedIds.has(network.id),
-    );
-    return [...defaultNetworks, ...customNetworks];
+    return mergeNetworks(fetchedNetworks, networks);
   };
 
   public addNetwork = async (network: NetworkMetainfo): Promise<boolean> => {
@@ -159,13 +166,20 @@ export class ChainRepository {
     return value;
   };
 
-  /** The selected account and network ids, from one read. */
-  public getSelectedIds = async (): Promise<{ accountId: string; networkId: string }> => {
-    const values = await this.localStorage.getMany(['CURRENT_ACCOUNT_ID', 'CURRENT_NETWORK_ID']);
+  /**
+   * The selected account and network, read together from one stored copy. The network
+   * is null when the selected id is not in the list.
+   */
+  public getSelection = async (): Promise<{ accountId: string; network: NetworkMetainfo | null }> => {
+    // The bundled list first: it is not in the stored copy.
+    const fetchedNetworks = await this.fetchNetworkMetainfos();
+    const values = await this.localStorage.getManyRaw(['NETWORKS', 'CURRENT_ACCOUNT_ID', 'CURRENT_NETWORK_ID']);
+    const stored = Array.isArray(values.NETWORKS) ? values.NETWORKS as NetworkMetainfo[] : [];
+    const networks = stored.length > 0 ? mergeNetworks(fetchedNetworks, stored) : fetchedNetworks;
     const networkId = values.CURRENT_NETWORK_ID;
     return {
-      accountId: values.CURRENT_ACCOUNT_ID,
-      networkId: networkId === 'undefined' || networkId === 'null' ? '' : networkId,
+      accountId: typeof values.CURRENT_ACCOUNT_ID === 'string' ? values.CURRENT_ACCOUNT_ID : '',
+      network: networks.find(network => network.id === networkId) ?? null,
     };
   };
 

@@ -46,7 +46,9 @@ export const findSigningAccount = async (
 /** What the wallet has selected, as stored for every window. */
 export interface SelectedWallet {
   walletService: { reload: () => void };
-  chainService: { getSelection: () => Promise<{ accountId: string; network: { chainId: string; rpcUrl: string } }> };
+  chainService: {
+    getSelection: () => Promise<{ accountId: string; network: { chainId: string; rpcUrl: string } | null }>;
+  };
 }
 
 type Selection = Awaited<ReturnType<SelectedWallet['chainService']['getSelection']>>;
@@ -68,5 +70,5 @@ export const mayLogin = async (
 ): Promise<boolean> => {
   if (!(await isAiAllowed(identity.owner))) return false;
   const selected = await readSelection(wallet);
-  return selected.accountId === accountId && selected.network.chainId === identity.chainId && isWalletUnlocked();
+  return selected.accountId === accountId && selected.network?.chainId === identity.chainId && isWalletUnlocked();
 };

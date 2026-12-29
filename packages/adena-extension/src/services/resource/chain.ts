@@ -99,12 +99,9 @@ export class ChainService {
     return this.chainRepository.getCurrentNetworkId();
   };
 
-  /** The selected account and network, both from the same stored copy. */
-  public getSelection = async (): Promise<{ accountId: string; network: NetworkMetainfo }> => {
-    const networks = await this.getNetworks();
-    const { accountId, networkId } = await this.chainRepository.getSelectedIds();
-    return { accountId, network: networks.find(network => network.id === networkId) ?? networks[0] };
-  };
+  /** The selected account and network, both from the same stored copy. Null for an unknown network. */
+  public getSelection = (): Promise<{ accountId: string; network: NetworkMetainfo | null }> =>
+    this.chainRepository.getSelection();
 
   public getCurrentNetwork = async (): Promise<NetworkMetainfo> => {
     const networks = await this.getNetworks();

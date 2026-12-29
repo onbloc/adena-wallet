@@ -69,18 +69,30 @@ const LOGIN_CHECK_TIMEOUT_MS = 10_000;
 const DEVICE_RETRY_MS = 1_000;
 const DEVICE_WAIT_MS = 60_000;
 
-// The sign command of the Ledger Cosmos app, whose first chunk starts a prompt on the device.
+// The sign command of the Ledger Cosmos app. Its last chunk opens the prompt on the device.
 const COSMOS_APP_CLA = 0x55;
 const SIGN_COMMAND = 0x02;
-const FIRST_CHUNK = 0x00;
 
-/** Runs `check` right before the sign command, after every device check the connector makes. */
+/** Runs `check` right before each chunk of the sign command, after the connector's device checks. */
 const checkBeforeSignCommand = (transport: Transport, check: () => Promise<void>): void => {
   const send = transport.send;
-  transport.send = async (cla, ins, p1, ...rest) => {
-    if (cla === COSMOS_APP_CLA && ins === SIGN_COMMAND && p1 === FIRST_CHUNK) await check();
-    return send.call(transport, cla, ins, p1, ...rest);
+  transport.send = async (cla, ins, ...rest) => {
+    if (cla === COSMOS_APP_CLA && ins === SIGN_COMMAND) await check();
+    return send.call(transport, cla, ins, ...rest);
   };
+};
+
+/** The signature a request body carries as a login proof, if it does. */
+const proofSignatureOf = (body: unknown): string | null => {
+  if (typeof body !== 'string') return null;
+  try {
+    const signature = (JSON.parse(body) as { proof?: { signature?: { signature?: unknown } } })
+      .proof?.signature?.signature;
+    return typeof signature === 'string' ? signature : null;
+  }
+  catch {
+    return null;
+  }
 };
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
@@ -213,6 +225,8 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     signerRef.current = signer;
   });
   const deviceLoginRef = useRef<DeviceLogin | null>(null);
+  // The check of a login proof, by its signature, made right before the proof is sent.
+  const proofChecksRef = useRef(new Map<string, () => Promise<void>>());
   // Abandoned sign-ins that still hold the device: opening it or showing their prompt.
   const closingDevicesRef = useRef(0);
 
@@ -319,15 +333,27 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
         sources.forEach(source => source.removeEventListener('abort', stop));
       }
     }
-    // The proof leaves as soon as this returns, and signing can take long.
+    // Signing can take long. Checked again right before the proof is sent.
     await assertMayLogin(identity, account.id, signal);
+    const key = proof.signature.signature;
+    const checks = proofChecksRef.current;
+    checks.set(key, () => assertMayLogin(identity, account.id, signal));
+    // A proof that is not sent is not checked.
+    signal.addEventListener('abort', () => checks.delete(key), { once: true });
     return proof;
   }, [assertMayLogin, signOnDevice, queryClient]);
 
-  const consentFetch = useMemo(
-    () => withDataConsent(fetch ?? ((input, init): Promise<Response> => globalThis.fetch(input, init))),
-    [fetch],
-  );
+  const consentFetch = useMemo(() => {
+    const send = fetch ?? ((input, init): Promise<Response> => globalThis.fetch(input, init));
+    // After the consent is read, so that nothing is awaited between the check and the send.
+    return withDataConsent(async (input, init) => {
+      const signature = proofSignatureOf(init.body);
+      const check = signature === null ? undefined : proofChecksRef.current.get(signature);
+      if (signature !== null) proofChecksRef.current.delete(signature);
+      if (check) await check();
+      return send(input, init);
+    });
+  }, [fetch]);
 
   // What the user approved, for the handler that runs once the request passed its checks.
   const approvalsRef = useRef(new Map<string, AiApproval>());
@@ -339,7 +365,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       const isStillSelected = async (): Promise<boolean> => {
         const { accountId: selectedId, network } = await readSelection(signerRef.current);
         return selectedId === accountId
-          && network.chainId === request.chainId
+          && network?.chainId === request.chainId
           && network.rpcUrl === fee.rpcUrl
           && isWalletUnlocked();
       };
