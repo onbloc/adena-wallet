@@ -15,6 +15,20 @@ pnpm build:firefox    # firefox dist -> packages/adena-extension/dist-firefox
 
 (`pnpm build:firefox` rebuilds `adena-module` first, then the extension bundle.)
 
+### Rebuilding the version submitted to AMO
+
+The source archive of a listed submission holds the tagged sources and
+`packages/adena-extension/.env` with the public build settings of that release
+(`ADENA_AI_SERVICE_URL`; empty means a build without AI mode). Keep that file, use the
+Node.js version from `.nvmrc` and the pnpm version from `package.json`, and run:
+
+```
+pnpm install --frozen-lockfile
+pnpm build:firefox
+```
+
+An `ADENA_AI_SERVICE_URL` environment variable takes precedence over the file, so leave it unset.
+
 ## Loading it in Firefox
 
 - Quick test: open `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…"

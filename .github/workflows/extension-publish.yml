@@ -245,17 +245,22 @@ jobs:
             exit 1
           fi
 
-      # AMO reviewers rebuild bundled code, so the tagged source goes along.
+      # AMO reviewers rebuild bundled code, so the tagged source goes along with the public
+      # settings of this release. The build below reads them from the same file.
       - name: Package source code
-        run: git archive --format=zip -o "$RUNNER_TEMP/source.zip" HEAD
+        env:
+          # The AI beta stays hidden until this repository variable is set.
+          ADENA_AI_SERVICE_URL: ${{ vars.ADENA_AI_SERVICE_URL }}
+        run: |
+          env_file=packages/adena-extension/.env
+          printf 'ADENA_AI_SERVICE_URL="%s"\n' "$ADENA_AI_SERVICE_URL" > "$env_file"
+          git archive --format=zip --prefix="$(dirname "$env_file")/" --add-file="$env_file" \
+            --prefix= -o "$RUNNER_TEMP/source.zip" HEAD
 
       - name: Build project
         run: |
           pnpm install --frozen-lockfile
           pnpm build:firefox
-        env:
-          # The AI beta stays hidden until this repository variable is set.
-          ADENA_AI_SERVICE_URL: ${{ vars.ADENA_AI_SERVICE_URL }}
 
       # Listed review takes longer than a job should wait; --approval-timeout 0
       # returns once the version is submitted.
