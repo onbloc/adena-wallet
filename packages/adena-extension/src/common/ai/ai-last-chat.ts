@@ -1,3 +1,5 @@
+import { runExclusive } from '@common/utils/web-lock';
+
 import { threadSyncStore } from './thread-sync-store';
 
 const LAST_CHAT_PREFIX = 'ADENA_AI_LAST_CHAT:';
@@ -9,7 +11,9 @@ export interface AiLastChatStore {
   setThread(key: string, threadId: string): Promise<void>;
   /** The run of a chat whose answer may still be coming. */
   getRun(key: string, threadId: string): Promise<string | null>;
-  setRun(key: string, threadId: string, runId: string | null): Promise<void>;
+  setRun(key: string, threadId: string, runId: string): Promise<void>;
+  /** Drops the run once it is over, unless a newer one of the chat was stored meanwhile. */
+  clearRun(key: string, threadId: string, runId: string): Promise<void>;
   /** Drops everything kept for a chat that is gone. */
   forget(key: string, threadId: string): Promise<void>;
 }
@@ -27,10 +31,15 @@ export const aiLastChatStore: AiLastChatStore = {
     await chrome.storage.local.set({ [LAST_CHAT_PREFIX + key]: threadId });
   },
   getRun: (key, threadId) => read(runName(key, threadId)),
-  setRun: async (key, threadId, runId) => {
+  setRun: (key, threadId, runId) => {
     const name = runName(key, threadId);
-    if (runId) await chrome.storage.local.set({ [name]: runId });
-    else await chrome.storage.local.remove(name);
+    return runExclusive(name, () => chrome.storage.local.set({ [name]: runId }));
+  },
+  clearRun: (key, threadId, runId) => {
+    const name = runName(key, threadId);
+    return runExclusive(name, async () => {
+      if ((await read(name)) === runId) await chrome.storage.local.remove(name);
+    });
   },
   forget: async (key, threadId) => {
     await chrome.storage.local.remove(runName(key, threadId));

@@ -403,6 +403,77 @@ describe('ChatSession', () => {
       expect(ai.chat.send).not.toHaveBeenCalled();
       expect(session.getSnapshot()).toMatchObject({ messages: [], status: 'idle', unsentText: 'pay jin' });
     });
+
+    describe('when another chat is open by the time it is found', () => {
+      /** Types in the given chat, opens t2 during the lookup and lets that end. */
+      const leaveDuringLookup = async (from: string | null) => {
+        let found = (_: string): void => undefined;
+        const context = withNames(() => new Promise(resolve => (found = resolve)));
+        const { ai, session } = context;
+        if (from) await session.open(from);
+        session.send('pay jin', { typed: true });
+        await session.open('t2');
+        found(`pay jin${line}`);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        expect(ai.chat.send).not.toHaveBeenCalled();
+        expect(session.getSnapshot()).toMatchObject({ threadId: 't2', unsentText: null });
+        return context;
+      };
+
+      it('gives the text back in its own chat, once', async () => {
+        const { session } = await leaveDuringLookup('t1');
+        session.startNew();
+        expect(session.getSnapshot().unsentText).toBeNull();
+        await session.open('t1');
+        expect(session.getSnapshot()).toMatchObject({ threadId: 't1', status: 'idle', unsentText: 'pay jin' });
+        session.clearUnsentText();
+        await session.open('t2');
+        await session.open('t1');
+        expect(session.getSnapshot().unsentText).toBeNull();
+      });
+
+      it('gives the text of a new chat back in the next new one', async () => {
+        const { session } = await leaveDuringLookup(null);
+        await session.open('t1');
+        expect(session.getSnapshot().unsentText).toBeNull();
+        session.startNew();
+        expect(session.getSnapshot()).toMatchObject({ threadId: null, unsentText: 'pay jin' });
+      });
+
+      it('keeps the text while no input takes it', async () => {
+        const { session, idle } = await leaveDuringLookup(null);
+        session.startNew();
+        session.send('something else');
+        expect(session.getSnapshot().unsentText).toBeNull();
+        await idle();
+        session.startNew();
+        expect(session.getSnapshot().unsentText).toBe('pay jin');
+        await session.open('t1');
+        expect(session.getSnapshot().unsentText).toBeNull();
+        session.startNew();
+        expect(session.getSnapshot().unsentText).toBe('pay jin');
+      });
+
+      it('leaves the text for later when the input of the new chat holds some', async () => {
+        const { session } = await leaveDuringLookup(null);
+        session.startNew({ keepsInput: true });
+        expect(session.getSnapshot().unsentText).toBeNull();
+        session.startNew();
+        expect(session.getSnapshot().unsentText).toBe('pay jin');
+      });
+
+      it.each([
+        ['another chat is open', false],
+        ['it is open and no input took the text', true],
+      ])('drops the text with its chat, deleted while %s', async (_name, reopened) => {
+        const { session } = await leaveDuringLookup('t1');
+        if (reopened) await session.open('t1');
+        session.remove('t1');
+        expect(session.getSnapshot().unsentText).toBeNull();
+        await session.open('t1');
+        expect(session.getSnapshot().unsentText).toBeNull();
+      });
+    });
   });
 
   it.each([
@@ -541,6 +612,128 @@ describe('ChatSession', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     await opened;
     expect(session.getSnapshot()).toMatchObject({ status: 'idle', messages: [user, answer], incomplete: false });
+  });
+
+  describe('a chat with a proposal, when it is opened', () => {
+    const proposal: ChatMessage = { kind: 'proposal', id: 'p1', proposal: { status: 'invalid', reason: 'malformed' } };
+    const reply: ChatMessage = { kind: 'assistant', id: 'a2', text: 'Sent' };
+
+    it('waits for the reply to its transaction whose run id was never stored', async () => {
+      vi.useFakeTimers();
+      const { ai, session } = setup();
+      ai.chat.findActiveRun.mockResolvedValueOnce({ threadId: 't1', runId: 'r2' });
+      ai.threads.getMessages
+        .mockResolvedValueOnce([user, proposal, answer])
+        .mockResolvedValueOnce([user, proposal, answer, reply]);
+      const opened = session.open('t1');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.getSnapshot()).toMatchObject({ status: 'answering', canStop: true });
+      expect(await aiLastChatStore.getRun(key, 't1')).toBe('r2');
+      await vi.advanceTimersByTimeAsync(3_000);
+      await opened;
+      expect(session.getSnapshot()).toMatchObject({
+        status: 'idle', messages: [user, proposal, answer, reply], incomplete: false, error: null,
+      });
+      expect(await aiLastChatStore.getRun(key, 't1')).toBeNull();
+    });
+
+    it('shows a reply that ended between reading the chat and looking for its run', async () => {
+      const { ai, session } = setup();
+      ai.threads.getMessages
+        .mockResolvedValueOnce([user, proposal, answer])
+        .mockResolvedValueOnce([user, proposal, answer, reply]);
+      await session.open('t1');
+      expect(session.getSnapshot()).toMatchObject({ status: 'idle', messages: [user, proposal, answer, reply] });
+    });
+
+    it('stays readable when no run could be looked for', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { ai, session } = setup();
+      ai.threads.getMessages.mockResolvedValue([user, proposal, answer]);
+      ai.chat.findActiveRun.mockRejectedValue(new AiServiceError('network', 'offline'));
+      await session.open('t1');
+      expect(session.getSnapshot()).toMatchObject({
+        status: 'idle', messages: [user, proposal, answer], incomplete: false, error: null,
+      });
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('says so when a run it saw can no longer be watched', async () => {
+      vi.useFakeTimers();
+      const { ai, session } = setup();
+      ai.threads.getMessages.mockResolvedValue([user, proposal, answer]);
+      ai.chat.findActiveRun
+        .mockResolvedValueOnce({ threadId: 't1', runId: 'r2' })
+        .mockRejectedValueOnce(new AiServiceError('network', 'offline'));
+      const opened = session.open('t1');
+      await vi.advanceTimersByTimeAsync(3_000);
+      await opened;
+      expect(session.getSnapshot()).toMatchObject({ status: 'idle', error: { kind: 'network' } });
+      expect(await aiLastChatStore.getRun(key, 't1')).toBe('r2');
+    });
+  });
+
+  describe('a newer run stored by another window', () => {
+    const storeNewer = (): Promise<void> => aiLastChatStore.setRun(key, 't1', 'r2');
+    /** Writes to the store follow the change of the chat. */
+    const written = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
+
+    it('is kept by a late cancellation of the run before it', async () => {
+      const { ai, session } = setup();
+      let cancelled = (): void => undefined;
+      ai.chat.cancel.mockImplementation(() => new Promise(resolve => (cancelled = (): void => resolve(undefined))));
+      ai.chat.send.mockImplementation(events(thread, run, new Promise(() => undefined)));
+      session.send('hi');
+      await vi.waitFor(() => expect(session.getSnapshot().canStop).toBe(true));
+      const discarded = session.discard();
+      await vi.waitFor(() => expect(ai.chat.cancel).toHaveBeenCalledWith(identity, active));
+      await storeNewer();
+      cancelled();
+      await discarded;
+      expect(await aiLastChatStore.getRun(key, 't1')).toBe('r2');
+    });
+
+    it('is kept at the end of the run before it', async () => {
+      const { ai, session, settled } = setup();
+      let finish = (): void => undefined;
+      ai.chat.send.mockImplementation(events(thread, run, new Promise<void>(resolve => (finish = resolve)), end()));
+      session.send('hi');
+      await vi.waitFor(async () => expect(await aiLastChatStore.getRun(key, 't1')).toBe('r1'));
+      await storeNewer();
+      finish();
+      await settled();
+      await written();
+      expect(await aiLastChatStore.getRun(key, 't1')).toBe('r2');
+    });
+
+    it('is kept when the resumed run is gone', async () => {
+      const { ai, session } = setup();
+      await aiLastChatStore.setRun(key, 't1', 'r1');
+      let refuse = (): void => undefined;
+      const waiting = new Promise<void>(resolve => (refuse = resolve));
+      ai.chat.resume.mockImplementation(events(waiting, new AiServiceError('not_found', 'gone')));
+      const opened = session.open('t1');
+      await vi.waitFor(() => expect(ai.chat.resume).toHaveBeenCalled());
+      await storeNewer();
+      refuse();
+      await opened;
+      await written();
+      expect(await aiLastChatStore.getRun(key, 't1')).toBe('r2');
+    });
+
+    it('is kept when the watched run is over', async () => {
+      const { ai, session } = setup();
+      await aiLastChatStore.setRun(key, 't1', 'r1');
+      ai.chat.resume.mockImplementation(events(lost()));
+      ai.chat.findActiveRun.mockImplementationOnce(async () => {
+        await storeNewer();
+        return null;
+      });
+      await session.open('t1');
+      await written();
+      expect(await aiLastChatStore.getRun(key, 't1')).toBe('r2');
+    });
   });
 
   it('still waits for the text of an answer that only has a card so far', async () => {
@@ -824,6 +1017,18 @@ describe('ChatSession', () => {
     session.send('Send GNOT\n\nAmount: 5', { offerBack: '5' });
     await settled();
     expect(session.getSnapshot().unsentText).toBe(unsentText);
+  });
+
+  it('offers the text of a chat that is gone in a new one when no input took it', async () => {
+    const { ai, session, settled } = setup();
+    await session.open('t1');
+    ai.chat.send.mockImplementation(events(new AiServiceError('not_found', 'gone')));
+    session.send('more');
+    await settled();
+    await session.open('t2');
+    expect(session.getSnapshot().unsentText).toBeNull();
+    session.startNew();
+    expect(session.getSnapshot().unsentText).toBe('more');
   });
 
   it('keeps a chat that was left while a refused message was looked into', async () => {

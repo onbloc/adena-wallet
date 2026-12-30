@@ -480,7 +480,8 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
   }, [routeThreadId, threadId]);
 
   useEffect(() => {
-    if (unsentText === null) return;
+    // It belongs to the chat that is open, which is another one until the route's is opened.
+    if (unsentText === null || (routeThreadId && routeThreadId !== threadId)) return;
     // A draft that arrow up started already holds it; anything typed stays below it.
     const inDraft = recalledRef.current === unsentText;
     recalledRef.current = null;
@@ -489,7 +490,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
       return inDraft ? current : `${unsentText}\n\n${current}`;
     });
     session.clearUnsentText();
-  }, [unsentText, session]);
+  }, [unsentText, session, routeThreadId, threadId]);
 
   const onStop = (): void => {
     session.stop().catch(console.warn);
@@ -507,14 +508,14 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [answering, canStop, session]);
 
-  const startOver = (): void => {
+  const startOver = (keepsInput: boolean): void => {
     setSeedRefused(false);
-    session.startNew();
+    session.startNew({ keepsInput });
     navigatePath(generatePath(RoutePath.AiChat, {}), { replace: true, state: null });
   };
 
   const onNew = (): void => {
-    startOver();
+    startOver(false);
     recalledRef.current = null;
     setText('');
   };
@@ -603,7 +604,7 @@ const AiChatView = ({ account }: { account: AiAccount }): ReactElement => {
             : aiErrorText(error)}
           action={deleted
             // Unsent text stays in the input.
-            ? { text: 'Start a new chat', onClick: startOver }
+            ? { text: 'Start a new chat', onClick: (): void => startOver(text !== '') }
             : threadId
               ? {
                   text: 'Reload chat',

@@ -154,6 +154,8 @@ export class ChatSession {
   private readonly typedTexts = new Map<string, string>();
   // Sent with an added address, until the chat holds the message. Dropped when it is refused.
   private enriched: Pick<UncheckedMessage, 'text' | 'request' | 'known'> | null = null;
+  // Text no input has taken yet, by the chat it was written in; null is a new one.
+  private readonly drafts = new Map<string | null, string>();
   private disposed = false;
   private notifyTimer: ReturnType<typeof setTimeout> | null = null;
   private notifyPending = false;
@@ -179,16 +181,33 @@ export class ChatSession {
     this.listeners.clear();
   };
 
-  public startNew = (): void => {
+  /** `keepsInput`: the input holds text already, so a waiting draft is left for another new chat. */
+  public startNew = ({ keepsInput = false } = {}): void => {
+    this.setAside();
     this.ready.clear();
     this.controller?.abort();
     this.controller = null;
     this.runId = null;
     this.enriched = null;
-    this.update(EMPTY_CHAT);
+    this.update({ ...EMPTY_CHAT, unsentText: keepsInput ? null : this.takeDraft(null) });
   };
 
   public clearUnsentText = (): void => this.update({ unsentText: null });
+
+  /** Before the snapshot is replaced: text the input has not taken waits for its chat. */
+  private setAside = (): void => {
+    const { threadId, unsentText, error, maybeSent } = this.snapshot;
+    if (unsentText === null) return;
+    // What a chat that is gone gave back can only go to a new one.
+    const gone = !maybeSent && error instanceof AiServiceError && error.kind === 'not_found';
+    this.drafts.set(gone ? null : threadId, unsentText);
+  };
+
+  private takeDraft = (threadId: string | null): string | null => {
+    const draft = this.drafts.get(threadId) ?? null;
+    this.drafts.delete(threadId);
+    return draft;
+  };
 
   /** Loads a chat and follows its answer. The chat already open is left as it is unless `reload` is set. */
   public open = async (threadId: string, reload = false): Promise<void> => {
@@ -199,7 +218,10 @@ export class ChatSession {
       this.enriched = null;
     }
     this.runId = null;
-    const controller = this.begin({ ...EMPTY_CHAT, threadId, status: 'loading' });
+    this.setAside();
+    const controller = this.begin({
+      ...EMPTY_CHAT, threadId, status: 'loading', unsentText: this.takeDraft(threadId),
+    });
     const { ai, identity, lastChats } = this.options;
     try {
       const unchecked = this.unchecked?.threadId === threadId ? this.unchecked : null;
@@ -218,6 +240,8 @@ export class ChatSession {
       else {
         // A lost request may have started a run that the chat does not show yet.
         if (unchecked || awaitsAnswer(messages)) await this.recover(threadId, controller);
+        // So may the reply to a transaction, which comes without a question.
+        else if (messages.some(({ kind }) => kind === 'proposal')) await this.recoverReply(threadId, controller);
         if (this.owns(controller)) {
           this.update({ status: 'idle', incomplete: awaitsAnswer(this.snapshot.messages) });
         }
@@ -254,7 +278,7 @@ export class ChatSession {
       if (error.kind === 'not_found') {
         // The run is gone but the chat is not; the messages say how it ended.
         this.runId = null;
-        this.storeRun(run.threadId, null);
+        this.clearRun(run.threadId, run.runId);
         await this.reload(controller);
         if (this.owns(controller)) this.update({ status: 'idle', canStop: false });
         return;
@@ -419,7 +443,7 @@ export class ChatSession {
         if (!(error instanceof AiServiceError) || error.kind !== 'not_found') throw error;
       }
     }
-    this.storeRun(threadId, null);
+    if (running) this.clearRun(threadId, running);
     // The chat may have been opened again, or a newer message sent, meanwhile.
     if (this.controller === controller && this.opens === opens) this.startNew();
     await this.storing;
@@ -435,6 +459,7 @@ export class ChatSession {
     // An unchecked message is left to the service, whose messages hold it if it arrived.
     const previous = this.snapshot.messages.filter(({ id }) => id !== LOCAL_MESSAGE_ID);
     const { threadId } = this.snapshot;
+    this.setAside();
     this.runId = null;
     this.unchecked = null;
     this.enriched = null;
@@ -456,8 +481,9 @@ export class ChatSession {
       // Without the saved addresses the AI asks for the address.
       text = await this.options.addRecipient(request).catch(() => request);
       if (!this.owns(controller)) {
-        // Nothing was sent, so the text goes back to the input.
-        if (!this.disposed) this.update({ unsentText: request });
+        // Nothing was sent, so the text goes back to the input of its own chat.
+        if (this.snapshot.threadId === threadId) this.update({ unsentText: request });
+        else this.drafts.set(threadId, request);
         return;
       }
       if (text !== request) this.update({ messages: withText(text) });
@@ -606,8 +632,8 @@ export class ChatSession {
       const run = await ai.chat.findActiveRun(identity, threadId, controller.signal);
       if (!this.owns(controller)) return;
       if (!run) {
+        if (this.runId) this.clearRun(threadId, this.runId);
         this.runId = null;
-        this.storeRun(threadId, null);
         // Read after the run was seen to be over, so the answer is in it.
         const messages = await ai.threads.getMessages(identity, threadId, controller.signal);
         if (this.owns(controller)) this.update({ messages, canStop: false });
@@ -622,6 +648,18 @@ export class ChatSession {
       if (!this.owns(controller)) return;
     }
     throw new AiServiceError('unavailable', 'The answer is still running');
+  };
+
+  /** For a chat that can be read and waits for nothing: not knowing of a run is no error there. */
+  private recoverReply = async (threadId: string, controller: AbortController): Promise<void> => {
+    try {
+      await this.recover(threadId, controller);
+    }
+    catch (error) {
+      // Once a run was seen, what is on screen lacks its answer.
+      if (!this.owns(controller) || this.snapshot.status !== 'loading') throw error;
+      console.warn(error);
+    }
   };
 
   private follow = async (
@@ -660,7 +698,7 @@ export class ChatSession {
           this.update({ status: 'reconnecting' });
           break;
         case 'end':
-          if (this.snapshot.threadId) this.storeRun(this.snapshot.threadId, null);
+          if (this.snapshot.threadId && this.runId) this.clearRun(this.snapshot.threadId, this.runId);
           this.runId = null;
           this.update({ canStop: false });
           if (event.needsReload) await this.reload(controller);
@@ -715,11 +753,15 @@ export class ChatSession {
   private storeThread = (threadId: string): void =>
     this.store(lastChats => lastChats.setThread(this.key, threadId));
 
-  private storeRun = (threadId: string, runId: string | null): void =>
+  private storeRun = (threadId: string, runId: string): void =>
     this.store(lastChats => lastChats.setRun(this.key, threadId, runId));
+
+  private clearRun = (threadId: string, runId: string): void =>
+    this.store(lastChats => lastChats.clearRun(this.key, threadId, runId));
 
   /** For a chat that is gone: nothing of it is waited for or kept, and its records are unlinked. */
   private forget = (threadId: string): void => {
+    this.drafts.delete(threadId);
     for (const replies of [this.expected, this.ready]) {
       for (const [proposalId, reply] of replies) {
         if (reply.threadId === threadId) replies.delete(proposalId);
@@ -738,8 +780,9 @@ export class ChatSession {
 
   /** Drops a deleted chat. */
   public remove = (threadId: string): void => {
-    this.forget(threadId);
+    // Left first, so that what is set aside then is dropped too.
     if (this.snapshot.threadId === threadId) this.startNew();
+    this.forget(threadId);
   };
 
   private noteAccepted = (messages: readonly ChatMessage[]): void => {

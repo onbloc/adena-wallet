@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   broadcast: vi.fn(),
   addressBook: [] as { name: string; address: string }[],
   addressBookError: null as Error | null,
+  addressBookRead: undefined as Promise<void> | undefined,
   otherAccounts: [] as unknown[],
 }));
 
@@ -43,6 +44,7 @@ vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({
     addressBookService: {
       getAddressBook: async (): Promise<{ name: string; address: string }[]> => {
+        await mocks.addressBookRead;
         if (mocks.addressBookError) throw mocks.addressBookError;
         return mocks.addressBook;
       },
@@ -66,7 +68,10 @@ vi.mock('@hooks/use-context', () => ({
       encodeTransaction: (): string => 'tx',
       // Like the real service, each one keeps the node it was made for.
       getGnoProvider: ((rpcUrl: string) => (): object => ({
-        sendTransactionCommit: (tx: string): unknown => mocks.broadcast(tx, rpcUrl),
+        sendTransactionCommit: async (tx: string, maySend?: () => Promise<boolean>): Promise<unknown> => {
+          if (maySend && !(await maySend())) throw new Error('The transaction may not be sent any more');
+          return mocks.broadcast(tx, rpcUrl);
+        },
       }))(mocks.rpcUrl),
     },
     transactionHistoryService: { supported: true, supportedApi: mocks.historyApi, fetchAllTransactionHistory: mocks.history },
@@ -263,6 +268,7 @@ describe('AI mode', () => {
     mocks.stored = {};
     mocks.addressBook = [];
     mocks.addressBookError = null;
+    mocks.addressBookRead = undefined;
     mocks.otherAccounts = [];
     mocks.portfolio.gnot = null;
     mocks.portfolio.tokenPrices = {};
@@ -3706,6 +3712,86 @@ describe('AI mode', () => {
     expect(screen.queryByRole('button', { name: 'Switch to AI mode' })).toBeNull();
   });
 
+  describe('a request while another window changes what allows it', () => {
+    const tokenKeys = (): string[] => [...areas.session.keys()].filter(key => key.startsWith('ADENA_AI_TOKEN:'));
+    const signedIn = async (): Promise<void> => {
+      enable();
+      renderApp('/ai/chat/t1');
+      await screen.findByText('smart contract');
+      await waitFor(() => expect(tokenKeys()).toHaveLength(1));
+      calls = [];
+    };
+
+    // Changed behind the back of the fake storage: no event reaches this page.
+    it.each<[string, () => unknown]>([
+      ['Labs was turned off', () => {
+        areas.local.set('ADENA_LABS_AI_ENABLED', false);
+        areas.local.set('ADENA_AI_CONSENTS', []);
+      }],
+      ['this account was removed', () => areas.local.set('ADENA_AI_CONSENTS', [OTHER])],
+    ])('does not leave with its token once %s, and the chat goes away without an error', async (_name, change) => {
+      await signedIn();
+      const shown: (string | null)[] = [];
+      const observer = new MutationObserver(() => {
+        const text = document.body.textContent;
+        if (text?.includes('signed out') || text?.includes('Something went wrong')) shown.push(text);
+      });
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+      change();
+      await ask();
+      await waitFor(() => expect(screen.queryByText('smart contract')).toBeNull());
+      await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      observer.disconnect();
+      expect(calls).toEqual([]);
+      expect(shown).toEqual([]);
+    });
+
+    it('does not leave with its token once the wallet is locked, and shows no error after the lock is heard of', async () => {
+      await signedIn();
+      const password = areas.session.get('ENCRYPTED_PASSWORD');
+      areas.session.delete('ENCRYPTED_PASSWORD');
+      await ask();
+      await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      expect(calls).toEqual([]);
+      areas.session.set('ENCRYPTED_PASSWORD', password);
+      await act(() => chrome.storage.session.remove('ENCRYPTED_PASSWORD'));
+      await waitFor(() => expect(path).toBe(RoutePath.Wallet));
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(calls).toEqual([]);
+    });
+
+    it('does not reconnect to an answer once Labs was turned off', async () => {
+      enable();
+      let drop = (): void => undefined;
+      replies['POST /threads/t1/runs/stream'] = stream(STARTED, new Promise<void>(resolve => (drop = resolve)));
+      renderApp();
+      await ask();
+      await waitFor(() => expect(count('POST /threads/t1/runs/stream')).toBe(1));
+      await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      calls = [];
+      areas.local.set('ADENA_LABS_AI_ENABLED', false);
+      await act(async () => drop());
+      expect(await screen.findByText('Wallet home', undefined, { timeout: 5_000 })).toBeInTheDocument();
+      expect(calls).toEqual([]);
+    });
+
+    it('does not ask for a sign-in once the wallet is locked', async () => {
+      enable();
+      areas.session.set('ENCRYPTED_PASSWORD', 'x');
+      const get = chrome.storage.session.get.bind(chrome.storage.session);
+      // Locked after the look for a token, which comes right before the sign-in.
+      vi.spyOn(chrome.storage.session, 'get').mockImplementation((async (keys: string) => {
+        const values = await get(keys);
+        if (keys?.startsWith?.('ADENA_AI_TOKEN:')) areas.session.delete('ENCRYPTED_PASSWORD');
+        return values;
+      }) as never);
+      renderApp();
+      await screen.findByRole('textbox');
+      await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      expect(calls).toEqual([]);
+    });
+  });
+
   // The events of one read reach the screen with no time to render in between.
   it.each([60, 400])('shows an answer of which %i deltas arrive at once', async (total) => {
     enable();
@@ -4302,6 +4388,65 @@ describe('AI mode', () => {
       await waitFor(() => expect(written).toEqual({
         metadata: { [`wallet_tx.confirmed.${PROPOSAL_ID}`]: { at: sentRecord.updatedAt, action: 'send' } },
       }));
+    });
+  });
+
+  describe('text that no input has taken', () => {
+    const goTo = async (id: string): Promise<void> => {
+      fireEvent.click(screen.getByRole('button', { name: 'History' }));
+      fireEvent.click(await screen.findByText(`Chat ${id}`));
+      await waitFor(() => expect(path).toBe(`/ai/chat/${id}`));
+      await screen.findByText('smart contract');
+    };
+    const settle = (finish: () => void): Promise<void> => act(async () => {
+      finish();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+
+    beforeEach(() => {
+      const now = new Date().toISOString();
+      enable();
+      replies['POST /threads/search'] = json(['t1', 't2'].map(id => (
+        { thread_id: id, created_at: now, updated_at: now, status: 'idle', metadata: { title: `Chat ${id}` } })));
+      replies['GET /threads/t2'] = json({ thread_id: 't2' });
+      replies['GET /threads/t2/state'] = json({ values: { messages: [human, answer] } });
+    });
+
+    it('waits for an empty input when a new chat keeps what was typed', async () => {
+      renderApp('/ai/chat');
+      await screen.findByRole('textbox');
+      let found = (): void => undefined;
+      mocks.addressBookRead = new Promise<void>(resolve => (found = resolve));
+      await ask('pay jin');
+      await goTo('t2');
+      await settle(found);
+      expect(screen.getByRole('textbox')).toHaveValue('');
+
+      replies['GET /threads/t2'] = json({}, 404);
+      await ask('And Gno.land?');
+      fireEvent.click(await screen.findByRole('button', { name: 'Start a new chat' }));
+      await waitFor(() => expect(path).toBe('/ai/chat'));
+      expect(screen.getByRole('textbox')).toHaveValue('And Gno.land?');
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+      await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('pay jin'));
+    });
+
+    it('is offered in its own chat only, when it was refused after that was left', async () => {
+      renderApp('/ai/chat/t1');
+      await screen.findByText('smart contract');
+      let refuse = (): void => undefined;
+      const waiting = new Promise<void>(resolve => (refuse = resolve));
+      replies['POST /threads/t1/runs/stream'] = async init => waiting.then(() => json({}, 422)(init));
+      await ask('And Gno.land?');
+      await waitFor(() => expect(count('POST /threads/t1/runs/stream')).toBe(1));
+      fireEvent.click(screen.getByRole('button', { name: 'History' }));
+      const other = await screen.findByText('Chat t2');
+      await settle(refuse);
+      fireEvent.click(other);
+      await screen.findByText('smart contract');
+      expect(screen.getByRole('textbox')).toHaveValue('');
+      await goTo('t1');
+      expect(screen.getByRole('textbox')).toHaveValue('And Gno.land?');
     });
   });
 });

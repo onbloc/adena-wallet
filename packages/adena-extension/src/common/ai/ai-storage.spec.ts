@@ -118,6 +118,42 @@ describe('AI beta storage', () => {
     delete (globalThis.navigator as unknown as { locks?: unknown }).locks;
   });
 
+  it('drops the run of a chat only while it is the one that is stored', async () => {
+    await aiLastChatStore.setRun('a', 't', 'r2');
+    await aiLastChatStore.clearRun('a', 't', 'r1');
+    expect(await aiLastChatStore.getRun('a', 't')).toBe('r2');
+    await aiLastChatStore.clearRun('a', 't', 'r2');
+    expect(await aiLastChatStore.getRun('a', 't')).toBeNull();
+  });
+
+  it('keeps a run that another window stores while the one before it is dropped', async () => {
+    const held = new Map<string, Promise<unknown>>();
+    const request = (name: string, task: () => Promise<unknown>): Promise<unknown> => {
+      const result = (held.get(name) ?? Promise.resolve()).then(task);
+      held.set(name, result);
+      return result;
+    };
+    Object.defineProperty(globalThis.navigator, 'locks', { configurable: true, value: { request } });
+    try {
+      await aiLastChatStore.setRun('a', 't', 'r1');
+      const get = chrome.storage.local.get.bind(chrome.storage.local) as (name: string) => Promise<object>;
+      let storing: Promise<void> | undefined;
+      vi.spyOn(chrome.storage.local, 'get').mockImplementationOnce(async (name: unknown) => {
+        const values = await get(name as string);
+        // Between the read and the removal.
+        storing = aiLastChatStore.setRun('a', 't', 'r2');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        return values;
+      });
+      await aiLastChatStore.clearRun('a', 't', 'r1');
+      await storing;
+      expect(await aiLastChatStore.getRun('a', 't')).toBe('r2');
+    }
+    finally {
+      delete (globalThis.navigator as unknown as { locks?: unknown }).locks;
+    }
+  });
+
   it('reports an unlock and a lock', async () => {
     const listener = vi.fn();
     watchWalletLock(listener);
