@@ -45,6 +45,6 @@ describe('AI run limits', () => {
     );
     expect(screen.getByText('free requests left this week')).toBeInTheDocument();
     expect(screen.getByText('free requests left this week on this account')).toBeInTheDocument();
-    expect(screen.getByText('AI can be wrong. You approve every transaction.')).toBeInTheDocument();
+    expect(screen.getByText('AI can be wrong. Check before you approve.')).toBeInTheDocument();
   });
 });

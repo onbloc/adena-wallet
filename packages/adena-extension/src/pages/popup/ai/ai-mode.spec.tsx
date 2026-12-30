@@ -310,7 +310,7 @@ describe('AI mode', () => {
     renderApp();
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Switch to AI mode' }));
-    expect(await screen.findByText(/AI service and OpenAI/)).toBeInTheDocument();
+    expect(await screen.findByText(/which sends OpenAI what it needs/)).toBeInTheDocument();
     expect(calls).toEqual([]);
     expect(mocks.sign).not.toHaveBeenCalled();
 
@@ -3955,7 +3955,8 @@ describe('AI mode', () => {
     enable([]);
     renderApp();
     expect(await screen.findByText('30 free requests a week. Switch back anytime.')).toBeInTheDocument();
-    expect(screen.getByText(/go to the Onbloc AI service and OpenAI\. Chats are kept for 30 days\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/saved names you send to.*IP address go to Onbloc.*OpenAI.*kept for 30 days and may be reviewed/)).toBeInTheDocument();
+    expect(screen.getByText(/or a schedule once within its limits\.$/)).toBeInTheDocument();
     expect(screen.getByText(/Never enter your seed phrase/)).toBeInTheDocument();
   });
 

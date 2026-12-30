@@ -19,12 +19,14 @@ const POINTS: { icon: AiIconName; title: string; text: string }[] = [
   {
     icon: 'shield',
     title: 'You own the approval',
-    text: 'Adena AI never touches your keys. You approve every transaction in your wallet.',
+    text: 'Adena AI never touches your keys. You approve every transaction, or a schedule once within its limits.',
   },
   {
     icon: 'eye',
     title: 'What is shared',
-    text: 'Your messages, address and wallet activity go to the Onbloc AI service and OpenAI. Chats are kept for 30 days.',
+    text: 'Your messages, wallet address and activity, saved names you send to, network, language, time zone '
+      + 'and IP address go to Onbloc, which sends OpenAI what it needs to answer. '
+      + 'Chats are kept for 30 days and may be reviewed to improve the service and prevent abuse.',
   },
 ];
 
