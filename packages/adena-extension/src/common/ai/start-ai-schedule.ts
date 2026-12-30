@@ -403,7 +403,8 @@ export const approveSchedule = async (
       () => isStillSelected(signing, schedule),
     ]), { signal, expiresAt: approveBy, onSending });
     // It may still get into a block after an error, so the background looks for the session.
-    await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).catch(console.warn);
+    // Closed first: what is told below must stay true, also for a check that is still running.
+    await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).finally(gate.close).catch(console.warn);
     if (!gate.sent) {
       if (signal.aborted) await cancel();
       await tellUnsent();
@@ -500,7 +501,7 @@ export const revokeSession = async (
     );
     let isOpen = false;
     try {
-      await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).catch(
+      await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS).finally(gate.close).catch(
         (error) => {
           if (!gate.sent) {
             // Told below as refused or cancelled.

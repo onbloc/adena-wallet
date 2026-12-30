@@ -817,6 +817,41 @@ describe('starting a schedule', () => {
       expect(stored()).toEqual([7]);
     });
 
+    /** The time is up while the wallet is still read for the first request, and that read says yes later. */
+    const answeredTooLate = async (task: () => Promise<unknown>): Promise<void> => {
+      let answer = (): void => undefined;
+      let asked: Promise<boolean> | undefined;
+      mocks.broadcast.mockImplementation(async (maySend: () => Promise<boolean>) => {
+        await new Promise(resolve => setTimeout(resolve, 59_999));
+        readingNetwork = () => new Promise<void>(resolve => (answer = resolve));
+        asked = maySend();
+        if (await asked) requests += 1;
+        return {};
+      });
+      vi.useFakeTimers();
+      const settled = expect(task()).rejects.toMatchObject({ reason: 'refused' });
+      while (mocks.broadcast.mock.calls.length === 0) await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(60_000);
+      vi.useRealTimers();
+      await settled;
+      // The change of the record makes the check read once more.
+      readingNetwork = null;
+      answer();
+      await expect(asked).resolves.toBe(false);
+      expect(requests).toBe(0);
+    };
+
+    it('creates nothing once it was told as not sent', async () => {
+      const made = await quote();
+      await answeredTooLate(() => approveSchedule(signing, made, new AbortController().signal));
+      expect(types().slice(-1)).toEqual(['UNSENT']);
+    }, 1_000);
+
+    it('sends no removal once its record was dropped', async () => {
+      await answeredTooLate(await kept());
+      expect(stored()).toEqual([]);
+    }, 1_000);
+
     it.each([0, 1])('removes a permission with the AI turned off before request %i', async (at) => {
       const revoke = await removal();
       changingBefore(at, turnOff);
