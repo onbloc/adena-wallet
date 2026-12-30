@@ -7,7 +7,8 @@ const waitText = (seconds: number): string => {
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 60) return `in ${minutes} minutes`;
   const hours = Math.ceil(minutes / 60);
-  return hours === 1 ? 'in an hour' : `in ${hours} hours`;
+  if (hours === 1) return 'in an hour';
+  return hours <= 24 ? `in ${hours} hours` : `in ${Math.ceil(hours / 24)} days`;
 };
 
 export const aiErrorText = (error: unknown): string => {

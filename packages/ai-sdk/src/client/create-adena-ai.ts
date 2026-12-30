@@ -38,7 +38,7 @@ export interface AdenaAi {
   signIn: WalletAuth['signIn'];
   signOut: WalletAuth['signOut'];
   getRunLimits(identity: WalletIdentity, signal?: AbortSignal): Promise<RunLimits>;
-  /** Cards for the first screen. They cost no request of the daily limit. */
+  /** Cards for the first screen. They do not count against the request limit. */
   getPromptSuggestions(identity: WalletIdentity, locale: string, signal?: AbortSignal): Promise<PromptSuggestion[]>;
   /** See `reportProposalResult`. Report only final outcomes. */
   reportProposalResult(

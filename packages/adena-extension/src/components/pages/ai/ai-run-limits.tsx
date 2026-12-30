@@ -1,6 +1,7 @@
 import type { RunLimits } from '@adena-wallet/ai-sdk';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
+import dayjs from 'dayjs';
 import React, { ReactElement } from 'react';
 import styled from 'styled-components';
 
@@ -25,6 +26,15 @@ const resetText = (resetsAt: number): string =>
     minute: '2-digit',
   }).format(resetsAt);
 
+/** Counts calendar days, so that the number agrees with the date next to it. */
+const resetsInText = (resetsAt: number): string => {
+  const reset = dayjs(resetsAt);
+  const days = reset.startOf('day').diff(dayjs().startOf('day'), 'day');
+  const time = reset.format('h:mm A');
+  if (days <= 0) return `Resets today at ${time}.`;
+  return `Resets in ${days} ${days === 1 ? 'day' : 'days'}, on ${reset.format('ddd, MMM D')} at ${time}.`;
+};
+
 export const AiRunLimits = ({ limits }: { limits: RunLimits }): ReactElement | null => {
   const shown = limited(limits);
   if (!shown) return null;
@@ -32,7 +42,7 @@ export const AiRunLimits = ({ limits }: { limits: RunLimits }): ReactElement | n
     <Box>
       <span>
         <b>{`${shown.remaining} of ${shown.limit}`}</b>
-        {' free requests left today'}
+        {' free requests left this week'}
       </span>
       <Bar limits={shown} />
     </Box>
@@ -48,10 +58,10 @@ export const AiComposerNote = ({ limits }: { limits: RunLimits | undefined }): R
         ? (
             <>
               <b>{`${shown.remaining} of ${shown.limit}`}</b>
-              {' free requests left today on this account'}
+              {' free requests left this week on this account'}
             </>
           )
-        : 'AI can be wrong. It moves nothing without your approval.'}
+        : 'AI can be wrong. You approve every transaction.'}
     </Note>
   );
 };
@@ -84,8 +94,8 @@ export const AiOutOfRunsCard = ({
           <span>Free plan</span>
         </CardHead>
         <Bar limits={shown} />
-        <p>{`This account has used all ${shown.limit} free AI requests for today. Your wallet works as usual.`}</p>
-        <Reset>{`You get new requests on ${resetText(shown.resetsAt)}.`}</Reset>
+        <p>{`This account has used all ${shown.limit} free AI requests for this week. Your wallet works as usual.`}</p>
+        <Reset>{resetsInText(shown.resetsAt)}</Reset>
         <AiButton $primary onClick={onClickWallet}>Back to Wallet</AiButton>
       </AiCard>
     </>

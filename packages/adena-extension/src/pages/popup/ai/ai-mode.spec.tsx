@@ -242,7 +242,7 @@ describe('AI mode', () => {
     areas.local.set('ADENA_AI_CONSENTS', consents);
   };
   const limitsOf = (remaining: number): Reply =>
-    json({ unlimited: false, limit: 30, used: 30 - remaining, remaining, resets_at: '2026-12-24T00:00:00Z' });
+    json({ unlimited: false, limit: 30, used: 30 - remaining, remaining, resets_at: '2027-01-04T00:00:00Z' });
 
   const ask = async (text = 'What is Gno?'): Promise<void> => {
     const input = await screen.findByRole('textbox');
@@ -310,7 +310,7 @@ describe('AI mode', () => {
     renderApp();
     expect(await screen.findByText('Wallet home')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Switch to AI mode' }));
-    expect(await screen.findByText(/also reach OpenAI/)).toBeInTheDocument();
+    expect(await screen.findByText(/AI service and OpenAI/)).toBeInTheDocument();
     expect(calls).toEqual([]);
     expect(mocks.sign).not.toHaveBeenCalled();
 
@@ -3951,13 +3951,11 @@ describe('AI mode', () => {
     });
   });
 
-  it('names the requests a day and how long chats are kept before anything is shared', async () => {
+  it('names the requests a week and how long chats are kept before anything is shared', async () => {
     enable([]);
     renderApp();
-    expect(await screen.findByText('30 free requests a day per account. Switch back at any time.')).toBeInTheDocument();
-    expect(screen.getByText(
-      /Chats are kept for 30 days and may be reviewed to improve the service and prevent abuse\.$/,
-    )).toBeInTheDocument();
+    expect(await screen.findByText('30 free requests a week. Switch back anytime.')).toBeInTheDocument();
+    expect(screen.getByText(/go to the Onbloc AI service and OpenAI\. Chats are kept for 30 days\.$/)).toBeInTheDocument();
     expect(screen.getByText(/Never enter your seed phrase/)).toBeInTheDocument();
   });
 

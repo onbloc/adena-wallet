@@ -110,6 +110,7 @@ describe('sign-in checks', () => {
 describe('aiErrorText', () => {
   it('names the wait only when the service told it', () => {
     expect(aiErrorText(new AiServiceError('rate_limited', '', { retryAfterSeconds: 5400 }))).toContain('in 2 hours');
+    expect(aiErrorText(new AiServiceError('rate_limited', '', { retryAfterSeconds: 432_000 }))).toContain('in 5 days');
     expect(aiErrorText(new AiServiceError('rate_limited', ''))).toContain('try again later');
   });
 

@@ -14,21 +14,17 @@ const POINTS: { icon: AiIconName; title: string; text: string }[] = [
   {
     icon: 'globe',
     title: 'Answers from all of Gno.land',
-    text: 'Adena AI reads on-chain and off-chain Gno.land data and gives you the answer that fits your wallet.',
+    text: 'Adena AI reads on-chain and off-chain Gno.land data to answer for your wallet.',
   },
   {
     icon: 'shield',
     title: 'You own the approval',
-    text: 'Adena AI never touches your keys. You approve every transaction in your wallet, or once for a schedule within the limits it shows.',
+    text: 'Adena AI never touches your keys. You approve every transaction in your wallet.',
   },
   {
     icon: 'eye',
     title: 'What is shared',
-    text: 'Your messages, address, network, language, time zone and the results and hashes of '
-      + 'transactions it prepared go to the Onbloc AI service. '
-      + 'When you send to a saved name, that name and its address go too, never your whole Address Book. '
-      + 'What you ask and the wallet data it looks up also reach OpenAI. '
-      + 'Chats are kept for 30 days and may be reviewed to improve the service and prevent abuse.',
+    text: 'Your messages, address and wallet activity go to the Onbloc AI service and OpenAI. Chats are kept for 30 days.',
   },
 ];
 
@@ -80,11 +76,8 @@ export const AiConsent = ({ networkName }: { networkName: string }): ReactElemen
             </Point>
           ))}
         </ul>
-        <Hint>
-          Never enter your seed phrase, private key or password. Adena signs in with this account; that
-          sends no transaction.
-        </Hint>
-        <Hint>30 free requests a day per account. Switch back at any time.</Hint>
+        <Hint>Never enter your seed phrase, private key or password.</Hint>
+        <Hint>30 free requests a week. Switch back anytime.</Hint>
         {error && <Hint role='alert' className='error'>{error}</Hint>}
         <AiButtonRow>
           <AiButton
