@@ -149,6 +149,39 @@ describe('GnoProvider', () => {
     });
   });
 
+  describe('getSessionAddresses', () => {
+    const read = (): Promise<string[]> => new GnoProvider('https://rpc.example', 'test-13').getSessionAddresses('g1owner');
+    const reply = (ResponseBase?: object): object => ({ jsonrpc: '2.0', id: 1, result: { response: { ResponseBase } } });
+    const session = (address?: string): object => ({ BaseSessionAccount: { BaseAccount: { address }, master_address: 'g1owner' } });
+    const listed = (value: unknown): object => reply({ Error: null, Data: stringToBase64(JSON.stringify(value)) });
+
+    it.each<[string, unknown, string[]]>([
+      ['no session', null, []],
+      ['an empty list', [], []],
+      ['sessions', [session('g1one'), session('g1two')], ['g1one', 'g1two']],
+    ])('reads %s', async (_, value, addresses) => {
+      postABCIResponseMock.mockResolvedValue(listed(value));
+      await expect(read()).resolves.toEqual(addresses);
+      expect(postABCIResponseMock.mock.calls[0][1].params[0]).toBe('auth/accounts/g1owner/sessions');
+    });
+
+    it.each<[string, object]>([
+      ['an error of the RPC', { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'Internal error' } }],
+      ['an error next to a result', { ...listed(null), error: { code: -32603, message: 'Internal error' } }],
+      ['no response', reply()],
+      ['an error of the chain', reply({ Error: { '@type': '/std.InvalidAddressError' }, Data: null })],
+      ['an error of the chain next to data', reply({ Error: { '@type': '/std.InternalError' }, Data: stringToBase64('null') })],
+      ['no data', reply({ Error: null, Data: null })],
+      ['empty data', reply({ Error: null, Data: '' })],
+      ['something else than a list', listed({})],
+      ['a session without an address', listed([session('g1one'), session()])],
+      ['another shape of a session', listed([{ address: 'g1one' }])],
+    ])('takes %s for no answer', async (_, response) => {
+      postABCIResponseMock.mockResolvedValue(response);
+      await expect(read()).rejects.toThrow();
+    });
+  });
+
   // The replies below are verbatim `vm/qeval` output from gno.land mainnet for
   // `gno.land/r/gnoswap/gnft`.
   describe('evaluateFunction', () => {

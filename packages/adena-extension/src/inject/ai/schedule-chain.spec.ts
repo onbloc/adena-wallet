@@ -52,6 +52,29 @@ describe('broadcast of a schedule', () => {
   });
 });
 
+describe('the sessions of an account', () => {
+  const chain = createScheduleChain({} as WalletService);
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('lists those of the owner', async () => {
+    const list = vi.spyOn(GnoProvider.prototype, 'getSessionAddresses').mockResolvedValue(['g1session']);
+    await expect(chain.sessions({ ...schedule, owner: 'g1owner' })).resolves.toEqual(['g1session']);
+    expect(list).toHaveBeenCalledWith('g1owner');
+  });
+
+  it('does not wait for ever', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(GnoProvider.prototype, 'getSessionAddresses').mockReturnValue(new Promise(() => undefined));
+    const answer = expect(chain.sessions({ ...schedule, owner: 'g1owner' })).rejects.toThrow('in time');
+    await vi.advanceTimersByTimeAsync(15_000);
+    await answer;
+  });
+});
+
 describe('signing of a schedule', () => {
   const post = axios.post as Mock;
   const chain = createScheduleChain({} as WalletService);

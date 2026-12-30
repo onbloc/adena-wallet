@@ -271,6 +271,21 @@ export class GnoProvider extends GnoJSONRPCProvider {
     return (parsed ?? []).map(withSessionAccountInfo);
   }
 
+  /** Throws on anything but a clear answer, so an address that is missing here has no session. */
+  public async getSessionAddresses(masterAddr: string): Promise<string[]> {
+    const requestBody = newRequest(ABCIEndpoint.ABCI_QUERY, [`auth/accounts/${masterAddr}/sessions`, '', '0', false]);
+    const { error, result } = await this.endpoints.run(baseURL => postABCIResponse(baseURL, requestBody));
+    const base = result?.response?.ResponseBase;
+    if (error || !base || base.Error || !base.Data) throw new Error('The node did not list the sessions');
+    // An account without sessions.
+    if (isBase64JSONNull(base.Data)) return [];
+
+    const addresses = parseABCI<GnoSessionAccountResponse[]>(base.Data)
+      .map(session => session.BaseSessionAccount.BaseAccount.address);
+    if (!addresses.every(Boolean)) throw new Error('A listed session has no address');
+    return addresses;
+  }
+
   // Returns a single session for (master, session) or null if not found.
   //
   // ABCI path: auth/accounts/{masterAddr}/session/{sessionAddr}

@@ -56,6 +56,7 @@ describe('AiSchedules', () => {
     broadcast: vi.fn(),
     lookup: vi.fn(async (_: AiSchedule, hash: string) => onChain.get(hash) ?? 'not_found' as const),
     accountSequence: vi.fn(),
+    sessions: vi.fn(),
   };
 
   const send = (amount: string, to = TO): ScheduleDraft['action'] => ({
@@ -138,6 +139,9 @@ describe('AiSchedules', () => {
   beforeEach(() => {
     // Of the account that signs what creates a session.
     chain.accountSequence.mockReset().mockResolvedValue(7);
+    chain.sequence.mockReset().mockImplementation(async ({ sessionAddress }) => sessions.get(sessionAddress) ?? null);
+    chain.lookup.mockReset().mockImplementation(async (_, hash) => onChain.get(hash) ?? 'not_found');
+    chain.sessions.mockReset().mockImplementation(async () => [...sessions.keys()]);
     areas = installFakeChrome();
     now = START;
     locked = false;
@@ -857,11 +861,58 @@ describe('AiSchedules', () => {
       });
     });
 
+    describe('with a session that may be on chain', () => {
+      const seen: Partial<AiSchedule> = { sessionAddress: 'leftover', createCost: 5000, createSequence: 7, startAt: START - 60 * MINUTE };
+      beforeEach(() => {
+        sessions.set('leftover', 0);
+        chain.accountSequence.mockResolvedValue(8);
+      });
+
+      it.each<[string, Partial<AiSchedule>]>([
+        ['one that was seen on chain', seen],
+        ['one that was seen on chain, without a cost', { ...seen, createCost: undefined }],
+        ['one that was stopped before it was seen', { ...open, sessionAddress: 'leftover' }],
+        ['one with a removal the account has passed', { ...seen, openRemovals: [{ id: 'a', sequence: 7 }] }],
+      ])('keeps %s until the account does not list it any more', async (_, last) => {
+        expect(await keeps(last)).toBe(true);
+        sessions.delete('leftover');
+        expect(await keeps(last)).toBe(false);
+      });
+
+      it('keeps it while the sessions cannot be read', async () => {
+        sessions.clear();
+        chain.sessions.mockRejectedValue(new Error('No node'));
+        expect(await keeps(seen)).toBe(true);
+      });
+
+      it('keeps it when it is created while the sequence is read', async () => {
+        sessions.clear();
+        chain.accountSequence.mockImplementation(async () => {
+          await new Promise(resolve => setTimeout(resolve));
+          sessions.set('leftover', 0);
+          return 8;
+        });
+        expect(await keeps({ ...open, sessionAddress: 'leftover' })).toBe(true);
+      });
+
+      it('lists the sessions of an account once, for all its records', async () => {
+        const record = { ...seen, owner: OWNER, chainId: 'onyx-1', rpcUrl: 'https://rpc', state: 'done' };
+        areas.local.set(AI_SCHEDULE_STORAGE_KEY, [
+          ...Array.from({ length: 50 }, (_, index) => ({ ...record, id: `old-${index}`, sessionAddress: `gone-${index}` })),
+          { ...record, id: 'other', rpcUrl: 'https://other' },
+        ]);
+        await prepare(worker());
+        expect(chain.accountSequence).toHaveBeenCalledTimes(2);
+        expect(chain.sessions).toHaveBeenCalledTimes(2);
+      });
+    });
+
     it('asks no node while no record is about to be dropped', async () => {
       areas.local.set(AI_SCHEDULE_STORAGE_KEY, [{ ...open, id: 'last', owner: OWNER, chainId: 'onyx-1' }]);
       await prepare(worker());
       expect(chain.accountSequence).not.toHaveBeenCalled();
       expect(chain.lookup).not.toHaveBeenCalled();
+      expect(chain.sessions).not.toHaveBeenCalled();
     });
 
     it.each<[string, Partial<AiSchedule>]>([
@@ -956,6 +1007,60 @@ describe('AiSchedules', () => {
     expect(await read()).toMatchObject({ nextSlot: 121 });
   });
 
+  it('gives up some ticks after the end of the session when no node answers, and not before', async () => {
+    const schedules = worker();
+    const { sessionExpiresAt } = await start(schedules);
+    chain.sequence.mockRejectedValue(new Error('offline'));
+    chain.lookup.mockRejectedValue(new Error('offline'));
+    now = sessionExpiresAt * 1000 - 1;
+    for (let tick = 0; tick < 20; tick += 1) await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'starting', attempts: 0 });
+
+    now += 1;
+    for (let tick = 0; tick < 11; tick += 1) await worker().tick();
+    expect(await read()).toMatchObject({ state: 'starting' });
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'failed', reason: 'not_created' });
+    expect(secrets()).toEqual([]);
+  });
+
+  it.each<[string, boolean, object]>([
+    ['is there', true, { state: 'done', startAt: expect.any(Number) }],
+    ['is not there', false, { state: 'failed', reason: 'not_created' }],
+  ])('looks again after a failed read at the end of the session, which then %s', async (_, isThere, expected) => {
+    const schedules = worker();
+    const { sessionExpiresAt } = await start(schedules);
+    if (!isThere) sessions.clear();
+    now = sessionExpiresAt * 1000;
+    chain.sequence.mockRejectedValueOnce(new Error('offline'));
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'starting' });
+    await schedules.tick();
+    expect(await read()).toMatchObject(expected);
+    expect(chain.sign).not.toHaveBeenCalled();
+  });
+
+  it('still looks again after the end when it was looked for often before', async () => {
+    const schedules = worker();
+    const { sessionExpiresAt } = await start(schedules);
+    sessions.clear();
+    for (let tick = 0; tick < 11; tick += 1) await schedules.tick();
+    now = sessionExpiresAt * 1000;
+    chain.sequence.mockRejectedValue(new Error('offline'));
+    for (let tick = 0; tick < 11; tick += 1) await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'starting' });
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'failed', reason: 'not_created' });
+  });
+
+  it('ends without a run when its session is only found at its end', async () => {
+    const schedules = worker();
+    now = (await start(schedules)).sessionExpiresAt * 1000;
+    await schedules.tick();
+    expect(await read()).toMatchObject({ state: 'done', startAt: expect.any(Number) });
+    expect(chain.sign).not.toHaveBeenCalled();
+  });
+
   it('still counts a send that was on its way when it was stopped', async () => {
     const schedules = worker();
     const { id } = await start(schedules);
@@ -1026,6 +1131,103 @@ describe('AiSchedules', () => {
       expect(await read()).toMatchObject({ state: 'active' });
       await schedules.tick();
       expect(sentHashes()).toEqual(['h1', 'h2']);
+    });
+
+    describe('when no node answers until its session is over', () => {
+      let expiry: number;
+      beforeEach(async () => {
+        const schedules = worker();
+        expiry = (await start(schedules)).sessionExpiresAt * 1000 + MINUTE;
+        await schedules.tick();
+        // Replaced once, so that there is an earlier one too.
+        now += MINUTE;
+        await schedules.tick();
+        chain.lookup.mockRejectedValue(new Error('offline'));
+        chain.sequence.mockRejectedValue(new Error('offline'));
+      });
+
+      it.each(['active', 'stopped'])('gives up some ticks later on the run of one that is %s, and not before', async (state) => {
+        const schedules = worker();
+        if (state === 'stopped') await schedules.stop((await read()).id);
+        now = expiry - 1;
+        for (let tick = 0; tick < 20; tick += 1) await schedules.tick();
+        expect(await read()).toMatchObject({ state, pending: { hash: 'h2', attempts: 0, earlier: ['h1'] } });
+
+        now = expiry;
+        const sent = sentHashes();
+        for (let tick = 0; tick < 11; tick += 1) await worker().tick();
+        expect(await read()).toMatchObject({ state, pending: { hash: 'h2', earlier: ['h1'] } });
+        await schedules.tick();
+        expect(sentHashes()).toEqual(sent);
+        expect(await read()).toMatchObject({
+          ...(state === 'stopped' ? { state } : { state: 'failed', reason: 'result_unknown' }),
+          unconfirmed: true,
+          lastHash: 'h2',
+        });
+        expect((await read()).pending).toBeUndefined();
+        expect(secrets()).toEqual([]);
+      });
+
+      it('counts the run that is found once a node answers again', async () => {
+        now = expiry;
+        await worker().tick();
+        expect(await read()).toMatchObject({ state: 'active', pending: { hash: 'h2' } });
+        chain.lookup.mockResolvedValue('confirmed');
+        await worker().tick();
+        const settled = await read();
+        expect(settled).toMatchObject({ state: 'done', completed: 1, lastHash: 'h2' });
+        expect(settled.unconfirmed).toBeUndefined();
+        expect(chain.sign).toHaveBeenCalledTimes(2);
+      });
+
+      it('looks again when only an earlier run cannot be read', async () => {
+        chain.lookup.mockImplementation(async (_, hash) => {
+          if (hash === 'h1') throw new Error('offline');
+          return 'not_found';
+        });
+        now = expiry;
+        await worker().tick();
+        expect(await read()).toMatchObject({ state: 'active', pending: { hash: 'h2' } });
+        chain.lookup.mockResolvedValue('not_found');
+        await worker().tick();
+        expect(await read()).toMatchObject({ state: 'failed', reason: 'result_unknown', unconfirmed: true });
+      });
+
+      it('still looks again when a stopped one was looked for often before', async () => {
+        const schedules = worker();
+        await schedules.stop((await read()).id);
+        chain.lookup.mockResolvedValue('not_found');
+        chain.sequence.mockResolvedValue(0);
+        for (let tick = 0; tick < 11; tick += 1) await schedules.tick();
+        chain.lookup.mockRejectedValue(new Error('offline'));
+        now = expiry;
+        for (let tick = 0; tick < 11; tick += 1) await schedules.tick();
+        expect((await read()).pending).toBeDefined();
+        await schedules.tick();
+        expect(await read()).toMatchObject({ state: 'stopped', unconfirmed: true });
+      });
+
+      it('gives up at once when no run is found, whatever the sequence', async () => {
+        chain.lookup.mockResolvedValue('not_found');
+        now = expiry;
+        await worker().tick();
+        expect(await read()).toMatchObject({ state: 'failed', reason: 'result_unknown' });
+      });
+
+      it.each([
+        ['confirmed', { state: 'done', completed: 1 }],
+        ['failed', { state: 'failed', reason: 'run_failed' }],
+      ] as const)('still takes the answer that an earlier run is %s', async (result, expected) => {
+        chain.lookup.mockImplementation(async (_, hash) => {
+          if (hash !== 'h1') throw new Error('offline');
+          return result;
+        });
+        now = expiry;
+        await worker().tick();
+        const settled = await read();
+        expect(settled).toMatchObject({ ...expected, lastHash: 'h1' });
+        expect(settled.unconfirmed).toBeUndefined();
+      });
     });
 
     it.each<[string, (schedules: AiSchedules, id: string) => unknown]>([

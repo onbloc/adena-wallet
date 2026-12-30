@@ -35,6 +35,8 @@ export interface ScheduleChain {
   sequence(schedule: AiSchedule): Promise<number | null>;
   /** Of the account itself, which signs what creates a session. A failed read is 0 or a rejection. */
   accountSequence(schedule: AiSchedule): Promise<number>;
+  /** The addresses of all sessions of the account, expired ones too. Rejects without a clear answer. */
+  sessions(schedule: AiSchedule): Promise<string[]>;
   check(terms: AiScheduleTerms, now: number): Promise<TriggerCheck>;
   /**
    * Builds, signs and simulates one run with exactly this sequence. Throws a ScheduleRunError
@@ -90,11 +92,20 @@ type Change = Partial<AiSchedule>;
 /** The transaction that creates it may still be taken, as far as this record tells. */
 const hasOpenCreation = ({ createCost, startAt }: AiSchedule): boolean => Boolean(createCost && !startAt);
 
+/** Its session was seen on chain, or the transaction that creates it was sent. */
+const mayHaveSession = ({ createCost, startAt }: AiSchedule): boolean => Boolean(createCost || startAt);
+
 /** A removal of its session may still be taken, and the card shows that only from this record. */
 const hasOpenRemoval = ({ openRemovals }: AiSchedule): boolean => Boolean(openRemovals?.length);
 
 /** Settled ones, with the removals that were checked. Another window may add one after the check. */
 type Settled = Map<string, Set<string>>;
+
+/** What decides on the old records of one account. The sessions are null when they cannot be read. */
+interface AccountReads {
+  sequence: Promise<number>;
+  sessions: Promise<string[] | null>;
+}
 
 const isSettled = ({ id, openRemovals = [] }: AiSchedule, settled: Settled): boolean => {
   const checked = settled.get(id);
@@ -104,10 +115,19 @@ const isSettled = ({ id, openRemovals = [] }: AiSchedule, settled: Settled): boo
 /** Whether an ended one still counts, so that it is not dropped as an old record. */
 const isStillNeeded = (schedule: AiSchedule, now: number, settled: Settled): boolean => {
   const { pending, approvedAt = 0 } = schedule;
-  // Its result is still looked for, or a transaction that creates or removes its session may still be taken.
-  return Boolean(pending || ((hasOpenCreation(schedule) || hasOpenRemoval(schedule)) && !isSettled(schedule, settled)))
+  // Its result is still looked for, or its session may be on chain, where only this record leads to it.
+  return Boolean(pending || ((mayHaveSession(schedule) || hasOpenRemoval(schedule)) && !isSettled(schedule, settled)))
     // `approve` refuses what was prepared before this was approved.
     || now - approvedAt < APPROVAL_SECONDS * 1000;
+};
+
+/**
+ * The next count once the session is over and a read failed, or null to give up. It goes on from
+ * MAX_ATTEMPTS, so what was counted before takes none of the MAX_ATTEMPTS ticks for this.
+ */
+const nextLateAttempt = (attempts: number): number | null => {
+  const next = Math.max(attempts, MAX_ATTEMPTS) + 1;
+  return next < 2 * MAX_ATTEMPTS ? next : null;
 };
 
 /** Writes schedules, as do only a password change and the note of a removal. The only signer for them. */
@@ -139,7 +159,7 @@ export class AiSchedules {
       return { ok: false, reason: 'limit' };
     }
     // Read before the write, which must not wait for a node.
-    const settled = await this.settledCreations();
+    const settled = await this.settledRecords();
     const now = this.now();
     if (now >= draft.expiresAt) return { ok: false, reason: 'expired' };
 
@@ -196,26 +216,34 @@ export class AiSchedules {
 
   /**
    * Ended ones whose creation failed, or can no longer get on chain as the account has used its
-   * sequence, and whose open removals the account has passed. Asked only when records are about
-   * to be dropped. A read that fails settles nothing.
+   * sequence, whose open removals the account has passed, and whose session is not on chain.
+   * Asked only when records are about to be dropped. A read that fails settles nothing.
    */
-  private settledCreations = async (): Promise<Settled> => {
+  private settledRecords = async (): Promise<Settled> => {
     const { chain } = this.options;
     const schedules = await readSchedules();
     if (schedules.length < MAX_RECORDS) return new Map();
-    const sequences = new Map<string, Promise<number>>();
-    const open = schedules.filter(item => isOver(item) && (hasOpenCreation(item) || hasOpenRemoval(item)));
+    const accounts = new Map<string, AccountReads>();
+    const readAccount = (item: AiSchedule): AccountReads => {
+      const sequence = chain.accountSequence(item).catch(() => 0);
+      // Listed after the sequence was read, or a session could be created in between.
+      return { sequence, sessions: sequence.then(() => chain.sessions(item)).catch(() => null) };
+    };
+    const open = schedules.filter(item => isOver(item) && (mayHaveSession(item) || hasOpenRemoval(item)));
     const settled = await Promise.all(open.map(async (item) => {
-      const { id, owner, rpcUrl, createHash = '', createSequence = 0, openRemovals = [] } = item;
-      const account = `${owner} ${rpcUrl}`;
-      const sequence = sequences.get(account) ?? chain.accountSequence(item).catch(() => 0);
-      sequences.set(account, sequence);
+      const { id, owner, rpcUrl, sessionAddress, createHash = '', createSequence = 0, openRemovals = [] } = item;
+      const key = `${owner} ${rpcUrl}`;
+      const account = accounts.get(key) ?? readAccount(item);
+      accounts.set(key, account);
+      const { sequence } = account;
       const isCreationSettled = !hasOpenCreation(item) || await sequence > createSequence
         || await chain.lookup(item, createHash).catch(() => 'not_found') === 'failed';
-      // Not a missing session: an error of the node reads the same.
       const isRemovalSettled = !hasOpenRemoval(item)
         || await sequence > Math.max(...openRemovals.map(removal => removal.sequence));
-      return isCreationSettled && isRemovalSettled ? [[id, new Set(openRemovals.map(removal => removal.id))] as const] : [];
+      const isSessionGone = !mayHaveSession(item) || (await account.sessions)?.includes(sessionAddress) === false;
+      return isCreationSettled && isRemovalSettled && isSessionGone
+        ? [[id, new Set(openRemovals.map(removal => removal.id))] as const]
+        : [];
     }));
     return new Map(settled.flat());
   };
@@ -355,13 +383,26 @@ export class AiSchedules {
 
   private start = async (schedule: AiSchedule): Promise<void> => {
     const { chain } = this.options;
-    const sequence = await chain.sequence(schedule);
+    // Its session can no longer be created, so it ends soon even when no node answers.
+    const isExpired = this.now() >= schedule.sessionExpiresAt * 1000;
+    let isUnread = false;
+    const sequence = await chain.sequence(schedule).catch((error) => {
+      if (!isExpired) throw error;
+      isUnread = true;
+      return null;
+    });
     if (sequence !== null) {
       // Not later than its session allows, so that every check is made while it lives.
       const latest = (schedule.sessionExpiresAt - schedule.intervalSeconds * schedule.checks) * 1000;
       const started: Change = { state: 'active', startAt: Math.min(this.now(), latest), attempts: 0 };
       const changed = await this.change(schedule.id, current => (current.state === 'starting' ? started : null));
       if (changed) await this.act({ ...schedule, ...started });
+      return;
+    }
+    if (isExpired) {
+      const attempts = isUnread ? nextLateAttempt(schedule.attempts) : null;
+      if (attempts === null) await this.end(schedule, 'not_created');
+      else await this.change(schedule.id, () => ({ attempts }));
       return;
     }
     const failed = await chain.lookup(schedule, schedule.createHash ?? '') === 'failed';
@@ -379,15 +420,22 @@ export class AiSchedules {
     // Nothing of it can get on chain any more, so what is not found now stays unknown.
     const isExpired = this.now() >= schedule.sessionExpiresAt * 1000 + FRESH_MS;
     let hash = pending.hash;
-    let result = await chain.lookup(schedule, hash);
+    let isUnread = false;
+    const lookup = (item: string): ReturnType<ScheduleChain['lookup']> => chain.lookup(schedule, item).catch((error) => {
+      if (!isExpired) throw error;
+      isUnread = true;
+      return 'not_found';
+    });
+    let result = await lookup(hash);
     let sequence: number | null = null;
     if (result === 'not_found') {
-      sequence = await chain.sequence(schedule);
+      // Afterwards it decides nothing any more.
+      if (!isExpired) sequence = await chain.sequence(schedule);
       if (isExpired || (sequence !== null && sequence > schedule.completed)) {
         for (const earlier of pending.earlier) {
           if (result !== 'not_found') break;
           hash = earlier;
-          result = await chain.lookup(schedule, hash);
+          result = await lookup(hash);
         }
       }
     }
@@ -402,6 +450,12 @@ export class AiSchedules {
       return;
     }
 
+    const lateAttempts = isUnread ? nextLateAttempt(pending.attempts) : null;
+    if (lateAttempts !== null) {
+      // The computer may just have woken up, before its network did.
+      await this.change(schedule.id, current => (same(current) ? { pending: { ...pending, attempts: lateAttempts } } : null));
+      return;
+    }
     const landed = sequence !== null && sequence > schedule.completed;
     if (isExpired || ((isOver(schedule) || landed) && pending.attempts + 1 >= MAX_ATTEMPTS)) {
       await this.giveUp(schedule, pending.hash);
