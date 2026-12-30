@@ -1,5 +1,5 @@
 import theme from '@styles/theme';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import React from 'react';
 import { ThemeProvider } from 'styled-components';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +13,7 @@ const limitsOf = (remaining: number) =>
 
 describe('AI run limits', () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -33,6 +33,18 @@ describe('AI run limits', () => {
     expect(screen.getByText(
       'This account has used all 30 free AI requests for this week. Your wallet works as usual.',
     )).toBeInTheDocument();
+  });
+
+  it('counts down on a card that stays open past midnight', () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 23, 0));
+    render(
+      <ThemeProvider theme={theme}><AiOutOfRunsCard limits={limitsOf(0)} onClickWallet={vi.fn()} /></ThemeProvider>,
+    );
+    expect(screen.getByText(/^Resets in 5 days/)).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(2 * 60 * 60_000);
+    });
+    expect(screen.getByText(/^Resets in 4 days/)).toBeInTheDocument();
   });
 
   it('counts the requests left by the week', () => {

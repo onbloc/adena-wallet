@@ -1,14 +1,16 @@
 import type { RunLimits } from '@adena-wallet/ai-sdk';
+import { calendarDaysBetween } from '@common/ai/calendar-days';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
 import dayjs from 'dayjs';
-import React, { ReactElement } from 'react';
+import React, { ReactElement, useEffect, useState } from 'react';
 import styled from 'styled-components';
 
 import { AiButton, AiCard } from './ai-button';
 import { AiComposerDisabled } from './ai-composer';
 
 const LOW_REMAINING = 5;
+const RESET_TICK_MS = 60_000;
 
 type Limited = Extract<RunLimits, { unlimited: false }>;
 
@@ -26,10 +28,9 @@ const resetText = (resetsAt: number): string =>
     minute: '2-digit',
   }).format(resetsAt);
 
-/** Counts calendar days, so that the number agrees with the date next to it. */
-const resetsInText = (resetsAt: number): string => {
+const resetsInText = (resetsAt: number, now: number): string => {
   const reset = dayjs(resetsAt);
-  const days = reset.startOf('day').diff(dayjs().startOf('day'), 'day');
+  const days = calendarDaysBetween(now, resetsAt);
   const time = reset.format('h:mm A');
   if (days <= 0) return `Resets today at ${time}.`;
   return `Resets in ${days} ${days === 1 ? 'day' : 'days'}, on ${reset.format('ddd, MMM D')} at ${time}.`;
@@ -95,11 +96,21 @@ export const AiOutOfRunsCard = ({
         </CardHead>
         <Bar limits={shown} />
         <p>{`This account has used all ${shown.limit} free AI requests for this week. Your wallet works as usual.`}</p>
-        <Reset>{resetsInText(shown.resetsAt)}</Reset>
+        <ResetText resetsAt={shown.resetsAt} />
         <AiButton $primary onClick={onClickWallet}>Back to Wallet</AiButton>
       </AiCard>
     </>
   );
+};
+
+/** Keeps the days left right on a screen that stays open past midnight. */
+const ResetText = ({ resetsAt }: { resetsAt: number }): ReactElement => {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), RESET_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return <Reset>{resetsInText(resetsAt, now)}</Reset>;
 };
 
 /** Fills up as requests are used. */
