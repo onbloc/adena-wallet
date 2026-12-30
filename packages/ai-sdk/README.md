@@ -120,8 +120,9 @@ When a proposal ends as `rejected`, `confirmed` or `failed`, tell the service wi
 `threadId` in its context.
 
 When the answer says `canFollowUp`, `ai.chat.followUp(identity, { threadId, proposalId })` lets
-the AI reply to that result without a new message. It is a run like any other and counts
-against the request limit, so start it once, and only for a transaction the user just sent.
+the AI reply to that result without a new message. The first reply to a result does not count
+against the request limit, but another one does, so start it once, and only for a transaction the
+user just sent.
 
 To add an action, add its definition to the registry and its handler to the wallet.
 

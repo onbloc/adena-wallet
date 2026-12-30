@@ -71,7 +71,15 @@ export interface ChatThread {
 
 export type RunLimits
   = | { unlimited: true }
-    | { unlimited: false; limit: number; used: number; remaining: number; resetsAt: number };
+    | {
+      unlimited: false;
+      /** What the counts cover. A service that does not say so counts a day. */
+      period: 'day' | 'week';
+      limit: number;
+      used: number;
+      remaining: number;
+      resetsAt: number;
+    };
 
 export interface ThreadsClient {
   /** Most recently updated first. */
@@ -213,5 +221,6 @@ export const getRunLimits = async (
     throw invalid('run limit');
   }
   const { limit, used, remaining } = limits;
-  return { unlimited: false, limit, used, remaining, resetsAt };
+  const period = limits.period === 'week' ? 'week' : 'day';
+  return { unlimited: false, period, limit, used, remaining, resetsAt };
 };

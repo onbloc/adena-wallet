@@ -657,11 +657,17 @@ describe('AI service client over HTTP', () => {
   it('reads limited and unlimited quotas', async () => {
     routes['GET /me/run-limits'] = [
       json({ unlimited: false, limit: 30, used: 12, remaining: 18, resets_at: '2026-12-23T00:00:00Z' }),
+      json({
+        unlimited: false, period: 'week', limit: 30, used: 12, remaining: 18, resets_at: '2026-12-28T00:00:00Z',
+      }),
       json({ unlimited: true }),
       json({ remaining: 'many' }),
     ];
     expect(await ai.getRunLimits(identity)).toEqual({
-      unlimited: false, limit: 30, used: 12, remaining: 18, resetsAt: Date.parse('2026-12-23T00:00:00Z'),
+      unlimited: false, period: 'day', limit: 30, used: 12, remaining: 18, resetsAt: Date.parse('2026-12-23T00:00:00Z'),
+    });
+    expect(await ai.getRunLimits(identity)).toMatchObject({
+      period: 'week', resetsAt: Date.parse('2026-12-28T00:00:00Z'),
     });
     expect(await ai.getRunLimits(identity)).toEqual({ unlimited: true });
     await expect(ai.getRunLimits(identity)).rejects.toMatchObject({ kind: 'invalid_response' });

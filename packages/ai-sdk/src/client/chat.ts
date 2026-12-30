@@ -63,7 +63,8 @@ export interface ChatClient {
   ): AsyncGenerator<ChatEvent, void, undefined>;
   /**
    * Has the AI reply to the result of a proposal, without a new user message. Only
-   * after `reportProposalResult` allowed it. It counts against the request limit too.
+   * after `reportProposalResult` allowed it. The first reply to a result does not count
+   * against the request limit; another one does.
    */
   followUp(
     identity: WalletIdentity,
