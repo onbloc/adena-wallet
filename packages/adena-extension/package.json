@@ -24,7 +24,7 @@
     "@crxjs/vite-plugin": "3.0.0",
     "@eslint-react/eslint-plugin": "5.30.8",
     "@eslint/js": "10.0.1",
-    "@ledgerhq/hw-transport": "6.35.5",
+    "@ledgerhq/hw-transport": "6.37.1",
     "@rolldown/plugin-node-polyfills": "1.0.4",
     "@storybook/addon-docs": "11.0.1",
     "@storybook/addon-links": "11.0.1",

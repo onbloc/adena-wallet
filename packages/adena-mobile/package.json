@@ -25,7 +25,7 @@
     "@cosmjs/encoding": "0.39.0",
     "@gnolang/gno-js-client": "4.0.0",
     "@gnolang/tm2-js-client": "4.0.0",
-    "@ledgerhq/hw-transport": "6.35.5",
+    "@ledgerhq/hw-transport": "6.37.1",
     "@ledgerhq/react-native-hw-transport-ble": "6.41.0",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
