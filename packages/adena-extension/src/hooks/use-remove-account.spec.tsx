@@ -41,6 +41,7 @@ const createService = (): WalletService => {
     reload: (): void => undefined,
     getWalletPassword: async () => 'password',
     getKdfSalt: async () => new Uint8Array(16),
+    getWalletId: async () => null,
     getCurrentAccountId: async () => mocks.accounts[0]?.id ?? '',
     updateCurrentAccountId: async () => undefined,
     replaceCurrentAccountId: async () => undefined,

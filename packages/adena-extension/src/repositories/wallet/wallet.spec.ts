@@ -72,3 +72,22 @@ describe('WalletRepository.deleteKdfSalt', () => {
     expect(mockRemove).toHaveBeenCalledWith('KDF_SALT');
   });
 });
+
+describe('WalletRepository.createSerializedWallet', () => {
+  it('stores the vault, its salt and its id in one write', async () => {
+    const setMany = vi.fn();
+    const repository = new WalletRepository(
+      { setMany } as unknown as StorageManager,
+      {} as unknown as StorageManager,
+    );
+
+    await repository.createSerializedWallet('vault', new Uint8Array(16), 'id');
+
+    expect(setMany).toHaveBeenCalledTimes(1);
+    expect(setMany).toHaveBeenCalledWith({
+      SERIALIZED: 'vault',
+      KDF_SALT: Buffer.from(new Uint8Array(16)).toString('base64'),
+      WALLET_ID: 'id',
+    });
+  });
+});

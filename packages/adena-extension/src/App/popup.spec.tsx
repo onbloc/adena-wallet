@@ -57,6 +57,7 @@ vi.mock('@hooks/use-context', () => {
         return true;
       },
       existsWallet: async (): Promise<boolean> => mocks.exists,
+      getShownWalletIdentity: (): null => null,
       getStoredWalletParts: (): unknown => mocks.storedParts(),
       isLocked: async (): Promise<boolean> => mocks.locked,
     },
@@ -163,6 +164,11 @@ const failOnce = (): void => {
   mocks.lastStep.mockRejectedValueOnce(new Error('stuck')).mockRejectedValueOnce(new Error('stuck'));
 };
 
+const failToRead = (): void => {
+  // As the screen opens and as the reset starts.
+  mocks.storedParts.mockRejectedValueOnce(new Error('unreadable')).mockRejectedValueOnce(new Error('unreadable'));
+};
+
 const expectSetup = async (sidePanel: boolean): Promise<void> => {
   if (sidePanel) {
     await screen.findByText(SETUP_TEXT);
@@ -185,7 +191,7 @@ describe('the reset screen when the reset fails', () => {
       mocks.account = null;
       mocks.wallet = null;
     });
-    mocks.storedParts.mockReset().mockImplementation(async () => ({ vault: mocks.exists, salt: mocks.exists ? 'salt' : null }));
+    mocks.storedParts.mockReset().mockImplementation(async () => ({ vault: mocks.exists, salt: mocks.exists ? 'salt' : null, id: mocks.exists ? 'id' : null }));
     // Reads the wallet again into the page, which a reset clears.
     mocks.initWallet.mockReset().mockImplementation(async () => {
       if (mocks.exists) {
@@ -260,7 +266,7 @@ describe('the reset screen when the reset fails', () => {
       ['RemoveAccount', RoutePath.RemoveAccount, 'Remove', 'Remove this account'],
     ])('keeps %s until Cancel, then resets when started over', async (_name, route, label, enter) => {
       mocks.sidePanel = sidePanel;
-      mocks.storedParts.mockRejectedValueOnce(new Error('unreadable'));
+      failToRead();
       // Nothing is removed, and the page has already dropped the account.
       const removeWallet = mocks.walletClear.getMockImplementation() as () => Promise<void>;
       mocks.walletClear.mockImplementation(async () => {
@@ -297,8 +303,28 @@ describe('the reset screen when the reset fails', () => {
     });
   });
 
+  it.each([
+    ['side panel', true],
+    ['popup', false],
+  ])('leaves the screen without setup when another window replaced the wallet, in the %s', async (_surface, sidePanel) => {
+    mocks.sidePanel = sidePanel;
+    // Read as the screen opens; the replacement has the same salt.
+    mocks.storedParts.mockResolvedValueOnce({ vault: true, salt: 'salt', id: 'replaced' });
+    await open(RoutePath.ResetWallet);
+
+    click('Reset');
+    await waitFor(() => expect(path()).not.toBe(RoutePath.ResetWallet));
+    await settle();
+
+    expect(mocks.initWallet).toHaveBeenCalled();
+    expect(mocks.walletClear).not.toHaveBeenCalled();
+    expect(mocks.openRegister).not.toHaveBeenCalled();
+    expect(mocks.closeUnlessSidePanel).not.toHaveBeenCalled();
+    expect(screen.queryByText(SETUP_TEXT)).toBeNull();
+  });
+
   it('goes to the lock screen on Cancel when the password is gone from a wallet it could not tell apart', async () => {
-    mocks.storedParts.mockRejectedValueOnce(new Error('unreadable'));
+    failToRead();
     mocks.walletClear.mockImplementation(async () => {
       mocks.locked = true;
       throw new Error('stuck');

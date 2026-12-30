@@ -12,6 +12,7 @@ import {
   AdenaWallet,
   ChainRegistry,
   fromHex,
+  isSessionAccount,
   MultisigConfig,
   PrivateKeyKeyring,
   publicKeyToAddress,
@@ -175,7 +176,7 @@ describe('WalletService.mutateWallet with two windows', () => {
 
   it('saves under the password another window changed to', async () => {
     const [stale, other] = [await openWindow(), await openWindow()];
-    expect(await other.service.changePassword('New-password-2')).toBe(true);
+    expect(await other.service.changePassword(PASSWORD, 'New-password-2')).toBe(true);
 
     await addSeedAccount(stale);
 
@@ -252,9 +253,83 @@ describe('WalletService.mutateWallet with two windows', () => {
 });
 
 describe('restoring from a seed phrase over a stored wallet', () => {
-  const restore = (): Promise<unknown> =>
-    createService().createWallet({ mnemonic: MNEMONIC, password: 'New-password-2' });
+  const restore = (service = createService()): Promise<AdenaWallet> =>
+    service.createWallet({ mnemonic: MNEMONIC, password: 'New-password-2' });
   const restored = (): Promise<AdenaWallet> => createService().deserializeWallet('New-password-2');
+
+  /** As stored by a version whose wallets had no id. */
+  const dropWalletId = (): void => {
+    const stored = JSON.parse(local.get('ADENA_DATA') as string);
+    delete stored.data.WALLET_ID;
+    local.set('ADENA_DATA', JSON.stringify(stored));
+  };
+
+  it.each([
+    ['', (): void => undefined],
+    [' that was stored without an id', dropWalletId],
+  ])('refuses a window that still shows the replaced wallet%s', async (_, prepare) => {
+    prepare();
+    const stale = await openWindow();
+    await restore();
+    const before = local.get('ADENA_DATA');
+
+    await expect(addMultisig(stale, 2)).rejects.toThrow('The wallet has changed');
+    await stale.service.lockWallet();
+    await stale.repository.updateWalletPassword('New-password-2');
+    await expect(addMultisig(stale, 2)).rejects.toThrow('The wallet has changed');
+
+    expect(local.get('ADENA_DATA')).toBe(before);
+  });
+
+  it('refuses a wallet that was read while the restore was stored', async () => {
+    const window = await openWindow();
+    const { getSerializedWallet } = window.repository;
+    vi.spyOn(window.repository, 'getSerializedWallet').mockImplementationOnce(async () => {
+      await restore();
+      window.repository.reload();
+      return getSerializedWallet();
+    });
+    const read = await window.service.deserializeWallet('New-password-2');
+    window.service.setCurrentWalletResolver(() => read);
+
+    await expect(addMultisig(window, 2)).rejects.toThrow('The wallet has changed');
+  });
+
+  it('accepts the window that restored it', async () => {
+    const window = await openWindow();
+    const created = await restore(window.service);
+    window.service.setCurrentWalletResolver(() => created);
+
+    await addSeedAccount(window);
+
+    expect((await restored()).accounts).toHaveLength(2);
+  });
+
+  it('keeps the wallet id through an account and a password change, and drops it on a reset', async () => {
+    const window = await openWindow();
+    const id = storedData().WALLET_ID;
+    expect(id).toBeTruthy();
+
+    await addSeedAccount(window);
+    expect(await window.service.changePassword(PASSWORD, 'New-password-2')).toBe(true);
+    expect(storedData().WALLET_ID).toBe(id);
+
+    await restore();
+    expect(storedData().WALLET_ID).toBeTruthy();
+    expect(storedData().WALLET_ID).not.toBe(id);
+
+    await createService().clear();
+    expect(storedData().WALLET_ID).toBeFalsy();
+  });
+
+  it('takes a vault left without an id for the same wallet', async () => {
+    const window = await openWindow();
+    dropWalletId();
+
+    await addSeedAccount(window);
+
+    expect((await storedWallet()).accounts).toHaveLength(2);
+  });
 
   // What "Forgot password" and "Restore Wallet" do.
   it('replaces the wallet and keeps the salt other data is sealed with', async () => {
@@ -551,5 +626,22 @@ describe('importing one session in two windows', () => {
     expect(results.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect((await storedWallet()).accounts).toHaveLength(2);
     expect(JSON.parse(storedData().SESSIONS)[first.sessionAddr]).toBeDefined();
+  });
+
+  // What the screen that created the session does when it finds it in the wallet.
+  it('switches to the session another window has imported', async () => {
+    const window = await openWindow();
+    const master = window.wallet().accounts[0];
+    await window.repository.updateCurrentAccountId(master.id);
+    await (await importSession()).run();
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(master.id);
+
+    const { selected } = await window.service.mutateWallet(wallet => ({
+      selected: wallet.accounts.find(isSessionAccount),
+    }));
+
+    expect(selected && isSessionAccount(selected)).toBe(true);
+    expect(storedData().CURRENT_ACCOUNT_ID).toBe(selected?.id);
+    expect(window.wallet().currentAccount.id).toBe(selected?.id);
   });
 });

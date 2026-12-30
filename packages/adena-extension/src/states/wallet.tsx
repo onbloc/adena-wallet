@@ -1,5 +1,6 @@
 import { TransactionHistoryItem } from '@repositories/transaction/response/transaction-history-response';
 import { AddressBookItem } from '@repositories/wallet';
+import type { WalletIdentity } from '@services/wallet/wallet';
 import { StateType } from '@types';
 import { Account, Wallet } from 'adena-module';
 import { atom } from 'jotai';
@@ -20,11 +21,8 @@ export const state = atom<StateType>('NONE');
 /** A wallet reset in this page. Kept in memory only. */
 export const resetStatus = atom<'NONE' | 'PENDING' | 'FAILED'>('NONE');
 
-/**
- * The wallet the last reset set out to remove, known by its KDF salt from a later one.
- * Null when the storage could not be read then.
- */
-export const resetTarget = atom<{ salt: string | null } | null>(null);
+/** The wallet the last reset set out to remove. Null when that could not be read. */
+export const resetTarget = atom<WalletIdentity | null>(null);
 
 /** The account whose removal asked for the last reset. Null when the reset is unconditional. */
 export const resetOnlyAccountId = atom<string | null>(null);

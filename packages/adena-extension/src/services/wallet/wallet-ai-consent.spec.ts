@@ -20,6 +20,7 @@ const add = (stored: Account[], added: Account[]): Promise<unknown> => {
     reload: (): void => undefined,
     getWalletPassword: async () => 'password',
     getKdfSalt: async () => new Uint8Array(16),
+    getWalletId: async () => null,
     getCurrentAccountId: async () => stored[0].id,
     updateSerializedWallet: save,
   } as unknown as WalletRepository);

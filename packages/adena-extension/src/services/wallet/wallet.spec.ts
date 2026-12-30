@@ -20,6 +20,7 @@ function makeRepo({ serialized = '', unlocked = true } = {}): MockRepository {
     existsWalletPassword: vi.fn(async () => unlocked),
     getWalletPassword: vi.fn(async () => 'password'),
     getKdfSalt: vi.fn(async () => null),
+    getWalletId: vi.fn(async () => null),
     deleteWalletPassword: vi.fn(async () => true),
   } as unknown as MockRepository;
 }

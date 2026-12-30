@@ -202,7 +202,7 @@ describe('WalletService.changePassword', () => {
   it('moves everything to the new password', async () => {
     const { service } = createService();
 
-    await expect(service.changePassword(NEW)).resolves.toBe(true);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     expect(await state()).toEqual(CHANGED);
   });
@@ -218,14 +218,14 @@ describe('WalletService.changePassword', () => {
     const { service } = createService();
     fail();
 
-    await expect(service.changePassword(NEW)).resolves.toBe(false);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(false);
     expect(await state()).toEqual(UNCHANGED);
     // The same document must not go on with a wallet it could not store.
     await expect(service.deserializeWallet(OLD)).resolves.toBeDefined();
     await expect(service.loadWallet()).resolves.toBeDefined();
 
     vi.restoreAllMocks();
-    await expect(service.changePassword(NEW)).resolves.toBe(true);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(true);
     expect(await state()).toEqual(CHANGED);
   });
 
@@ -239,7 +239,7 @@ describe('WalletService.changePassword', () => {
       await set(values as Record<string, unknown>);
     });
 
-    await expect(service.changePassword(NEW)).resolves.toBe(false);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(false);
 
     expect(await state()).toMatchObject({ vault: 'old', session: 'none' });
     await expect(service.isLocked()).resolves.toBe(true);
@@ -259,7 +259,7 @@ describe('WalletService.changePassword', () => {
       return serialize.apply(this, args);
     });
 
-    await expect(service.changePassword(NEW)).resolves.toBe(false);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(false);
 
     expect(await state()).toEqual({ ...UNCHANGED, session: 'none' });
   });
@@ -268,7 +268,7 @@ describe('WalletService.changePassword', () => {
     const { service } = createService();
     failSet('local', POLICY);
 
-    await expect(service.changePassword(NEW)).resolves.toBe(true);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     expect(await state()).toEqual({ ...CHANGED, policy: 'none', grants: 'none' });
     expect(local.has(POLICY)).toBe(false);
@@ -279,7 +279,7 @@ describe('WalletService.changePassword', () => {
     const { service } = createService();
     failSet('local', GRANTS);
 
-    await expect(service.changePassword(NEW)).resolves.toBe(true);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     expect(await state()).toEqual({ ...CHANGED, policy: 'none', grants: 'none' });
     expect(local.has(GRANTS)).toBe(false);
@@ -289,7 +289,7 @@ describe('WalletService.changePassword', () => {
     const { service } = createService();
     failSet('local', SECRETS);
 
-    await expect(service.changePassword(NEW)).resolves.toBe(true);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     expect(await state()).toEqual({ ...CHANGED, schedule: 'none' });
     expect(local.has(SECRETS)).toBe(false);
@@ -300,7 +300,7 @@ describe('WalletService.changePassword', () => {
     failSet('local', [POLICY, SECRETS]);
     vi.spyOn(chrome.storage.local, 'remove').mockRejectedValue(new Error('cannot remove'));
 
-    await expect(service.changePassword(NEW)).resolves.toBe(true);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     expect(await state()).toMatchObject({ vault: 'new', session: 'new' });
   });
@@ -309,7 +309,7 @@ describe('WalletService.changePassword', () => {
     const { service } = createService();
     sealing.fail = true;
 
-    await expect(service.changePassword(NEW)).resolves.toBe(false);
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(false);
 
     expect(await state()).toEqual(UNCHANGED);
   });
@@ -319,7 +319,7 @@ describe('WalletService.changePassword', () => {
     data.data.ADDRESS_BOOK = JSON.stringify({ ciphertext: 'AAAA', nonce: 'AAAA' });
     local.set(VAULT, JSON.stringify(data));
 
-    await expect(createService().service.changePassword(NEW)).resolves.toBe(true);
+    await expect(createService().service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     expect(storedData().ADDRESS_BOOK).toBe(data.data.ADDRESS_BOOK);
     expect((await state()).vault).toBe('new');
@@ -348,7 +348,7 @@ describe('WalletService.changePassword', () => {
       await set(values as Record<string, unknown>);
     });
 
-    await expect(changing.changePassword(NEW)).resolves.toBe(true);
+    await expect(changing.changePassword(OLD, NEW)).resolves.toBe(true);
     await writes;
 
     // Both writes stood behind the change that was still running.
@@ -361,9 +361,29 @@ describe('WalletService.changePassword', () => {
     const first = createService().service;
     const second = createService().service;
 
-    await expect(Promise.all([first.changePassword(NEW), second.changePassword(NEW)])).resolves.toEqual([true, true]);
+    await expect(Promise.all([first.changePassword(OLD, NEW), second.changePassword(OLD, NEW)])).resolves.toEqual([true, true]);
 
     expect(await state()).toEqual(CHANGED);
+  });
+
+  it('reports success to only one of two windows that change to different passwords', async () => {
+    const first = createService().service;
+    const second = createService().service;
+    // Both windows check the password that was entered before either one changes it.
+    await expect(Promise.all([first.equalsPassword(OLD), second.equalsPassword(OLD)])).resolves.toEqual([true, true]);
+
+    await expect(Promise.all([first.changePassword(OLD, NEW), second.changePassword(OLD, 'Third-password-3')]))
+      .resolves.toEqual([true, false]);
+
+    expect(await state()).toEqual(CHANGED);
+  });
+
+  it('does not report success for a session password that does not open the wallet', async () => {
+    const { service, repository } = createService();
+    // What a change cut short by a closed popup leaves.
+    await repository.updateWalletPassword(NEW);
+
+    await expect(service.changePassword(OLD, NEW)).resolves.toBe(false);
   });
 });
 
@@ -376,7 +396,7 @@ describe('a browser closed during a password change', () => {
     ['the schedule keys', 'local', SECRETS, 'new', NEW],
   ] as const)('before writing %s leaves nothing stuck after a restart', async (_, area, key, vault, valid) => {
     const restore = snapshotBefore(area, key);
-    await createService().service.changePassword(NEW);
+    await createService().service.changePassword(OLD, NEW);
     restore();
     session.clear();
 
@@ -396,7 +416,7 @@ describe('a browser closed during a password change', () => {
 
   it('keeps the popup from sticking when only the popup closed before the wallet was written', async () => {
     const restore = snapshotBefore('local', VAULT);
-    await createService().service.changePassword(NEW);
+    await createService().service.changePassword(OLD, NEW);
     restore();
 
     const { service } = createService();
@@ -426,7 +446,7 @@ describe('a browser closed during a password change', () => {
       await set(values as Record<string, unknown>);
     });
 
-    await expect(changing.changePassword(NEW)).resolves.toBe(true);
+    await expect(changing.changePassword(OLD, NEW)).resolves.toBe(true);
 
     await expect(recovered).resolves.not.toBeNull();
     expect(await state()).toEqual(CHANGED);
@@ -466,7 +486,7 @@ describe('a window whose copy of the storage is behind', () => {
       return {};
     });
 
-    await expect(stale.service.changePassword(NEW)).resolves.toBe(true);
+    await expect(stale.service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     expect(await addressBookNames(NEW)).toEqual(['friend', 'later']);
     const stored = await AdenaWallet.deserialize(storedData().SERIALIZED, NEW, salt);
@@ -475,7 +495,7 @@ describe('a window whose copy of the storage is behind', () => {
 
   it('adds a contact to the address book another window sealed again', async () => {
     const stale = await createStaleWindow();
-    await expect(createService().service.changePassword(NEW)).resolves.toBe(true);
+    await expect(createService().service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     await stale.book.addAddressBookItem({ name: 'later', address: 'g1later' });
 
@@ -484,7 +504,7 @@ describe('a window whose copy of the storage is behind', () => {
 
   it('does not lock over a password changed by another window', async () => {
     const stale = await createStaleWindow();
-    await expect(createService().service.changePassword(NEW)).resolves.toBe(true);
+    await expect(createService().service.changePassword(OLD, NEW)).resolves.toBe(true);
 
     await expect(stale.service.loadWalletOrLock()).resolves.not.toBeNull();
 
@@ -522,7 +542,7 @@ describe.each([
   it('holds when it comes while the new password is being written', async () => {
     const locked = lockAtSessionWrite(1, lock);
 
-    await expect(createService().service.changePassword(NEW)).resolves.toBe(true);
+    await expect(createService().service.changePassword(OLD, NEW)).resolves.toBe(true);
     await locked();
 
     expect(await state()).toEqual({ ...CHANGED, session: 'none' });
@@ -532,7 +552,7 @@ describe.each([
     failSet('local', VAULT);
     const locked = lockAtSessionWrite(2, lock);
 
-    await expect(createService().service.changePassword(NEW)).resolves.toBe(false);
+    await expect(createService().service.changePassword(OLD, NEW)).resolves.toBe(false);
     await locked();
 
     expect(await state()).toEqual({ ...UNCHANGED, session: 'none' });

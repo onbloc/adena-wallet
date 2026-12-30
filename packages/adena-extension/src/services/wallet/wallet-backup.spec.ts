@@ -46,7 +46,7 @@ describe('migration backups outside a reset', () => {
     seed(30, {});
     await walletService.createWallet({ mnemonic: MNEMONIC, password: 'Test-password-1!' });
 
-    await expect(walletService.changePassword('Another-password-2!')).resolves.toBe(true);
+    await expect(walletService.changePassword('Test-password-1!', 'Another-password-2!')).resolves.toBe(true);
     await walletService.lockWallet();
 
     expect(backups()).toEqual(BACKUPS);

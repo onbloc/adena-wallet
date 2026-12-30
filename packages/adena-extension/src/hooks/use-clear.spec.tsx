@@ -1,5 +1,6 @@
 import { openAiTab } from '@common/ai/ai-tab';
 import { installFakeChrome, removeFakeChrome } from '@common/ai/testing/fake-chrome';
+import { WALLET_RESET_LOCK } from '@common/constants/storage.constant';
 import { ChromeLocalStorage } from '@common/storage/chrome-local-storage';
 import { ChromeSessionStorage } from '@common/storage/chrome-session-storage';
 import { StorageManager } from '@common/storage/storage-manager';
@@ -60,6 +61,7 @@ const profile = {
   SERIALIZED: 'vault',
   ENCRYPTED_STORED_PASSWORD: 'old-password',
   KDF_SALT: 'c2FsdHNhbHRzYWx0c2FsdA==',
+  WALLET_ID: 'wallet-id',
   CURRENT_ACCOUNT_ID: 'account',
   ACCOUNT_NAMES: { account: 'Savings' },
   ESTABLISH_SITES: { account: [{ hostname: 'a.example' }] },
@@ -333,14 +335,14 @@ describe('wallet reset', () => {
 
   it('leaves a wallet it cannot tell from the one being reset until the reset is started over', async () => {
     seed();
-    const clear = renderClear();
     const service = walletService();
     const clearWallet = service.clear;
     const { getKdfSalt } = repository;
-    // Storage that cannot be read as the reset starts, nor written while it runs.
+    // Storage that cannot be read as the screen opens and the reset starts, nor written while it runs.
     repository.getKdfSalt = async (): Promise<Uint8Array | null> => {
       throw new Error('unreadable');
     };
+    const clear = renderClear();
     service.clear = async (): Promise<boolean> => {
       throw new Error('stuck');
     };
@@ -427,6 +429,120 @@ describe('wallet reset', () => {
     await clear();
 
     expectNoWalletData();
+  });
+
+  it('resets on a retry when the storage could only be read as the screen opened', async () => {
+    seed();
+    const clear = renderClear();
+    // Lets the read of the opened screen finish.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const service = walletService();
+    const clearWallet = service.clear;
+    const { getKdfSalt } = repository;
+    repository.getKdfSalt = async (): Promise<Uint8Array | null> => {
+      throw new Error('unreadable');
+    };
+    service.clear = async (): Promise<boolean> => {
+      throw new Error('stuck');
+    };
+    await expect(clear()).rejects.toThrow('stuck');
+    repository.getKdfSalt = getKdfSalt;
+    service.clear = clearWallet;
+
+    await expect(clear()).resolves.toBe(true);
+
+    expectNoWalletData();
+  });
+
+  describe('with a wallet that another page replaces', () => {
+    const fakeWallet = (vault: string): never => ({ serialize: async (): Promise<string> => vault }) as never;
+    const otherPage = (): WalletService => new WalletService(new WalletRepository(
+      new StorageManager(new ChromeLocalStorage()),
+      new StorageManager(new ChromeSessionStorage()),
+    ));
+
+    const setUpAgain = async (wallet: never): Promise<void> => {
+      await otherPage().clear();
+      await otherPage().saveNewWallet(wallet, 'New-password-1!');
+    };
+    const restore = (wallet: never): Promise<void> =>
+      otherPage().saveNewWallet(wallet, 'New-password-1!', { replaceExisting: true });
+
+    /** As the provider does with the wallet on screen. */
+    const show = (wallet: never): void => {
+      walletService().setCurrentWalletResolver(() => wallet);
+    };
+
+    describe.each([
+      ['a reset and a new setup', setUpAgain],
+      ['a seed phrase restore', restore],
+    ])('by %s', (_way, replace) => {
+      it.each([
+        ['unlocked', true],
+        ['locked', false],
+      ])('keeps the new wallet in a window that is %s, and resets it when asked again', async (_state, isShown) => {
+        const [first, second] = [fakeWallet('first-vault'), fakeWallet('second-vault')];
+        await setUpAgain(first);
+        if (isShown) {
+          show(first);
+          mocks.initWallet.mockImplementationOnce(async () => {
+            show(second);
+            return true;
+          });
+        }
+        const clear = renderClear();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        await replace(second);
+
+        await expect(clear()).resolves.toBe(true);
+
+        expect(blob().SERIALIZED).toBe('second-vault');
+        expect(areas.session.get('ENCRYPTED_PASSWORD')).toBe('New-password-1!');
+        // The page takes up the new wallet, without what it held of the old one.
+        expect(mocks.initWallet).toHaveBeenCalledTimes(1);
+        expect(jotai.get(WalletState.currentAccount)).toBeNull();
+        expect(jotai.get(WalletState.resetStatus)).toBe('NONE');
+
+        await expect(clear()).resolves.toBe(true);
+        expect(blob().SERIALIZED).toBe('');
+      });
+
+      it('keeps the new wallet when this page takes it up while the reset waits', async () => {
+        const [first, second] = [fakeWallet('first-vault'), fakeWallet('second-vault')];
+        await setUpAgain(first);
+        show(first);
+        const clear = renderClear();
+        let isReplaced = false;
+        // The reset gets its lock only once the other page is done with it.
+        const request = async (name: string, task: () => Promise<unknown>): Promise<unknown> => {
+          if (name === WALLET_RESET_LOCK && !isReplaced) {
+            isReplaced = true;
+            await replace(second);
+            show(second);
+          }
+          return task();
+        };
+        Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+
+        await clear();
+
+        expect(isReplaced).toBe(true);
+        expect(blob().SERIALIZED).toBe('second-vault');
+      });
+    });
+
+    it('resets the wallet stored as the screen opens in a window that was locked with another one', async () => {
+      const [first, second] = [fakeWallet('first-vault'), fakeWallet('second-vault')];
+      await setUpAgain(first);
+      show(first);
+      await walletService().lockWallet();
+      await setUpAgain(second);
+
+      await expect(renderClear()()).resolves.toBe(true);
+
+      expect(blob().SERIALIZED).toBe('');
+      expect(mocks.initWallet).not.toHaveBeenCalled();
+    });
   });
 
   const expectNoWalletData = (): void => {

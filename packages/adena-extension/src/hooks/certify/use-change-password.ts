@@ -152,7 +152,7 @@ export const useChangePassword = (): UseChangePasswordReturn => {
 
     setErrorMessage(errorMessage);
     if (isValid) {
-      const changed = await walletService.changePassword(newPassword).catch((e) => {
+      const changed = await walletService.changePassword(currentPassword, newPassword).catch((e) => {
         console.error(e);
         return false;
       });

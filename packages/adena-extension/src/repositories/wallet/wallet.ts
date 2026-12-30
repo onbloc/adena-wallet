@@ -11,6 +11,7 @@ type LocalValueType
     | 'WALLET_CREATION_GUIDE_CONFIRM_DATE'
     | 'ADD_ACCOUNT_GUIDE_CONFIRM_DATE'
     | 'KDF_SALT'
+    | 'WALLET_ID'
     | 'AUTO_LOCK_TIMEOUT_MINUTES'
     | 'ENCRYPTED_STORED_PASSWORD';
 
@@ -81,12 +82,22 @@ export class WalletRepository {
     await this.localStorage.update('CURRENT_ACCOUNT_ID', next);
   };
 
-  /** A new vault and its salt in one write. */
-  public createSerializedWallet = async (serializedWallet: string, salt: Uint8Array): Promise<void> => {
+  /** A new vault, its salt and its id in one write. */
+  public createSerializedWallet = async (
+    serializedWallet: string,
+    salt: Uint8Array,
+    walletId: string,
+  ): Promise<void> => {
     await this.localStorage.setMany({
       SERIALIZED: serializedWallet,
       KDF_SALT: Buffer.from(salt).toString('base64'),
+      WALLET_ID: walletId,
     });
+  };
+
+  /** Null for a wallet stored before wallets had an id. */
+  public getWalletId = async (): Promise<string | null> => {
+    return (await this.localStorage.get('WALLET_ID')) || null;
   };
 
   public getEncryptedAddressBook = async (): Promise<string> => {
@@ -96,6 +107,7 @@ export class WalletRepository {
   public deleteSerializedWallet = async (): Promise<boolean> => {
     await runAllSteps([
       () => this.localStorage.remove('SERIALIZED'),
+      () => this.localStorage.remove('WALLET_ID'),
       // Written by earlier versions; a profile that was never migrated still has it.
       () => this.localStorage.remove('ENCRYPTED_STORED_PASSWORD'),
       () => this.localStorage.remove('QUESTIONNAIRE_EXPIRED_DATE'),

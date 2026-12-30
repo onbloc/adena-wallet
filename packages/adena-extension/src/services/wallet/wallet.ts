@@ -37,6 +37,8 @@ export interface WalletEdit<R extends string = never> {
   rejected?: R;
   /** Stored as the current account with the wallet. With `rejected` it is only reported. */
   selected?: Account;
+  /** `selected` only replaces a current account that the edit removed. */
+  keepsCurrent?: boolean;
   /** Undoes what the edit stored elsewhere when the wallet cannot be written. */
   revert?: () => Promise<void>;
   /** Runs once the wallet is written, before another window can change it. Must not throw. */
@@ -46,19 +48,37 @@ export interface WalletEdit<R extends string = never> {
 // AI consents are kept per gno funding address; the gno chain's prefix is always `g`.
 const CONSENT_ADDRESS_PREFIX = 'g';
 
-// The KDF salt each wallet instance was read with. A reset and a new setup change it.
-const walletSalts = new WeakMap<Wallet, Uint8Array>();
+/** Tells one stored wallet from another. The id is null for one stored by an earlier version. */
+export interface WalletIdentity {
+  salt: string | null;
+  id: string | null;
+}
+
+export interface StoredWalletParts extends WalletIdentity {
+  vault: boolean;
+}
+
+const identityOf = (salt: Uint8Array | null, id: string | null): WalletIdentity =>
+  ({ salt: salt?.join(',') ?? null, id });
+
+/**
+ * A seed phrase restore keeps the salt, so the id decides. Without a stored id the salt does:
+ * a late write can bring back a vault whose id a reset has removed.
+ */
+export const isSameWallet = (known: WalletIdentity, stored: WalletIdentity): boolean =>
+  known.salt === stored.salt && (stored.id === null || known.id === stored.id);
+
+// The stored wallet each instance was read from. A new setup and a restore change it.
+const walletIdentities = new WeakMap<Wallet, WalletIdentity>();
 // The stored vault each wallet instance was read from or written as.
 const walletVaults = new WeakMap<Wallet, string>();
-
-const isSameSalt = (a: Uint8Array, b: Uint8Array): boolean => Buffer.from(a).equals(Buffer.from(b));
 
 export class WalletService {
   private _id: string;
   private walletRepository: WalletRepository;
   private currentWalletResolver: (() => Wallet | null) | null = null;
   // Of the wallet this window shows. Kept across a lock, which drops the resolver.
-  private windowSalt: Uint8Array | null = null;
+  private windowIdentity: WalletIdentity | null = null;
   // The vault last found to hold only the account being removed; unchanged, it still does.
   private onlyAccountVault: string | null = null;
   private walletListener: ((wallet: Wallet) => void) | null = null;
@@ -85,7 +105,7 @@ export class WalletService {
 
     const wallet = resolver?.();
     if (wallet) {
-      this.windowSalt = walletSalts.get(wallet) ?? this.windowSalt;
+      this.windowIdentity = walletIdentities.get(wallet) ?? this.windowIdentity;
     }
   };
 
@@ -109,10 +129,18 @@ export class WalletService {
       .catch(() => false);
   };
 
-  /** What is stored of a wallet; setup saves a vault and a salt. Rejects when unreadable. */
-  public getStoredWalletParts = async (): Promise<{ vault: boolean; salt: string | null }> => {
+  /** The wallet on screen, or null when none is, as in a locked window. */
+  public getShownWalletIdentity = (): WalletIdentity | null => {
+    const wallet = this.currentWalletResolver?.();
+    return (wallet && walletIdentities.get(wallet)) ?? null;
+  };
+
+  /** What is stored of a wallet; setup saves a vault, a salt and an id. Rejects when unreadable. */
+  public getStoredWalletParts = async (): Promise<StoredWalletParts> => {
     // Decides whether to remove it, and another page may have saved.
     this.walletRepository.reload();
+    // Read first: with a wallet stored in between, the old id does not match it.
+    const id = await this.walletRepository.getWalletId();
     const vault = await this.walletRepository.getSerializedWallet().then(
       () => true,
       (error) => {
@@ -123,7 +151,7 @@ export class WalletService {
       },
     );
     const salt = await this.walletRepository.getKdfSalt();
-    return { vault, salt: salt?.join(',') ?? null };
+    return { vault, ...identityOf(salt, id) };
   };
 
   /**
@@ -274,13 +302,14 @@ export class WalletService {
         throw new WalletError('ALREADY_EXISTS');
       }
       // A replaced wallet keeps the salt, which the address book is sealed with. Otherwise
-      // never the salt a removed wallet left behind: a reset tells wallets apart by it.
+      // never the salt a removed wallet left behind, which also tells wallets apart.
       const salt = (vault && (await this.walletRepository.getKdfSalt())) || (await generateKdfSalt());
       const serializedWallet = await wallet.serialize(password, salt);
       await this.walletRepository.updateWalletPassword(password);
-      await this.walletRepository.createSerializedWallet(serializedWallet, salt);
-      this.windowSalt = salt;
-      walletSalts.set(wallet, salt);
+      const id = uuidv4();
+      await this.walletRepository.createSerializedWallet(serializedWallet, salt, id);
+      this.windowIdentity = identityOf(salt, id);
+      walletIdentities.set(wallet, this.windowIdentity);
       walletVaults.set(wallet, serializedWallet);
     }));
 
@@ -331,6 +360,7 @@ export class WalletService {
       wallet.removeAccount(target);
       return {
         selected: nextAccount(),
+        keepsCurrent: true,
         afterWrite: onRemoved && ((): Promise<void> => onRemoved(target, wallet.accounts)),
       };
     });
@@ -460,7 +490,8 @@ export class WalletService {
       throw new WalletError('FAILED_TO_LOAD');
     }
     // What this window chose to add must not go into a wallet set up since.
-    if (this.windowSalt && !isSameSalt(this.windowSalt, salt)) {
+    const stored = identityOf(salt, await this.walletRepository.getWalletId());
+    if (this.windowIdentity && !isSameWallet(this.windowIdentity, stored)) {
       return { result: { rejected: 'wallet-replaced' }, wallet: null };
     }
 
@@ -478,7 +509,7 @@ export class WalletService {
         // Before anything is added, so no added account gets a consent that was left behind.
         await pruneAiConsentsBeforeSave(saved, wallet.accounts, CONSENT_ADDRESS_PREFIX);
         const serializedWallet = await wallet.serialize(password, salt);
-        result.selected = await this.writeEditedWallet(serializedWallet, saved, wallet.accounts, result.selected);
+        result.selected = await this.writeEditedWallet(serializedWallet, wallet.accounts, result);
         wallet.currentAccountId = result.selected?.id ?? wallet.currentAccountId;
         walletVaults.set(wallet, serializedWallet);
       }
@@ -496,15 +527,14 @@ export class WalletService {
   /** Writes the edited wallet; returns the account that is current once it is stored. */
   private writeEditedWallet = async (
     serializedWallet: string,
-    saved: readonly Account[],
     accounts: readonly Account[],
-    selected: Account | undefined,
+    { selected, keepsCurrent }: WalletEdit<string>,
   ): Promise<Account | undefined> => {
     if (!selected) {
       await this.walletRepository.updateSerializedWallet(serializedWallet);
       return undefined;
     }
-    if (!saved.some(({ id }) => id === selected.id)) {
+    if (!keepsCurrent) {
       await this.walletRepository.updateSerializedWalletAndAccount(serializedWallet, selected.id);
       return selected;
     }
@@ -540,6 +570,8 @@ export class WalletService {
    */
   public deserializeWallet = async (password: string): Promise<AdenaWallet> => {
     try {
+      // Read first: after a restore in between, the old id leaves this wallet refused.
+      const id = await this.walletRepository.getWalletId();
       const serializedWallet = await this.walletRepository.getSerializedWallet();
       const salt = await this.walletRepository.getKdfSalt();
       if (!salt) {
@@ -547,7 +579,7 @@ export class WalletService {
       }
 
       const walletInstance = await AdenaWallet.deserialize(serializedWallet, password, salt);
-      walletSalts.set(walletInstance, salt);
+      walletIdentities.set(walletInstance, identityOf(salt, id));
       walletVaults.set(walletInstance, serializedWallet);
 
       return walletInstance;
@@ -597,10 +629,10 @@ export class WalletService {
 
   /**
    * Re-encrypts everything the password protects. True means the wallet is stored
-   * under the new password; false means the previous one is still the valid one.
+   * under the new password; false means that this call has not changed it.
    */
-  public changePassword = async (password: string): Promise<boolean> => {
-    return withPasswordLock(() => this.replacePassword(password)).catch((e) => {
+  public changePassword = async (currentPassword: string, newPassword: string): Promise<boolean> => {
+    return withPasswordLock(() => this.replacePassword(currentPassword, newPassword)).catch((e) => {
       console.error(e);
       return false;
     });
@@ -625,12 +657,17 @@ export class WalletService {
 
   // Writing the wallet is the commit point: a failure before it keeps the previous
   // password, and nothing after it may throw or report a failure.
-  private replacePassword = async (password: string): Promise<boolean> => {
+  private replacePassword = async (currentPassword: string, password: string): Promise<boolean> => {
     // The wallet and address book are written back from what is read here.
     this.walletRepository.reload();
     const previous = await this.currentAgentPolicyKey();
     if (!previous) {
       return false;
+    }
+    // Another window changed it first: a success only if it chose the same password and
+    // that opens the wallet.
+    if (previous.password !== currentPassword) {
+      return previous.password === password && this.loadWallet().then(() => true, () => false);
     }
     const next = { password, salt: previous.salt };
     const wallet = await this.loadWallet();

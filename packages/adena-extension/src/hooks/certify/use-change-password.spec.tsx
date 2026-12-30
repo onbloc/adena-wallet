@@ -58,7 +58,7 @@ describe('useChangePassword', () => {
     await save(view);
 
     await waitFor(() => expect(goBack).toHaveBeenCalledTimes(1));
-    expect(changePassword).toHaveBeenCalledWith(NEXT);
+    expect(changePassword).toHaveBeenCalledWith(CURRENT, NEXT);
     expect(view.result.current.errorMessage).toBe('');
   });
 
