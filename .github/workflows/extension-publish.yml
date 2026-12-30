@@ -160,24 +160,6 @@ jobs:
         env:
           # The AI beta stays hidden until this repository variable is set.
           ADENA_AI_SERVICE_URL: ${{ vars.ADENA_AI_SERVICE_URL }}
-          WEB3_AUTH_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_LEGACY_CLIENT_ID }}
-          GOOGLE_LEGACY_VERIFIER: ${{ secrets.GOOGLE_LEGACY_VERIFIER }}
-          GOOGLE_LEGACY_CLIENT_ID: ${{ secrets.GOOGLE_LEGACY_CLIENT_ID }}
-          WEB3_AUTH_PRODUCTION_CLIENT_ID: ${{ secrets.WEB3_AUTH_PRODUCTION_CLIENT_ID }}
-          GOOGLE_PRODUCTION_VERIFIER: ${{ secrets.GOOGLE_PRODUCTION_VERIFIER }}
-          GOOGLE_PRODUCTION_CLIENT_ID: ${{ secrets.GOOGLE_PRODUCTION_CLIENT_ID }}
-          WEB3_AUTH_EMAIL_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_EMAIL_LEGACY_CLIENT_ID }}
-          EMAIL_LEGACY_VERIFIER_NAME: ${{ secrets.EMAIL_LEGACY_VERIFIER_NAME }}
-          WEB3_AUTH_EMAIL_CLIENT_ID: ${{ secrets.WEB3_AUTH_EMAIL_CLIENT_ID }}
-          EMAIL_VERIFIER_NAME: ${{ secrets.EMAIL_VERIFIER_NAME }}
-          WEB3_AUTH_X_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_X_LEGACY_CLIENT_ID }}
-          X_LEGACY_VERIFIER_NAME: ${{ secrets.X_LEGACY_VERIFIER_NAME }}
-          X_LEGACY_CLIENT_ID: ${{ secrets.X_LEGACY_CLIENT_ID }}
-          X_LEGACY_AUTH0_DOMAIN: ${{ secrets.X_LEGACY_AUTH0_DOMAIN }}
-          WEB3_AUTH_X_CLIENT_ID: ${{ secrets.WEB3_AUTH_X_CLIENT_ID }}
-          X_VERIFIER_NAME: ${{ secrets.X_VERIFIER_NAME }}
-          X_CLIENT_ID: ${{ secrets.X_CLIENT_ID }}
-          X_AUTH0_DOMAIN: ${{ secrets.X_AUTH0_DOMAIN }}
 
       - name: Package zip
         run: |
@@ -274,24 +256,6 @@ jobs:
         env:
           # The AI beta stays hidden until this repository variable is set.
           ADENA_AI_SERVICE_URL: ${{ vars.ADENA_AI_SERVICE_URL }}
-          WEB3_AUTH_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_LEGACY_CLIENT_ID }}
-          GOOGLE_LEGACY_VERIFIER: ${{ secrets.GOOGLE_LEGACY_VERIFIER }}
-          GOOGLE_LEGACY_CLIENT_ID: ${{ secrets.GOOGLE_LEGACY_CLIENT_ID }}
-          WEB3_AUTH_PRODUCTION_CLIENT_ID: ${{ secrets.WEB3_AUTH_PRODUCTION_CLIENT_ID }}
-          GOOGLE_PRODUCTION_VERIFIER: ${{ secrets.GOOGLE_PRODUCTION_VERIFIER }}
-          GOOGLE_PRODUCTION_CLIENT_ID: ${{ secrets.GOOGLE_PRODUCTION_CLIENT_ID }}
-          WEB3_AUTH_EMAIL_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_EMAIL_LEGACY_CLIENT_ID }}
-          EMAIL_LEGACY_VERIFIER_NAME: ${{ secrets.EMAIL_LEGACY_VERIFIER_NAME }}
-          WEB3_AUTH_EMAIL_CLIENT_ID: ${{ secrets.WEB3_AUTH_EMAIL_CLIENT_ID }}
-          EMAIL_VERIFIER_NAME: ${{ secrets.EMAIL_VERIFIER_NAME }}
-          WEB3_AUTH_X_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_X_LEGACY_CLIENT_ID }}
-          X_LEGACY_VERIFIER_NAME: ${{ secrets.X_LEGACY_VERIFIER_NAME }}
-          X_LEGACY_CLIENT_ID: ${{ secrets.X_LEGACY_CLIENT_ID }}
-          X_LEGACY_AUTH0_DOMAIN: ${{ secrets.X_LEGACY_AUTH0_DOMAIN }}
-          WEB3_AUTH_X_CLIENT_ID: ${{ secrets.WEB3_AUTH_X_CLIENT_ID }}
-          X_VERIFIER_NAME: ${{ secrets.X_VERIFIER_NAME }}
-          X_CLIENT_ID: ${{ secrets.X_CLIENT_ID }}
-          X_AUTH0_DOMAIN: ${{ secrets.X_AUTH0_DOMAIN }}
 
       # Listed review takes longer than a job should wait; --approval-timeout 0
       # returns once the version is submitted.

@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-// Stub out `@adena-wallet/sdk` to avoid loading @web3auth's native crypto,
+// Stub out `@adena-wallet/sdk` to avoid loading its crypto,
 // which fails under jsdom's Uint8Array.
 vi.mock('@adena-wallet/sdk', () => ({
   WalletResponseFailureType: {

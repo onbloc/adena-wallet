@@ -20,7 +20,7 @@ import {
 } from '../cosmos';
 import { Bip39, Random } from '../crypto';
 import { fromBech32 } from '../encoding';
-import { arrayContentEquals, arrayToHex, hexToArray } from '../utils';
+import { arrayContentEquals, arrayToHex } from '../utils';
 import { Document } from './..';
 import {
   Account,
@@ -34,7 +34,6 @@ import {
   LedgerAccount,
   makeAccount,
   SeedAccount,
-  SingleAccount,
 } from './account';
 import {
   AddressKeyring,
@@ -47,8 +46,6 @@ import {
   KeyringData,
   LedgerKeyring,
   makeKeyring,
-  Web3AuthKeyring,
-  Web3AuthKeyringType,
 } from './keyring';
 import { decryptXChacha20, EncryptedData, encryptXChacha20 } from './wallet-crypto-util';
 
@@ -144,7 +141,7 @@ const defaultWalletData: WalletData = {
  * AdenaWallet class provides functionalities for managing accounts, keyrings, and transactions
  * in the Adena wallet ecosystem. It supports various account types and enables operations such
  * as signing transactions, broadcasting them, serialization/deserialization, and wallet creation
- * using different methods (e.g., mnemonic, ledger, Web3Auth).
+ * using different methods (e.g., mnemonic, ledger, address).
  */
 export class AdenaWallet implements Wallet {
   // Private field for storing account information
@@ -575,20 +572,6 @@ export class AdenaWallet implements Wallet {
       wallet.addAccount(account);
       wallet.addKeyring(keyring);
     }
-    return wallet;
-  }
-
-  public static async createByWeb3Auth(
-    privateKeyStr: string,
-    type: Web3AuthKeyringType = 'WEB3_AUTH',
-  ) {
-    const privateKey = hexToArray(privateKeyStr);
-    const wallet = new AdenaWallet();
-    const keyring = await Web3AuthKeyring.fromPrivateKey(privateKey, type);
-    const account = await SingleAccount.createBy(keyring, wallet.nextAccountName);
-    wallet.currentAccountId = account.id;
-    wallet.addAccount(account);
-    wallet.addKeyring(keyring);
     return wallet;
   }
 

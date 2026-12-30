@@ -7,8 +7,7 @@ import {
 } from '@common/validation';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
-import { CreateAccountState, GoogleState, LedgerState, RoutePath, SeedState } from '@types';
-import { AdenaWallet } from 'adena-module';
+import { CreateAccountState, LedgerState, RoutePath, SeedState } from '@types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export type UseCreatePasswordReturn = {
@@ -84,10 +83,6 @@ export const useCreatePassword = (): UseCreatePasswordReturn => {
     return state.type === 'LEDGER';
   };
 
-  const isGoogleState = (state: CreateAccountState): state is GoogleState => {
-    return state.type === 'GOOGLE';
-  };
-
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (e.key === 'Enter' && terms && pwd && confirmPwd) {
       nextButtonClick();
@@ -154,9 +149,6 @@ export const useCreatePassword = (): UseCreatePasswordReturn => {
     if (isSeedPhrase(params)) {
       return createWalletAccountsBySeed(params);
     }
-    if (isGoogleState(params)) {
-      return createWalletAccountsByGoogle(params);
-    }
     if (isLedgerState(params)) {
       return 'FAIL';
     }
@@ -171,23 +163,6 @@ export const useCreatePassword = (): UseCreatePasswordReturn => {
       });
       // Saved: without this the wallet opens on its first account, so it is not a failed setup.
       await accountService.changeCurrentAccount(wallet.currentAccount).catch(console.warn);
-      clearPassword();
-    }
-    catch (error) {
-      console.error(error);
-      return 'FAIL';
-    }
-    return 'FINISH';
-  };
-
-  const createWalletAccountsByGoogle = async (
-    googleState: GoogleState,
-  ): Promise<'FAIL' | 'FINISH'> => {
-    try {
-      const wallet = await AdenaWallet.createByWeb3Auth(googleState.privateKey);
-      await accountService.changeCurrentAccount(wallet.currentAccount);
-      // Reached by restoring over a stored wallet, like the seed phrase path.
-      await walletService.saveNewWallet(wallet, pwd, { replaceExisting: true });
       clearPassword();
     }
     catch (error) {

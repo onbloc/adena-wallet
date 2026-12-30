@@ -14,7 +14,6 @@ import {
   getAccount,
   getConnectionState,
   getNetwork,
-  getSocialUserProfile,
   isConnected,
   offConnectionChange,
   onChangeAccount,
@@ -245,14 +244,6 @@ export class AdenaSDK {
    */
   onChangeNetwork(options: OnChangeNetworkOptions): OnChangeNetworkResponse {
     return onChangeNetwork(this.walletProvider, options);
-  }
-
-  /**
-   * For social accounts, get the profile information for the social account.
-   * @returns A promise that resolves to the profile information for the social account.
-   */
-  getSocialUserProfile() {
-    return getSocialUserProfile(this.walletProvider);
   }
 
   public static createAdenaWallet(config?: SDKConfigure): AdenaSDK {

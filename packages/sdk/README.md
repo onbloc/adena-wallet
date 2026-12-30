@@ -33,8 +33,7 @@ Here is a basic example of how to use the SDK:
 import { AdenaSDK, AdenaWalletProvider } from '@adena-wallet/sdk';
 
 // `WalletProvider` is the interface; pass a concrete provider —
-// `AdenaWalletProvider` for the extension, `GnoWalletProvider` /
-// `GnoSocialWalletProvider` for a locally held key.
+// `AdenaWalletProvider` for the extension, `GnoWalletProvider` for a locally held key.
 const walletProvider = new AdenaWalletProvider();
 const adenaSDK = new AdenaSDK(walletProvider);
 
