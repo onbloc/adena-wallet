@@ -51,7 +51,7 @@ export interface RunReference {
 export interface ChatClient {
   /**
    * Sends one message and streams the answer. It is never repeated after a lost
-   * response, because an accepted run counts against the daily limit. `not_found`
+   * response, because an accepted run counts against the request limit. `not_found`
    * means the service no longer has the thread; a run it refuses with 404 while the
    * thread is still there fails with `unavailable`. Aborting `signal` only stops
    * listening; call `cancel` to stop the run.
@@ -63,7 +63,8 @@ export interface ChatClient {
   ): AsyncGenerator<ChatEvent, void, undefined>;
   /**
    * Has the AI reply to the result of a proposal, without a new user message. Only
-   * after `reportProposalResult` allowed it. It counts against the daily limit too.
+   * after `reportProposalResult` allowed it. The first reply to a result does not count
+   * against the request limit; another one does.
    */
   followUp(
     identity: WalletIdentity,

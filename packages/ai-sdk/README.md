@@ -35,7 +35,7 @@ for await (const event of ai.chat.send(identity, { text: 'What is my balance?' }
 - `ai.getRunLimits`, `ai.signIn`, `ai.signOut`, `ai.execute`
 
 A message is never sent twice after a lost response, because an accepted run counts
-against the daily limit. When an `AiServiceError` has `runMayExist`, reload the thread.
+against the request limit. When an `AiServiceError` has `runMayExist`, reload the thread.
 The request may still be on its way, so a thread without the message does not show that it
 was refused: do not offer to send it again. After a disconnect the stream continues by itself. Store
 the `run` event to `resume` after the screen was closed. When `end` has `needsReload`, part
@@ -120,8 +120,9 @@ When a proposal ends as `rejected`, `confirmed` or `failed`, tell the service wi
 `threadId` in its context.
 
 When the answer says `canFollowUp`, `ai.chat.followUp(identity, { threadId, proposalId })` lets
-the AI reply to that result without a new message. It is a run like any other and counts
-against the daily limit, so start it once, and only for a transaction the user just sent.
+the AI reply to that result without a new message. The first reply to a result does not count
+against the request limit, but another one does, so start it once, and only for a transaction the
+user just sent.
 
 To add an action, add its definition to the registry and its handler to the wallet.
 

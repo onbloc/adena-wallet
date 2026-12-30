@@ -1,13 +1,20 @@
 import { AiServiceError } from '@adena-wallet/ai-sdk';
 
 import { DeviceLoginRequiredError } from './ai-login';
+import { calendarDaysBetween } from './calendar-days';
 
-const waitText = (seconds: number): string => {
+const waitText = (until: number): string => {
+  const now = Date.now();
+  const seconds = Math.ceil((until - now) / 1000);
   if (seconds < 60) return 'in a minute';
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 60) return `in ${minutes} minutes`;
   const hours = Math.ceil(minutes / 60);
-  return hours === 1 ? 'in an hour' : `in ${hours} hours`;
+  if (hours === 1) return 'in an hour';
+  if (hours <= 24) return `in ${hours} hours`;
+  // The same count as the card that tells when the limit resets.
+  const days = calendarDaysBetween(now, until);
+  return days <= 1 ? 'in a day' : `in ${days} days`;
 };
 
 export const aiErrorText = (error: unknown): string => {
@@ -16,8 +23,8 @@ export const aiErrorText = (error: unknown): string => {
   switch (error.kind) {
     case 'rate_limited':
       // The header is only readable when the service exposes it.
-      return error.retryAfterSeconds
-        ? `You’ve reached the request limit. Try again ${waitText(error.retryAfterSeconds)}.`
+      return error.retryAfterSeconds && error.retryAt
+        ? `You’ve reached the request limit. Try again ${waitText(error.retryAt)}.`
         : 'You’ve reached the request limit. Please try again later.';
     case 'network':
       return 'Can’t reach the AI service. Check your connection and try again.';

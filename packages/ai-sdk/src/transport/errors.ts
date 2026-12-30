@@ -22,6 +22,8 @@ export class AiServiceError extends Error {
   public readonly kind: AiServiceErrorKind;
   public readonly status?: number;
   public readonly retryAfterSeconds?: number;
+  /** The end of that wait, for a text that is shown later. */
+  public readonly retryAt?: number;
   public readonly runMayExist: boolean;
   public readonly cause?: unknown;
 
@@ -31,6 +33,7 @@ export class AiServiceError extends Error {
     this.kind = kind;
     this.status = details.status;
     this.retryAfterSeconds = details.retryAfterSeconds;
+    if (details.retryAfterSeconds !== undefined) this.retryAt = Date.now() + details.retryAfterSeconds * 1000;
     this.runMayExist = details.runMayExist ?? false;
     this.cause = details.cause;
   }

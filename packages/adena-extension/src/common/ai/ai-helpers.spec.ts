@@ -113,6 +113,33 @@ describe('aiErrorText', () => {
     expect(aiErrorText(new AiServiceError('rate_limited', ''))).toContain('try again later');
   });
 
+  describe('with a long wait', () => {
+    const HOUR = 3600;
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 11, 30, 1, 0));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      [24 * HOUR, 'in 24 hours'],
+      [24 * HOUR + 60, 'in a day'],
+      [25 * HOUR, 'in a day'],
+      // Jan 4, 11:00: the card says 5 days too.
+      [5 * 24 * HOUR + 10 * HOUR, 'in 5 days'],
+    ])('tells %i seconds as %s', (retryAfterSeconds, text) => {
+      expect(aiErrorText(new AiServiceError('rate_limited', '', { retryAfterSeconds }))).toContain(`Try again ${text}.`);
+    });
+
+    it('counts down when it is shown again on a later day', () => {
+      const error = new AiServiceError('rate_limited', '', { retryAfterSeconds: 5 * 24 * HOUR + 10 * HOUR });
+      vi.setSystemTime(new Date(2026, 11, 31, 1, 0));
+      expect(aiErrorText(error)).toContain('in 4 days');
+    });
+  });
+
   it('never shows a raw error', () => {
     expect(aiErrorText(new Error('secret detail'))).not.toContain('secret');
   });

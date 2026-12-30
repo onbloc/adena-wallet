@@ -1,13 +1,16 @@
 import type { RunLimits } from '@adena-wallet/ai-sdk';
+import { calendarDaysBetween } from '@common/ai/calendar-days';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
-import React, { ReactElement } from 'react';
+import dayjs from 'dayjs';
+import React, { ReactElement, useEffect, useState } from 'react';
 import styled from 'styled-components';
 
 import { AiButton, AiCard } from './ai-button';
 import { AiComposerDisabled } from './ai-composer';
 
 const LOW_REMAINING = 5;
+const RESET_TICK_MS = 60_000;
 
 type Limited = Extract<RunLimits, { unlimited: false }>;
 
@@ -17,6 +20,8 @@ const limited = (limits: RunLimits | undefined): Limited | null =>
 export const isOutOfRuns = (limits: RunLimits | undefined): boolean =>
   (limited(limits)?.remaining ?? 1) <= 0;
 
+const periodText = ({ period }: Limited): string => (period === 'week' ? 'this week' : 'today');
+
 const resetText = (resetsAt: number): string =>
   new Intl.DateTimeFormat('en-US', {
     month: 'short',
@@ -25,6 +30,14 @@ const resetText = (resetsAt: number): string =>
     minute: '2-digit',
   }).format(resetsAt);
 
+const resetsInText = (resetsAt: number, now: number): string => {
+  const reset = dayjs(resetsAt);
+  const days = calendarDaysBetween(now, resetsAt);
+  const time = reset.format('h:mm A');
+  if (days <= 0) return `Resets today at ${time}.`;
+  return `Resets in ${days} ${days === 1 ? 'day' : 'days'}, on ${reset.format('ddd, MMM D')} at ${time}.`;
+};
+
 export const AiRunLimits = ({ limits }: { limits: RunLimits }): ReactElement | null => {
   const shown = limited(limits);
   if (!shown) return null;
@@ -32,7 +45,7 @@ export const AiRunLimits = ({ limits }: { limits: RunLimits }): ReactElement | n
     <Box>
       <span>
         <b>{`${shown.remaining} of ${shown.limit}`}</b>
-        {' free requests left today'}
+        {` free requests left ${periodText(shown)}`}
       </span>
       <Bar limits={shown} />
     </Box>
@@ -48,10 +61,10 @@ export const AiComposerNote = ({ limits }: { limits: RunLimits | undefined }): R
         ? (
             <>
               <b>{`${shown.remaining} of ${shown.limit}`}</b>
-              {' free requests left today on this account'}
+              {` free requests left ${periodText(shown)} on this account`}
             </>
           )
-        : 'AI can be wrong. It moves nothing without your approval.'}
+        : 'AI can be wrong. Check before you approve.'}
     </Note>
   );
 };
@@ -84,12 +97,22 @@ export const AiOutOfRunsCard = ({
           <span>Free plan</span>
         </CardHead>
         <Bar limits={shown} />
-        <p>{`This account has used all ${shown.limit} free AI requests for today. Your wallet works as usual.`}</p>
-        <Reset>{`You get new requests on ${resetText(shown.resetsAt)}.`}</Reset>
+        <p>{`This account has used all ${shown.limit} free AI requests for ${periodText(shown)}. Your wallet works as usual.`}</p>
+        <ResetText resetsAt={shown.resetsAt} />
         <AiButton $primary onClick={onClickWallet}>Back to Wallet</AiButton>
       </AiCard>
     </>
   );
+};
+
+/** Keeps the days left right on a screen that stays open past midnight. */
+const ResetText = ({ resetsAt }: { resetsAt: number }): ReactElement => {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), RESET_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return <Reset>{resetsInText(resetsAt, now)}</Reset>;
 };
 
 /** Fills up as requests are used. */

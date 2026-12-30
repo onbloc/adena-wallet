@@ -107,7 +107,9 @@ export const ModeButton: StoryObj = {
 };
 
 const limitsOf = (remaining: number) =>
-  ({ unlimited: false, limit: 30, used: 30 - remaining, remaining, resetsAt: Date.UTC(2026, 11, 24) }) as const;
+  ({
+    unlimited: false, period: 'week', limit: 30, used: 30 - remaining, remaining, resetsAt: Date.UTC(2027, 0, 4),
+  }) as const;
 
 const column = (gap: number): React.CSSProperties => ({ display: 'flex', flexDirection: 'column', gap });
 
