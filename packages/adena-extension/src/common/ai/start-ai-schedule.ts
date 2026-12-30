@@ -37,11 +37,14 @@ import { readSchedules, updateSchedules } from './ai-schedule-store';
 import { isAiAllowed } from './ai-settings';
 import { isWalletUnlocked } from './ai-token-store';
 import { AiTransactionError } from './ai-transaction-messages';
-import { watchDataConsentRemoved } from './firefox-data-consent';
-import { BROADCAST_TIMEOUT_MS, TimeoutError, withTimeout } from './request-ai-transaction';
+import { BROADCAST_TIMEOUT_MS } from './request-ai-transaction';
 import { limitDeposit } from './schedule-run';
 import { approveMessage, marketFloor, quoteSwap, readBalance, readTokenBalance, SwapAction, swapMessage, tokenPath } from './schedule-swap';
+import { type Leaving, sendGate, stillHolds } from './send-gate';
 import { AiSigningWallet, AiTransactionFee, signAiTransaction } from './sign-ai-transaction';
+import { TimeoutError, withTimeout } from './with-timeout';
+
+export type { Leaving } from './send-gate';
 
 export interface AiScheduleWallet extends AiSigningWallet {
   transactionService: TransactionService;
@@ -96,9 +99,6 @@ const DEPOSIT_MARGIN = 1.5;
 /** 500 bytes, as a later run may store a little more than the first. */
 const MIN_DEPOSIT = 50_000;
 const REMOVAL_APPROVAL_MS = 10 * 60_000;
-/** For all the reads before one request. */
-const LAST_CHECK_TIMEOUT_MS = 5_000;
-const MAX_LAST_READS = 3;
 /** For what the background or the storage of the browser answers. */
 const REPLY_TIMEOUT_MS = 10_000;
 const MAX_CLEANUPS = 5;
@@ -351,34 +351,6 @@ export const discardSchedule = async ({ id, sessionAddress }: AiSchedule): Promi
   await post({ type: AI_SCHEDULE_DISCARD, id, sessionAddress }).catch(() => undefined);
 };
 
-/**
- * Whether every read still says yes. A change of storage or of the Firefox consent meanwhile reads them all again.
- * The one that matters most goes last, as nothing is awaited after it.
- */
-const stillHolds = async (reads: (() => Promise<boolean>)[]): Promise<boolean> => {
-  const deadline = Date.now() + LAST_CHECK_TIMEOUT_MS;
-  let changed: boolean;
-  const onChanged = (): void => {
-    changed = true;
-  };
-  chrome.storage.onChanged.addListener(onChanged);
-  const unwatchConsent = watchDataConsentRemoved(onChanged);
-  try {
-    for (let attempt = 0; attempt < MAX_LAST_READS; attempt += 1) {
-      changed = false;
-      for (const read of reads) {
-        if (!(await withTimeout(read(), deadline - Date.now()).catch(() => false))) return false;
-      }
-      if (!changed) return true;
-    }
-    return false;
-  }
-  finally {
-    chrome.storage.onChanged.removeListener(onChanged);
-    unwatchConsent();
-  }
-};
-
 /** Whether the wallet is unlocked and still has this account and node selected. */
 const isStillSelected = async (
   { accountService, chainService }: AiScheduleWallet,
@@ -389,45 +361,6 @@ const isStillSelected = async (
     chainService.getCurrentNetwork(),
   ]);
   return selectedId === accountId && network.chainId === chainId && network.rpcUrl === rpcUrl && isWalletUnlocked();
-};
-
-/** The decision on a view that was left, or null while it was not. It aborts before it settles. */
-export type Leaving = () => Promise<unknown> | null;
-
-/** Nothing passes while it is not known whether leaving the view cancels it. */
-const holdsOnceDecided = async (holds: () => Promise<boolean>, leaving: Leaving): Promise<boolean> => {
-  const decision = leaving();
-  if (decision && !(await withTimeout(decision.then(() => true), LAST_CHECK_TIMEOUT_MS).catch(() => false))) return false;
-  if (!(await holds())) return false;
-  // Left during that read: once that is decided, it reads again.
-  return leaving() === decision || holdsOnceDecided(holds, leaving);
-};
-
-/** For every request of one broadcast. A cancel counts only until the first one is let through. */
-const sendGate = (
-  holds: () => Promise<boolean>,
-  { signal, expiresAt, onSending, leaving = () => null }: {
-    signal: AbortSignal; expiresAt: number; onSending?: () => void; leaving?: Leaving;
-  },
-): { sent: boolean; held: boolean; requests: number; maySend: () => Promise<boolean> } => {
-  const gate = {
-    sent: false,
-    requests: 0,
-    held: false,
-    maySend: async (): Promise<boolean> => {
-      if (!(await holdsOnceDecided(holds, leaving)) || Date.now() >= expiresAt || (!gate.sent && signal.aborted)) {
-        gate.held = true;
-        return false;
-      }
-      if (!gate.sent) {
-        gate.sent = true;
-        onSending?.();
-      }
-      gate.requests += 1;
-      return true;
-    },
-  };
-  return gate;
 };
 
 /** Signs the one approval. Throws only when nothing was sent. */

@@ -92,6 +92,8 @@ export const AiComposer = ({
       maxLength={MAX_LENGTH}
       placeholder={placeholder}
       aria-label='Message Adena AI'
+      // Enhanced spell check sends what is typed to a server, also a seed phrase.
+      spellCheck={false}
       onChange={(event): void => onChange(event.target.value)}
       onKeyDown={onKeyDown}
     />

@@ -37,14 +37,21 @@ import {
   setAiMode,
   watchAiSettings,
 } from '@common/ai/ai-settings';
-import { aiTokenStore, clearAiTokens, isWalletUnlocked, watchWalletLock } from '@common/ai/ai-token-store';
+import {
+  aiTokenStore,
+  clearAiTokens,
+  isWalletUnlocked,
+  watchWalletLock,
+  withTokenOwners,
+} from '@common/ai/ai-token-store';
 import { AiTransactionError } from '@common/ai/ai-transaction-messages';
 import { ChatSession } from '@common/ai/chat-session';
-import { unlessAborted, withDataConsent } from '@common/ai/consent-fetch';
+import { unlessAborted, withDataConsent, withOwnerConsent } from '@common/ai/consent-fetch';
 import { hasDataConsent, watchDataConsentRemoved } from '@common/ai/firefox-data-consent';
-import { requestAiTransaction, withTimeout } from '@common/ai/request-ai-transaction';
+import { requestAiTransaction } from '@common/ai/request-ai-transaction';
 import { loadSavedAddresses, SavedAddressList, withRecipient } from '@common/ai/saved-addresses';
 import { signAiTransaction } from '@common/ai/sign-ai-transaction';
+import { withTimeout } from '@common/ai/with-timeout';
 import { useAiResultReports } from '@hooks/ai/use-ai-result-reports';
 import { useAiThreadResults } from '@hooks/ai/use-ai-thread-results';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
@@ -80,19 +87,6 @@ const checkBeforeSignCommand = (transport: Transport, check: () => Promise<void>
     if (cla === COSMOS_APP_CLA && ins === SIGN_COMMAND) await check();
     return send.call(transport, cla, ins, ...rest);
   };
-};
-
-/** The signature a request body carries as a login proof, if it does. */
-const proofSignatureOf = (body: unknown): string | null => {
-  if (typeof body !== 'string') return null;
-  try {
-    const signature = (JSON.parse(body) as { proof?: { signature?: { signature?: unknown } } })
-      .proof?.signature?.signature;
-    return typeof signature === 'string' ? signature : null;
-  }
-  catch {
-    return null;
-  }
 };
 
 const extensionOrigin = (): string => chrome.runtime.getURL('').replace(/\/$/, '');
@@ -337,23 +331,29 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     await assertMayLogin(identity, account.id, signal);
     const key = proof.signature.signature;
     const checks = proofChecksRef.current;
-    checks.set(key, () => assertMayLogin(identity, account.id, signal));
-    // A proof that is not sent is not checked.
-    signal.addEventListener('abort', () => checks.delete(key), { once: true });
+    const check = (): Promise<void> => assertMayLogin(identity, account.id, signal);
+    checks.set(key, check);
+    // A proof that is not sent is not checked. Another login can have the same signature.
+    signal.addEventListener('abort', () => checks.get(key) === check && checks.delete(key), { once: true });
     return proof;
   }, [assertMayLogin, signOnDevice, queryClient]);
+
+  const [tokenStore] = useState(() => withTokenOwners(aiTokenStore));
 
   const consentFetch = useMemo(() => {
     const send = fetch ?? ((input, init): Promise<Response> => globalThis.fetch(input, init));
     // After the consent is read, so that nothing is awaited between the check and the send.
-    return withDataConsent(async (input, init) => {
-      const signature = proofSignatureOf(init.body);
-      const check = signature === null ? undefined : proofChecksRef.current.get(signature);
-      if (signature !== null) proofChecksRef.current.delete(signature);
-      if (check) await check();
-      return send(input, init);
-    });
-  }, [fetch]);
+    return withDataConsent(withOwnerConsent(send, {
+      ownerOfToken: tokenStore.ownerOfToken,
+      takeProofCheck: (signature) => {
+        const check = proofChecksRef.current.get(signature);
+        proofChecksRef.current.delete(signature);
+        return check;
+      },
+      // A change by another window, before this page heard of it: its screens go away instead of showing an error.
+      onRefused: () => getAiSettings().then(setSettings).catch(console.warn),
+    }));
+  }, [fetch, tokenStore]);
 
   // What the user approved, for the handler that runs once the request passed its checks.
   const approvalsRef = useRef(new Map<string, AiApproval>());
@@ -390,14 +390,14 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
       ? createAdenaAi({
           baseUrl: serviceUrl,
           origin: extensionOrigin(),
-          tokenStore: aiTokenStore,
+          tokenStore,
           signLogin,
           handlers: { requestTransaction },
           cards: ANSWER_CARD_KINDS,
           fetch: consentFetch,
         })
       : null,
-    [labsEnabled, serviceUrl, signLogin, requestTransaction, consentFetch],
+    [labsEnabled, serviceUrl, signLogin, requestTransaction, consentFetch, tokenStore],
   );
 
   useEffect(() => {
@@ -405,6 +405,7 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     if (!ai) return;
     const unwatch = watchWalletLock((isLocked) => {
       if (!isLocked) return;
+      tokenStore.forgetOwners();
       ai.signOut()
         .then(clearAiTokens)
         .catch(console.warn);
@@ -412,9 +413,10 @@ const ActiveAiProvider: React.FC<AiProviderProps & { serviceUrl: string }> = ({
     });
     return (): void => {
       unwatch();
+      tokenStore.forgetOwners();
       ai.signOut().catch(() => undefined);
     };
-  }, [ai, queryClient]);
+  }, [ai, queryClient, tokenStore]);
 
   const unsupportedReason = aiUnsupportedReason(currentAccount);
   const chainId = currentNetwork.chainId;

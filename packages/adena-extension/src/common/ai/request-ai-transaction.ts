@@ -12,22 +12,23 @@ import {
   AiTransactionSubmitMessage,
   TransactionAnswer,
 } from './ai-transaction-messages';
-import { watchDataConsentRemoved } from './firefox-data-consent';
+import { sendGate, stillHolds } from './send-gate';
+import { withTimeout } from './with-timeout';
+
+export { withTimeout } from './with-timeout';
 
 // Chrome stops an idle worker after 30 seconds.
 const PING_INTERVAL_MS = 20_000;
 const SUBMIT_TIMEOUT_MS = 10_000;
-const SELECTION_TIMEOUT_MS = 5_000;
 // After this the background looks for the transaction instead.
 export const BROADCAST_TIMEOUT_MS = 60_000;
-const MAX_LAST_READS = 3;
 
 export interface SignedAiTransaction {
   hash: string;
   /** Of the signing account. Once it has moved past this, the transaction landed or never will. */
   sequence: number;
   /** Resolves once a block has it. `maySend` is asked right before every request. */
-  broadcast: (maySend?: () => Promise<boolean>) => Promise<unknown>;
+  broadcast: (maySend: () => Promise<boolean>) => Promise<unknown>;
   release?: () => Promise<void>;
 }
 
@@ -41,23 +42,6 @@ export interface AiSendOptions {
   /** Stops the send until the broadcast starts. */
   signal: AbortSignal;
 }
-
-export class TimeoutError extends Error {}
-
-export const withTimeout = async <T>(task: Promise<T>, milliseconds: number): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      task,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new TimeoutError('Timed out')), milliseconds);
-      }),
-    ]);
-  }
-  finally {
-    clearTimeout(timer);
-  }
-};
 
 /** Does not wait for a device that the user no longer wants to use. */
 const signUnlessAborted = async (
@@ -81,26 +65,6 @@ const signUnlessAborted = async (
   finally {
     if (onAbort) signal.removeEventListener('abort', onAbort);
   }
-};
-
-/**
- * Notes any change from now on of what allows the send: the lock, the selection and the AI
- * settings are all in storage, the consent of the browser is not.
- */
-const watchPermission = (): { changed: boolean; stop: () => void } => {
-  const onChanged = (): void => {
-    watch.changed = true;
-  };
-  const unwatchConsent = watchDataConsentRemoved(onChanged);
-  const watch = {
-    changed: false,
-    stop: (): void => {
-      chrome.storage.onChanged.removeListener(onChanged);
-      unwatchConsent();
-    },
-  };
-  chrome.storage.onChanged.addListener(onChanged);
-  return watch;
 };
 
 /** The background's last check. Only its yes allows the broadcast. */
@@ -144,36 +108,29 @@ export const requestAiTransaction = async (
       const accepted = await submit(reply.requestKey, signed.hash);
       if (signal.aborted) throw new AiTransactionError('cancelled');
       if (!accepted) throw new AiTransactionError('refused');
-      // The wallet or the AI settings can change while the yes is on its way. The wallet is read last and
-      // nothing is awaited after it. A change reported meanwhile reads both again, within one deadline.
-      const deadline = Date.now() + SELECTION_TIMEOUT_MS;
-      const permission = watchPermission();
-      let maySend = false;
+      // For every request, as the fallback node can be asked long after the first one.
+      // AI settings first, the wallet last.
+      const gate = sendGate(
+        () => stillHolds([() => isAiAllowed(request.owner), isStillSelected]),
+        {
+          signal,
+          expiresAt: request.expiresAt,
+          // From here on it may get into a block, so the background looks for it unless it succeeds.
+          onSending: (): void => {
+            answer = { outcome: 'failure' };
+          },
+        },
+      );
       try {
-        for (let attempt = 0; attempt < MAX_LAST_READS && !maySend; attempt++) {
-          permission.changed = false;
-          const allowed = await withTimeout(isAiAllowed(request.owner), deadline - Date.now()).catch(() => false);
-          if (!allowed) break;
-          const selected = await withTimeout(isStillSelected(), deadline - Date.now()).catch(() => false);
-          if (!selected) break;
-          maySend = !permission.changed;
-        }
-      }
-      finally {
-        permission.stop();
-      }
-      if (signal.aborted) throw new AiTransactionError('cancelled');
-      if (!maySend) throw new AiTransactionError('refused');
-      if (Date.now() >= request.expiresAt) throw new AiTransactionError('expired');
-      answer = { outcome: 'failure' };
-      try {
-        await withTimeout(signed.broadcast(), BROADCAST_TIMEOUT_MS);
+        await withTimeout(signed.broadcast(gate.maySend), BROADCAST_TIMEOUT_MS);
         answer = { outcome: 'success' };
       }
       catch (error) {
-        // It may still get into a block, so the background looks for it.
         console.warn(error);
       }
+      // The answer below is final, so nothing may leave after it.
+      gate.close();
+      if (answer.notSent) throw new AiTransactionError(signal.aborted ? 'cancelled' : gate.held ?? 'refused');
     }
     finally {
       if (answer.notSent) notSent = reply.requestKey;

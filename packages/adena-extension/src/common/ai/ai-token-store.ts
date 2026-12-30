@@ -45,6 +45,33 @@ export const aiTokenStore: TokenStore = {
   exclusive: (key, task) => runExclusive(TOKEN_PREFIX + key, task),
 };
 
+export interface OwnedTokenStore extends TokenStore {
+  /** The owner of a token that was read or stored here. */
+  ownerOfToken(token: string): string | undefined;
+  forgetOwners(): void;
+}
+
+/** Remembers whose each token is, so that a request with one can be checked before it leaves. */
+export const withTokenOwners = (store: TokenStore): OwnedTokenStore => {
+  const owners = new Map<string, string>();
+  return {
+    ...store,
+    get: async (key): Promise<StoredToken | null> => {
+      const token = await store.get(key);
+      if (token) owners.set(token.accessToken, ownerOf(key));
+      return token;
+    },
+    set: async (key, token): Promise<void> => {
+      // The login goes on with a token that the store refuses to keep.
+      owners.set(token.accessToken, ownerOf(key));
+      await store.set(key, token);
+    },
+    // Not on `delete`: another request can still hold the token, and needs its 401 to sign in again.
+    ownerOfToken: token => owners.get(token),
+    forgetOwners: () => owners.clear(),
+  };
+};
+
 const readTokenKeys = async (): Promise<string[]> =>
   Object.keys(await chrome.storage.session.get(null)).filter(key => key.startsWith(TOKEN_PREFIX));
 
