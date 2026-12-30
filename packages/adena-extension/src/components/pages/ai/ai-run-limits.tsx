@@ -18,6 +18,8 @@ const limited = (limits: RunLimits | undefined): Limited | null =>
 export const isOutOfRuns = (limits: RunLimits | undefined): boolean =>
   (limited(limits)?.remaining ?? 1) <= 0;
 
+const periodText = ({ period }: Limited): string => (period === 'week' ? 'this week' : 'today');
+
 const resetText = (resetsAt: number): string =>
   new Intl.DateTimeFormat('en-US', {
     month: 'short',
@@ -42,7 +44,7 @@ export const AiRunLimits = ({ limits }: { limits: RunLimits }): ReactElement | n
     <Box>
       <span>
         <b>{`${shown.remaining} of ${shown.limit}`}</b>
-        {' free requests left this week'}
+        {` free requests left ${periodText(shown)}`}
       </span>
       <Bar limits={shown} />
     </Box>
@@ -58,7 +60,7 @@ export const AiComposerNote = ({ limits }: { limits: RunLimits | undefined }): R
         ? (
             <>
               <b>{`${shown.remaining} of ${shown.limit}`}</b>
-              {' free requests left this week on this account'}
+              {` free requests left ${periodText(shown)} on this account`}
             </>
           )
         : 'AI can be wrong. Check before you approve.'}
@@ -94,7 +96,7 @@ export const AiOutOfRunsCard = ({
           <span>Free plan</span>
         </CardHead>
         <Bar limits={shown} />
-        <p>{`This account has used all ${shown.limit} free AI requests for this week. Your wallet works as usual.`}</p>
+        <p>{`This account has used all ${shown.limit} free AI requests for ${periodText(shown)}. Your wallet works as usual.`}</p>
         <Reset>{resetsInText(shown.resetsAt)}</Reset>
         <AiButton $primary onClick={onClickWallet}>Back to Wallet</AiButton>
       </AiCard>

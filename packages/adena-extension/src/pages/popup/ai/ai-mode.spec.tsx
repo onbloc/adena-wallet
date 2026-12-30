@@ -242,7 +242,9 @@ describe('AI mode', () => {
     areas.local.set('ADENA_AI_CONSENTS', consents);
   };
   const limitsOf = (remaining: number): Reply =>
-    json({ unlimited: false, limit: 30, used: 30 - remaining, remaining, resets_at: '2027-01-04T00:00:00Z' });
+    json({
+      unlimited: false, period: 'week', limit: 30, used: 30 - remaining, remaining, resets_at: '2027-01-04T00:00:00Z',
+    });
 
   const ask = async (text = 'What is Gno?'): Promise<void> => {
     const input = await screen.findByRole('textbox');

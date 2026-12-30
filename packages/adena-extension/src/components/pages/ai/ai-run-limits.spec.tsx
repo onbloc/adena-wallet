@@ -8,8 +8,8 @@ import { AiComposerNote, AiOutOfRunsCard, AiRunLimits } from './ai-run-limits';
 
 // Local times, so that the texts are the same in every time zone.
 const RESETS_AT = new Date(2027, 0, 4, 11, 0).getTime();
-const limitsOf = (remaining: number) =>
-  ({ unlimited: false, limit: 30, used: 30 - remaining, remaining, resetsAt: RESETS_AT }) as const;
+const limitsOf = (remaining: number, period: 'day' | 'week' = 'week') =>
+  ({ unlimited: false, period, limit: 30, used: 30 - remaining, remaining, resetsAt: RESETS_AT }) as const;
 
 describe('AI run limits', () => {
   beforeEach(() => {
@@ -33,6 +33,20 @@ describe('AI run limits', () => {
     expect(screen.getByText(
       'This account has used all 30 free AI requests for this week. Your wallet works as usual.',
     )).toBeInTheDocument();
+  });
+
+  it('says today for a service that still counts by the day', () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <AiRunLimits limits={limitsOf(18, 'day')} />
+        <AiComposerNote limits={limitsOf(4, 'day')} />
+        <AiOutOfRunsCard limits={limitsOf(0, 'day')} onClickWallet={vi.fn()} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText('free requests left today')).toBeInTheDocument();
+    expect(screen.getByText('free requests left today on this account')).toBeInTheDocument();
+    expect(screen.getByText(/used all 30 free AI requests for today\./)).toBeInTheDocument();
+    expect(screen.queryByText(/this week/)).toBeNull();
   });
 
   it('counts the requests left by the week', () => {
