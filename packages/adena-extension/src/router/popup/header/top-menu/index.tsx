@@ -10,6 +10,7 @@ import { isRevokedSessionAccount } from '@common/utils/account-session';
 import { formatNickname, getSiteName } from '@common/utils/client-utils';
 import { isSidePanelSurface } from '@common/utils/side-panel';
 import { AccountSelectorButton, HamburgerMenuBtn, NetworkIconButton } from '@components/atoms';
+import { AiModeButton } from '@components/pages/ai/ai-mode-button';
 import { AccountAddressesPopover } from '@components/pages/router/top-menu/account-addresses-popover';
 import { SessionAddressWarningPopover } from '@components/pages/router/top-menu/session-address-warning-popover';
 import { SessionOverviewPopover } from '@components/pages/router/top-menu/session-overview-popover';
@@ -203,7 +204,8 @@ export const TopMenu = ({ disabled }: { disabled?: boolean }): JSX.Element => {
     if (anchor) {
       const rect = anchor.getBoundingClientRect();
       const iconCenterX = rect.left + rect.width / 2;
-      const caretRight = window.innerWidth - SESSION_POPOVER_RIGHT_MARGIN - iconCenterX;
+      const pageRight = anchor.closest('header')?.getBoundingClientRect().right ?? window.innerWidth;
+      const caretRight = pageRight - SESSION_POPOVER_RIGHT_MARGIN - iconCenterX;
       setSessionPosition({ caretRight, y: rect.bottom + 16 });
     }
     sessionPopover.setOpen(true);
@@ -350,6 +352,7 @@ export const TopMenu = ({ disabled }: { disabled?: boolean }): JSX.Element => {
               </StyledCopyIconButton>
             </StyledLeftSideWrapper>
             <StyledRightSideWrapper>
+              <AiModeButton />
               <UnresponsiveNetworksIndicator networks={unresponsiveNetworks} />
               {isSession && (
                 <StyledSessionAccountButton

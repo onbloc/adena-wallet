@@ -1,3 +1,4 @@
+import { isAiTab } from '@common/ai/ai-tab';
 import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
 import {
   closeUnlessSidePanel,
@@ -8,6 +9,7 @@ import { Button, Spinner, Text } from '@components/atoms';
 import { useClosePopupBesideSidePanel } from '@hooks/use-close-popup-beside-side-panel';
 import { useInitWallet } from '@hooks/use-init-wallet';
 import useLink from '@hooks/use-link';
+import { useResetHold } from '@hooks/use-reset-status';
 import { useSidePanelApprovalHost } from '@hooks/use-side-panel-approval-host';
 import { useSidePanelSync } from '@hooks/use-side-panel-sync';
 import { useWallet } from '@hooks/use-wallet';
@@ -47,7 +49,8 @@ const RunApp = (): ReactElement => {
   useApp();
   useInitWallet();
   useClosePopupBesideSidePanel();
-  useSidePanelSync(isSidePanelSurface());
+  // A tab stays open too while the wallet changes elsewhere.
+  useSidePanelSync(isSidePanelSurface() || isAiTab());
   const { pathname, search } = useLocation();
   const { existWallet, isLoadingExistWallet, isLoadingLockedWallet } = useWallet();
   useSidePanelApprovalHost(
@@ -56,9 +59,12 @@ const RunApp = (): ReactElement => {
   );
   const { openRegister } = useLink();
 
+  // A reset removes the wallet before it finishes; its screen stays until it has.
+  const isResetHeld = useResetHold();
+
   // Guards the register-tab side effect so it runs exactly once.
   const hasOpenedRegisterRef = useRef(false);
-  const shouldOpenRegister = isLoadingExistWallet === false && existWallet === false;
+  const shouldOpenRegister = !isResetHeld && isLoadingExistWallet === false && existWallet === false;
 
   useEffect(() => {
     if (shouldOpenRegister && !hasOpenedRegisterRef.current) {
@@ -83,7 +89,7 @@ const RunApp = (): ReactElement => {
     );
   }
 
-  if (isLoadingLockedWallet || !existWallet) {
+  if (!isResetHeld && (isLoadingLockedWallet || !existWallet)) {
     return (
       <StyledBootLoading>
         <Spinner size={48} />
@@ -103,7 +109,7 @@ const App = (): ReactElement => {
 
   return (
     <AppProvider>
-      <GlobalPopupStyle $pinPanelSize={pinPanelSize} $sidePanel={isSidePanelSurface()} />
+      <GlobalPopupStyle $pinPanelSize={pinPanelSize} $sidePanel={isSidePanelSurface()} $tab={isAiTab()} />
       <HashRouter>
         <RunApp />
       </HashRouter>

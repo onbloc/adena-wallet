@@ -15,6 +15,7 @@ import {
   IconGlobe,
   IconHiddenEye,
   IconHome,
+  IconLabs,
   IconLock,
   IconMapRoute,
   IconSearch,
@@ -57,6 +58,7 @@ const ICONS = {
   iconAdenaMark: IconAdenaMark,
   iconSidePanel: IconSidePanel,
   iconAiAgent: IconAiAgent,
+  iconLabs: IconLabs,
 } as const;
 
 export const Icon = ({ name, className = '', ...rest }: IconProps): ReactElement => {

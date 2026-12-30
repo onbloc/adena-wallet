@@ -1,4 +1,4 @@
-import { PasswordValidationError } from '@common/errors';
+import { PasswordValidationError, WalletError } from '@common/errors';
 import { evaluatePassword, EvaluatePasswordResult } from '@common/utils/password-utils';
 import {
   validateEmptyPassword,
@@ -59,6 +59,8 @@ export const useCreatePasswordScreen = (): UseCreatePasswordScreenReturn => {
   const [isConfirmPasswordError, setIsConfirmPasswordError] = useState(false);
   const { password, confirmPassword } = inputs;
   const [errorMessage, setErrorMessage] = useState('');
+  // Kept apart: saving clears the inputs, which clears the message above.
+  const [saveErrorMessage, setSaveErrorMessage] = useState('');
   const [passwordErrorMessage, setPasswordErrorMessage] = useState('');
 
   const disabledCreateButton = useMemo(() => {
@@ -144,8 +146,9 @@ export const useCreatePasswordScreen = (): UseCreatePasswordScreenReturn => {
     }
     consumedRef.current = true;
     try {
-      await walletService.saveWallet(wallet, password);
-      await accountService.changeCurrentAccount(wallet.currentAccount);
+      await walletService.saveNewWallet(wallet, password);
+      // Saved: without this the wallet opens on its first account, so it is not a failed setup.
+      await accountService.changeCurrentAccount(wallet.currentAccount).catch(console.warn);
       if (postSave) {
         // Session-import bootstrap: SESSIONS entry is paired with the new
         // vault. A failure here leaves the vault intact without metadata;
@@ -180,11 +183,19 @@ export const useCreatePasswordScreen = (): UseCreatePasswordScreenReturn => {
       return;
     }
 
-    _saveWalletByPassword(password).then((saved) => {
-      if (saved) {
-        navigate(RoutePath.WebWalletAllSet);
-      }
-    });
+    setSaveErrorMessage('');
+    _saveWalletByPassword(password)
+      .then((saved) => {
+        if (saved) {
+          navigate(RoutePath.WebWalletAllSet);
+        }
+      })
+      .catch((error) => {
+        console.error(error);
+        if (error instanceof WalletError && error.getType() === 'ALREADY_EXISTS') {
+          setSaveErrorMessage('A wallet already exists. Please reload this page.');
+        }
+      });
   };
 
   const onKeyDownInput = useCallback(
@@ -253,7 +264,7 @@ export const useCreatePasswordScreen = (): UseCreatePasswordScreenReturn => {
       value: terms,
       onChange: toggleTermState,
     },
-    errorMessage,
+    errorMessage: errorMessage || saveErrorMessage,
     buttonState: {
       onClick: onClickCreateButton,
       disabled: disabledCreateButton,

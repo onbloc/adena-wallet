@@ -1,4 +1,5 @@
 import { Icon, IconName } from '@components/atoms';
+import { useAi } from '@hooks/ai/use-ai';
 import { useWalletContext } from '@hooks/use-context';
 import mixins from '@styles/mixins';
 import { getTheme } from '@styles/theme';
@@ -10,7 +11,6 @@ import { useMatch, useNavigate } from 'react-router';
 import styled from 'styled-components';
 
 const Wrapper = styled.nav`
-  width: 100%;
   height: 60px;
   ${mixins.flex({ direction: 'row', justify: 'space-between' })};
   background-color: ${getTheme('neutral', '_8')};
@@ -19,6 +19,8 @@ const Wrapper = styled.nav`
   gap: 40px;
   position: fixed;
   bottom: 0px;
+  left: var(--adena-page-inset, 0px);
+  right: var(--adena-page-inset, 0px);
   /* Skeleton pulse pseudo-elements set z-index: 8 inside their own stacking
      context, which would otherwise bleed through this fixed footer when the
      wallet-main list scrolls underneath. Keep this above 8. */
@@ -48,6 +50,8 @@ export const Navigation = (): JSX.Element => {
   const matchedTokenDetails = useMatch(RoutePath.TokenDetails);
 
   const { walletStatus } = useWalletContext();
+  const { active, consentRequired } = useAi();
+  const aiMode = active || consentRequired;
 
   const isActiveWallet = walletStatus === 'FINISH';
 
@@ -84,13 +88,13 @@ export const Navigation = (): JSX.Element => {
   // below so taps are no-ops until the wallet is ready.
   const visibleNavigation = useMemo(() => {
     return (
-      !!matchedWallet
+      (!!matchedWallet && !aiMode)
       || !!matchedExplore
       || !!matchedNft
       || !!matchedHistory
       || !!matchedTokenDetails
     );
-  }, [matchedWallet, matchedExplore, matchedNft, matchedHistory, matchedTokenDetails]);
+  }, [aiMode, matchedWallet, matchedExplore, matchedNft, matchedHistory, matchedTokenDetails]);
 
   const onClickNavigationItem = useCallback(
     (item: { iconName: string; active: boolean; routingAddress: RoutePath }) => {

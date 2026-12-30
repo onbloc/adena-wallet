@@ -10,6 +10,9 @@ import {
 /** Stands in for the whole `chrome.storage.local` area, shared by every context. */
 const mockArea: Record<string, unknown> = {};
 
+/** When set, removals fail with it. */
+let mockRemoveError: Error | null = null;
+
 /** When set, holds entry writes open until it resolves. */
 let mockSetGate: Promise<void> | null = null;
 
@@ -27,6 +30,9 @@ vi.mock('@common/storage', async () => {
     });
 
     remove = vi.fn(async (key: string) => {
+      if (mockRemoveError) {
+        throw mockRemoveError;
+      }
       delete mockArea[key];
     });
 
@@ -74,6 +80,7 @@ describe('token order cache', () => {
       delete mockArea[key];
     }
     mockSetGate = null;
+    mockRemoveError = null;
     vi.clearAllMocks();
   });
 
@@ -194,6 +201,14 @@ describe('token order cache', () => {
 
       expect(entryKeys()).toEqual([]);
       expect(mockArea['GRC721_SYNC']).toEqual({ untouched: true });
+    });
+
+    it('fails when an order cannot be removed', async () => {
+      await writeTokenOrder(SCOPE_A, ['a:gnoland-1']);
+      const other = await loadInAnotherWindow();
+      mockRemoveError = new Error('stuck');
+
+      await expect(other.clearTokenOrderCache()).rejects.toThrow('stuck');
     });
 
     it('removes an order whose write was still in flight', async () => {

@@ -1,3 +1,7 @@
+import { AiProvider } from '@common/provider/ai/ai-provider';
+import { AiChat } from '@pages/popup/ai/chat';
+import { AiHistory } from '@pages/popup/ai/history';
+import { WalletHome } from '@pages/popup/ai/wallet-home';
 import { AboutAdena } from '@pages/popup/certify/about-adena';
 import AddAddress from '@pages/popup/certify/add-address';
 import AddressBook from '@pages/popup/certify/address-book';
@@ -9,6 +13,7 @@ import { ConnectedApps } from '@pages/popup/certify/connected-apps';
 import { CreatePassword } from '@pages/popup/certify/create-password';
 import { EnterSeedPhrase } from '@pages/popup/certify/enter-seed';
 import { ForgotPassword } from '@pages/popup/certify/forgot-password';
+import { Labs } from '@pages/popup/certify/labs';
 import { LaunchAdena } from '@pages/popup/certify/launch-adena';
 import { Login } from '@pages/popup/certify/login';
 import { RemoveAccount } from '@pages/popup/certify/remove-account';
@@ -68,9 +73,7 @@ import TransferLedgerCosmosLoading from '@pages/popup/wallet/transfer-ledger-cos
 import TransferLedgerLoading from '@pages/popup/wallet/transfer-ledger-loading';
 import TransferLedgerReject from '@pages/popup/wallet/transfer-ledger-reject';
 import TransferSummary from '@pages/popup/wallet/transfer-summary';
-import { WalletMain } from '@pages/popup/wallet/wallet-main';
 import type { JSX } from 'react';
-import React from 'react';
 import { Navigate, Route, Routes } from 'react-router';
 
 import { RoutePath } from '../../types/router';
@@ -85,11 +88,11 @@ interface PopupRouterProps {
 
 export const PopupRouter = ({ routesKey }: PopupRouterProps): JSX.Element => {
   return (
-    <React.Fragment>
+    <AiProvider>
       <Header />
       <Routes key={routesKey}>
         <Route path={RoutePath.Home} element={<Navigate replace to={RoutePath.Wallet} />} />
-        <Route path={RoutePath.Wallet} element={<WalletMain />} />
+        <Route path={RoutePath.Wallet} element={<WalletHome />} />
         <Route path={RoutePath.EnterSeedPhrase} element={<EnterSeedPhrase />} />
         <Route path={RoutePath.Login} element={<Login />} />
         <Route path={RoutePath.ForgotPassword} element={<ForgotPassword />} />
@@ -191,6 +194,9 @@ export const PopupRouter = ({ routesKey }: PopupRouterProps): JSX.Element => {
         <Route path={RoutePath.SecurityPrivacy} element={<SecurityPrivacy />} />
         <Route path={RoutePath.SettingAutoLockTimer} element={<AutoLockTimer />} />
         <Route path={RoutePath.SettingAgentConnection} element={<AgentConnection />} />
+        <Route path={RoutePath.SettingLabs} element={<Labs />} />
+        <Route path={RoutePath.AiChat} element={<AiChat />} />
+        <Route path={RoutePath.AiHistory} element={<AiHistory />} />
         <Route path={RoutePath.AboutAdena} element={<AboutAdena />} />
         <Route path={RoutePath.ManageSessions} element={<ManageSessions />} />
         <Route path={RoutePath.RevokeSession} element={<RevokeSession />} />
@@ -200,6 +206,6 @@ export const PopupRouter = ({ routesKey }: PopupRouterProps): JSX.Element => {
       </Routes>
       <Navigation />
       <ToastContainer />
-    </React.Fragment>
+    </AiProvider>
   );
 };

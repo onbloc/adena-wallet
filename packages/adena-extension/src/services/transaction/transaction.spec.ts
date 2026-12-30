@@ -1,5 +1,5 @@
 import type { GnoProvider } from '@common/provider/gno/gno-provider';
-import type { Account, Document, Wallet } from 'adena-module';
+import { Account, Document, LedgerAccount, LedgerKeyring, Wallet } from 'adena-module';
 
 import type { WalletService } from '..';
 import { TransactionService } from './transaction';
@@ -42,8 +42,9 @@ describe('TransactionService', () => {
       getAddress: vi.fn(async () => 'g1master'),
     } as unknown as Account;
 
-    await service.createTransaction(wallet, account, makeDocument());
+    const { sequence } = await service.createTransaction(wallet, account, makeDocument());
 
+    expect(sequence).toBe('3');
     expect(wallet.signByAccountId).toHaveBeenCalledWith(
       provider,
       'account-1',
@@ -52,5 +53,21 @@ describe('TransactionService', () => {
         sequence: '3',
       }),
     );
+  });
+
+  it('tells the sequence a device signed with, not the one of the document', async () => {
+    const provider = {
+      getAccountInfo: async () => ({ status: 'ACTIVE', accountNumber: '9', sequence: '3' }),
+    } as unknown as GnoProvider;
+    const sign = vi.fn(async () => ({ signed: { signatures: [] }, signature: [] }));
+    vi.spyOn(LedgerKeyring, 'fromLedger').mockResolvedValue({ assertPublicKey: vi.fn(), sign } as unknown as LedgerKeyring);
+    const account = { id: 'account-1', type: 'LEDGER', getAddress: async () => 'g1master' } as unknown as LedgerAccount;
+    const service = new TransactionService({} as WalletService, provider);
+
+    const { sequence } = await service.createTransactionWithLedger({} as never, account, makeDocument());
+
+    expect(sequence).toBe('3');
+    expect(sign).toHaveBeenCalledWith(provider, expect.objectContaining({ sequence: '3' }), undefined);
+    vi.restoreAllMocks();
   });
 });

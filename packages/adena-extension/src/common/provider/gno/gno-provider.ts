@@ -116,6 +116,14 @@ function withSessionAccountInfo(res: GnoSessionAccountResponse): GnoSessionAccou
   });
 }
 
+/** The chain ran the transaction and refused it, unlike an error of the connection. */
+export class SimulationRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SimulationRefusedError';
+  }
+}
+
 export class GnoProvider extends GnoJSONRPCProvider {
   private chainId?: string;
   private readonly endpoints: RpcEndpointSelector;
@@ -261,6 +269,21 @@ export class GnoProvider extends GnoJSONRPCProvider {
 
     const parsed = parseABCI<GnoSessionAccountResponse[] | null>(abciData);
     return (parsed ?? []).map(withSessionAccountInfo);
+  }
+
+  /** Throws on anything but a clear answer, so an address that is missing here has no session. */
+  public async getSessionAddresses(masterAddr: string): Promise<string[]> {
+    const requestBody = newRequest(ABCIEndpoint.ABCI_QUERY, [`auth/accounts/${masterAddr}/sessions`, '', '0', false]);
+    const { error, result } = await this.endpoints.run(baseURL => postABCIResponse(baseURL, requestBody));
+    const base = result?.response?.ResponseBase;
+    if (error || !base || base.Error || !base.Data) throw new Error('The node did not list the sessions');
+    // An account without sessions.
+    if (isBase64JSONNull(base.Data)) return [];
+
+    const addresses = parseABCI<GnoSessionAccountResponse[]>(base.Data)
+      .map(session => session.BaseSessionAccount.BaseAccount.address);
+    if (!addresses.every(Boolean)) throw new Error('A listed session has no address');
+    return addresses;
   }
 
   // Returns a single session for (master, session) or null if not found.
@@ -431,7 +454,8 @@ export class GnoProvider extends GnoJSONRPCProvider {
     };
   }
 
-  public async sendTransactionSync(tx: string): Promise<BroadcastTxSyncResult> {
+  /** `maySend` is asked right before every request, so also before the one to the fallback. */
+  public async sendTransactionSync(tx: string, maySend?: () => Promise<boolean>): Promise<BroadcastTxSyncResult> {
     type RawSyncResult = {
       error: { [key: string]: string } | null;
       data: string | null;
@@ -439,14 +463,15 @@ export class GnoProvider extends GnoJSONRPCProvider {
       hash: string;
     };
 
-    const rpcResponse = await this.endpoints.run(baseURL =>
-      axios.post<RPCResponse<RawSyncResult>>(baseURL, {
+    const rpcResponse = await this.endpoints.run(async (baseURL) => {
+      if (maySend && !(await maySend())) throw new Error('The transaction may not be sent any more');
+      return axios.post<RPCResponse<RawSyncResult>>(baseURL, {
         jsonrpc: '2.0',
         id: 1,
         method: TransactionEndpoint.BROADCAST_TX_SYNC,
         params: [tx],
-      }),
-    );
+      });
+    });
 
     if (rpcResponse.data.error) {
       throw new Error(rpcResponse.data.error.message ?? 'broadcast_tx_sync failed');
@@ -477,12 +502,18 @@ export class GnoProvider extends GnoJSONRPCProvider {
     };
   }
 
-  public async sendTransactionCommit(tx: string): Promise<BroadcastTxCommitResult> {
-    const response = this.sendTransaction(tx, TransactionEndpoint.BROADCAST_TX_COMMIT);
-    return response;
+  /** `maySend` is asked right before every request, so also before the one to the fallback. */
+  public async sendTransactionCommit(tx: string, maySend?: () => Promise<boolean>): Promise<BroadcastTxCommitResult> {
+    if (!maySend) return this.sendTransaction(tx, TransactionEndpoint.BROADCAST_TX_COMMIT);
+    return this.endpoints.run(async (baseURL) => {
+      if (!(await maySend())) throw new Error('The transaction may not be sent any more');
+      // Of this node only, so that another one is not tried without asking.
+      return new GnoProvider(baseURL, this.chainId).sendTransaction(tx, TransactionEndpoint.BROADCAST_TX_COMMIT);
+    });
   }
 
-  async simulateTx(tx: Tx): Promise<ResponseDeliverTx> {
+  /** For a signed `tx`, `maySend` is asked right before every request, as in `sendTransactionSync`. */
+  async simulateTx(tx: Tx, maySend?: () => Promise<boolean>): Promise<ResponseDeliverTx> {
     // For SessionAccount simulates the placeholder signature emitted by
     // documentToDefaultTx carries session_addr, so the node routes the
     // simulate as a session signature and skips the master pubkey-address
@@ -492,9 +523,10 @@ export class GnoProvider extends GnoJSONRPCProvider {
       request: newRequest(ABCIEndpoint.ABCI_QUERY, ['.app/simulate', `${encodedTx}`, '0', false]),
     };
 
-    const abciResponse = await this.endpoints.run(baseURL =>
-      axios.post<RPCResponse<ABCIResponse>>(baseURL, params.request, {}),
-    );
+    const abciResponse = await this.endpoints.run(async (baseURL) => {
+      if (maySend && !(await maySend())) throw new Error('The transaction may not be sent any more');
+      return axios.post<RPCResponse<ABCIResponse>>(baseURL, params.request, {});
+    });
 
     const responseValue = abciResponse.data.result?.response.Value;
     if (!responseValue) {
@@ -508,19 +540,19 @@ export class GnoProvider extends GnoJSONRPCProvider {
         simulateResult.response_base.error.type_url === INVALID_PUBLIC_KEY_ERROR_TYPE
         || simulateResult.response_base.error.type_url === UNKNOWN_ADDRESS_ERROR_TYPE
       ) {
-        throw new Error(INVALID_PUBLIC_KEY_ERROR_TYPE);
+        throw new SimulationRefusedError(INVALID_PUBLIC_KEY_ERROR_TYPE);
       }
 
       if (
         simulateResult.response_base.error.type_url === INSUFFICIENT_FUNDS_ERROR_TYPE
         || simulateResult.response_base.error.type_url === INSUFFICIENT_COINS_ERROR_TYPE
       ) {
-        throw new Error(simulateResult.response_base.error.type_url);
+        throw new SimulationRefusedError(simulateResult.response_base.error.type_url);
       }
 
       const errorResult = parseProto(simulateResult.response_base.error.value, Any.decode);
       if (errorResult.type_url !== '') {
-        throw new Error(errorResult.type_url);
+        throw new SimulationRefusedError(errorResult.type_url);
       }
 
       const typeUrl = simulateResult.response_base.error.type_url;
@@ -528,10 +560,10 @@ export class GnoProvider extends GnoJSONRPCProvider {
 
       const errorLogFirstLine = errorLogs.length > 0 ? errorLogs[0] : '';
       if (errorLogFirstLine !== '') {
-        throw new Error(`${typeUrl}: ${errorLogFirstLine}`);
+        throw new SimulationRefusedError(`${typeUrl}: ${errorLogFirstLine}`);
       }
 
-      throw new Error(typeUrl);
+      throw new SimulationRefusedError(typeUrl);
     }
 
     return simulateResult;

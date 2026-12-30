@@ -80,7 +80,8 @@ const TransferLedgerLoadingContainer = (): JSX.Element => {
       return null;
     }
 
-    const connected = await AdenaLedgerConnector.openConnected();
+    // Refuses while the device still shows a prompt that was cancelled in this panel.
+    const connected = await AdenaLedgerConnector.openConnected().catch(() => null);
     if (!connected) {
       console.log('Ledger not found');
       return null;

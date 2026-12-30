@@ -60,10 +60,11 @@ describe('classifyLedgerError', () => {
     expect(result.kind).toBe('DeviceLocked');
   });
 
-  it('falls back to AppNotOpen when message mentions opening the app', () => {
-    const result = classifyLedgerError(
-      new Error('App does not seem to be open, please open the Cosmos app'),
-    );
+  it.each([
+    'App does not seem to be open, please open the Cosmos app',
+    'Please close Bitcoin and open the Cosmos Ledger app on your Ledger device.',
+  ])('falls back to AppNotOpen for the message "%s"', (message) => {
+    const result = classifyLedgerError(new Error(message));
 
     expect(result.kind).toBe('AppNotOpen');
   });

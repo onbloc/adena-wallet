@@ -124,7 +124,8 @@ const TransferLedgerCosmosLoadingContainer = (): JSX.Element => {
       return;
     }
 
-    const transport = await AdenaLedgerConnector.openConnected();
+    // Refuses while the device still shows a prompt that was cancelled in this panel.
+    const transport = await AdenaLedgerConnector.openConnected().catch(() => null);
     if (!transport) {
       navigateToReject(LEDGER_NOT_FOUND_COPY);
       return;

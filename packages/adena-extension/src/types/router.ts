@@ -1,3 +1,4 @@
+import type { AiDepositChain } from '@common/ai/suggestions';
 import type { StdSignDoc } from '@cosmjs/amino';
 import { InjectionMessage } from '@inject/message';
 import { AddressBookItem } from '@repositories/wallet';
@@ -97,6 +98,12 @@ export enum RoutePath {
   ResetWallet = '/settings/security-privacy/reset-wallet',
   SettingAutoLockTimer = '/settings/security-privacy/auto-lock-timer',
   SettingAgentConnection = '/settings/agent-connection',
+
+  SettingLabs = '/settings/labs',
+
+  // AI mode
+  AiChat = '/ai/chat/:threadId?',
+  AiHistory = '/ai/history',
 
   // web
   WebNotFound = '/web/not-found',
@@ -302,6 +309,13 @@ export type RouteParams = {
   } | null;
   [RoutePath.SettingAutoLockTimer]: null;
   [RoutePath.SettingAgentConnection]: null;
+  [RoutePath.SettingLabs]: null;
+
+  [RoutePath.AiChat]: {
+    showPrice?: boolean;
+    deposit?: { chain: AiDepositChain; symbols: string[] };
+  } | null;
+  [RoutePath.AiHistory]: null;
 
   [RoutePath.WebNotFound]: null;
   [RoutePath.WebConnectLedger]: null;

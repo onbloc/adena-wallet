@@ -50,7 +50,7 @@ export const GlobalWebStyle = createGlobalStyle`
   }
 `;
 
-export const GlobalPopupStyle = createGlobalStyle<{ $pinPanelSize?: boolean; $sidePanel?: boolean }>`
+export const GlobalPopupStyle = createGlobalStyle<{ $pinPanelSize?: boolean; $sidePanel?: boolean; $tab?: boolean }>`
   html, body {
     ${({ $pinPanelSize }): ReturnType<typeof css> =>
       $pinPanelSize
@@ -88,6 +88,17 @@ export const GlobalPopupStyle = createGlobalStyle<{ $pinPanelSize?: boolean; $si
     padding-top: 50px;
   };
 
+  /* As a page of its own the wallet keeps a column in the middle. What is fixed to the
+     window reads the same inset. */
+  ${({ $tab }): ReturnType<typeof css> | false => !!$tab && css`
+    :root {
+      --adena-page-inset: max(0px, calc(50% - 240px));
+    }
+    #popup {
+      max-width: 480px;
+      margin: 0 auto;
+    }
+  `}
   main {
     position: relative;
     width: 100%;

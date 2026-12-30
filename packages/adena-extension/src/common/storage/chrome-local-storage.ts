@@ -1,5 +1,5 @@
 import { CommonError } from '@common/errors/common';
-import { isSidePanelSurface } from '@common/utils/side-panel';
+import { isAiTab, isSidePanelSurface } from '@common/utils/side-panel';
 import { runExclusive } from '@common/utils/web-lock';
 import { StorageMigrator, StorageModelLatest } from '@migrates/storage-migrator';
 
@@ -19,6 +19,7 @@ type StorageKeyTypes
     | 'ESTABLISH_SITES'
     | 'ESTABLISH_ATOMONE_SITES'
     | 'ADDRESS_BOOK'
+    | 'UNREADABLE_ADDRESS_BOOKS'
     | 'ACCOUNT_TOKEN_METAINFOS'
     | 'QUESTIONNAIRE_EXPIRED_DATE'
     | 'WALLET_CREATION_GUIDE_CONFIRM_DATE'
@@ -26,6 +27,7 @@ type StorageKeyTypes
     | 'ACCOUNT_GRC721_COLLECTIONS'
     | 'ACCOUNT_GRC721_PINNED_PACKAGES'
     | 'KDF_SALT'
+    | 'WALLET_ID'
     | 'AUTO_LOCK_TIMEOUT_MINUTES'
     | 'SESSIONS';
 
@@ -43,6 +45,7 @@ const StorageKeys: StorageKeyTypes[] = [
   'ESTABLISH_SITES',
   'ESTABLISH_ATOMONE_SITES',
   'ADDRESS_BOOK',
+  'UNREADABLE_ADDRESS_BOOKS',
   'ACCOUNT_TOKEN_METAINFOS',
   'QUESTIONNAIRE_EXPIRED_DATE',
   'WALLET_CREATION_GUIDE_CONFIRM_DATE',
@@ -50,6 +53,7 @@ const StorageKeys: StorageKeyTypes[] = [
   'ACCOUNT_GRC721_COLLECTIONS',
   'ACCOUNT_GRC721_PINNED_PACKAGES',
   'KDF_SALT',
+  'WALLET_ID',
   'AUTO_LOCK_TIMEOUT_MINUTES',
   'SESSIONS',
 ];
@@ -66,12 +70,14 @@ const WRITE_LOCK_NAME = 'adena-local-storage-write';
 
 const OWN_WRITES_LIMIT = 20;
 const ownWrites: string[] = [];
-// Only the side panel compares change events against its own writes.
-const tracksOwnWrites = (): boolean => isSidePanelSurface();
+// Only the side panel and the AI tab compare change events against their own writes.
+const tracksOwnWrites = (): boolean => isSidePanelSurface() || isAiTab();
 
 /** Whether this document wrote the given ADENA_DATA value itself. */
 export const isOwnLocalStorageWrite = (value: unknown): boolean =>
   typeof value === 'string' && ownWrites.includes(value);
+
+type StorageUpdates = Record<string, (value: unknown) => unknown>;
 
 // Class to handle Chrome's local storage with migration support
 export class ChromeLocalStorage implements Storage {
@@ -113,15 +119,39 @@ export class ChromeLocalStorage implements Storage {
     return data?.data?.[key];
   };
 
+  public getMany = async (keys: readonly string[]): Promise<Record<string, any>> => {
+    const unknownKey = keys.find(key => !isStorageKey(key));
+    if (unknownKey) {
+      throw new Error('Unsupported key (' + unknownKey + ')');
+    }
+    const data = await this.getStorageData();
+    return Object.fromEntries(keys.map(key => [key, data?.data?.[key]]));
+  };
+
+  /** Makes the next read come from storage, without waiting for a change event. */
+  public invalidate = (): void => {
+    this.current = null;
+  };
+
   public set = async (key: string, value: any): Promise<void> => {
-    await this.setStorageData(key, () => value);
+    await this.setStorageData({ [key]: () => value });
+  };
+
+  public setMany = async (values: Record<string, unknown>): Promise<void> => {
+    const unknownKey = Object.keys(values).find(key => !isStorageKey(key));
+    if (unknownKey) {
+      throw new Error('Unsupported key (' + unknownKey + ')');
+    }
+    await this.setStorageData(
+      Object.fromEntries(Object.entries(values).map(([key, value]) => [key, (): unknown => value])),
+    );
   };
 
   public update = async (key: string, updater: (value: unknown) => unknown): Promise<void> => {
     if (!isStorageKey(key)) {
       throw new Error('Unsupported key (' + key + ')');
     }
-    await this.setStorageData(key, updater);
+    await this.setStorageData({ [key]: updater });
   };
 
   public remove = async (key: string): Promise<void> => {
@@ -164,13 +194,10 @@ export class ChromeLocalStorage implements Storage {
     return run;
   };
 
-  private setStorageData = (key: string, nextValue: (value: unknown) => unknown): Promise<void> =>
-    this.enqueueWrite(() => this.applyStorageData(key, nextValue));
+  private setStorageData = (updates: StorageUpdates): Promise<void> =>
+    this.enqueueWrite(() => this.applyStorageData(updates));
 
-  private applyStorageData = async (
-    key: string,
-    nextValue: (value: unknown) => unknown,
-  ): Promise<void> => {
+  private applyStorageData = async (updates: StorageUpdates): Promise<void> => {
     // Re-read when another document rewrote the blob, even if its onChanged event
     // has not arrived yet; otherwise this write would put back a stale copy.
     const stored = (await this.storage.get(ChromeLocalStorage.StorageKey))[ChromeLocalStorage.StorageKey];
@@ -181,16 +208,26 @@ export class ChromeLocalStorage implements Storage {
       return;
     }
 
+    const data = this.current.data as Record<string, unknown>;
     const storageData = {
       ...this.current,
       data: {
         ...this.current.data,
-        [key]: nextValue((this.current.data as Record<string, unknown>)[key]),
+        ...Object.fromEntries(
+          Object.entries(updates).map(([key, nextValue]) => [key, nextValue(data[key])]),
+        ),
       },
     };
 
     this.current = storageData;
-    await this.write(storageData);
+    try {
+      await this.write(storageData);
+    }
+    catch (e) {
+      // Not stored, so the next read must come from storage.
+      this.current = null;
+      throw e;
+    }
   };
 
   private write = async (data: unknown): Promise<void> => {

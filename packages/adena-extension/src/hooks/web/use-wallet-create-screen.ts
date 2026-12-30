@@ -1,6 +1,6 @@
 import { stringFromBase64, stringToBase64 } from '@common/utils/encoding-util';
 import useAppNavigate from '@hooks/use-app-navigate';
-import { useWalletContext } from '@hooks/use-context';
+import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import useIndicatorStep, {
   UseIndicatorStepReturn,
@@ -26,8 +26,9 @@ export type WalletCreateStateType = 'INIT' | 'GET_SEED_PHRASE' | 'VALIDATE_MNEMO
 const useWalletCreateScreen = (): UseWalletCreateReturn => {
   const { navigate, params } = useAppNavigate<RoutePath.WebWalletCreate>();
   const { ableToSkipQuestionnaire } = useQuestionnaire();
-  const { wallet, updateWallet } = useWalletContext();
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { wallet } = useWalletContext();
+  const { walletService } = useAdenaContext();
+  const { showCurrentAccount } = useCurrentAccount();
 
   const [step, setStep] = useState<WalletCreateStateType>(
     params?.doneQuestionnaire ? 'GET_SEED_PHRASE' : 'INIT',
@@ -48,6 +49,30 @@ const useWalletCreateScreen = (): UseWalletCreateReturn => {
   const seeds = useMemo(() => {
     return stringToBase64(AdenaWallet.generateMnemonic(24));
   }, []);
+
+  const addSeedPhraseAccount = async (): Promise<boolean> => {
+    let rawSeeds = stringFromBase64(seeds);
+    const keyring = await HDWalletKeyring.fromMnemonic(rawSeeds);
+    rawSeeds = '';
+    const account = await SeedAccount.createBy(keyring, 'Account', 0);
+    const address = await account.getAddress('g');
+
+    const { rejected, selected } = await walletService.mutateWallet<'duplicate'>(async (latest) => {
+      // A second click brings the same seed phrase again.
+      if (await latest.hasAddress(address)) {
+        return { rejected: 'duplicate' };
+      }
+      account.index = latest.lastAccountIndex + 1;
+      account.name = latest.nextAccountName;
+      latest.addAccount(account);
+      latest.addKeyring(keyring);
+      return { selected: account };
+    });
+    if (selected && !rejected) {
+      showCurrentAccount(selected);
+    }
+    return rejected !== 'wallet-replaced';
+  };
 
   const onClickGoBack = useCallback(() => {
     if (step === 'INIT') {
@@ -79,28 +104,11 @@ const useWalletCreateScreen = (): UseWalletCreateReturn => {
     }
     else if (step === 'VALIDATE_MNEMONIC') {
       if (wallet) {
-        let rawSeeds = stringFromBase64(seeds);
-        const keyring = await HDWalletKeyring.fromMnemonic(rawSeeds);
-        rawSeeds = '';
-
-        const account = await SeedAccount.createBy(
-          keyring,
-          `Account ${wallet.lastAccountIndex + 1}`,
-          0,
-        );
-        account.index = wallet.lastAccountIndex + 1;
-
-        const clone = wallet.clone();
-        clone.addAccount(account);
-        clone.addKeyring(keyring);
-        const storedAccount = clone.accounts.find(
-          storedAccount => storedAccount.id === account.id,
-        );
-        if (storedAccount) {
-          await changeCurrentAccount(storedAccount);
-        }
-        await updateWallet(clone);
-        navigate(RoutePath.WebAccountAddedComplete);
+        const succeed = await addSeedPhraseAccount().catch((e) => {
+          console.error(e);
+          return false;
+        });
+        navigate(succeed ? RoutePath.WebAccountAddedComplete : RoutePath.WebNotFound);
       }
       else {
         let rawSeeds = stringFromBase64(seeds);

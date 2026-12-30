@@ -8,7 +8,6 @@ import { useCallback } from 'react';
 
 import { useChain } from './use-chain';
 import { useAdenaContext, useWalletContext } from './use-context';
-import { useNetwork } from './use-network';
 import { useSessions } from './use-sessions';
 
 export const useCurrentAccount = (): {
@@ -18,11 +17,11 @@ export const useCurrentAccount = (): {
   currentBalanceAddress: string | null;
   getCurrentAddress: (prefix?: string) => Promise<string | null>;
   changeCurrentAccount: (changedAccount: Account) => Promise<boolean>;
+  showCurrentAccount: (account: Account) => void;
 } => {
   const [currentAccount, setCurrentAccount] = useAtom(WalletState.currentAccount);
   const { accountService } = useAdenaContext();
   const { wallet } = useWalletContext();
-  const { currentNetwork } = useNetwork();
   const chain = useChain();
   const { sessions } = useSessions();
 
@@ -41,13 +40,19 @@ export const useCurrentAccount = (): {
     if (!wallet) {
       return false;
     }
-    await accountService.changeCurrentAccount(changedAccount);
+    // A removal elsewhere may have taken it meanwhile; the screen keeps what is stored.
+    if (!(await accountService.changeCurrentAccount(changedAccount))) {
+      return false;
+    }
     setCurrentAccount(changedAccount);
     return true;
   };
 
+  /** For an account the wallet save already stored as current. */
+  const showCurrentAccount = (account: Account): void => setCurrentAccount(account);
+
   const { data: currentAddress } = useQuery<string | null>({
-    queryKey: ['currentAddress', currentAccount, currentNetwork],
+    queryKey: ['currentAddress', currentAccount, chain.bech32Prefix],
 
     queryFn: async () => {
       if (!currentAccount) {
@@ -70,7 +75,7 @@ export const useCurrentAccount = (): {
   // account a deposit belongs to, and the sign path forces caller=master
   // regardless of what the UI passes in.
   const { data: currentFundingAddress } = useQuery<string | null>({
-    queryKey: ['currentFundingAddress', currentAccount, currentNetwork],
+    queryKey: ['currentFundingAddress', currentAccount, chain.bech32Prefix],
 
     queryFn: async () => {
       if (!currentAccount) {
@@ -97,5 +102,6 @@ export const useCurrentAccount = (): {
     currentBalanceAddress,
     getCurrentAddress,
     changeCurrentAccount,
+    showCurrentAccount,
   };
 };

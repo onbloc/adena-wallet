@@ -1,8 +1,9 @@
-import { stringToBase64 } from '@gnolang/tm2-js-client';
+import { Any, ResponseDeliverTx, stringToBase64, TM2Error, Tx, uint8ArrayToBase64 } from '@gnolang/tm2-js-client';
+import { HttpClient } from '@gnolang/tm2-rpc';
 import axios from 'axios';
 import type { Mock } from 'vitest';
 
-import { GnoProvider } from './gno-provider';
+import { GnoProvider, SimulationRefusedError } from './gno-provider';
 import { postABCIResponse } from './utils';
 
 vi.mock('./utils', async () => ({
@@ -34,6 +35,79 @@ describe('GnoProvider', () => {
       const result = await provider.sendTransactionSync('encoded-tx');
 
       expect(result.hash).toBe(hexHash);
+    });
+  });
+
+  describe('sendTransactionCommit', () => {
+    const execute = (): Mock => vi.spyOn(HttpClient.prototype, 'execute')
+      .mockRejectedValue(new TypeError('Failed to fetch')) as unknown as Mock;
+    const provider = (): GnoProvider => new GnoProvider('https://rpc.example', 'test-13', 'https://fallback.example');
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('asks before every request, so also before the one to the fallback', async () => {
+      const requests = execute();
+      const maySend = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+
+      await expect(provider().sendTransactionCommit('dHg=', maySend)).rejects.toThrow('may not be sent');
+
+      expect(maySend).toHaveBeenCalledTimes(2);
+      expect(requests).toHaveBeenCalledOnce();
+    });
+
+    it('tells a verdict on the transaction from another error of the node', async () => {
+      const send = (): Promise<unknown> => provider().sendTransactionCommit('dHg=', async () => true).catch(error => error);
+      const response = (check: object): object => ({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          check_tx: { ResponseBase: check, GasWanted: '1', GasUsed: '1' },
+          deliver_tx: { ResponseBase: { Error: null, Data: null, Events: null, Log: '', Info: '' }, GasWanted: '0', GasUsed: '0' },
+          hash: 'dHg=',
+          height: '1',
+        },
+      });
+      const requests = vi.spyOn(HttpClient.prototype, 'execute') as unknown as Mock;
+
+      requests.mockResolvedValueOnce(response({
+        Error: { '@type': '/std.InvalidSequenceError' }, Data: null, Events: null, Log: 'sequence', Info: '',
+      }));
+      expect(await send()).toBeInstanceOf(TM2Error);
+
+      requests.mockRejectedValueOnce(new Error(JSON.stringify({ code: -32603, message: 'Internal error', data: 'Tx already exists in cache' })));
+      const other = await send();
+      expect(other).toBeInstanceOf(Error);
+      expect(other).not.toBeInstanceOf(TM2Error);
+    });
+
+    it('goes on to the fallback while it may', async () => {
+      const requests = execute();
+
+      await expect(provider().sendTransactionCommit('dHg=', async () => true)).rejects.toThrow('Failed to fetch');
+
+      expect(requests).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('simulateTx', () => {
+    it('tells a refusal of the chain from an error of the connection', async () => {
+      const provider = new GnoProvider('https://rpc.example', 'test-13');
+      // A panic of a contract arrives as a bare text, not as an error type of the chain.
+      const panic = Any.encode({ type_url: 'halted', value: new Uint8Array() }).finish();
+      const refused = ResponseDeliverTx.encode(ResponseDeliverTx.fromPartial({
+        response_base: { error: { type_url: '/abci.StringError', value: panic }, log: 'msg:0,success:false' },
+      })).finish();
+      axiosPostMock.mockResolvedValue({ data: { result: { response: { Value: uint8ArrayToBase64(refused) } } } });
+      const error = await provider.simulateTx(Tx.fromPartial({})).catch(e => e);
+      expect(error).toBeInstanceOf(SimulationRefusedError);
+      expect(error.message).toBe('halted');
+
+      axiosPostMock.mockRejectedValue(new Error('timeout'));
+      const lost = await provider.simulateTx(Tx.fromPartial({})).catch(e => e);
+      expect(lost).toBeInstanceOf(Error);
+      expect(lost).not.toBeInstanceOf(SimulationRefusedError);
     });
   });
 
@@ -72,6 +146,39 @@ describe('GnoProvider', () => {
         'https://rpc.example',
         'https://rpc.fallback',
       ]);
+    });
+  });
+
+  describe('getSessionAddresses', () => {
+    const read = (): Promise<string[]> => new GnoProvider('https://rpc.example', 'test-13').getSessionAddresses('g1owner');
+    const reply = (ResponseBase?: object): object => ({ jsonrpc: '2.0', id: 1, result: { response: { ResponseBase } } });
+    const session = (address?: string): object => ({ BaseSessionAccount: { BaseAccount: { address }, master_address: 'g1owner' } });
+    const listed = (value: unknown): object => reply({ Error: null, Data: stringToBase64(JSON.stringify(value)) });
+
+    it.each<[string, unknown, string[]]>([
+      ['no session', null, []],
+      ['an empty list', [], []],
+      ['sessions', [session('g1one'), session('g1two')], ['g1one', 'g1two']],
+    ])('reads %s', async (_, value, addresses) => {
+      postABCIResponseMock.mockResolvedValue(listed(value));
+      await expect(read()).resolves.toEqual(addresses);
+      expect(postABCIResponseMock.mock.calls[0][1].params[0]).toBe('auth/accounts/g1owner/sessions');
+    });
+
+    it.each<[string, object]>([
+      ['an error of the RPC', { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'Internal error' } }],
+      ['an error next to a result', { ...listed(null), error: { code: -32603, message: 'Internal error' } }],
+      ['no response', reply()],
+      ['an error of the chain', reply({ Error: { '@type': '/std.InvalidAddressError' }, Data: null })],
+      ['an error of the chain next to data', reply({ Error: { '@type': '/std.InternalError' }, Data: stringToBase64('null') })],
+      ['no data', reply({ Error: null, Data: null })],
+      ['empty data', reply({ Error: null, Data: '' })],
+      ['something else than a list', listed({})],
+      ['a session without an address', listed([session('g1one'), session()])],
+      ['another shape of a session', listed([{ address: 'g1one' }])],
+    ])('takes %s for no answer', async (_, response) => {
+      postABCIResponseMock.mockResolvedValue(response);
+      await expect(read()).rejects.toThrow();
     });
   });
 

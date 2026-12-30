@@ -61,6 +61,10 @@ export async function getInMemoryKey(memoryProvider: MemoryProvider): Promise<Cr
   });
 }
 
+/** Whether it is still the key in memory. A lock drops it, and a later one is always another. */
+export const isInMemoryKey = (memoryProvider: MemoryProvider, key: CryptoKey): boolean =>
+  memoryProvider.get<CryptoKey>(MEMORY_KEY) === key;
+
 export async function clearInMemoryKey(memoryProvider: MemoryProvider): Promise<void> {
   return withKeyLock(async () => {
     const random = await generateInMemoryKey();

@@ -23,6 +23,19 @@ function isHistoryItemBankMsgSend(
   return historyItem.func?.[0].messageType === '/bank.MsgSend';
 }
 
+function calledRealmsOf(
+  { func, callerAddress, fromAddress }: TransactionHistoryItem,
+  viewer: string,
+): { calledRealms?: string[] } {
+  if ((callerAddress || fromAddress) !== viewer) {
+    return {};
+  }
+  const paths = (func ?? [])
+    .filter(({ messageType, pkgPath }) => messageType === '/vm.m_call' && !!pkgPath)
+    .map(({ pkgPath }) => pkgPath);
+  return paths.length > 0 ? { calledRealms: paths } : {};
+}
+
 function isHistoryItemVmMCall(
   historyItem: TransactionHistoryItem,
 ): historyItem is TransactionHistoryItem {
@@ -134,6 +147,19 @@ function functionTitle(historyItem: TransactionHistoryItem): string {
   return message?.funcType || titleFromMessageType(message?.messageType);
 }
 
+const GNOSWAP_ROUTER_PATH = /^gno\.land\/r\/gnoswap\/(?:v\d+\/)?router$/;
+const WUGNOT_PATH = /^gno\.land\/r\/(?:gnoland|demo)\/wugnot$/;
+
+/** A GnoSwap swap, alone or with only the wraps and approvals that it needs. */
+function isGnoSwapSwap({ func }: TransactionHistoryItem): boolean {
+  const isSwap = ({ pkgPath, funcType }: TransactionHistoryItem['func'][number]): boolean =>
+    GNOSWAP_ROUTER_PATH.test(pkgPath ?? '') && /SwapRoute$/.test(funcType ?? '');
+  const calls = func ?? [];
+  return calls.some(isSwap) && calls.every(call =>
+    isSwap(call) || call.funcType === 'Approve'
+    || (WUGNOT_PATH.test(call.pkgPath ?? '') && ['Deposit', 'Withdraw'].includes(call.funcType)));
+}
+
 export class TransactionHistoryMapper {
   public static queryToDisplay(
     transactions: TransactionInfo[],
@@ -199,6 +225,8 @@ export class TransactionHistoryMapper {
         ...mapped.amount,
         denom: normalizeTokenDenom(mapped.amount.denom),
       },
+      ...(isGnoSwapSwap(historyItem) ? { title: 'Swap', typeName: 'Swap' } : {}),
+      ...calledRealmsOf(historyItem, callerAddress),
       callerAddress: historyItem.callerAddress || '',
       sessionAddress: historyItem.sessionAddress || '',
     };
@@ -217,7 +245,10 @@ export class TransactionHistoryMapper {
     }
 
     if (isHistoryItemGRC20Transfer(historyItem)) {
-      return TransactionHistoryMapper.mappedBankMsgSend(historyItem, callerAddress);
+      return {
+        ...TransactionHistoryMapper.mappedBankMsgSend(historyItem, callerAddress),
+        isTokenTransfer: true,
+      };
     }
 
     if (isHistoryItemVmMCall(historyItem)) {

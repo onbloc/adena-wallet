@@ -313,7 +313,8 @@ const Wrapper = styled.main`
   }
   .button-wrapper {
     position: fixed;
-    width: 100%;
+    left: var(--adena-page-inset, 0px);
+    right: var(--adena-page-inset, 0px);
     padding: 24px 20px;
     bottom: 0;
     background: ${getTheme('neutral', '_8')};

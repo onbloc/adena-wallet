@@ -8,7 +8,7 @@ import { AdenaWallet } from 'adena-module';
 // buffers are zeroized via AdenaWallet.destroy() (sodium.memzero).
 //
 // The optional postSave slot carries side-effect data that needs to be written
-// only after walletService.saveWallet succeeds: used by the session-import
+// only after walletService.saveNewWallet succeeds: used by the session-import
 // bootstrap flow (fresh install + Import) to persist session metadata to
 // SESSIONS storage atomically with the new wallet vault.
 

@@ -21,6 +21,10 @@ const ERROR_VALUE = {
     status: 1004,
     type: 'NOT_FOUND_ACCOUNT',
   },
+  ALREADY_EXISTS: {
+    status: 1005,
+    type: 'ALREADY_EXISTS',
+  },
 };
 
 type ErrorType = keyof typeof ERROR_VALUE;

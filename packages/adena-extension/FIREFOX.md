@@ -15,6 +15,20 @@ pnpm build:firefox    # firefox dist -> packages/adena-extension/dist-firefox
 
 (`pnpm build:firefox` rebuilds `adena-module` first, then the extension bundle.)
 
+### Rebuilding the version submitted to AMO
+
+The source archive of a listed submission holds the tagged sources and
+`packages/adena-extension/.env` with the public build settings of that release
+(`ADENA_AI_SERVICE_URL`; empty means a build without AI mode). Keep that file, use the
+Node.js version from `.nvmrc` and the pnpm version from `package.json`, and run:
+
+```
+pnpm install --frozen-lockfile
+pnpm build:firefox
+```
+
+An `ADENA_AI_SERVICE_URL` environment variable takes precedence over the file, so leave it unset.
+
 ## Loading it in Firefox
 
 - Quick test: open `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…"
@@ -47,8 +61,9 @@ and `extension-release.yml`, builds Chrome and Firefox side by side:
 
 The XPI is not signed. AMO accepts a version number only once per add-on, so the
 release version is only uploaded by the listed submission in
-`.github/workflows/extension-publish.yml`. Load the unsigned XPI via `about:debugging` or
-in a build with `xpinstall.signatures.required=false`.
+`.github/workflows/extension-publish.yml`, which only takes a release tag whose commit is on
+`main`. Load the unsigned XPI via `about:debugging` or in a build with
+`xpinstall.signatures.required=false`.
 
 ## What differs from the Chrome build
 
@@ -117,9 +132,10 @@ entries to the emitted files.
 - `web-ext lint` reports two `FILE_TOO_LARGE` errors because `popup.js` / `web.js`
   exceed the linter's JS parser size limit. This only stops the linter from reading
   those files; the extension itself runs fine.
-- `MISSING_DATA_COLLECTION_PERMISSIONS` is a lint warning, not an error — the
-  `browser_specific_settings.gecko.data_collection_permissions` key would need to be
-  set before submitting to addons.mozilla.org.
+- `browser_specific_settings.gecko.data_collection_permissions` requires no data. Its
+  optional entries are what the AI beta sends; AI mode asks for them when an account first turns it on.
+  Taking one back turns the AI beta off, from an open page or from the background, which also
+  checks when it starts. While they cannot be read, nothing that waits for them is sent.
 
 ## Verification performed
 

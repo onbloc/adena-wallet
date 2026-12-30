@@ -11,6 +11,11 @@
       "data_collection_permissions": {
         "required": [
           "none"
+        ],
+        "optional": [
+          "financialAndPaymentInfo",
+          "personalCommunications",
+          "locationInfo"
         ]
       }
     }

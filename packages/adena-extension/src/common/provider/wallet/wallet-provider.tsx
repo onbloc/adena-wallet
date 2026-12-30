@@ -31,7 +31,6 @@ export interface WalletContextProps {
   walletStatus: StateType;
   tokenMetainfos: TokenModel[];
   networkMetainfos: NetworkMetainfo[];
-  updateWallet: (wallet: Wallet) => Promise<boolean>;
   initWallet: () => Promise<boolean>;
   initNetworkMetainfos: () => Promise<boolean>;
   changeNetwork: (network: NetworkMetainfo) => Promise<NetworkMetainfo>;
@@ -88,6 +87,15 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
       walletService.setCurrentWalletResolver(null);
     };
   }, [walletService, wallet]);
+
+  // A save builds on the stored wallet, so this window takes the result of it.
+  useEffect(() => {
+    walletService.setWalletListener(setWallet);
+
+    return () => {
+      walletService.setWalletListener(null);
+    };
+  }, [walletService, setWallet]);
 
   // Pull every persisted AtomOne network (defaults + user-added customs) into
   // the recoil atom plus chainRegistry/tokenRegistry. Returns the hydrated
@@ -183,7 +191,15 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
 
     setWalletStatus('LOADING');
     try {
-      const wallet = await walletService.loadWallet();
+      const wallet = await walletService.loadWallet().catch(() => walletService.loadWalletOrLock());
+      if (!wallet) {
+        // A reset may have removed the wallet while the second try waited for it.
+        const isStillStored = await walletService.existsWallet();
+        syncWalletLockQueries(isStillStored, true);
+        setWallet(null);
+        setWalletStatus(isStillStored ? 'LOGIN' : 'CREATE');
+        return true;
+      }
       const currentAccountId = await accountService.getCurrentAccountId();
       wallet.currentAccountId = currentAccountId;
       setWallet(wallet);
@@ -195,12 +211,6 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
       setWalletStatus('FAIL');
       return false;
     }
-    return true;
-  }
-
-  async function updateWallet(wallet: Wallet): Promise<boolean> {
-    setWallet(wallet);
-    await walletService.updateWallet(wallet);
     return true;
   }
 
@@ -299,7 +309,6 @@ export const WalletProvider: React.FC<React.PropsWithChildren<unknown>> = ({ chi
         networkMetainfos,
         gnoProvider,
         initWallet,
-        updateWallet,
         initNetworkMetainfos,
         changeNetwork,
         clearWallet,

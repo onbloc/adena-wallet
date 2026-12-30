@@ -368,10 +368,11 @@ export const clearAgentStorage = async (): Promise<void> => {
   if (typeof chrome === 'undefined' || !chrome.storage?.local) {
     return;
   }
-  await chrome.storage.local.remove([
+  // Behind a policy write in progress, which would bring it back.
+  await withLock(POLICY_LOCK, () => chrome.storage.local.remove([
     AGENT_POLICY_STORAGE_KEY,
     AGENT_CONNECTION_GRANTS_STORAGE_KEY,
     AGENT_CONNECTION_TOKENS_STORAGE_KEY,
     ...AGENT_LEGACY_STORAGE_KEYS,
-  ]);
+  ]));
 };

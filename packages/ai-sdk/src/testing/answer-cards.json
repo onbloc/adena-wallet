@@ -1,0 +1,144 @@
+{
+  "insufficient_balance": {
+    "kind": "insufficient_balance",
+    "chain_id": "gnoland-1",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "required_ugnot": "5000000",
+    "available_ugnot": "1200000",
+    "shortfall_ugnot": "3800000"
+  },
+  "deposit_address": {
+    "kind": "deposit_address",
+    "chain_id": "onyx-1",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe"
+  },
+  "token_price": {
+    "kind": "token_price",
+    "chain_id": "onyx-1",
+    "asset": "gno-land",
+    "symbol": "GNOT",
+    "currency": "USD",
+    "price": "0.0336",
+    "price_at": "2026-12-23T09:54:35.440000Z",
+    "change_24h_percent": -6.75,
+    "stale": false,
+    "provider": "CMC",
+    "source_chain": "gnoland-1"
+  },
+  "exchanges": {
+    "kind": "exchanges",
+    "chain_id": "gnoland-1",
+    "source_chain": "gnoland-1",
+    "items": [
+      {
+        "name": "KuCoin",
+        "url": "https://www.kucoin.com/trade/GNOT-USDT"
+      },
+      {
+        "name": "GnoSwap",
+        "url": "https://gnoswap.io/"
+      }
+    ]
+  },
+  "realms": {
+    "kind": "realms",
+    "chain_id": "gnoland-1",
+    "items": [
+      {
+        "path": "gno.land/r/gnoswap/router",
+        "app": "GnoSwap"
+      },
+      {
+        "path": "gno.land/r/demo/router",
+        "app": null
+      }
+    ],
+    "not_found": [
+      "gno.land/r/demo/missing"
+    ]
+  },
+  "input_request": {
+    "kind": "input_request",
+    "chain_id": "onyx-1",
+    "question": "How much GNOT do you want to send?",
+    "request": "Send GNOT to g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "fields": [
+      {
+        "type": "amount",
+        "label": "Amount",
+        "unit": "GNOT",
+        "options": []
+      },
+      {
+        "type": "choice",
+        "label": "Token",
+        "unit": null,
+        "options": [
+          {
+            "label": "GNOT",
+            "value": "GNOT",
+            "description": "Native coin"
+          },
+          {
+            "label": "WUGNOT",
+            "value": "gno.land/r/gnoland/wugnot.wugnot",
+            "description": null
+          }
+        ]
+      }
+    ]
+  },
+  "schedule": {
+    "kind": "schedule",
+    "chain_id": "gnoland-1",
+    "id": "0123456789abcdef0123456789abcdef",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "expires_at": "2026-12-24T01:10:00Z",
+    "interval_seconds": 300,
+    "checks": 2016,
+    "max_runs": 1,
+    "trigger": {
+      "kind": "price",
+      "asset": "gno-land",
+      "provider": "CMC",
+      "direction": "at_or_above",
+      "usd": "2"
+    },
+    "action": {
+      "kind": "swap",
+      "input_token": "gno.land/r/gnoswap/gns.GNS",
+      "output_token": "gno.land/r/gnoland/wugnot.wugnot",
+      "amount": "all",
+      "route": "gno.land/r/gnoswap/gns.GNS:gno.land/r/gnoland/wugnot.wugnot:3000",
+      "shares": "100",
+      "slippage_bps": 50
+    }
+  },
+  "balance_shortfall": {
+    "kind": "balance_shortfall",
+    "chain_id": "gnoland-1",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "recipient": null,
+    "asset": {
+      "path": "ugnot",
+      "symbol": "GNOT",
+      "decimals": 6
+    },
+    "required": "500000000",
+    "available": "304000000",
+    "shortfall": "196000000",
+    "reason": "amount"
+  },
+  "verification_stopped": {
+    "kind": "verification_stopped",
+    "chain_id": "gnoland-1",
+    "account": "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe",
+    "reason": "timeout",
+    "transfer": true
+  },
+  "alternatives": {
+    "kind": "alternatives",
+    "chain_id": "onyx-1",
+    "items": ["exchanges", "deposit_address", "capabilities"]
+  }
+}

@@ -12,6 +12,8 @@ export interface TransactionInfo {
   logo: string;
   type: 'TRANSFER' | 'TRANSFER_GRC721' | 'ADD_PACKAGE' | 'CONTRACT_CALL' | 'MULTI_CONTRACT_CALL';
   typeName?: string;
+  /** A GRC20 transfer reported by the API, whose amount can fall back to GNOT. */
+  isTokenTransfer?: boolean;
   status: 'SUCCESS' | 'FAIL';
   title: string;
   description?: string;
@@ -24,6 +26,8 @@ export interface TransactionInfo {
     value: string;
     denom: string;
   };
+  /** Realm paths this account called itself; absent when it signed no call. */
+  calledRealms?: string[];
   /** The amount is in base units: no source knew the token's decimals. */
   amountUnresolved?: boolean;
   valueType: 'DEFAULT' | 'ACTIVE' | 'BLUR';

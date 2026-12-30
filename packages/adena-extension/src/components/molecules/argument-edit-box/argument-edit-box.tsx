@@ -118,7 +118,7 @@ const ArgumentEditBox: React.FC<ArgumentEditBoxProps> = ({
   }, [editableValue, editRightMargin]);
 
   return (
-    <ArgumentEditBoxWrapper $marginRight={marginRight}>
+    <ArgumentEditBoxWrapper $marginRight={marginRight} $wrap={!editable}>
       {editableValue
         ? (
             <div className='editable-wrapper'>
@@ -141,7 +141,8 @@ const ArgumentEditBox: React.FC<ArgumentEditBoxProps> = ({
           )
         : (
             <div className='display-wrapper'>
-              <span className='display-value'>{displayValue}</span>
+              {/* A value that cannot be edited has no other way to be read in full. */}
+              <span className='display-value'>{editable ? displayValue : value}</span>
               {editable && (
                 <div className='icon-wrapper' onClick={activateEditMode}>
                   <IconPencil className='edit-icon' />

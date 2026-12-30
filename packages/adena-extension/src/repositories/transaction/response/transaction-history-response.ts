@@ -24,13 +24,11 @@ export interface TransactionHistoryItem {
     denom: string;
     value: number;
   };
-  func: [
-    {
-      funcType: string;
-      messageType: string;
-      pkgPath: string;
-    },
-  ];
+  func: {
+    funcType: string;
+    messageType: string;
+    pkgPath: string;
+  }[];
   isGRC20Transfer: boolean;
   isGRC721Transfer: boolean;
   messageCount: number;

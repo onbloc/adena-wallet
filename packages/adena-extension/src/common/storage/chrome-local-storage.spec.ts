@@ -169,6 +169,17 @@ describe('ChromeLocalStorage', () => {
     expect(isOwnLocalStorageWrite(store[KEY])).toBe(false);
   });
 
+  it('remembers which values an AI tab wrote', async () => {
+    window.history.replaceState(null, '', '/popup.html?view=tab&handoff=id');
+    const { store, writeElsewhere } = mockChromeStorage();
+    const storage = new ChromeLocalStorage();
+    await storage.set('CURRENT_ACCOUNT_ID', 'mine');
+    expect(isOwnLocalStorageWrite(store[KEY])).toBe(true);
+
+    writeElsewhere(data => ({ ...data, CURRENT_ACCOUNT_ID: 'theirs' }));
+    expect(isOwnLocalStorageWrite(store[KEY])).toBe(false);
+  });
+
   it('does not keep copies of its writes outside the side panel', async () => {
     window.history.replaceState(null, '', '/popup.html');
     const { store } = mockChromeStorage();

@@ -2,6 +2,7 @@ import { FullButtonRightIcon, Icon, Text } from '@components/atoms';
 import { IconName } from '@components/atoms/icon';
 import Toggle from '@components/atoms/toggle';
 import { BottomFixedButton } from '@components/molecules';
+import { useAi } from '@hooks/ai/use-ai';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useLoadAccounts } from '@hooks/use-load-accounts';
@@ -23,6 +24,7 @@ const menuMakerInfo: {
     | RoutePath.AddressBook
     | RoutePath.ChangeNetwork
     | RoutePath.SecurityPrivacy
+    | RoutePath.SettingLabs
     | RoutePath.AboutAdena;
 }[] = [
   {
@@ -51,6 +53,11 @@ const menuMakerInfo: {
     navigatePath: RoutePath.SecurityPrivacy,
   },
   {
+    title: 'Labs',
+    leftIcon: 'iconLabs',
+    navigatePath: RoutePath.SettingLabs,
+  },
+  {
     title: 'About Adena',
     leftIcon: 'iconAdenaMark',
     navigatePath: RoutePath.AboutAdena,
@@ -63,6 +70,11 @@ export const Settings = (): JSX.Element => {
   const { clearWallet } = useWalletContext();
   const { loadAccounts } = useLoadAccounts();
   const sidePanelMode = useSidePanelMode();
+  const { available: aiAvailable } = useAi();
+  // The AI beta is the only experiment so far, so Labs is empty without it.
+  const menus = menuMakerInfo.filter(
+    ({ navigatePath }) => navigatePath !== RoutePath.SettingLabs || aiAvailable,
+  );
 
   const onClickLockWallet = useCallback(async () => {
     await walletService.lockWallet();
@@ -108,7 +120,7 @@ export const Settings = (): JSX.Element => {
         onClick={onClickLockWallet}
       />
       <Divider />
-      {menuMakerInfo.map((v, i) => (
+      {menus.map((v, i) => (
         <FullButtonRightIcon
           key={i}
           title={v.title}

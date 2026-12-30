@@ -97,6 +97,8 @@ export function classifyLedgerError(err: unknown): LedgerError {
     lower.includes('app does not seem to be open')
     || lower.includes('application is not open')
     || lower.includes('please open the')
+    // Another app is open: "Please close Bitcoin and open the Cosmos Ledger app ..."
+    || lower.includes('please close')
     || lower.includes('open the cosmos app')
   ) {
     return new LedgerError('AppNotOpen', message, err);

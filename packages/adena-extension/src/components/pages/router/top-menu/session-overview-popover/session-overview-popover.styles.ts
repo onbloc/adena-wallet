@@ -3,7 +3,7 @@ import styled from 'styled-components';
 
 export const PopoverWrapper = styled.div<{ $caretRight: number; $positionY: number }>`
   position: fixed;
-  right: 16px;
+  right: calc(var(--adena-page-inset, 0px) + 16px);
   top: ${({ $positionY }): string => `${$positionY}px`};
   width: 320px;
   background-color: ${getTheme('neutral', '_9')};

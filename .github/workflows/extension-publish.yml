@@ -2,7 +2,8 @@ name: '[Extension] Publish'
 
 # Submits a release tag to the Chrome Web Store and addons.mozilla.org (listed)
 # for review. Manual only: a store submission cannot be taken back, so it is
-# kept apart from the release build in extension-release.yml.
+# kept apart from the release build in extension-release.yml. The tag's commit
+# must be on main.
 #
 # Only the users in STORE_SUBMITTERS or members of STORE_SUBMITTER_TEAM may run
 # it. Store secrets belong to the `store-release` environment, limited to main,
@@ -98,6 +99,33 @@ jobs:
           echo "$TAG_NAME -> $sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+      # A tag can be made on any commit, so only one that main contains is submitted.
+      - name: Check the commit is on main
+        env:
+          TAG_NAME: ${{ inputs.tag }}
+          SHA: ${{ steps.tag.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Fully qualified, so a tag named main cannot stand in for the branch.
+          if ! status=$(gh api "repos/$REPO/compare/refs/heads/main...$SHA" --jq .status); then
+            echo "::error::could not compare $TAG_NAME ($SHA) with main"
+            exit 1
+          fi
+          case "$status" in
+            behind | identical)
+              echo "$SHA is on main"
+              ;;
+            ahead | diverged)
+              echo "::error::$TAG_NAME points at $SHA, which is not on main"
+              exit 1
+              ;;
+            *)
+              echo "::error::unexpected compare status '$status' for $SHA"
+              exit 1
+              ;;
+          esac
+
   chrome:
     needs: authorize
     if: inputs.target == 'both' || inputs.target == 'chrome'
@@ -129,6 +157,9 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
+        env:
+          # The AI beta stays hidden until this repository variable is set.
+          ADENA_AI_SERVICE_URL: ${{ vars.ADENA_AI_SERVICE_URL }}
 
       - name: Package zip
         run: |
@@ -214,9 +245,17 @@ jobs:
             exit 1
           fi
 
-      # AMO reviewers rebuild bundled code, so the tagged source goes along.
+      # AMO reviewers rebuild bundled code, so the tagged source goes along with the public
+      # settings of this release. The build below reads them from the same file.
       - name: Package source code
-        run: git archive --format=zip -o "$RUNNER_TEMP/source.zip" HEAD
+        env:
+          # The AI beta stays hidden until this repository variable is set.
+          ADENA_AI_SERVICE_URL: ${{ vars.ADENA_AI_SERVICE_URL }}
+        run: |
+          env_file=packages/adena-extension/.env
+          printf 'ADENA_AI_SERVICE_URL="%s"\n' "$ADENA_AI_SERVICE_URL" > "$env_file"
+          git archive --format=zip --prefix="$(dirname "$env_file")/" --add-file="$env_file" \
+            --prefix= -o "$RUNNER_TEMP/source.zip" HEAD
 
       - name: Build project
         run: |

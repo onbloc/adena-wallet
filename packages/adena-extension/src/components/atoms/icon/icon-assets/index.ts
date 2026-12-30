@@ -12,6 +12,7 @@ export { default as IconGallery } from './icon-gallery';
 export { default as IconGlobe } from './icon-globe';
 export { default as IconHiddenEye } from './icon-hidden-eye';
 export { default as IconHome } from './icon-home';
+export { default as IconLabs } from './icon-labs';
 export { default as IconLock } from './icon-lock';
 export { default as IconMapRoute } from './icon-map-route';
 export { default as IconSearch } from './icon-search';

@@ -161,8 +161,8 @@ export const useCreatePassword = (): UseCreatePasswordReturn => {
         mnemonic: seedState.seeds,
         password: pwd,
       });
-      await accountService.changeCurrentAccount(wallet.currentAccount);
-      await walletService.changePassword(pwd);
+      // Saved: without this the wallet opens on its first account, so it is not a failed setup.
+      await accountService.changeCurrentAccount(wallet.currentAccount).catch(console.warn);
       clearPassword();
     }
     catch (error) {

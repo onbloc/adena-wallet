@@ -2,10 +2,11 @@ import { View } from '@components/atoms';
 import { fonts, getTheme } from '@styles/theme';
 import styled from 'styled-components';
 
-export const ArgumentEditBoxWrapper = styled(View)<{ $marginRight?: number }>`
+export const ArgumentEditBoxWrapper = styled(View)<{ $marginRight?: number; $wrap?: boolean }>`
   width: 100%;
   max-width: ${({ $marginRight = 0 }): string => `${206 - $marginRight}px`};
-  height: 44px;
+  height: ${({ $wrap }): string => ($wrap ? 'auto' : '44px')};
+  min-height: 44px;
   margin-right: ${({ $marginRight = 0 }): string => `${$marginRight}px`};
 
   .editable-wrapper {
@@ -60,6 +61,9 @@ export const ArgumentEditBoxWrapper = styled(View)<{ $marginRight?: number }>`
       unicode-bidi: bidi-override;
       white-space: nowrap;
       ${fonts.body2Reg};
+      ${({ $wrap }): string => ($wrap
+        ? 'direction: ltr; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; padding: 12px 0;'
+        : '')}
     }
   }
 

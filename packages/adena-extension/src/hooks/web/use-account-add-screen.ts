@@ -1,13 +1,13 @@
 import { waitForRun } from '@common/utils/timeout-utils';
 import useAppNavigate from '@hooks/use-app-navigate';
-import { useWalletContext } from '@hooks/use-context';
+import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import useIndicatorStep, {
   UseIndicatorStepReturn,
 } from '@hooks/wallet/broadcast-transaction/use-indicator-step';
 import { RoutePath } from '@types';
 import { isHDWalletKeyring, SeedAccount } from 'adena-module';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import useQuestionnaire from './use-questionnaire';
 
@@ -32,8 +32,11 @@ export type AccountAddStateType = 'INIT' | 'SELECT_SEED_PHRASE' | 'CREATE_ACCOUN
 const useAccountAddScreen = (): UseAccountAddScreenReturn => {
   const { navigate } = useAppNavigate<RoutePath.WebAccountAdd>();
   const { ableToSkipQuestionnaire } = useQuestionnaire();
-  const { wallet, updateWallet } = useWalletContext();
-  const { changeCurrentAccount } = useCurrentAccount();
+  const { wallet } = useWalletContext();
+  const { walletService } = useAdenaContext();
+  const { showCurrentAccount } = useCurrentAccount();
+  // Each call adds the next account, so one run at a time.
+  const isAddingRef = useRef(false);
 
   const hasMultiSeedPhrase = useMemo(() => {
     if (!wallet) {
@@ -134,7 +137,14 @@ const useAccountAddScreen = (): UseAccountAddScreenReturn => {
       return;
     }
 
-    const succeed = await waitForRun<boolean>(async () => _addAccount(currentKeyringId));
+    if (isAddingRef.current) {
+      return;
+    }
+    isAddingRef.current = true;
+    const succeed = await waitForRun<boolean>(async () => _addAccount(currentKeyringId))
+      .finally(() => {
+        isAddingRef.current = false;
+      });
     if (succeed) {
       navigate(RoutePath.WebAccountAddedComplete);
     }
@@ -145,35 +155,30 @@ const useAccountAddScreen = (): UseAccountAddScreenReturn => {
 
   const _addAccount = async (keyringId: string): Promise<boolean> => {
     try {
-      if (!wallet) {
+      const { rejected, selected } = await walletService.mutateWallet<'no-keyring'>(async (latest) => {
+        const hdWalletKeyring = latest.keyrings.find(
+          keyring => keyring.id === keyringId && isHDWalletKeyring(keyring),
+        );
+        if (!hdWalletKeyring) {
+          return { rejected: 'no-keyring' };
+        }
+
+        const index = latest.getNextAccountIndexBy(hdWalletKeyring);
+        const hdPath = latest.getNextHDPathBy(hdWalletKeyring);
+        const accountNumber = latest.getNextAccountNumberBy(hdWalletKeyring);
+        const name = `Account ${accountNumber}`;
+
+        const account = await SeedAccount.createBy(hdWalletKeyring, name, hdPath, index);
+        latest.addAccount(account);
+        return { selected: account };
+      });
+      if (rejected || !selected) {
         return false;
       }
-
-      const hdWalletKeyring = wallet.keyrings.find(
-        keyring => keyring.id === keyringId && isHDWalletKeyring(keyring),
-      );
-      if (!hdWalletKeyring) {
-        return false;
-      }
-
-      const index = wallet.getNextAccountIndexBy(hdWalletKeyring);
-      const hdPath = wallet.getNextHDPathBy(hdWalletKeyring);
-      const accountNumber = wallet.getNextAccountNumberBy(hdWalletKeyring);
-      const name = `Account ${accountNumber}`;
-
-      const account = await SeedAccount.createBy(hdWalletKeyring, name, hdPath, index);
-
-      const clone = wallet.clone();
-      clone.addAccount(account);
-
-      const storedAccount = clone.accounts.find(storedAccount => storedAccount.id === account.id);
-      if (storedAccount) {
-        await changeCurrentAccount(storedAccount);
-      }
-      await updateWallet(clone);
+      showCurrentAccount(selected);
       return true;
     }
-    catch (error) {
+    catch {
       return false;
     }
   };

@@ -4,7 +4,7 @@ import { MemoryProvider } from '@common/provider/memory/memory-provider';
  */
 import type { Mock } from 'vitest';
 
-import { clearInMemoryKey, decryptPassword, encryptPassword, getInMemoryKey } from './encrypt';
+import { clearInMemoryKey, decryptPassword, encryptPassword, getInMemoryKey, isInMemoryKey } from './encrypt';
 
 type SessionArea = {
   get: Mock;
@@ -190,5 +190,21 @@ describe('lock racing a cold-start load', () => {
 
     expect(provider.get('encryptKey')).toBeNull();
     expect(store.ENCRYPT_KEY_JWK).toBeUndefined();
+  });
+});
+
+describe('isInMemoryKey', () => {
+  it('no longer knows a key after a lock, also once another one is made', async () => {
+    mockSessionStorage();
+    const provider = new MemoryProvider();
+    const key = await getInMemoryKey(provider) as CryptoKey;
+    expect(isInMemoryKey(provider, key)).toBe(true);
+
+    await clearInMemoryKey(provider);
+    expect(isInMemoryKey(provider, key)).toBe(false);
+
+    const next = await getInMemoryKey(provider) as CryptoKey;
+    expect(isInMemoryKey(provider, key)).toBe(false);
+    expect(isInMemoryKey(provider, next)).toBe(true);
   });
 });

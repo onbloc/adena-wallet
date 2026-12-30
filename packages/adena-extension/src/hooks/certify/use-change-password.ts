@@ -7,7 +7,7 @@ import {
   validatePasswordComplexity,
 } from '@common/validation';
 import useAppNavigate from '@hooks/use-app-navigate';
-import { useAdenaContext } from '@hooks/use-context';
+import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export type UseChangePasswordReturn = {
@@ -41,8 +41,10 @@ export type UseChangePasswordReturn = {
 
 export const useChangePassword = (): UseChangePasswordReturn => {
   const { walletService } = useAdenaContext();
+  const { initWallet } = useWalletContext();
   const { goBack } = useAppNavigate();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const isSavingRef = useRef(false);
   const [inputs, setInputs] = useState({
     currPwd: '',
     newPwd: '',
@@ -150,8 +152,11 @@ export const useChangePassword = (): UseChangePasswordReturn => {
 
     setErrorMessage(errorMessage);
     if (isValid) {
-      try {
-        await walletService.changePassword(newPassword);
+      const changed = await walletService.changePassword(currentPassword, newPassword).catch((e) => {
+        console.error(e);
+        return false;
+      });
+      if (changed) {
         setSavedPassword('');
         setInputs({
           currPwd: '',
@@ -160,17 +165,30 @@ export const useChangePassword = (): UseChangePasswordReturn => {
         });
         return 'FINISH';
       }
-      catch (e) {
-        console.error(e);
+      setErrorMessage('Failed to change password. Please try again.');
+      // Locked by the failure, or left with a session password that does not open
+      // the wallet: either way the user has to unlock again before another try.
+      if (!(await walletService.loadWalletOrLock())) {
+        await initWallet();
       }
     }
     return 'FAIL';
   };
 
   const saveButtonClick = async (): Promise<void> => {
-    const state = await validationCheck();
-    if (state === 'FINISH') {
-      return goBack();
+    // A second change started during the first would fail and report it.
+    if (isSavingRef.current) {
+      return;
+    }
+    isSavingRef.current = true;
+    try {
+      const state = await validationCheck();
+      if (state === 'FINISH') {
+        return goBack();
+      }
+    }
+    finally {
+      isSavingRef.current = false;
     }
   };
 

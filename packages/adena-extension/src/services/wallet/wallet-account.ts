@@ -1,5 +1,7 @@
 import { AccountInfo, GnoProvider } from '@common/provider/gno';
+import { withPasswordLock } from '@common/utils/password-lock';
 import { WalletAccountRepository } from '@repositories/wallet';
+import type { WalletService } from '@services/wallet/wallet';
 import { Account } from 'adena-module';
 
 const defaultAccountInfo: AccountInfo = {
@@ -20,9 +22,16 @@ export class WalletAccountService {
 
   private gnoProvider: GnoProvider | null;
 
-  constructor(walletAccountRepository: WalletAccountRepository, gnoProvider: GnoProvider | null) {
+  private walletService: Pick<WalletService, 'selectAccount'> | null;
+
+  constructor(
+    walletAccountRepository: WalletAccountRepository,
+    gnoProvider: GnoProvider | null,
+    walletService: Pick<WalletService, 'selectAccount'> | null = null,
+  ) {
     this.walletAccountRepository = walletAccountRepository;
     this.gnoProvider = gnoProvider;
+    this.walletService = walletService;
   }
 
   public getGnoProvider(): GnoProvider {
@@ -74,9 +83,19 @@ export class WalletAccountService {
     return this.walletAccountRepository.getCurrentAccountId();
   };
 
+  /**
+   * Not while a wallet save runs, which may still switch away from a removed account or undo
+   * that. False, with nothing written, when a save since removed the account.
+   */
   public changeCurrentAccount = async (account: Account): Promise<boolean> => {
-    await this.walletAccountRepository.updateCurrentAccountId(account.id);
-    return true;
+    const write = async (): Promise<void> => {
+      await this.walletAccountRepository.updateCurrentAccountId(account.id);
+    };
+    if (!this.walletService) {
+      await withPasswordLock(write);
+      return true;
+    }
+    return this.walletService.selectAccount(account.id, write);
   };
 
   public getAccountNames = async (): Promise<{

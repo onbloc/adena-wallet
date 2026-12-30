@@ -75,4 +75,21 @@ describe('useCurrentAccount address split for session accounts', () => {
     await waitFor(() => expect(result.current.currentBalanceAddress).toBe(SESSION_ADDR));
     expect(result.current.currentFundingAddress).toBe(MASTER_ADDR);
   });
+
+  it('keeps the address while the details of the network are filled in', async () => {
+    mockSessions('ACTIVE');
+    const seen: (string | null)[] = [];
+
+    const { result, rerender } = renderHook(() => {
+      const account = useCurrentAccount();
+      seen.push(account.currentFundingAddress);
+      return account;
+    }, { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.currentFundingAddress).toBe(MASTER_ADDR));
+
+    seen.length = 0;
+    (useNetwork as Mock).mockReturnValue({ currentNetwork: { chainId: 'test-13', indexerUrl: 'https://indexer' } });
+    rerender();
+    expect(seen).toEqual([MASTER_ADDR]);
+  });
 });

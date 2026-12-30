@@ -16,6 +16,9 @@ const root = import.meta.dirname;
 // adena-mcp channel the AI agent setup page shows. Empty for local builds.
 const BUILD_TAG_ENV_KEY = 'ADENA_BUILD_TAG';
 
+// Base URL of the AI service. The AI beta stays hidden in builds without it.
+const AI_SERVICE_ENV_KEY = 'ADENA_AI_SERVICE_URL';
+
 // AMO rejects any script over 5MB, so large chunks are split below it.
 const MAX_CHUNK_SIZE = 3 * 1024 * 1024;
 
@@ -177,9 +180,12 @@ export default defineConfig(({ mode }) => {
 
   // Real environment variables take precedence over the local .env file.
   const env = loadEnv(mode, root, '');
-  const define = {
-    [`process.env.${BUILD_TAG_ENV_KEY}`]: JSON.stringify(env[BUILD_TAG_ENV_KEY] ?? ''),
-  };
+  const define = Object.fromEntries(
+    [BUILD_TAG_ENV_KEY, AI_SERVICE_ENV_KEY].map(key => [
+      `process.env.${key}`,
+      JSON.stringify(env[key] ?? ''),
+    ]),
+  );
 
   return {
     plugins: [

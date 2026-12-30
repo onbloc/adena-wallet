@@ -102,7 +102,8 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
       return true;
     }
 
-    const connected = await AdenaLedgerConnector.openConnected();
+    // Refuses while the device still shows a prompt that was cancelled in this panel.
+    const connected = await AdenaLedgerConnector.openConnected().catch(() => null);
     // Release the device afterwards: a side panel stays open for the next approval.
     try {
       // The approval may have been left or replaced while looking for the device.

@@ -105,6 +105,17 @@ describe.each(screens)('%s Ledger loading screen', (_, Screen) => {
     expect(mockOpenConnected).toHaveBeenCalledTimes(2);
   });
 
+  it('retries a device that is still busy with an earlier prompt', async () => {
+    mockOpenConnected.mockRejectedValueOnce(new Error('The device is already open.')).mockResolvedValue(null);
+    render(<Screen />);
+    await flush();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+
+    expect(mockOpenConnected).toHaveBeenCalledTimes(2);
+  });
+
   it('cancels a scheduled retry once the screen is replaced', async () => {
     mockOpenConnected.mockResolvedValue(null);
     const { unmount } = render(<Screen />);
